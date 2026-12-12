@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { setTimeFormat } from "./collab-ui";
+
+// These expectations are written for the 24-hour clock, whatever the machine's locale.
+beforeAll(() => setTimeFormat("24h"));
 import {
   attachmentKind,
   attachmentView,
@@ -113,6 +117,24 @@ describe("linking an announcement to its transfer", () => {
 
 describe("long-press actions", () => {
   const opts = { inThread: false, editable: true, canAskAgent: true };
+  it("never lets a PR marker be edited", () => {
+    expect(isEditable(msg("a", { mine: true, prMarker: "fixed" }))).toBe(false);
+    expect(isEditable(msg("a", { mine: true }))).toBe(true);
+  });
+  it("offers Track as PR review on an untracked PR link, not in a thread or once tracked", () => {
+    const pr = (mode: "none" | "stopped" | "tracking" | "offered") => ({
+      pr: { repo: "a/b", number: 1, url: "https://github.com/a/b/pull/1", mode },
+    });
+    expect(messageActions(msg("a", pr("none")), opts)).toContain("trackPr");
+    expect(messageActions(msg("a", pr("stopped")), opts)).toContain("trackPr");
+    expect(messageActions(msg("a", pr("tracking")), opts)).not.toContain("trackPr");
+    expect(messageActions(msg("a", pr("offered")), opts)).not.toContain("trackPr");
+    expect(messageActions(msg("a", pr("none")), { ...opts, inThread: true })).not.toContain(
+      "trackPr",
+    );
+    expect(messageActions(msg("a"), opts)).not.toContain("trackPr");
+  });
+
   it("offers edit and delete on my own messages only", () => {
     expect(messageActions(msg("a"), opts)).toEqual(["react", "thread", "askAgent", "pin", "copy"]);
     expect(messageActions(msg("a", { mine: true }), opts)).toEqual([

@@ -6,6 +6,7 @@
 // A pasted invite and the name inside it come from another person: textContent only, logins in
 // <bdi>, and the exact text that was previewed is what gets accepted. The QR code and the
 // "Starting role" row on the board have no backend and are left out.
+import { formatClock } from "./chat-prefs.js";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { cleanText } from "./collab-text.js";
@@ -75,13 +76,7 @@ function claimedLogin(uri: string): string {
 }
 
 const when = (ms: number): string =>
-  new Date(ms).toLocaleString([], {
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
+  `${new Date(ms).toLocaleDateString([], { day: "numeric", month: "short" })}, ${formatClock(ms)}`;
 
 export function mountAddPerson(
   api: AddPersonApi,

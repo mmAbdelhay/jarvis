@@ -102,7 +102,7 @@ export function peopleSections(input: {
               mine: self !== undefined && lower(conv.last.from) === self,
             },
           }),
-      unread: conv?.unread ?? 0,
+      unread: Math.max(0, (conv?.unread ?? 0) - (conv?.threadUnread ?? 0)),
     });
   }
   // A 1:1 with someone no longer in the contact list still shows (offline).
@@ -125,7 +125,7 @@ export function peopleSections(input: {
               mine: self !== undefined && lower(conv.last.from) === self,
             },
           }),
-      unread: conv.unread,
+      unread: Math.max(0, conv.unread - conv.threadUnread),
     });
   }
   direct.sort(
@@ -142,7 +142,7 @@ export function peopleSections(input: {
       ...(c.title === undefined ? {} : { title: c.title }),
       members: c.members.filter((m) => lower(m) !== self),
       ...(c.last === undefined ? {} : { last: c.last }),
-      unread: c.unread,
+      unread: Math.max(0, c.unread - c.threadUnread),
     }))
     .sort((a, b) => (b.last?.at ?? 0) - (a.last?.at ?? 0));
 

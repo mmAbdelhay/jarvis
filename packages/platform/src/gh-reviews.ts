@@ -1,4 +1,12 @@
-import type { PullRequest, ReviewComment, ReviewsGh } from "@jarvis/core";
+import {
+  type PrGhPort,
+  type PrRef,
+  type PrReview,
+  type PullRequest,
+  type ReviewComment,
+  type ReviewsGh,
+  validPrRef,
+} from "@jarvis/core";
 import type { GhRunner } from "./git.js";
 
 type GhComment = {
@@ -265,6 +273,125 @@ export function createGhReviews({
         body,
         "review-inline",
       );
+    },
+  };
+}
+
+type GhPrView = {
+  state: string;
+  isDraft?: boolean;
+  title?: string;
+  author?: { login?: string };
+  reviewDecision?: string;
+  reviews?: { author?: { login?: string }; state?: string; submittedAt?: string }[];
+  reviewRequests?: { login?: string }[];
+  commits?: { committedDate?: string; authoredDate?: string }[];
+  mergedAt?: string | null;
+  closedAt?: string | null;
+};
+
+const PR_VIEW_FIELDS =
+  "state,reviewDecision,reviews,reviewRequests,author,mergedAt,closedAt,isDraft,commits,title";
+const REVIEW_STATES = new Set([
+  "APPROVED",
+  "CHANGES_REQUESTED",
+  "COMMENTED",
+  "DISMISSED",
+  "PENDING",
+]);
+
+function ms(value: string | null | undefined): number | undefined {
+  const t = Date.parse(value ?? "");
+  return Number.isNaN(t) ? undefined : t;
+}
+
+/** `gh pr view` for the PR threads feature: the state of one PR, and posting a review. Like the
+ *  Reviews feature it uses the local `gh` sign-in; a repository it cannot read is "unavailable". */
+export function createGhPrState({ gh }: { gh: GhRunner }): PrGhPort {
+  const cwd = process.cwd();
+  const check = (ref: PrRef): void => {
+    if (!validPrRef(ref)) throw new Error("Invalid pull request");
+  };
+  return {
+    async prState(ref) {
+      check(ref);
+      let result: Awaited<ReturnType<GhRunner>>;
+      try {
+        result = await gh(
+          ["pr", "view", String(ref.number), "--repo", ref.repo, "--json", PR_VIEW_FIELDS],
+          cwd,
+        );
+      } catch {
+        return { kind: "unavailable" };
+      }
+      if (result.code !== 0) {
+        return /rate limit|abuse|secondary/i.test(result.stderr)
+          ? { kind: "rate-limited" }
+          : { kind: "unavailable" };
+      }
+      let view: GhPrView;
+      try {
+        view = JSON.parse(result.stdout) as GhPrView;
+      } catch {
+        return { kind: "unavailable" };
+      }
+      if (typeof view.state !== "string") return { kind: "unavailable" };
+      const state = view.state === "MERGED" || view.state === "CLOSED" ? view.state : "OPEN";
+      const mergedAt = ms(view.mergedAt);
+      const closedAt = ms(view.closedAt);
+      return {
+        kind: "ok",
+        snapshot: {
+          state,
+          isDraft: view.isDraft === true,
+          title: typeof view.title === "string" ? view.title.slice(0, 300) : "",
+          author: view.author?.login || "",
+          ...(view.reviewDecision ? { reviewDecision: view.reviewDecision } : {}),
+          reviews: (view.reviews ?? []).flatMap((r) => {
+            const at = ms(r.submittedAt);
+            if (at === undefined || !r.state || !REVIEW_STATES.has(r.state)) return [];
+            return [
+              {
+                author: r.author?.login ?? "",
+                state: r.state as PrReview["state"],
+                at,
+              },
+            ];
+          }),
+          reviewRequests: (view.reviewRequests ?? []).flatMap((r) =>
+            r.login === undefined ? [] : [r.login],
+          ),
+          commits: (view.commits ?? []).flatMap((c) => {
+            const at = ms(c.committedDate ?? c.authoredDate);
+            return at === undefined ? [] : [{ at }];
+          }),
+          ...(mergedAt === undefined ? {} : { mergedAt }),
+          ...(closedAt === undefined ? {} : { closedAt }),
+        },
+      };
+    },
+    async submitReview(ref, kind, body) {
+      check(ref);
+      try {
+        const result = await gh(
+          [
+            "pr",
+            "review",
+            String(ref.number),
+            "--repo",
+            ref.repo,
+            kind === "approve" ? "--approve" : "--request-changes",
+            "--body",
+            body,
+          ],
+          cwd,
+        );
+        return result.code === 0
+          ? { ok: true }
+          : { ok: false, error: result.stderr.trim().slice(0, 300) || "gh failed" };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : "gh failed" };
+      }
     },
   };
 }

@@ -7,6 +7,7 @@ import { cleanText } from "./collab-text.js";
 import { icon } from "./collab-icons.js";
 import { avatar, badge, bdi } from "./collab-ui.js";
 import { contactDisplay, contactLine } from "./status-ui.js";
+import { createActivity } from "./people-activity.js";
 import {
   type Ctx,
   T,
@@ -20,6 +21,7 @@ import {
   lc,
   online,
   projectName,
+  threadPart,
 } from "./people-shared.js";
 
 export type PeopleList = {
@@ -42,8 +44,11 @@ export function createList(ctx: Ctx): PeopleList {
   search.setAttribute("aria-label", T().search);
   search.autocomplete = "off";
   searchLabel.append(icon("search", 15), search);
+  // The bell opens the Activity log (a popover over the view); its count follows pushes.
+  const activity = createActivity(ctx);
   searchRow.append(
     searchLabel,
+    activity.button,
     iconBtn(T().addPerson, "plus", () => ctx.opts.onAddPerson()),
   );
   const groupHost = el("div", "people-group-host");
@@ -83,7 +88,7 @@ export function createList(ctx: Ctx): PeopleList {
   tabs.append(...tabButtons);
   const callsHost = el("div", "people-calls-host");
   callsHost.hidden = true;
-  root.append(tabs, searchRow, groupHost, body, callsHost, foot);
+  root.append(tabs, searchRow, groupHost, body, callsHost, foot, activity.popover);
 
   search.addEventListener("input", () => {
     s.query = search.value;
@@ -118,6 +123,22 @@ export function createList(ctx: Ctx): PeopleList {
     pill.classList.add("people-unread");
     pill.setAttribute("aria-label", T().unreadAria(n));
     return pill;
+  };
+
+  /** What a conversation's pill shows: its main feed. The thread replies are on "Threads". */
+  const mainUnread = (c: ChatSummary | undefined): number =>
+    c === undefined ? 0 : Math.max(0, c.unread - threadPart(c));
+
+  /** "Threads" at the top of the list: its pill is every unread reply in a thread I am in. */
+  const threadsRow = (): HTMLElement => {
+    const n = s.convs.reduce((sum, c) => sum + threadPart(c), 0);
+    const row = rowShell(s.threadsOpen, () => ctx.showThreads());
+    row.dataset["threads"] = "1";
+    const glyph = el("span", "people-ibtn");
+    glyph.append(icon("threads", 15));
+    row.append(glyph, rowText(T().threadsTitle, [T().threadsHint]));
+    if (n > 0) row.append(unreadPill(n));
+    return row;
   };
 
   const directConv = (c: Contact): ChatSummary | undefined =>
@@ -163,6 +184,11 @@ export function createList(ctx: Ctx): PeopleList {
     body.hidden = calls;
     callsHost.hidden = !calls;
     const nodes: HTMLElement[] = [];
+    if (!calls && matches(T().threadsTitle)) {
+      const sec = el("div", "people-section");
+      sec.append(threadsRow());
+      nodes.push(sec);
+    }
     const showChats = s.tab === "chats";
     const showGroups = s.tab !== "calls";
     const direct = s.contacts.filter(
@@ -173,13 +199,14 @@ export function createList(ctx: Ctx): PeopleList {
       const sec = el("div", "people-section");
       sec.append(el("div", "people-lbl", T().direct));
       for (const c of direct) {
-        const selected = s.selection?.kind === "direct" && s.selection.login === c.login;
+        const selected =
+          !s.threadsOpen && s.selection?.kind === "direct" && s.selection.login === c.login;
         const row = rowShell(selected, () => ctx.select({ kind: "direct", login: c.login }));
         row.append(
           avatar(c.login, { name: c.name, status: contactDisplay(c.login, online(s, c.login)) }),
           rowText(bdi(displayName(c)), contactSub(c)),
         );
-        const n = directConv(c)?.unread ?? 0;
+        const n = mainUnread(directConv(c));
         if (n > 0) row.append(unreadPill(n));
         sec.append(row);
       }
@@ -189,7 +216,7 @@ export function createList(ctx: Ctx): PeopleList {
     const groupSec = el("div", "people-section");
     groupSec.append(el("div", "people-lbl", T().groups));
     for (const g of s.convs.filter((c) => c.kind === "group" && matches(c.title, ...c.members))) {
-      const selected = s.selection?.kind === "group" && s.selection.conv === g.id;
+      const selected = !s.threadsOpen && s.selection?.kind === "group" && s.selection.conv === g.id;
       const row = rowShell(selected, () => ctx.select({ kind: "group", conv: g.id }));
       const stack = el("span", "people-stack");
       for (const m of g.members.filter((x) => !isSelf(s, x)).slice(0, 2)) {
@@ -197,7 +224,7 @@ export function createList(ctx: Ctx): PeopleList {
       }
       const onlineN = g.members.filter((m) => !isSelf(s, m) && online(s, m)).length;
       row.append(stack, rowText(bdi(groupName(s, g)), [T().people(g.members.length, onlineN)]));
-      if (g.unread > 0) row.append(unreadPill(g.unread));
+      if (mainUnread(g) > 0) row.append(unreadPill(mainUnread(g)));
       groupSec.append(row);
     }
     if (matches(T().newGroup)) {

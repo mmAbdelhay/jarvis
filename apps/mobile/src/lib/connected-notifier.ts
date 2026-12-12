@@ -9,7 +9,7 @@
 // baseline. The first read of each is silent: only what is NEW afterwards notifies.
 
 import { type CallView, parseCallEvent } from "./call-store";
-import { parseConversations } from "./chat-store";
+import { parseConversations, parseThreads } from "./chat-store";
 import { parseRequests } from "./collab-store";
 import type { Language } from "./i18n";
 import { t } from "./i18n";
@@ -25,7 +25,12 @@ export type LocalNote = {
   title: string;
   body: string;
   /** Read back by the tap planner (local-tap.ts): only `kind` and an id, never text. */
-  data: { kind: "chat" | "inbox" | "call" | "home"; conv?: string; call?: string };
+  data: {
+    kind: "chat" | "inbox" | "call" | "home";
+    conv?: string;
+    thread?: string;
+    call?: string;
+  };
 };
 
 export type CallNote = {
@@ -60,6 +65,9 @@ export type NotifierDeps = {
   foreground(): boolean;
   /** A conversation on screen right now (foreground chat): its messages need no note. */
   viewing(): string | undefined;
+  /** The thread on screen (its first message), when the thread screen is up: only that
+   *  thread's replies need no note, and the conversation's main chat does. */
+  viewingThread?(): string | undefined;
   /** A display name for a login, when the phone knows one. */
   nameOf(login: string): string | undefined;
   log(line: string): void;
@@ -103,6 +111,11 @@ export function createConnectedNotifier(deps: NotifierDeps): Notifier {
   let self: string | undefined;
   /** conv -> unread count last seen. Undefined until the first list: silent baseline. */
   let unread: Map<string, number> | undefined;
+  /** conv -> unread in its main chat; "conv/root" -> unread in that thread (last seen). */
+  let mainUnread = new Map<string, number>();
+  let threadUnread = new Map<string, number>();
+  /** conv -> its thread replies unread (from the list), to see when they grew. */
+  let beforeThreadPart = new Map<string, number>();
   let seenRequests: Set<string> | undefined;
   let seenCards: Set<string> | undefined;
   const ringing = new Map<string, { caller: string; video: boolean }>();
@@ -140,24 +153,81 @@ export function createConnectedNotifier(deps: NotifierDeps): Notifier {
     const list = r.ok ? parseConversations(r.value) : undefined;
     if (list === undefined) return;
     const before = unread;
+    const beforeMain = mainUnread;
+    const beforeThreads = threadUnread;
+    // The thread list (a scan on the laptop) is read only when a conversation's thread replies
+    // grew, which the list already says; otherwise a main-chat message is all there can be.
+    const threadGrew =
+      before !== undefined && list.some((c) => c.threadUnread > (beforeThreadPart.get(c.id) ?? 0));
+    let threads: ReturnType<typeof parseThreads>;
+    if (threadGrew) {
+      const tr = await call("chat:threads");
+      if (!running || generation !== listGeneration) return;
+      threads = tr.ok ? parseThreads(tr.value) : undefined;
+    }
     const next = new Map<string, number>();
-    for (const c of list) next.set(c.id, c.unread);
+    const nextMain = new Map<string, number>();
+    const nextThreads = new Map<string, number>(threadGrew ? [] : beforeThreads);
+    const nextPart = new Map<string, number>();
+    for (const c of list) {
+      nextPart.set(c.id, c.threadUnread);
+      // A conversation whose unread thread replies went down (a thread was read) keeps no
+      // per-thread baseline: the counts it holds are stale, and a new reply in a thread read
+      // before would otherwise look like no growth.
+      if (!threadGrew && c.threadUnread < (beforeThreadPart.get(c.id) ?? 0)) {
+        for (const k of [...nextThreads.keys()])
+          if (k.startsWith(`${c.id}/`)) nextThreads.delete(k);
+      }
+      next.set(c.id, c.unread);
+      nextMain.set(c.id, Math.max(0, c.unread - c.threadUnread));
+    }
+    for (const x of threads ?? []) nextThreads.set(`${x.conv}/${x.root}`, x.unread);
+    beforeThreadPart = nextPart;
     unread = next;
+    mainUnread = nextMain;
+    threadUnread = nextThreads;
     if (before === undefined) return; // The silent baseline.
     const volume = deps.volume();
     if (volume === "none") return;
+    const channel = volume === "silent" ? "quiet" : "messages";
+    const onScreen = (conv: string, thread?: string): boolean =>
+      deps.foreground() &&
+      deps.viewing() === conv &&
+      (deps.viewingThread?.() ?? undefined) === thread;
     for (const c of list) {
       const was = before.get(c.id) ?? 0;
-      if (c.unread <= was || c.last === undefined) continue;
-      if (self !== undefined && c.last.from.toLowerCase() === self) continue;
-      if (deps.foreground() && deps.viewing() === c.id) continue;
-      const from = c.last.from;
+      if (c.unread <= was) continue;
+      const mainUp = Math.max(0, c.unread - c.threadUnread) > (beforeMain.get(c.id) ?? 0);
+      if (mainUp || threads === undefined) {
+        if (c.last === undefined) continue;
+        if (self !== undefined && c.last.from.toLowerCase() === self) continue;
+        if (onScreen(c.id)) continue;
+        const from = c.last.from;
+        emit({
+          id: `chat:${c.id}`,
+          channel,
+          title: t(lang(), "app.title"),
+          body: messageBody(lang(), from, deps.nameOf(from), c.last.text, deps.previews()),
+          data: { kind: "chat", conv: c.id },
+        });
+        continue;
+      }
+      // Only thread replies grew: one note for the thread that moved most recently.
+      const grown = threads
+        .filter(
+          (x) => x.conv === c.id && x.unread > (beforeThreads.get(`${x.conv}/${x.root}`) ?? 0),
+        )
+        .sort((a, b) => b.lastReplyAt - a.lastReplyAt)[0];
+      const last = grown?.last;
+      if (grown === undefined || last === undefined) continue;
+      if (self !== undefined && last.from.toLowerCase() === self) continue;
+      if (onScreen(c.id, grown.root)) continue;
       emit({
-        id: `chat:${c.id}`,
-        channel: volume === "silent" ? "quiet" : "messages",
+        id: `chat:${c.id}:${grown.root}`,
+        channel,
         title: t(lang(), "app.title"),
-        body: messageBody(lang(), from, deps.nameOf(from), c.last.text, deps.previews()),
-        data: { kind: "chat", conv: c.id },
+        body: messageBody(lang(), last.from, deps.nameOf(last.from), last.text, deps.previews()),
+        data: { kind: "chat", conv: c.id, thread: grown.root },
       });
     }
   }
@@ -327,6 +397,9 @@ export function createConnectedNotifier(deps: NotifierDeps): Notifier {
       for (const id of ringing.keys()) void deps.sink.cancelCall(id).catch(() => undefined);
       ringing.clear();
       unread = undefined;
+      mainUnread = new Map();
+      threadUnread = new Map();
+      beforeThreadPart = new Map();
       seenRequests = undefined;
       seenCards = undefined;
     },

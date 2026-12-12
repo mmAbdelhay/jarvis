@@ -215,6 +215,8 @@ describe("remote policy", () => {
     "collab:previewInvite",
     "collab:acceptInvite",
     "collab:photo",
+    "collab:activity",
+    "collab:activityRead",
   ];
   it("makes exactly the listed collab channels remote", () => {
     const remote = Object.entries(CHANNEL_POLICY)
@@ -333,6 +335,12 @@ describe("remote policy", () => {
         "chat:send",
         "chat:sendToAgent",
         "chat:markRead",
+        "chat:threads",
+        "chat:markThreadRead",
+        "chat:markThreadsRead",
+        "chat:prThreads",
+        "chat:prTrack",
+        "chat:prSetState",
         // Beta 6: the phone's chat header leaves an offline contact a missed call.
         "chat:offlineCall",
         // Beta 2 chat parity: the phone's own chat actions on messages, send later, GIF search,
@@ -361,6 +369,7 @@ describe("remote policy", () => {
     for (const c of [
       "files:pick",
       "files:offerClip",
+      "files:offerData",
       "chat:armClip",
       "chat:gifMedia",
       "collab:setGiphyKey",
@@ -422,6 +431,12 @@ describe("remote policy", () => {
     ["files:list", "never"],
     ["chat:send", "always"],
     ["chat:markRead", "always"],
+    ["chat:threads", "never"],
+    ["chat:markThreadRead", "always"],
+    ["chat:markThreadsRead", "always"],
+    ["chat:prThreads", "never"],
+    ["chat:prTrack", "always"],
+    ["chat:prSetState", "always"],
     ["files:accept", "always"],
     ["files:decline", "always"],
     ["rooms:messages", "never"],
@@ -436,6 +451,8 @@ describe("remote policy", () => {
     ["collab:decline", "always"],
     ["collab:acceptInvite", "always"],
     ["collab:photo", "never"],
+    ["collab:activity", "never"],
+    ["collab:activityRead", "always"],
     ["call:status", "never"],
     ["call:start", "always"],
     ["call:accept", "always"],

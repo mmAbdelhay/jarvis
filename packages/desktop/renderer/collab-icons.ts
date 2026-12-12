@@ -20,6 +20,7 @@ const ICONS = {
     shapes: [p("M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10zM9 12l2 2 4-4")],
   },
   file: { shapes: [p("M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6")] },
+  threads: { width: "2", shapes: [p("M4 6h16M4 12h10M4 18h6")] },
   hash: { shapes: [p("M4 9h16M4 15h16M10 3 8 21M16 3l-2 18")] },
   search: { shapes: [["circle", { cx: "11", cy: "11", r: "7" }], p("m21 21-4.3-4.3")] },
   plus: { width: "2.2", shapes: [p("M12 5v14M5 12h14")] },

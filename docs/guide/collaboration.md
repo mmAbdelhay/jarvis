@@ -184,6 +184,14 @@ when you are both online.
   ```` ``` ```` blocks, `[label](https://…)`, `- ` and `1. ` lists, `> `
   quotes), so the Jarvis app on a phone shows it readably as it is.
 - **＋** sends a file (the other person accepts it first).
+  You can also **paste** a screenshot or copied files into the box, or **drag
+  files onto the chat**: they appear as chips (a thumbnail for images, the name
+  and size, and ✕ to remove) and go with your message when you press Enter or
+  Send, or alone when the text is empty. Esc clears them. Up to 25 MiB each. In
+  a thread, the thread's ＋, voice and video clips, and pasted or dropped files all
+  post into that thread. Text copied from a spreadsheet or document pastes as
+  text, not as a picture. On the phone, **＋ → Paste image** adds the clipboard
+  image to the message box the same way.
 - The smiley opens the emoji picker: search, categories and the ones you use
   most. It is built in and never goes online.
 - **GIF** searches GIPHY. It needs your own GIPHY API key: get one at
@@ -217,6 +225,19 @@ photo (and, in a group, their name) once per run. Times, "Read" and reactions
 sit under the bubble. Typing `:joy:`, `:+1:`, `:fire:` and other Slack-style
 shortcodes turns them into emoji (a list appears after a colon and two letters).
 
+The conversation follows new messages only while you are at the bottom of it
+(within a few lines). If you have scrolled up to read, nothing moves under you,
+but a message you send yourself always scrolls into view.
+When the People tab was hidden or Jarvis was in the background as a message came
+in, the conversation is at the latest message when you come back.
+
+**Time format** in **Settings → Collaboration → Chat** sets how every chat time
+shows (messages, threads, the calls list and the Inbox): **Automatic (system)**
+follows your computer's 12/24-hour setting (macOS reads its "24-hour time" switch;
+on Windows and Linux it follows the language and region), or choose **12-hour** or **24-hour**. The phone
+has the same choice in **Settings**, kept on the phone; there **Automatic** follows
+the phone's own 12/24-hour setting.
+
 ### Notifications
 
 A new message shows a notification with the sender's name and the start of
@@ -228,17 +249,76 @@ allow details.
 
 Notifications are the system's own, so they show while Jarvis is hidden or
 minimised; clicking one opens that conversation. No notification appears for
-the conversation you are looking at. A short sound plays with each new message
-(**Notification sounds** in the same card turns it off). An incoming call
+the conversation you are looking at. A short two-tone chime plays with each new
+message (**Notification sounds** in the same card turns it off, and
+**Notification volume** sets how loud it is, 0 to 100, default 80; calls ring
+on their own). On the phone, **Settings → Sound for chat messages** turns
+the sound of a new message off while the app is open (missed calls and requests
+always keep theirs; the phone's own volume sets how loud). An incoming call
 shows a notification with **Accept** and **Decline** (macOS; elsewhere a click
 opens the call), bounces the Dock icon or flashes the window, and rings until
 it is answered or stops. A missed call shows one too. **Send a test
-notification** in that card checks that the system lets Jarvis show them (if
-nothing appears, allow Jarvis in System Settings → Notifications).
+notification** in that card checks that the system lets Jarvis show them: when
+macOS refuses the notification it says so (and if macOS gives no answer within
+ten seconds, it says that instead of "sent"), and you allow Jarvis in System
+Settings → Notifications. See "Notifications do not appear on a Mac" in
+[Troubleshooting](./troubleshooting.md).
+
+Unread messages, replies in threads you are in included, count in a badge on
+the **People** button and on the online-people faces at the top while People is
+not the active tab, and on the Dock icon (macOS) or the launcher icon (Linux).
+On the phone the People tab's badge adds the unread messages (muted
+conversations left out) to what waits in the Inbox, and a tablet's side rail
+shows the same number on People.
+
+Threads have their own read mark. Opening a conversation reads its main chat
+only; replies in a thread stay unread (a dot and a count on the thread's
+summary, and a count on the conversation in the **Threads** view) until you
+open that thread, and replying in it reads it. A thread counts as yours when
+you started it, replied in it or were mentioned in it; in a 1:1 every thread is
+yours. Replies in a group thread you are not part of never count as unread and
+do not notify. A reply's notification names the thread, and clicking it opens
+the conversation with the thread panel. While the thread panel is open on a
+thread, its replies do not notify.
 
 Busy: messages notify without sound (and not on your phone); calls still ring.
 Do not disturb: no message notifications or sounds, and calls do not ring
 (callers hear you are unavailable). Appear offline changes nothing here.
+
+### Activity
+
+The bell next to **+** at the top of the People list is the **Activity** log:
+everything that notified you, kept for 30 days (and at most 2000 lines), even
+if you missed the popup or Do not disturb hid it. A line is a message, a
+mention, a reply in a thread you are in, a PR turn ("Your turn on acme/api
+#412"), a missed call or a request. A count on the bell shows how many are
+unread. Click the bell for the list: **All**, **Unread**, **Mentions**,
+**Threads**, **PRs** and **Calls** narrow it, and **Mark all read** clears the
+count. Click a line to open the message or thread it came from; that reads it.
+Opening a conversation (or a thread) reads that conversation's lines too, and
+**Mark all read** in the Threads view reads the thread lines.
+
+A filter asks your laptop for that kind, so older mentions, PR turns and calls
+are reachable; **Show more** loads older lines. Opening a conversation or a
+thread reads its lines, including a PR turn that arrived with no new message.
+A call refused under Do not disturb, or while you were in another call, is
+logged as missed too.
+
+On the phone the Inbox has **Requests** and **Activity** segments. Activity has
+the same filters, **Show more** and **Mark all read**; tap a line to open the
+chat or thread. Reading a line on one device reads it on the other. The badges
+add only what nothing else counts, so a message is never counted twice: the
+Inbox badge is what waits plus unread PR turns and missed calls, and People
+adds the unread chat messages.
+
+With **Show message previews in notifications** off, the log keeps no preview
+text: a line says only "@login sent you a message", "Your turn on acme/api
+#412" and the like, because the log is written to your disk (a file offer's
+file name counts as a preview). Turning the setting off also clears the
+previews already stored, and deleting a conversation, or editing or deleting a message, clears the
+quoted text of that conversation's lines. The lines are
+stored in `collab.db` on your laptop; the phone only reads them. An older
+laptop has no Activity log, so the phone's segment says "Update Jarvis on your laptop to see Activity here."
 
 ### The Calls page
 
@@ -271,22 +351,127 @@ Hover a message (or tab to it) for **React**, **Reply in thread**, **Edit**
 - **Reactions**: any emoji; yours are highlighted, a click on one toggles it,
   and hovering shows who reacted.
 - **Threads**: replies open in a panel at the side. The message shows "N
-  replies · Last reply HH:MM". Threads work in groups.
+  replies · Last reply HH:MM". Threads work in groups. Drag the panel's left
+  edge to make it wider or narrower (at least 320 px, at most 60% of the
+  window); Jarvis remembers the width. Like the conversation, the panel only
+  follows a new reply while you are at its bottom.
+- **Jump to latest**: when you have scrolled up, a pill at the bottom of the
+  conversation (and of the thread panel) says "↓ N new messages" if new ones
+  arrived meanwhile, or "↓ Jump to latest" when none did but you are far from
+  the bottom. Click it, or press End, to glide to the newest message. A failed
+  send does not move the view. The phone's pill reads the same.
+- **Threads view**: **Threads** at the top of the People list (with its unread
+  count) lists every thread you started, replied in or were mentioned in,
+  across all conversations, newest activity first. A card shows who started it,
+  "in" the conversation, the first message, the last reply, the number of
+  replies, the unread count and the time. **All** and **Unread** filter the
+  list, **Mark all read** clears it, and a click opens the conversation with
+  the thread panel. On the phone it is the **Threads** segment next to Chats,
+  Calls and Groups, and opening a thread there reads it.
+- **Chat text size**: the **Aa** button in the chat header sets the chat's zoom
+  (90, 100, 110, 125 or 150%) and **Use the full width**, which lifts the
+  line-length limit on messages. ⌘+, ⌘− and ⌘0 do the same while you are in
+  People, without touching Jarvis's own zoom (Ctrl on Windows and Linux). It
+  scales only the chat, and Jarvis remembers it on this computer. On the phone,
+  Settings → **Chat text size** (Small, Default, Large, Larger) scales the
+  chat's text only.
 - **Edit** and **Delete** change the message for everyone; an edited message
   says "(edited)", a deleted one "message deleted". Only the author can edit or
-  delete a message.
+  delete a message. **Edit** opens the same message box you write in, in the
+  message's place, with the formatting bar, emoji and @mentions: ⏎ saves, Esc
+  cancels.
 - **Pins** are per conversation; "N pinned" in the header lists them.
 - **Mark unread** brings back the red "New" line above that message; the
   conversation stays unread until you leave it.
 - The magnifier in the header searches the conversation (the last 200
   messages loaded).
-- "X is typing…" shows under the messages while they type. It is never
+- "X is typing…" shows under the messages while they type. Someone typing a
+  reply in a thread shows under that thread's message box, not in the main
+  conversation (an older Jarvis shows it in the main conversation). It is never
   stored, and nobody sees you typing while you Appear offline (read receipts
   still go out).
 
 On a paired phone the same conversations show as plain text: deleted messages
 say "message deleted", edits are marked, and replies, reactions and pins are
 not shown yet.
+
+### PR review threads
+
+A thread can follow one pull request through review, so you can see which
+reviews wait on you and which wait on them (the voice-note idea behind it: stop
+losing review rounds in Slack).
+
+**Start one.** A message whose main content is a GitHub pull request link gets
+**Track as PR review** in its **More** menu (on the phone, in the long-press
+sheet). A link you send yourself also shows the button right under it. Tracking
+posts a short announcement in the thread ("🔀 Tracking PR review:
+acme/api#412"), so the people in the conversation see it too. The link must be
+a pull request of the form `owner/repo#number`; anything else is refused.
+
+**What you see.** The first message shows a status pill (Waiting for review,
+Changes requested, Re-review requested, Approved, Merged, Closed or Draft),
+whose turn it is ("Your turn · re-review", "Waiting on them" or "Done") and the
+round (1, plus one for every "fixed, ready for re-review" cycle). Opening the
+thread shows a header card with the PR, its title, the same pill, when GitHub
+was last asked, the buttons and a timeline (asked for review, requested
+changes, pushed fixes, approved, merged). Each person sees their own turn: the
+author's turn when changes are requested, the reviewer's when a review or a
+re-review waits.
+
+**The buttons.** **Approve**, **Request changes**, **Fixed · re-review**,
+**Open on GitHub**, and **⋯** with **Mark merged**, **Mark closed** and **Stop
+tracking**. All three review buttons are always there (without `gh` the PR's
+author is only a guess: whoever shared the link); the one most likely yours is
+the bright one (Fixed for the author, Approve for everyone else). Those three,
+and Mark merged or closed, post a marker reply in the thread ("● Requested
+changes"), shown as a coloured chip. On the laptop, an **Also on GitHub** box
+(off by default) also submits an approval or a change request through `gh`.
+Stop tracking is local: nobody is told. A phone only posts the markers.
+
+**Where the status comes from.** Both. The markers keep everyone in step, even
+for someone without `gh` or access to the repository. For a PR you tracked,
+your laptop also asks GitHub through the local `gh` sign-in (the same one
+Reviews uses), every 2 minutes while you are around and every 10 when idle,
+backing off after failures, and stops once the PR is merged or closed. Where
+GitHub knows something newer than the latest marker, GitHub wins; a merge or
+close on GitHub always wins. Without `gh` or access, the header says "GitHub
+status unavailable" and the markers alone drive it. The phone never calls
+GitHub: it shows what the laptop worked out.
+
+**Someone else's announcement.** It only offers: the thread shows "@x tracks
+this PR review" with **Track** and **Not now**. Your laptop does not poll a
+repository because a contact mentioned it. The one exception is a single
+look at GitHub (at most ten an hour) to see whether you are the PR's author or
+a requested reviewer; if so the thread is tracked for you without asking.
+
+**The list.** Once a thread tracks a PR, a **PR reviews** chip appears in the
+Threads view (and the phone's Threads segment), with **Waiting on me**,
+**Waiting on them** and **Done** (on the phone **On me** and **On them**)
+narrowing it.
+
+**Notifications.** When the turn becomes yours (someone requested changes on
+your PR, asked for a re-review, or GitHub says so) you get a notification that
+opens the thread. It does not tell you about your own actions.
+
+**Good to know.** GitHub is polled every 2 minutes while your status is
+available and every 10 when you are away or appear offline; that follows your
+presence, not whether the window is in use. Jarvis compares your collaboration
+GitHub login with the account `gh` is signed in to, so if `gh` uses a different
+account, "you are the author" and "you were asked to review" will not match.
+
+**With an older Jarvis.** An older Jarvis shows the announcement and the
+markers as ordinary two-line messages ("● Requested changes" with a line
+`jarvis-pr-state:changes-requested` under it) and acknowledges them like any
+message; it just does not draw the pill, header or chips.
+
+### Going back to an older Jarvis
+
+Opening your `collab.db` with an older Jarvis (for example v0.2.0) works: the
+older build leaves the newer tables alone. Two things differ when you return:
+replies you read in the older build show as unread again (it never records
+per-thread read marks), and messages it deletes or edits do not clear the
+quoted text in the Activity log. Back up `collab.db` before trying a new build
+on your real profile.
 
 ### With an older Jarvis
 
@@ -367,7 +552,11 @@ media is peer-to-peer, the contacts you call learn your IP addresses.
 - **Photos**: contacts show their GitHub photo wherever their avatar appears
   (People, chat, profile, the top bar, calls, the Inbox). Jarvis fetches it
   itself from avatars.githubusercontent.com and keeps a copy under its data
-  folder; without one it shows their initials.
+  folder; without one it shows their initials. On a network whose proxy
+  blocks the page (a block page instead of the picture), Jarvis retries once
+  on a direct connection and never keeps a block page as a photo. A photo that
+  failed is asked for again after ten minutes (the wait doubles on each failure,
+  up to an hour), and the window re-checks when you come back to it. A photo that cannot load is logged once, with the reason.
 - **Phone**: **Collaboration → Calls** lists incoming calls, your active
   contacts and recent history. The phone calls one person at a time, voice
   first; turn the camera on during the call. Leaving the screen or sending the
@@ -500,6 +689,7 @@ out deletes it.
 | Your followers/following lists and their cards (kept 24 hours), your card gist's id | `~/.config/jarvis/collab.db` (`github_data`) |
 | Audit of your contact actions (who, which channel, outcome; never content) | `~/.config/jarvis/collab/audit.log`, mode 0600 |
 | Chat messages, reactions, pins, scheduled messages | `~/.config/jarvis/collab.db` |
+| Activity log (what notified you; 30 days, previews only when the setting is on) | `~/.config/jarvis/collab.db` (`activity_log`) |
 | Voice messages and video clips you recorded (before and after sending) | `~/.config/jarvis/chat-clips/`, mode 0700 |
 | Your GIPHY API key | `~/.config/jarvis/jarvis.yaml` (`collab.giphyKey`) |
 

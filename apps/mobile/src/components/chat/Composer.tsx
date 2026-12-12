@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   Animated,
+  Image,
   PanResponder,
   Pressable,
   ScrollView,
@@ -17,6 +18,8 @@ import {
 import { applyMention, mentionOptions, mentionQuery as agentMentionQuery } from "@/lib/chat-agent";
 import { applyFormat, type Format } from "@/lib/chat-markup";
 import { insertText } from "@/lib/chat-model";
+import { scaledFont } from "@/lib/chat-text-size";
+import { useChatTextScale } from "@/lib/use-chat-text-scale";
 import { MAX_TEXT_BYTES, type ChatStore, type GifPick } from "@/lib/chat-store";
 import type { UploadKind, UploadState } from "@/lib/chat-upload";
 import type { PickedFile } from "@/lib/document-picker";
@@ -48,6 +51,13 @@ export type ComposerProps = {
   onSendGif(g: GifPick): void;
   upload: UploadState;
   onAttach(kind: UploadKind): void;
+  /** Whether the clipboard holds an image now (asked when the ＋ menu opens). */
+  clipboardHasImage?(): Promise<boolean>;
+  /** Sends the clipboard's image like a picked photo. */
+  onPasteImage?(): void;
+  /** The image pasted from the clipboard, waiting for Send (with or without text). */
+  pasted?: PickedFile;
+  onClearPasted?(): void;
   onVoice(file: PickedFile): void;
   onRetryUpload(): void;
   onCancelUpload(): void;
@@ -85,6 +95,7 @@ const FORMATS: {
 const CANCEL_DX = 90;
 
 export function Composer(props: ComposerProps) {
+  const scale = useChatTextScale();
   const { language } = props;
   const rtl = isRtl(language);
   const reduce = useReduceMotion();
@@ -93,6 +104,7 @@ export function Composer(props: ComposerProps) {
   // The selection is only forced after a toolbar edit; while typing the input owns it.
   const [forced, setForced] = useState<{ start: number; end: number } | undefined>();
   const [plus, setPlus] = useState(false);
+  const [clipImage, setClipImage] = useState(false);
   const [sendMenu, setSendMenu] = useState(false);
   const [emoji, setEmoji] = useState(false);
   const [gif, setGif] = useState(false);
@@ -101,7 +113,8 @@ export function Composer(props: ComposerProps) {
 
   const bytes = new TextEncoder().encode(props.draft).length;
   const empty = props.draft.trim() === "";
-  const canSend = !empty && !props.sending && bytes <= MAX_TEXT_BYTES;
+  const canSend =
+    (!empty || props.pasted !== undefined) && !props.sending && bytes <= MAX_TEXT_BYTES;
 
   // ---- voice note: hold to record, slide toward the start to cancel, release to send ----
   const recorder = useNativeVoiceRecorder();
@@ -282,6 +295,16 @@ export function Composer(props: ComposerProps) {
       icon: "video",
       onPress: () => props.onAttach("video"),
     },
+    ...(clipImage && props.onPasteImage !== undefined
+      ? [
+          {
+            key: "paste",
+            label: t(language, "chat.plus.paste"),
+            icon: "image" as const,
+            onPress: () => props.onPasteImage?.(),
+          },
+        ]
+      : []),
     {
       key: "request",
       label: t(language, "chat.plus.request"),
@@ -302,6 +325,25 @@ export function Composer(props: ComposerProps) {
 
   return (
     <View style={styles.root}>
+      {props.pasted !== undefined && (
+        <View style={styles.upload}>
+          <Image source={{ uri: props.pasted.uri }} style={styles.pastedThumb} accessible={false} />
+          <View style={styles.uploadText}>
+            <Text style={styles.uploadName} numberOfLines={1}>
+              {props.pasted.name}
+            </Text>
+            <Text style={styles.uploadMeta}>{formatBytes(props.pasted.bytes, language)}</Text>
+          </View>
+          <Pressable
+            style={styles.uploadBtn}
+            accessibilityRole="button"
+            accessibilityLabel={t(language, "chat.att.removePasted")}
+            onPress={props.onClearPasted}
+          >
+            <Icon name="close" size={18} color={theme.colors.text} />
+          </Pressable>
+        </View>
+      )}
       {up.phase !== "idle" && (
         <View style={styles.upload} accessibilityLiveRegion="polite">
           {up.phase === "uploading" ? (
@@ -519,7 +561,7 @@ export function Composer(props: ComposerProps) {
         ) : (
           <TextInput
             ref={props.inputRef}
-            style={styles.input}
+            style={[styles.input, scaledFont({ fontSize: 15 }, scale)]}
             value={props.draft}
             onChangeText={change}
             {...(forced === undefined ? {} : { selection: forced })}
@@ -540,7 +582,11 @@ export function Composer(props: ComposerProps) {
             style={styles.tool}
             accessibilityRole="button"
             accessibilityLabel={t(language, "chat.composer.plus")}
-            onPress={() => setPlus(true)}
+            onPress={() => {
+              setClipImage(false);
+              void props.clipboardHasImage?.().then(setClipImage, () => undefined);
+              setPlus(true);
+            }}
           >
             <Icon name="plus" size={20} color={theme.colors.textSecondary} />
           </Pressable>
@@ -691,6 +737,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.hairline,
   },
+  pastedThumb: { width: 44, height: 44, borderRadius: 8, backgroundColor: theme.colors.selected },
   uploadText: { flex: 1, minWidth: 0, gap: 3, minHeight: 44, justifyContent: "center" },
   uploadName: { color: theme.colors.text, fontFamily: theme.font.semibold, fontSize: 13 },
   uploadMeta: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 12 },

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { noteChatPrefs } from "./chat-prefs.js";
 import { createModal } from "./collab-modal.js";
 import { type PeopleApi, mountPeopleView } from "./people-view.js";
 import { initStatusStore, resetStatusStore } from "./status-ui.js";
@@ -65,6 +66,15 @@ function build(over: Record<string, unknown> = {}) {
     chatMessages: vi.fn(async () => [msg("m1")]),
     chatSend: vi.fn(async () => ({ conv: "d1", id: "n" })),
     chatMarkRead: vi.fn(async () => undefined),
+    chatThreads: vi.fn(async () => []),
+    chatMarkThreadRead: vi.fn(async () => undefined),
+    chatMarkThreadsRead: vi.fn(async () => undefined),
+    chatPrThreads: vi.fn(async () => []),
+    collabActivity: vi.fn(async () => ({ entries: [], unread: 0, extra: 0 })),
+    collabActivityRead: vi.fn(async () => ({ unread: 0 })),
+    onCollabActivity: vi.fn(),
+    chatPrTrack: vi.fn(async () => undefined),
+    chatPrSetState: vi.fn(async () => ({})),
     chatCreateGroup: vi.fn(async () => ({ conv: "g1" })),
     chatReact: vi.fn(async () => undefined),
     chatEdit: vi.fn(async () => undefined),
@@ -80,6 +90,7 @@ function build(over: Record<string, unknown> = {}) {
     chatGifMedia: vi.fn(async () => undefined),
     chatArmClip: vi.fn(async () => false),
     filesOfferClip: vi.fn(async () => ({ xfers: [] })),
+    filesOfferData: vi.fn(async () => ({ xfers: [] })),
     filesOfferUpload: vi.fn(async () => ({ xfers: [] })),
     filesMedia: vi.fn(async () => undefined),
     plansOpenLink: vi.fn(async () => undefined),
@@ -230,7 +241,7 @@ describe("people view", () => {
     rowFor(root, "Bob Test").click();
     await flush();
     expect(api.chatMessages).toHaveBeenCalledWith({ conv: "d1" });
-    expect(api.chatMarkRead).toHaveBeenCalledWith({ conv: "d1" });
+    expect(api.chatMarkRead).toHaveBeenCalledWith({ conv: "d1", scope: "main" });
     expect(root.querySelector(".people-msg")?.textContent).toBe("hi");
   });
 
@@ -290,7 +301,7 @@ describe("people view", () => {
     expect(api.chatMarkRead).not.toHaveBeenCalled();
     modal.hide();
     await flush();
-    expect(api.chatMarkRead).toHaveBeenCalledWith({ conv: "d1" });
+    expect(api.chatMarkRead).toHaveBeenCalledWith({ conv: "d1", scope: "main" });
   });
 
   it("marks the open thread read when the window becomes visible again", async () => {
@@ -306,7 +317,7 @@ describe("people view", () => {
       Object.defineProperty(document, "hidden", { value: false, configurable: true });
       document.dispatchEvent(new Event("visibilitychange"));
       await flush();
-      expect(api.chatMarkRead).toHaveBeenCalledWith({ conv: "d1" });
+      expect(api.chatMarkRead).toHaveBeenCalledWith({ conv: "d1", scope: "main" });
     } finally {
       Object.defineProperty(document, "hidden", { value: false, configurable: true });
     }
@@ -1196,11 +1207,40 @@ describe("people chat, Slack-style (beta 2)", () => {
     expect(rowOf(root, "m1").querySelector('[aria-label="Edit"]')).toBeNull();
     expect(rowOf(root, "m2").textContent).toContain("(edited)");
     (rowOf(root, "m2").querySelector('[aria-label="Edit"]') as HTMLButtonElement).click();
-    const box = root.querySelector(".chat-edit-input") as HTMLTextAreaElement;
+    const box = root.querySelector(".chat-edit .chat-input") as HTMLTextAreaElement;
     expect(box.value).toBe("mine");
     box.value = "mine, fixed";
     key(box, "Enter");
     expect(api.chatEdit).toHaveBeenCalledWith({ conv: "d1", id: "m2", text: "mine, fixed" });
+  });
+
+  it("edits in the main composer's own box: toolbar, emoji, mentions, no attach, Esc cancels", async () => {
+    const { root, api } = await open({
+      chatMessages: vi.fn(async () => [msg("m2", { from: "me", mine: true, text: "mine" })]),
+    });
+    (rowOf(root, "m2").querySelector('[aria-label="Edit"]') as HTMLButtonElement).click();
+    const comp = root.querySelector(".chat-edit .chat-comp") as HTMLElement;
+    expect(comp).not.toBeNull();
+    expect(comp.querySelector('[role="toolbar"]')).not.toBeNull();
+    expect(comp.querySelector('[data-pop="emoji"]')).not.toBeNull();
+    expect(comp.querySelector('[aria-label="Mention"]')).not.toBeNull();
+    expect(comp.querySelector(".chat-plus")).toBeNull();
+    expect(comp.querySelector('[data-pop="gif"]')).toBeNull();
+    expect(comp.querySelector(".chat-send-2")).toBeNull();
+    const box = comp.querySelector(".chat-input") as HTMLTextAreaElement;
+    // :shortcodes: are replaced like in the main box.
+    box.value = "mine :joy:";
+    key(box, "Enter");
+    expect(api.chatEdit).toHaveBeenCalledWith({ conv: "d1", id: "m2", text: "mine 😂" });
+    // The same composer element comes back for the next edit, and Esc cancels without a call.
+    api.chatEdit.mockClear();
+    await flush();
+    (rowOf(root, "m2").querySelector('[aria-label="Edit"]') as HTMLButtonElement).click();
+    expect(root.querySelector(".chat-edit .chat-comp")).toBe(comp);
+    expect(root.querySelectorAll(".chat-edit .chat-comp")).toHaveLength(1);
+    key(root.querySelector(".chat-edit .chat-input") as HTMLElement, "Escape");
+    expect(root.querySelector(".chat-edit")).toBeNull();
+    expect(api.chatEdit).not.toHaveBeenCalled();
   });
 
   it("deletes your own message after a confirm, and shows a tombstone", async () => {
@@ -1245,6 +1285,84 @@ describe("people chat, Slack-style (beta 2)", () => {
     expect(api.chatSend).toHaveBeenCalledWith({ conv: "d1", text: "third", thread: "p1" });
   });
 
+  it("routes a dropped file to the composer it landed on and sends it with that target", async () => {
+    const { root, api } = await open({
+      filesOfferData: vi.fn(async () => ({ xfers: ["x"] })),
+      chatMessages: vi.fn(async () => [
+        msg("p1", { text: "parent", replies: 1, lastReplyAt: NOW + 1, repliers: ["bob"] }),
+        msg("r1", { text: "reply", thread: "p1", at: NOW + 1 }),
+      ]),
+    });
+    (root.querySelector(".chat-thread-sum") as HTMLButtonElement).click();
+    const side = root.querySelector(".chat-side") as HTMLElement;
+    const drop = (target: Element, file: File) => {
+      const e = new Event("drop", { bubbles: true, cancelable: true });
+      Object.defineProperty(e, "dataTransfer", { value: { types: ["Files"], files: [file] } });
+      target.dispatchEvent(e);
+    };
+    const chips = (host: Element) => host.querySelectorAll(".chat-pending-chip").length;
+    drop(side.querySelector(".people-input") as Element, new File(["a"], "t.txt"));
+    expect(chips(side)).toBe(1);
+    drop(root.querySelector(".people-thread") as Element, new File(["b"], "m.txt"));
+    expect(chips(side)).toBe(1);
+    expect(root.querySelectorAll(".chat-pending-chip")).toHaveLength(2);
+    // The thread's chip goes into the thread; the main one goes to the conversation.
+    const reply = side.querySelector(".people-input") as HTMLTextAreaElement;
+    key(reply, "Enter");
+    await flush();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(api.filesOfferData).toHaveBeenCalledTimes(1);
+    expect(api.filesOfferData).toHaveBeenCalledWith(
+      expect.objectContaining({ conv: "d1", name: "t.txt", thread: "p1" }),
+    );
+  });
+
+  it("sends a 20 MiB drop in ordered chunks, and a retry never re-sends what went", async () => {
+    let failAt: number | undefined = 2;
+    let calls = 0;
+    const { root, api } = await open({
+      filesOfferData: vi.fn(async () => {
+        calls += 1;
+        if (failAt !== undefined && calls === failAt) throw new Error("boom");
+        return { xfers: [] };
+      }),
+    });
+    const drop = (file: File) => {
+      const e = new Event("drop", { bubbles: true, cancelable: true });
+      Object.defineProperty(e, "dataTransfer", { value: { types: ["Files"], files: [file] } });
+      (root.querySelector(".people-thread") as Element).dispatchEvent(e);
+    };
+    drop(new File(["a"], "a.txt"));
+    drop(new File([new Uint8Array(20 * 1024 * 1024)], "big.bin"));
+    drop(new File(["c"], "c.txt"));
+    expect(root.querySelectorAll(".chat-pending-chip")).toHaveLength(3);
+    const input = [...root.querySelectorAll<HTMLTextAreaElement>(".people-input")].find(
+      (n) => n.closest(".chat-side") === null,
+    ) as HTMLTextAreaElement;
+    key(input, "Enter");
+    await new Promise((r) => setTimeout(r, 400));
+    // a went; big failed on its second chunk: a is gone from the chips, big and c stay.
+    expect(root.querySelectorAll(".chat-pending-chip")).toHaveLength(2);
+    failAt = undefined;
+    calls = 0;
+    api.filesOfferData.mockClear();
+    key(input, "Enter");
+    await new Promise((r) => setTimeout(r, 800));
+    const sent = (api.filesOfferData.mock.calls as unknown as unknown[][]).map((c) => c[0]) as {
+      name: string;
+      data: string;
+      part?: { id: string; index: number; last: boolean };
+    }[];
+    expect(sent.map((c) => c.name)).toEqual(["big.bin", "big.bin", "big.bin", "c.txt"]);
+    expect(sent.slice(0, 3).map((c) => c.part?.index)).toEqual([0, 1, 2]);
+    expect(sent.slice(0, 3).map((c) => c.part?.last)).toEqual([false, false, true]);
+    expect(new Set(sent.slice(0, 3).map((c) => c.part?.id)).size).toBe(1);
+    expect(sent[3]?.part).toBeUndefined();
+    // Every request stays under one 16 MiB control frame.
+    for (const c of sent) expect(c.data.length).toBeLessThan(12 * 1024 * 1024);
+    expect(root.querySelectorAll(".chat-pending-chip")).toHaveLength(0);
+  });
+
   it("shows who is typing, then forgets it", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
     try {
@@ -1258,6 +1376,197 @@ describe("people chat, Slack-style (beta 2)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("shows typing in a thread under the thread panel only, and main typing in the main column only", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    try {
+      const { root, handlers, api } = await open({
+        chatMessages: vi.fn(async () => [
+          msg("p1", { text: "parent", replies: 1, lastReplyAt: NOW + 1, repliers: ["bob"] }),
+          msg("r1", { text: "reply", thread: "p1", at: NOW + 1 }),
+        ]),
+      });
+      (root.querySelector(".chat-thread-sum") as HTMLButtonElement).click();
+      const main = root.querySelector(".people-main > .chat-typing") as HTMLElement;
+      const side = root.querySelector(".chat-side .chat-typing") as HTMLElement;
+      handlers.typing?.({ conv: "d1", from: "bob", thread: "p1" });
+      expect(side.hidden).toBe(false);
+      expect(side.textContent).toContain("is typing…");
+      expect(main.hidden).toBe(true);
+      handlers.typing?.({ conv: "d1", from: "bob", thread: "other" });
+      handlers.typing?.({ conv: "d1", from: "bob" });
+      expect(main.hidden).toBe(false);
+      vi.advanceTimersByTime(7_000);
+      expect(main.hidden).toBe(true);
+      expect(side.hidden).toBe(true);
+      // Typing a reply tells the others which thread.
+      const reply = root.querySelector(".chat-side .people-input") as HTMLTextAreaElement;
+      reply.value = "hi";
+      reply.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(api.chatTyping).toHaveBeenCalledWith({ conv: "d1", thread: "p1" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resizes the thread panel from its handle, within 320px and 60%, and remembers it", async () => {
+    window.localStorage.removeItem("jarvis.chatSideWidth");
+    const { root } = await open({
+      chatMessages: vi.fn(async () => [
+        msg("p1", { text: "parent", replies: 1, lastReplyAt: NOW + 1, repliers: ["bob"] }),
+        msg("r1", { text: "reply", thread: "p1", at: NOW + 1 }),
+      ]),
+    });
+    (root.querySelector(".chat-thread-sum") as HTMLButtonElement).click();
+    const column = root.querySelector(".chat-main") as HTMLElement;
+    const handle = root.querySelector(".chat-side .chat-side-handle") as HTMLElement;
+    expect(handle).not.toBeNull();
+    Object.defineProperty(column, "clientWidth", { configurable: true, value: 1000 });
+    column.getBoundingClientRect = () => ({ left: 0, right: 1000 }) as DOMRect;
+    const pointer = (type: string, clientX: number) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      Object.assign(ev, { clientX, pointerId: 1, button: 0 });
+      handle.dispatchEvent(ev);
+    };
+    pointer("pointerdown", 620);
+    pointer("pointermove", 550);
+    expect(column.style.getPropertyValue("--chat-side-w")).toBe("450px");
+    pointer("pointermove", 100);
+    expect(column.style.getPropertyValue("--chat-side-w")).toBe("600px");
+    pointer("pointermove", 990);
+    expect(column.style.getPropertyValue("--chat-side-w")).toBe("320px");
+    pointer("pointermove", 700);
+    pointer("pointerup", 700);
+    expect(window.localStorage.getItem("jarvis.chatSideWidth")).toBe("320");
+  });
+
+  it("draws message times in the chosen time format, and redraws when it changes", async () => {
+    const at = new Date(2024, 2, 5, 15, 7).getTime();
+    noteChatPrefs({ timeFormat: "24h" });
+    try {
+      const { root } = await open({
+        chatMessages: vi.fn(async () => [msg("m1", { at })]),
+      });
+      const time = () => rowOf(root, "m1").querySelector(".chat-t")?.textContent;
+      expect(time()).toBe("15:07");
+      noteChatPrefs({ timeFormat: "12h" });
+      expect(time()).toMatch(/^0?3:07\s?PM$/i);
+    } finally {
+      noteChatPrefs({ timeFormat: "auto" });
+    }
+  });
+
+  it("scrolls a new message into view only for a reader at the bottom", async () => {
+    let list = [msg("m1")];
+    const { root, handlers } = await open({ chatMessages: vi.fn(async () => list) });
+    const feed = root.querySelector(".people-thread") as HTMLElement;
+    let top = 0;
+    Object.defineProperty(feed, "scrollHeight", { configurable: true, value: 2000 });
+    Object.defineProperty(feed, "clientHeight", { configurable: true, value: 400 });
+    Object.defineProperty(feed, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (v: number) => {
+        top = v;
+      },
+    });
+    // Reading history: a new message leaves the view where it is.
+    top = 300;
+    feed.dispatchEvent(new Event("scroll"));
+    list = [...list, msg("m2", { at: NOW + 1 })];
+    handlers.chat?.({ conv: "d1" });
+    await flush();
+    expect(top).toBe(300);
+    // At the bottom: follow it.
+    top = 1600;
+    feed.dispatchEvent(new Event("scroll"));
+    list = [...list, msg("m3", { at: NOW + 2 })];
+    handlers.chat?.({ conv: "d1" });
+    await flush();
+    expect(top).toBe(2000);
+  });
+
+  it("brings your own sent message into view even when you were reading history", async () => {
+    let list = [msg("m1")];
+    const { root, api } = await open({
+      chatMessages: vi.fn(async () => list),
+      chatSend: vi.fn(async () => {
+        list = [...list, msg("m9", { from: "me", mine: true, at: NOW + 5 })];
+        return { conv: "d1", id: "m9" };
+      }),
+    });
+    const feed = root.querySelector(".people-thread") as HTMLElement;
+    let top = 300;
+    Object.defineProperty(feed, "scrollHeight", { configurable: true, value: 2000 });
+    Object.defineProperty(feed, "clientHeight", { configurable: true, value: 400 });
+    Object.defineProperty(feed, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (v: number) => {
+        top = v;
+      },
+    });
+    feed.dispatchEvent(new Event("scroll"));
+    const box = root.querySelector(
+      ".people-main > .chat-comp .people-input",
+    ) as HTMLTextAreaElement;
+    box.value = "mine";
+    box.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    await flush();
+    await flush();
+    expect(api.chatSend).toHaveBeenCalled();
+    expect(top).toBe(2000);
+  });
+
+  it("keeps following a reader at the bottom when content below grows without a scroll", async () => {
+    let list = [msg("m1")];
+    const { root, handlers } = await open({ chatMessages: vi.fn(async () => list) });
+    const feed = root.querySelector(".people-thread") as HTMLElement;
+    let top = 1600;
+    let height = 2000;
+    Object.defineProperty(feed, "scrollHeight", { configurable: true, get: () => height });
+    Object.defineProperty(feed, "clientHeight", { configurable: true, value: 400 });
+    Object.defineProperty(feed, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (v: number) => {
+        top = v;
+      },
+    });
+    feed.dispatchEvent(new Event("scroll"));
+    // A clip's metadata loads: 500 px more below, and no scroll event fires.
+    height = 2500;
+    list = [...list, msg("m2", { at: NOW + 1 })];
+    handlers.chat?.({ conv: "d1" });
+    await flush();
+    expect(top).toBe(2500);
+  });
+
+  it("scrolls to the latest message when the People tab comes back into sight", async () => {
+    let list = [msg("m1")];
+    const { root, handlers } = await open({ chatMessages: vi.fn(async () => list) });
+    const feed = root.querySelector(".people-thread") as HTMLElement;
+    let top = 0;
+    Object.defineProperty(feed, "scrollHeight", { configurable: true, value: 2000 });
+    Object.defineProperty(feed, "clientHeight", { configurable: true, value: 400 });
+    Object.defineProperty(feed, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (v: number) => {
+        top = v;
+      },
+    });
+    (document.getElementById("view-people") as HTMLElement).hidden = true;
+    list = [...list, msg("m2", { at: NOW + 1 })];
+    handlers.chat?.({ conv: "d1" });
+    await flush();
+    expect(top).toBe(0);
+    (document.getElementById("view-people") as HTMLElement).hidden = false;
+    await flush();
+    expect(top).toBe(2000);
   });
 
   it("draws the unread line before the first unread message", async () => {
@@ -1563,7 +1872,7 @@ describe("people chat: bubbles (beta 5)", () => {
     expect(row(root, "t2").querySelector(".people-av-gap")).not.toBeNull();
     // Their time under the last bubble of the run only.
     expect(row(root, "t1").querySelector(".chat-under")).toBeNull();
-    expect(row(root, "t2").querySelector(".chat-under")?.textContent).toMatch(/\d\d:\d\d/);
+    expect(row(root, "t2").querySelector(".chat-under")?.textContent).toMatch(/\d:\d\d/);
     const mine = row(root, "m1");
     expect(mine.classList.contains("people-line--mine")).toBe(true);
     expect(mine.querySelector(".people-msg--mine")?.textContent).toBe("mine");
@@ -2046,6 +2355,636 @@ describe("People @x-agent in a chat message", () => {
     expect(reply.querySelector(".chat-agent-quote")?.textContent).toBe("@bob-agent why?");
     expect(reply.querySelector(".chat-agent-body strong, .chat-agent-body b")?.textContent).toBe(
       "env",
+    );
+  });
+});
+
+describe("people view: per-thread unread and the Threads view", () => {
+  const thr = (root: string, over: Record<string, unknown> = {}) => ({
+    conv: "d1",
+    root,
+    from: "bob",
+    at: NOW - 5000,
+    text: `first message ${root}`,
+    mine: false,
+    replies: 3,
+    unread: 0,
+    lastReplyAt: NOW - 1000,
+    last: { from: "bob", at: NOW - 1000, text: "the last reply" },
+    repliers: ["bob"],
+    ...over,
+  });
+  const pills = (row: HTMLElement) => row.querySelector(".people-unread")?.textContent ?? "";
+  const threadsRow = (root: HTMLElement) =>
+    root.querySelector<HTMLElement>("[data-threads]") as HTMLElement;
+  const listed = [thr("t1", { unread: 2 }), thr("t2", { replies: 1 })];
+
+  it("keeps thread replies off the conversation's pill and puts them on Threads", async () => {
+    const { root } = build({
+      chatList: vi.fn(async () => [conv("d1", ["me", "bob"], { unread: 3, threadUnread: 2 })]),
+    });
+    await flush();
+    expect(pills(rowFor(root, "Bob Test"))).toBe("1");
+    expect(pills(threadsRow(root))).toBe("2");
+  });
+
+  it("opening a conversation whose only unread are thread replies does not mark it read", async () => {
+    const { root, api } = build({
+      chatList: vi.fn(async () => [conv("d1", ["me", "bob"], { unread: 2, threadUnread: 2 })]),
+    });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    expect(api.chatMarkRead).not.toHaveBeenCalled();
+  });
+
+  it("shows an unread dot and count on a thread's summary, and opening it reads the thread", async () => {
+    const { root, api } = build({
+      chatList: vi.fn(async () => [conv("d1", ["me", "bob"], { unread: 2, threadUnread: 2 })]),
+      chatMessages: vi.fn(async () => [
+        msg("m1", { replies: 2, lastReplyAt: NOW, repliers: ["bob"], threadUnread: 2 }),
+        msg("r1", { thread: "m1", at: NOW + 1, unread: true }),
+        msg("r2", { thread: "m1", at: NOW + 2, unread: true }),
+      ]),
+    });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    const sum = root.querySelector<HTMLElement>(".chat-thread-sum");
+    expect(sum?.querySelector(".chat-thread-udot")).not.toBeNull();
+    expect(sum?.querySelector(".chat-thread-new")?.textContent).toContain("2 new");
+    expect(api.chatMarkThreadRead).not.toHaveBeenCalled();
+    sum?.click();
+    await flush();
+    expect(api.chatMarkThreadRead).toHaveBeenCalledWith({ conv: "d1", root: "m1" });
+  });
+
+  it("opening a thread with nothing unread still reads its Activity lines (a PR turn found by polling)", async () => {
+    const { root, api } = build({
+      chatList: vi.fn(async () => [conv("d1", ["me", "bob"])]),
+      chatMessages: vi.fn(async () => [
+        msg("m1", { replies: 1, lastReplyAt: NOW, repliers: ["bob"] }),
+        msg("r1", { thread: "m1", at: NOW + 1 }),
+      ]),
+    });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    expect(api.collabActivityRead).not.toHaveBeenCalled();
+    root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+    await flush();
+    expect(api.chatMarkThreadRead).not.toHaveBeenCalled();
+    expect(api.collabActivityRead).toHaveBeenCalledWith({ conv: "d1", thread: "m1" });
+  });
+
+  it("a PR turn that arrives while its thread is open reads its Activity line too", async () => {
+    const cbs: Array<(u: { unread: number; extra: number }) => void> = [];
+    const { root, api } = build({
+      onCollabActivity: vi.fn((cb: (u: { unread: number; extra: number }) => void) => {
+        cbs.push(cb);
+      }),
+      chatList: vi.fn(async () => [conv("d1", ["me", "bob"])]),
+      chatMessages: vi.fn(async () => [
+        msg("m1", { replies: 1, lastReplyAt: NOW, repliers: ["bob"] }),
+        msg("r1", { thread: "m1", at: NOW + 1 }),
+      ]),
+    });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+    await flush();
+    expect(api.collabActivityRead).toHaveBeenCalledTimes(1);
+    for (const cb of cbs) cb({ unread: 1, extra: 1 });
+    await flush();
+    expect(api.collabActivityRead).toHaveBeenCalledTimes(2);
+    expect(api.collabActivityRead).toHaveBeenLastCalledWith({ conv: "d1", thread: "m1" });
+  });
+
+  it("lists my threads, filters them, hides the PR reviews chip, and marks all read", async () => {
+    const { root, api } = build({ chatThreads: vi.fn(async () => listed) });
+    await flush();
+    threadsRow(root).click();
+    await flush();
+    const cards = () => [...root.querySelectorAll<HTMLElement>(".thr-card")];
+    expect(cards().map((c) => c.dataset["root"])).toEqual(["t1", "t2"]);
+    expect(cards()[0]?.textContent).toContain("in Bob Test");
+    expect(cards()[0]?.textContent).toContain("first message t1");
+    expect(cards()[0]?.textContent).toContain("the last reply");
+    expect(cards()[0]?.classList.contains("is-unread")).toBe(true);
+    const chips = [...root.querySelectorAll<HTMLElement>(".thr-chip")];
+    expect(chips.map((c) => c.dataset["filter"])).toEqual(["all", "unread"]);
+    chips[1]?.click();
+    expect(cards().map((c) => c.dataset["root"])).toEqual(["t1"]);
+    byLabel(root, "Mark all read").click();
+    await flush();
+    expect(api.chatMarkThreadsRead).toHaveBeenCalledTimes(1);
+    expect(api.chatMarkThreadsRead).toHaveBeenCalledWith({});
+    // The conversation behind the view is not "in sight": nothing is marked read.
+    expect(api.chatMarkRead).not.toHaveBeenCalled();
+  });
+
+  it("a thread card opens its conversation with the thread's panel, loading an old thread", async () => {
+    const { root, api } = build({
+      chatList: vi.fn(async () => [conv("d1", ["me", "bob"], { unread: 2, threadUnread: 2 })]),
+      chatThreads: vi.fn(async () => listed),
+      chatMessages: vi.fn(async () => [
+        msg("t1", { replies: 1, threadUnread: 2 }),
+        msg("rr", { thread: "t1", at: NOW + 1, unread: true }),
+      ]),
+    });
+    await flush();
+    threadsRow(root).click();
+    await flush();
+    root.querySelector<HTMLElement>('.thr-card[data-root="t1"]')?.click();
+    await flush();
+    await flush();
+    expect(api.chatMessages).toHaveBeenLastCalledWith({ conv: "d1", thread: "t1" });
+    expect(root.querySelector(".chat-side")?.hasAttribute("hidden")).toBe(false);
+    expect(root.querySelector(".people-threads")?.hasAttribute("hidden")).toBe(true);
+    expect(api.chatMarkThreadRead).toHaveBeenCalledWith({ conv: "d1", root: "t1" });
+  });
+
+  it("a notification for a reply opens the thread panel and tells main which thread is in sight", async () => {
+    const built = build({
+      chatMessages: vi.fn(async () => [
+        msg("t1", { replies: 1 }),
+        msg("rr", { thread: "t1", at: NOW + 1 }),
+      ]),
+    });
+    await flush();
+    // mountPeopleView's return value: build() discards it, so mount again for this one.
+    document.body.innerHTML = '<div id="view-people"><div id="people-root"></div></div>';
+    const root = document.getElementById("people-root") as HTMLElement;
+    const view = mountPeopleView(root, built.api as unknown as PeopleApi, built.opts);
+    await flush();
+    view.open({ conv: "d1", thread: "t1" });
+    await flush();
+    await flush();
+    expect(root.querySelector(".chat-side")?.hasAttribute("hidden")).toBe(false);
+    expect(built.api.chatViewing).toHaveBeenLastCalledWith({ conv: "d1", thread: "t1" });
+  });
+});
+
+describe("people view: jump to latest and chat zoom", () => {
+  const open = async (over: Record<string, unknown> = {}) => {
+    const built = build(over);
+    await flush();
+    rowFor(built.root, "Bob Test").click();
+    await flush();
+    return built;
+  };
+  const scrollable = (feed: HTMLElement, state: { top: number; height: number }) => {
+    Object.defineProperty(feed, "scrollHeight", { configurable: true, get: () => state.height });
+    Object.defineProperty(feed, "clientHeight", { configurable: true, value: 400 });
+    Object.defineProperty(feed, "scrollTop", {
+      configurable: true,
+      get: () => state.top,
+      set: (v: number) => {
+        state.top = v;
+      },
+    });
+  };
+  const pill = (root: HTMLElement) =>
+    root.querySelector<HTMLButtonElement>(
+      ".people-main > .chat-jump-wrap > .chat-jump",
+    ) as HTMLButtonElement;
+
+  beforeEach(() => window.localStorage.clear());
+
+  it("shows how many new messages arrived while scrolled up, and End jumps to them", async () => {
+    let list = [msg("m1")];
+    const { root, handlers } = await open({ chatMessages: vi.fn(async () => list) });
+    const feed = root.querySelector(".people-thread") as HTMLElement;
+    const st = { top: 300, height: 3000 };
+    scrollable(feed, st);
+    feed.dispatchEvent(new Event("scroll"));
+    expect(pill(root).hidden).toBe(false);
+    expect(pill(root).textContent).toContain("Jump to latest");
+    list = [
+      ...list,
+      msg("m2", { at: NOW + 1 }),
+      msg("m3", { at: NOW + 2 }),
+      msg("mine", { at: NOW + 3, from: "me", mine: true }),
+    ];
+    handlers.chat?.({ conv: "d1" });
+    await flush();
+    expect(pill(root).textContent).toContain("2 new messages");
+    // End inside a text field is the field's own.
+    const box = root.querySelector(
+      ".people-main > .chat-comp .people-input",
+    ) as HTMLTextAreaElement;
+    const inField = new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true });
+    box.dispatchEvent(inField);
+    expect(inField.defaultPrevented).toBe(false);
+    expect(pill(root).hidden).toBe(false);
+    // Anywhere else in the chat it jumps.
+    const end = new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true });
+    feed.dispatchEvent(end);
+    expect(end.defaultPrevented).toBe(true);
+    expect(st.top).toBe(3000);
+    feed.dispatchEvent(new Event("scroll"));
+    expect(pill(root).hidden).toBe(true);
+  });
+
+  it("holds the follow flag while a smooth scroll is under way", async () => {
+    let list = [msg("m1")];
+    const { root, handlers } = await open({ chatMessages: vi.fn(async () => list) });
+    const feed = root.querySelector(".people-thread") as HTMLElement;
+    const st = { top: 300, height: 3000 };
+    scrollable(feed, st);
+    feed.scrollTo = () => undefined; // the animation: nothing moves until it lands
+    feed.dispatchEvent(new Event("scroll"));
+    pill(root).click();
+    st.top = 1500; // halfway
+    feed.dispatchEvent(new Event("scroll"));
+    list = [...list, msg("m2", { at: NOW + 1 })];
+    handlers.chat?.({ conv: "d1" });
+    await flush();
+    // Still following: the new message did not strand the reader mid-way.
+    expect(st.top).toBe(3000);
+  });
+
+  it("a failed send does not make the feed follow", async () => {
+    const { root } = await open({
+      chatSend: vi.fn(async () => {
+        throw new Error("offline");
+      }),
+    });
+    const feed = root.querySelector(".people-thread") as HTMLElement;
+    const st = { top: 300, height: 3000 };
+    scrollable(feed, st);
+    feed.dispatchEvent(new Event("scroll"));
+    const box = root.querySelector(
+      ".people-main > .chat-comp .people-input",
+    ) as HTMLTextAreaElement;
+    box.value = "nope";
+    box.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    await flush();
+    await flush();
+    expect(st.top).toBe(300);
+  });
+
+  it("the Aa button scales only the chat, remembers it, and widens messages on request", async () => {
+    const { root } = await open();
+    const column = root.querySelector(".people-main") as HTMLElement;
+    expect(column.style.getPropertyValue("--chat-scale")).toBe("1");
+    byLabel(root, "Chat zoom").click();
+    const steps = [...root.querySelectorAll<HTMLButtonElement>(".chat-zoom-step")];
+    expect(steps.map((b) => b.textContent)).toEqual(["90%", "100%", "110%", "125%", "150%"]);
+    steps[4]?.click();
+    expect(column.style.getPropertyValue("--chat-scale")).toBe("1.5");
+    expect(steps[4]?.classList.contains("is-on")).toBe(true);
+    expect(document.documentElement.style.getPropertyValue("--chat-scale")).toBe("");
+    root.querySelector<HTMLButtonElement>(".chat-zoom-tog")?.click();
+    expect(column.dataset["wide"]).toBe("on");
+    expect(JSON.parse(window.localStorage.getItem("jarvis.chatZoom") ?? "{}")).toEqual({
+      percent: 150,
+      wide: true,
+    });
+  });
+
+  it("zooming keeps a reader who is at the bottom at the bottom", async () => {
+    const { root } = await open();
+    const feed = root.querySelector(".people-thread") as HTMLElement;
+    let top = 1600;
+    let height = 2000;
+    Object.defineProperty(feed, "scrollHeight", { configurable: true, get: () => height });
+    Object.defineProperty(feed, "clientHeight", { configurable: true, value: 400 });
+    Object.defineProperty(feed, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (v: number) => {
+        top = v;
+      },
+    });
+    feed.dispatchEvent(new Event("scroll"));
+    byLabel(root, "Chat zoom").click();
+    // The 150% step reflows the feed (it is taller now); the reader stays at its end.
+    height = 3000;
+    root.querySelectorAll<HTMLButtonElement>(".chat-zoom-step")[4]?.click();
+    expect(top).toBe(3000);
+  });
+
+  it("the Aa popover is not zoomed and stays put; a menu anchored in the chat closes instead", async () => {
+    const { root } = await open();
+    byLabel(root, "Chat zoom").click();
+    const box = root.querySelector<HTMLElement>(".chat-float-box") as HTMLElement;
+    expect(box.classList.contains("is-unzoomed")).toBe(true);
+    const placed = [box.style.top, box.style.right];
+    root.querySelectorAll<HTMLButtonElement>(".chat-zoom-step")[4]?.click();
+    expect(root.querySelector(".chat-zoom")).not.toBeNull();
+    expect([box.style.top, box.style.right]).toEqual(placed);
+  });
+
+  it("opening a group thread I am not in still reads it, so a later mention starts from here", async () => {
+    const { root, api } = await open({
+      chatList: vi.fn(async () => [conv("d1", ["me", "bob"], { unread: 0, threadUnread: 0 })]),
+      chatMessages: vi.fn(async () => [
+        msg("t1", { replies: 1 }),
+        msg("rr", { thread: "t1", at: NOW + 1, unread: true }),
+      ]),
+    });
+    (root.querySelector(".chat-thread-sum") as HTMLButtonElement).click();
+    await flush();
+    expect(api.chatMarkThreadRead).toHaveBeenCalledWith({ conv: "d1", root: "t1" });
+  });
+
+  it("the zoom shortcuts act only inside People and step 100 -> 110 -> 100", async () => {
+    const { root } = await open();
+    const column = root.querySelector(".people-main") as HTMLElement;
+    // No bridge in the test window: the shortcuts are the macOS ones (keys.ts hostPlatform).
+    const mac = true;
+    const chord = (init: KeyboardEventInit): KeyboardEvent =>
+      new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    const bigger = mac
+      ? chord({ key: "+", metaKey: true, shiftKey: true })
+      : chord({ key: "+", ctrlKey: true, shiftKey: true });
+    const reset = mac
+      ? chord({ key: "0", code: "Digit0", metaKey: true })
+      : chord({ key: ")", code: "Digit0", ctrlKey: true, shiftKey: true });
+    (root.querySelector(".people-thread") as HTMLElement).dispatchEvent(bigger);
+    expect(bigger.defaultPrevented).toBe(true);
+    expect(column.style.getPropertyValue("--chat-scale")).toBe("1.1");
+    (root.querySelector(".people-thread") as HTMLElement).dispatchEvent(reset);
+    expect(column.style.getPropertyValue("--chat-scale")).toBe("1");
+    // Outside the People view nothing happens.
+    document.body.dispatchEvent(
+      chord({
+        ...(mac ? { key: "+", metaKey: true } : { key: "+", ctrlKey: true, shiftKey: true }),
+      }),
+    );
+    expect(column.style.getPropertyValue("--chat-scale")).toBe("1");
+  });
+});
+
+describe("people view: PR review threads", () => {
+  const PR = {
+    repo: "acme/api",
+    number: 412,
+    url: "https://github.com/acme/api/pull/412",
+  };
+  const tracked = (over: Record<string, unknown> = {}) => ({
+    ...PR,
+    mode: "tracking" as const,
+    title: "Fix sync retry",
+    status: "changes-requested" as const,
+    turn: "me" as const,
+    round: 2,
+    author: "bob",
+    github: "ok" as const,
+    checkedAt: NOW,
+    events: [
+      { at: NOW - 3000, kind: "asked", by: "bob" },
+      { at: NOW - 2000, kind: "changes-requested", by: "me", comments: 2 },
+    ],
+    ...over,
+  });
+  const open = async (list: unknown[], over: Record<string, unknown> = {}) => {
+    const built = build({
+      chatList: vi.fn(async () => [conv("d1", ["me", "bob"])]),
+      chatMessages: vi.fn(async () => list),
+      ...over,
+    });
+    await flush();
+    rowFor(built.root, "Bob Test").click();
+    await flush();
+    return built;
+  };
+  const link = "https://github.com/acme/api/pull/412";
+
+  it("offers Track as PR review under my own PR link, and tracking posts through the api", async () => {
+    const { root, api } = await open([
+      msg("m1", { mine: true, from: "me", text: link, pr: { ...PR, mode: "none" } }),
+    ]);
+    byLabel(root, "Track as PR review").click();
+    await flush();
+    expect(api.chatPrTrack).toHaveBeenCalledWith({ conv: "d1", root: "m1", on: true });
+  });
+
+  it("puts Track as PR review in the More menu of someone else's PR link", async () => {
+    const { root, api } = await open([msg("m1", { text: link, pr: { ...PR, mode: "none" } })]);
+    expect(root.querySelector(".pr-offer")).toBeNull();
+    byLabel(root, "More").click();
+    byLabel(root, "Track as PR review").click();
+    await flush();
+    expect(api.chatPrTrack).toHaveBeenCalledWith({ conv: "d1", root: "m1", on: true });
+  });
+
+  it("shows status, turn and round on a tracked thread's first message", async () => {
+    const { root } = await open([
+      msg("m1", { text: link, pr: tracked(), replies: 1, lastReplyAt: NOW, repliers: ["bob"] }),
+    ]);
+    const line = root.querySelector(".pr-line") as HTMLElement;
+    expect(line.textContent).toContain("Changes requested");
+    expect(line.textContent).toContain("Your turn · fix");
+    expect(line.textContent).toContain("Round 2");
+  });
+
+  it("shows an announcement as an offer with Track and Not now", async () => {
+    const { root, api } = await open([
+      msg("m1", { text: link, pr: { ...PR, mode: "offered", offeredBy: "bob" } }),
+    ]);
+    expect(root.querySelector(".pr-offer")?.textContent).toContain("@bob");
+    byLabel(root, "Not now").click();
+    await flush();
+    expect(api.chatPrTrack).toHaveBeenCalledWith({ conv: "d1", root: "m1", on: false });
+  });
+
+  it("renders a marker reply as a chip, not as its text", async () => {
+    const { root } = await open([
+      msg("m1", { text: link, pr: tracked(), replies: 1, lastReplyAt: NOW, repliers: ["bob"] }),
+      msg("r1", {
+        thread: "m1",
+        at: NOW + 1,
+        text: "● Requested changes",
+        prMarker: { kind: "changes-requested" },
+      }),
+    ]);
+    root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+    await flush();
+    const chip = root.querySelector(".chat-side .pr-marker") as HTMLElement;
+    expect(chip.textContent).toContain("Requested changes");
+    expect(chip.className).toContain("pr-marker--changes-requested");
+  });
+
+  it("shows the PR header in the thread panel and its buttons post markers", async () => {
+    const { root, api } = await open([
+      msg("m1", { text: link, pr: tracked(), replies: 1, lastReplyAt: NOW, repliers: ["bob"] }),
+      msg("r1", { thread: "m1", at: NOW + 1, text: "ok" }),
+    ]);
+    root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+    await flush();
+    const head = root.querySelector(".chat-side .pr-head") as HTMLElement;
+    expect(head.textContent).toContain("acme/api #412");
+    expect(head.textContent).toContain("Fix sync retry");
+    expect(head.textContent).toContain("bob asked for review".replace("bob", "@bob"));
+    byLabel(head, "Approve").click();
+    await flush();
+    expect(api.chatPrSetState).toHaveBeenLastCalledWith({
+      conv: "d1",
+      root: "m1",
+      state: "approved",
+    });
+    const alsoBox = () =>
+      root.querySelector<HTMLInputElement>(".chat-side .pr-also input") as HTMLInputElement;
+    expect(alsoBox().checked).toBe(false);
+    alsoBox().checked = true;
+    alsoBox().dispatchEvent(new Event("change"));
+    byLabel(root.querySelector(".chat-side .pr-head") as HTMLElement, "Request changes").click();
+    await flush();
+    expect(api.chatPrSetState).toHaveBeenLastCalledWith({
+      conv: "d1",
+      root: "m1",
+      state: "changes-requested",
+      onGithub: true,
+    });
+    // The tick is spent by the action: the next one (here or on another PR) starts off.
+    expect(alsoBox().checked).toBe(false);
+    byLabel(root.querySelector(".chat-side .pr-head") as HTMLElement, "Approve").click();
+    await flush();
+    expect(api.chatPrSetState).toHaveBeenLastCalledWith({
+      conv: "d1",
+      root: "m1",
+      state: "approved",
+    });
+  });
+
+  it("offers all three buttons to anyone, the likely one bright", async () => {
+    const { root, api } = await open([
+      msg("m1", {
+        mine: true,
+        from: "me",
+        text: link,
+        pr: tracked({ author: "me", turn: "them" }),
+        replies: 1,
+        lastReplyAt: NOW,
+        repliers: ["bob"],
+      }),
+      msg("r1", { thread: "m1", at: NOW + 1, text: "ok" }),
+    ]);
+    root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+    await flush();
+    const head = root.querySelector(".chat-side .pr-head") as HTMLElement;
+    const labels = [...head.querySelectorAll(".pr-acts button")].map((b) => b.textContent);
+    expect(labels.slice(0, 3)).toEqual(["Approve", "Request changes", "Fixed · re-review"]);
+    expect(byLabel(head, "Fixed · re-review").classList.contains("is-primary")).toBe(true);
+    expect(byLabel(head, "Approve").classList.contains("is-primary")).toBe(false);
+    byLabel(head, "Fixed · re-review").click();
+    await flush();
+    expect(api.chatPrSetState).toHaveBeenLastCalledWith({ conv: "d1", root: "m1", state: "fixed" });
+  });
+
+  it("says GitHub status is unavailable and keeps the buttons", async () => {
+    const { root } = await open([
+      msg("m1", {
+        text: link,
+        pr: tracked({ github: "unavailable" }),
+        replies: 1,
+        lastReplyAt: NOW,
+        repliers: ["bob"],
+      }),
+      msg("r1", { thread: "m1", at: NOW + 1, text: "ok" }),
+    ]);
+    root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+    await flush();
+    const head = root.querySelector(".chat-side .pr-head") as HTMLElement;
+    expect(head.textContent).toContain("GitHub status unavailable");
+    expect(head.querySelector(".pr-acts")?.textContent).toContain("Approve");
+  });
+
+  it("the ⋯ menu marks merged or stops tracking", async () => {
+    const { root, api } = await open([
+      msg("m1", { text: link, pr: tracked(), replies: 1, lastReplyAt: NOW, repliers: ["bob"] }),
+      msg("r1", { thread: "m1", at: NOW + 1, text: "ok" }),
+    ]);
+    root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+    await flush();
+    const head = () => root.querySelector(".chat-side .pr-head") as HTMLElement;
+    byLabel(head(), "More").click();
+    byLabel(head(), "Mark merged").click();
+    await flush();
+    expect(api.chatPrSetState).toHaveBeenLastCalledWith({
+      conv: "d1",
+      root: "m1",
+      state: "merged",
+    });
+    byLabel(head(), "More").click();
+    byLabel(head(), "Stop tracking").click();
+    await flush();
+    expect(api.chatPrTrack).toHaveBeenLastCalledWith({ conv: "d1", root: "m1", on: false });
+  });
+});
+
+describe("people view: PR reviews in the Threads view", () => {
+  const thr = (root: string, pr: unknown | undefined, over: Record<string, unknown> = {}) => ({
+    conv: "d1",
+    root,
+    from: "bob",
+    at: NOW - 5000,
+    text: `first ${root}`,
+    mine: false,
+    replies: 2,
+    unread: 0,
+    lastReplyAt: NOW - 1000,
+    last: { from: "bob", at: NOW - 1000, text: "last" },
+    repliers: ["bob"],
+    ...(pr === undefined ? {} : { pr }),
+    ...over,
+  });
+  const base = { repo: "acme/api", url: "u", mode: "tracking" as const, round: 1, events: [] };
+  const list = [
+    thr("a", { ...base, number: 1, title: "Mine to review", status: "waiting-review", turn: "me" }),
+    thr("b", { ...base, number: 2, title: "Theirs", status: "changes-requested", turn: "them" }),
+    thr("c", { ...base, number: 3, title: "Shipped", status: "merged", turn: "none" }),
+    thr("d", undefined),
+  ];
+  const go = async (threads: unknown[]) => {
+    const built = build({ chatThreads: vi.fn(async () => threads) });
+    await flush();
+    built.root.querySelector<HTMLElement>("[data-threads]")?.click();
+    await flush();
+    return built;
+  };
+  const cards = (root: HTMLElement) =>
+    [...root.querySelectorAll<HTMLElement>(".thr-card")].map((c) => c.dataset["root"]);
+  const chip = (root: HTMLElement, id: string) =>
+    root.querySelector<HTMLElement>(`.thr-chip[data-filter="${id}"]`) as HTMLElement;
+
+  it("shows the PR reviews chip with a count only when a thread tracks a PR", async () => {
+    const none = await go([thr("d", undefined)]);
+    expect(none.root.querySelector('.thr-chip[data-filter="pr"]')).toBeNull();
+  });
+
+  it("filters to PR reviews, then by whose turn it is", async () => {
+    const { root } = await go(list);
+    expect(chip(root, "pr").textContent).toContain("3");
+    chip(root, "pr").click();
+    expect(cards(root)).toEqual(["a", "b", "c"]);
+    expect(chip(root, "pr-me").textContent).toContain("1");
+    expect(chip(root, "pr-them").textContent).toContain("1");
+    expect(chip(root, "pr-done").textContent).toContain("1");
+    chip(root, "pr-me").click();
+    expect(cards(root)).toEqual(["a"]);
+    chip(root, "pr-them").click();
+    expect(cards(root)).toEqual(["b"]);
+    chip(root, "pr-done").click();
+    expect(cards(root)).toEqual(["c"]);
+    chip(root, "pr-done").click();
+    expect(cards(root)).toEqual(["a", "b", "c"]);
+  });
+
+  it("draws a PR thread's card with its repo, title, status and turn", async () => {
+    const { root } = await go(list);
+    const a = root.querySelector('.thr-card[data-root="a"]') as HTMLElement;
+    expect(a.textContent).toContain("acme/api #1");
+    expect(a.textContent).toContain("Mine to review");
+    expect(a.textContent).toContain("Waiting for review");
+    expect(a.textContent).toContain("Your turn · review");
+    expect((root.querySelector('.thr-card[data-root="c"]') as HTMLElement).textContent).toContain(
+      "Done",
     );
   });
 });

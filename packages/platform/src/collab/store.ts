@@ -5,7 +5,7 @@ import { type Contact, type ContactState, normalizeLogin, type Role } from "@jar
 
 // Bumped whenever a table shape changes; each bump adds a migration branch
 // in migrate() instead of dropping tables.
-const SCHEMA_VERSION = 15;
+const SCHEMA_VERSION = 18;
 
 export type IssuedInvite = {
   nonce: string;
@@ -151,6 +151,14 @@ export type ChatMessageRow = {
   /** v13: the author deleted it; `text` is then "". */
   deleted?: true;
 };
+/** v16: one thread: where it is, how many (live) replies it has and when the last one came. */
+export type ThreadRootRow = {
+  conv: string;
+  root: string;
+  replies: number;
+  lastAt: number;
+  lastSeq: number;
+};
 /** A message to store: the store hands out its `seq`. */
 export type NewChatMessage = Omit<ChatMessageRow, "seq" | "editedAt" | "deleted">;
 
@@ -218,6 +226,49 @@ export const REACTION_ROWS_MAX = 40;
 export const CHAT_MESSAGES_MAX = 5000;
 /** Ids of pruned messages remembered, so a replay of one is not stored (and unread) again. */
 export const CHAT_PRUNED_IDS_MAX = 10_000;
+
+/** v17: a thread that tracks a pull request (PR review threads). Strings the service owns
+ *  (status, turn, manual, events, gh) are stored as written. */
+export type PrThreadRow = {
+  conv: string;
+  /** The thread's first message. */
+  root: string;
+  repo: string;
+  number: number;
+  title: string;
+  /** "tracking" (polled, shown), "offered" (a member announced it; waiting for my choice) or
+   *  "stopped" (I stopped tracking it). */
+  mode: string;
+  /** Who announced it (offered rows). */
+  offeredBy: string;
+  /** The last `gh pr view` snapshot as JSON, "" before the first check. */
+  gh: string;
+  /** "ok", "unavailable" (no gh or no access) or "unknown" (not checked yet). */
+  ghState: string;
+  checkedAt: number;
+  status: string;
+  turn: string;
+  round: number;
+  author: string;
+  /** The latest manual state, "" for none. */
+  manual: string;
+  /** The timeline as JSON. */
+  events: string;
+};
+
+/** v18: one line of the Activity log (what notified the user). `conv`, `thread` and `login` are
+ *  "" when absent. The body is stored as shown, so it already obeys `messagePreviews`. */
+export type ActivityRow = {
+  id: string;
+  at: number;
+  kind: string;
+  title: string;
+  body: string;
+  conv: string;
+  thread: string;
+  login: string;
+  read: boolean;
+};
 
 export type CollabStore = {
   contacts(): Contact[];
@@ -288,10 +339,56 @@ export type CollabStore = {
   chatMessage(conv: string, id: string): ChatMessageRow | undefined;
   /** The newest `limit` messages of `conv`, oldest first (by at, then id). */
   chatMessages(conv: string, limit: number): ChatMessageRow[];
-  /** Messages from others received after the read mark. */
+  /** Main-feed messages from others received after the read mark (v16: not thread replies,
+   *  which have their own marks; a reply whose first message is gone counts as main feed). */
   unreadCount(conv: string, self: string): number;
   /** Those messages, in receive order. */
   unreadMessages(conv: string, self: string): ChatMessageRow[];
+  /** v16: replies from others in threads of `conv` that are newer than each thread's read mark
+   *  (a thread never opened since the upgrade is read up to the mark it had), in receive order. */
+  unreadThreadMessages(conv: string, self: string): ChatMessageRow[];
+  /** v16: each thread's read mark (a receive `seq`), by the thread's first message id. */
+  threadReads(conv: string): Record<string, number>;
+  /** v16: moves one thread's read mark forward only. */
+  setThreadReadSeq(conv: string, root: string, seq: number): void;
+  /** v16: the first message of a thread and its replies, in receive order. */
+  chatThread(conv: string, root: string): ChatMessageRow[];
+  /** v16: threads that have replies, newest activity first; `conv` limits it to one conversation. */
+  threadRoots(limit: number, conv?: string): ThreadRootRow[];
+  /** v18: adds a log line (an existing id is ignored). */
+  putActivity(row: ActivityRow): void;
+  /** v18: newest first. `kinds` narrows to those kinds, `unread` to unread lines, `before` (a
+   *  line id) to lines older than that one. */
+  activity(
+    limit: number,
+    opts?: { kinds?: readonly string[]; unread?: boolean; before?: string },
+  ): ActivityRow[];
+  /** Unread lines, of `kinds` when given. */
+  unreadActivity(kinds?: readonly string[]): number;
+  /** Unread lines no other counter shows: missed calls, and PR turns found by polling (a turn a
+   *  marker reply raised has a `login` and is already an unread thread reply). */
+  unreadActivityAlone(): number;
+  /** v18: empties the quoted text of lines of these kinds (previews turned off). */
+  clearActivityBodies(kinds: readonly string[]): void;
+  /** v18: marks lines read: one by id, those of a conversation (`thread` "" = main chat lines
+   *  only, a root id = that thread only, undefined = every line of it), the thread lines
+   *  (optionally of one conversation), or everything. Returns how many changed. */
+  markActivityRead(
+    target:
+      | { id: string }
+      | { conv: string; thread?: string }
+      | { threads: true; conv?: string }
+      | { calls: true; login?: string }
+      | { all: true },
+  ): number;
+  /** v18: drops lines older than `before`, then the oldest beyond `max`. */
+  pruneActivity(before: number, max: number): void;
+  /** v17: every thread that tracks (or was offered as) a PR. */
+  prThreads(): PrThreadRow[];
+  prThread(conv: string, root: string): PrThreadRow | undefined;
+  /** Inserts or replaces one row (the conversation must exist). */
+  putPrThread(row: PrThreadRow): void;
+  deletePrThread(conv: string, root: string): void;
   /** v13: replaces the text of a message that is not deleted, when `at` is newer than its
    *  last edit. False when nothing changed. */
   editChatMessage(conv: string, id: string, text: string, at: number): boolean;
@@ -460,6 +557,55 @@ const GRANTS_V15_DDL = `
   );
 `;
 
+/** v16: a read mark per thread (the conversation's own mark covers the main feed only). */
+const THREADS_V16_DDL = `
+  CREATE TABLE IF NOT EXISTS thread_reads (
+    conv TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    root TEXT NOT NULL,
+    readSeq INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (conv, root)
+  );
+`;
+
+/** v17: threads that track a pull request. */
+const PRS_V17_DDL = `
+  CREATE TABLE IF NOT EXISTS pr_threads (
+    conv TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    root TEXT NOT NULL,
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    mode TEXT NOT NULL,
+    offeredBy TEXT NOT NULL DEFAULT '',
+    gh TEXT NOT NULL DEFAULT '',
+    ghState TEXT NOT NULL DEFAULT 'unknown',
+    checkedAt INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'waiting-review',
+    turn TEXT NOT NULL DEFAULT 'none',
+    round INTEGER NOT NULL DEFAULT 1,
+    author TEXT NOT NULL DEFAULT '',
+    manual TEXT NOT NULL DEFAULT '',
+    events TEXT NOT NULL DEFAULT '[]',
+    PRIMARY KEY (conv, root)
+  );
+`;
+
+/** v18: the Activity log. No foreign key: a line outlives its conversation (30 days). */
+const ACTIVITY_V18_DDL = `
+  CREATE TABLE IF NOT EXISTS activity_log (
+    id TEXT PRIMARY KEY,
+    at INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL DEFAULT '',
+    conv TEXT NOT NULL DEFAULT '',
+    thread TEXT NOT NULL DEFAULT '',
+    login TEXT NOT NULL DEFAULT '',
+    read INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX IF NOT EXISTS activity_by_at ON activity_log (at);
+`;
+
 const CHAT_V13_DDL = `
   CREATE TABLE IF NOT EXISTS reactions (
     conv TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -564,13 +710,28 @@ function guardCallHistoryColumns(db: DatabaseSync): void {
   `);
 }
 
+/** SQL: a message of `m` that belongs to the main feed's read mark (not a reply in a thread
+ *  whose first message we still hold). */
+const MAIN_FEED = `(m.thread IS NULL OR NOT EXISTS (
+  SELECT 1 FROM messages r WHERE r.conv = m.conv AND r.id = m.thread))`;
+
+/** Schema v16 (per-thread read marks). Going back to a v15 build and forward again keeps the
+ *  marks, but replies read under the v15 build (which moved only the main mark) show as unread
+ *  again, since a v15 build never writes `thread_reads`. */
 function migrate(db: DatabaseSync): void {
   const row = db.prepare("PRAGMA user_version").get() as { user_version: number } | undefined;
   const version = row?.user_version ?? 0;
   if (version >= SCHEMA_VERSION) {
     repairColumns(db);
     if (version === SCHEMA_VERSION) {
-      db.exec(GITHUB_DATA_DDL + CHAT_V13_DDL + GRANTS_V15_DDL);
+      db.exec(
+        GITHUB_DATA_DDL +
+          CHAT_V13_DDL +
+          GRANTS_V15_DDL +
+          THREADS_V16_DDL +
+          PRS_V17_DDL +
+          ACTIVITY_V18_DDL,
+      );
       // An early build at this version may lack the thread index (repairColumns added the column).
       db.exec("CREATE INDEX IF NOT EXISTS messages_by_thread ON messages (conv, thread)");
     }
@@ -804,6 +965,21 @@ function migrate(db: DatabaseSync): void {
     }
     if (version < 14) repairColumns(db);
     if (version < 15) db.exec(GRANTS_V15_DDL);
+    // v16: per-thread read marks. Every existing thread starts read up to its conversation's
+    // mark, so replies seen before the upgrade stay read and unread ones stay unread.
+    if (version < 16) {
+      db.exec(THREADS_V16_DDL);
+      db.exec(`
+        INSERT OR IGNORE INTO thread_reads (conv, root, readSeq)
+        SELECT m.conv, m.thread, c.readSeq FROM messages m
+        JOIN conversations c ON c.id = m.conv
+        WHERE m.thread IS NOT NULL GROUP BY m.conv, m.thread
+      `);
+    }
+    // v17: PR review threads. A new table only; nothing existing changes.
+    if (version < 17) db.exec(PRS_V17_DDL);
+    // v18: the Activity log. A new table only.
+    if (version < 18) db.exec(ACTIVITY_V18_DDL);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (error) {
@@ -1201,6 +1377,8 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       try {
         db.prepare("DELETE FROM conversations WHERE id = ?").run(id);
         db.prepare("DELETE FROM chat_pruned WHERE conv = ?").run(id);
+        // The log keeps its lines (30 days) but not the text quoted from the conversation.
+        db.prepare("UPDATE activity_log SET body = '' WHERE conv = ?").run(id);
         db.exec("COMMIT");
       } catch (error) {
         db.exec("ROLLBACK");
@@ -1229,6 +1407,13 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
             `INSERT INTO messages (conv, id, sender, at, text, sig, receivedAt, seq, thread)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           ).run(m.conv, m.id, m.sender, m.at, m.text, m.sig, m.receivedAt, seq, m.thread ?? null);
+          // Replies that arrived before their first message counted under the main mark; now
+          // they are a thread, which starts at the mark they were read under (not at 0).
+          db.prepare(
+            `INSERT OR IGNORE INTO thread_reads (conv, root, readSeq)
+             SELECT ?, ?, c.readSeq FROM conversations c
+              WHERE c.id = ? AND EXISTS (SELECT 1 FROM messages r WHERE r.conv = ? AND r.thread = ?)`,
+          ).run(m.conv, m.id, m.conv, m.conv, m.id);
           // A running count keeps the cap O(log n) per insert: only the oldest one goes.
           db.prepare("UPDATE conversations SET msgCount = msgCount + 1 WHERE id = ?").run(m.conv);
           const n = db.prepare("SELECT msgCount FROM conversations WHERE id = ?").get(m.conv) as
@@ -1278,6 +1463,10 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
            WHERE conv = ? AND id = ? AND deleted = 0 AND ? >= at AND ? > COALESCE(editedAt, -1)`,
         )
         .run(text, at, conv, id, at, at);
+      // The edited message may be quoted in the Activity log: its old text goes (as on delete).
+      if (Number(res.changes) === 1) {
+        db.prepare("UPDATE activity_log SET body = '' WHERE conv = ?").run(conv);
+      }
       return Number(res.changes) === 1;
     },
     deleteChatMessage(conv, id, at) {
@@ -1291,6 +1480,10 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
           .run(at, conv, id);
         db.prepare("DELETE FROM reactions WHERE conv = ? AND id = ?").run(conv, id);
         db.prepare("DELETE FROM pins WHERE conv = ? AND id = ?").run(conv, id);
+        // A deleted message may be quoted in the Activity log: its conversation's quotes go.
+        if (Number(res.changes) === 1) {
+          db.prepare("UPDATE activity_log SET body = '' WHERE conv = ?").run(conv);
+        }
         db.exec("COMMIT");
         return Number(res.changes) === 1;
       } catch (error) {
@@ -1299,10 +1492,23 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       }
     },
     markUnreadFrom(conv, id) {
-      db.prepare(
-        `UPDATE conversations SET readSeq = (SELECT seq - 1 FROM messages WHERE conv = ? AND id = ?)
-         WHERE id = ? AND EXISTS (SELECT 1 FROM messages WHERE conv = ? AND id = ?)`,
-      ).run(conv, id, conv, conv, id);
+      const m = db
+        .prepare("SELECT seq, thread FROM messages WHERE conv = ? AND id = ?")
+        .get(conv, id) as { seq: number; thread: string | null } | undefined;
+      if (m === undefined) return;
+      const rootKept =
+        m.thread !== null &&
+        db.prepare("SELECT 1 AS x FROM messages WHERE conv = ? AND id = ?").get(conv, m.thread) !==
+          undefined;
+      if (m.thread !== null && rootKept) {
+        // A reply: only its thread's mark moves back.
+        db.prepare(
+          `INSERT INTO thread_reads (conv, root, readSeq) VALUES (?, ?, ?)
+           ON CONFLICT(conv, root) DO UPDATE SET readSeq = excluded.readSeq`,
+        ).run(conv, m.thread, m.seq - 1);
+        return;
+      }
+      db.prepare("UPDATE conversations SET readSeq = ? WHERE id = ?").run(m.seq - 1, conv);
     },
     putReaction(r) {
       const existing = db
@@ -1462,7 +1668,8 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       const r = db
         .prepare(
           `SELECT COUNT(*) AS n FROM messages m JOIN conversations c ON c.id = m.conv
-           WHERE m.conv = ? AND m.sender != ? AND m.seq > c.readSeq AND m.deleted = 0`,
+           WHERE m.conv = ? AND m.sender != ? AND m.seq > c.readSeq AND m.deleted = 0
+           AND ${MAIN_FEED}`,
         )
         .get(conv, self) as { n: number };
       return Number(r.n);
@@ -1471,10 +1678,185 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       const rows = db
         .prepare(
           `SELECT m.* FROM messages m JOIN conversations c ON c.id = m.conv
-           WHERE m.conv = ? AND m.sender != ? AND m.seq > c.readSeq ORDER BY m.seq ASC`,
+           WHERE m.conv = ? AND m.sender != ? AND m.seq > c.readSeq AND ${MAIN_FEED}
+           ORDER BY m.seq ASC`,
         )
         .all(conv, self) as MessageDbRow[];
       return rows.map(toChatMessage);
+    },
+    unreadThreadMessages(conv, self) {
+      const rows = db
+        .prepare(
+          `SELECT m.* FROM messages m
+           LEFT JOIN thread_reads t ON t.conv = m.conv AND t.root = m.thread
+           WHERE m.conv = ? AND m.sender != ? AND m.deleted = 0 AND m.thread IS NOT NULL
+           AND m.seq > COALESCE(t.readSeq, 0)
+           AND EXISTS (SELECT 1 FROM messages r WHERE r.conv = m.conv AND r.id = m.thread)
+           ORDER BY m.seq ASC`,
+        )
+        .all(conv, self) as MessageDbRow[];
+      return rows.map(toChatMessage);
+    },
+    threadReads(conv) {
+      const rows = db
+        .prepare("SELECT root, readSeq FROM thread_reads WHERE conv = ?")
+        .all(conv) as { root: string; readSeq: number }[];
+      return Object.fromEntries(rows.map((r) => [r.root, Number(r.readSeq)]));
+    },
+    setThreadReadSeq(conv, root, seq) {
+      db.prepare(
+        `INSERT INTO thread_reads (conv, root, readSeq)
+         SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM conversations WHERE id = ?)
+         ON CONFLICT(conv, root) DO UPDATE SET readSeq = MAX(readSeq, excluded.readSeq)`,
+      ).run(conv, root, seq, conv);
+    },
+    prThreads() {
+      return db.prepare("SELECT * FROM pr_threads ORDER BY conv, root").all() as PrThreadRow[];
+    },
+    prThread(conv, root) {
+      return db.prepare("SELECT * FROM pr_threads WHERE conv = ? AND root = ?").get(conv, root) as
+        | PrThreadRow
+        | undefined;
+    },
+    putPrThread(r) {
+      db.prepare(
+        `INSERT OR REPLACE INTO pr_threads
+          (conv, root, repo, number, title, mode, offeredBy, gh, ghState, checkedAt, status, turn,
+           round, author, manual, events)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        r.conv,
+        r.root,
+        r.repo,
+        r.number,
+        r.title,
+        r.mode,
+        r.offeredBy,
+        r.gh,
+        r.ghState,
+        r.checkedAt,
+        r.status,
+        r.turn,
+        r.round,
+        r.author,
+        r.manual,
+        r.events,
+      );
+    },
+    putActivity(r) {
+      db.prepare(
+        `INSERT OR IGNORE INTO activity_log (id, at, kind, title, body, conv, thread, login, read)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(r.id, r.at, r.kind, r.title, r.body, r.conv, r.thread, r.login, r.read ? 1 : 0);
+    },
+    activity(limit, opts = {}) {
+      const where: string[] = [];
+      const args: (string | number)[] = [];
+      if (opts.kinds !== undefined) {
+        where.push(`kind IN (${opts.kinds.map(() => "?").join(",")})`);
+        args.push(...opts.kinds);
+      }
+      if (opts.unread === true) where.push("read = 0");
+      if (opts.before !== undefined) {
+        where.push("(at, rowid) < (SELECT at, rowid FROM activity_log WHERE id = ?)");
+        args.push(opts.before);
+      }
+      const rows = db
+        .prepare(
+          `SELECT * FROM activity_log ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""}
+           ORDER BY at DESC, rowid DESC LIMIT ?`,
+        )
+        .all(...args, limit) as (Omit<ActivityRow, "read"> & { read: number })[];
+      return rows.map((r) => ({ ...r, read: r.read === 1 }));
+    },
+    unreadActivity(kinds) {
+      const r = (
+        kinds === undefined
+          ? db.prepare("SELECT COUNT(*) AS n FROM activity_log WHERE read = 0").get()
+          : db
+              .prepare(
+                `SELECT COUNT(*) AS n FROM activity_log WHERE read = 0 AND kind IN (${kinds
+                  .map(() => "?")
+                  .join(",")})`,
+              )
+              .get(...kinds)
+      ) as { n: number };
+      return r.n;
+    },
+    unreadActivityAlone() {
+      const r = db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM activity_log
+           WHERE read = 0 AND (kind = 'call' OR (kind = 'pr' AND login = ''))`,
+        )
+        .get() as { n: number };
+      return r.n;
+    },
+    clearActivityBodies(kinds) {
+      if (kinds.length === 0) return;
+      db.prepare(
+        `UPDATE activity_log SET body = '' WHERE kind IN (${kinds.map(() => "?").join(",")})`,
+      ).run(...kinds);
+    },
+    markActivityRead(target) {
+      const run = (where: string, ...args: string[]): number =>
+        Number(
+          db.prepare(`UPDATE activity_log SET read = 1 WHERE read = 0 AND ${where}`).run(...args)
+            .changes,
+        );
+      if ("id" in target) return run("id = ?", target.id);
+      if ("all" in target) return run("1 = 1");
+      if ("calls" in target) {
+        return target.login === undefined
+          ? run("kind = 'call'")
+          : run("kind = 'call' AND login = ?", target.login);
+      }
+      if ("threads" in target) {
+        return target.conv === undefined
+          ? run("thread != ''")
+          : run("thread != '' AND conv = ?", target.conv);
+      }
+      if (target.thread === undefined) return run("conv = ?", target.conv);
+      return target.thread === ""
+        ? run("conv = ? AND thread = ''", target.conv)
+        : run("conv = ? AND thread = ?", target.conv, target.thread);
+    },
+    pruneActivity(before, max) {
+      db.prepare("DELETE FROM activity_log WHERE at < ?").run(before);
+      db.prepare(
+        `DELETE FROM activity_log WHERE rowid NOT IN
+         (SELECT rowid FROM activity_log ORDER BY at DESC, rowid DESC LIMIT ?)`,
+      ).run(max);
+    },
+    deletePrThread(conv, root) {
+      db.prepare("DELETE FROM pr_threads WHERE conv = ? AND root = ?").run(conv, root);
+    },
+    chatThread(conv, root) {
+      const rows = db
+        .prepare(
+          "SELECT * FROM messages WHERE conv = ? AND (id = ? OR thread = ?) ORDER BY seq ASC",
+        )
+        .all(conv, root, root) as MessageDbRow[];
+      return rows.map(toChatMessage);
+    },
+    threadRoots(limit, conv) {
+      const rows = db
+        .prepare(
+          `SELECT m.conv AS conv, m.thread AS root, COUNT(*) AS replies, MAX(m.at) AS lastAt,
+                  MAX(m.seq) AS lastSeq
+           FROM messages m
+           WHERE m.thread IS NOT NULL AND m.deleted = 0 AND (? IS NULL OR m.conv = ?)
+           AND EXISTS (SELECT 1 FROM messages r WHERE r.conv = m.conv AND r.id = m.thread)
+           GROUP BY m.conv, m.thread ORDER BY lastAt DESC, lastSeq DESC LIMIT ?`,
+        )
+        .all(conv ?? null, conv ?? null, limit) as ThreadRootRow[];
+      return rows.map((r) => ({
+        conv: r.conv,
+        root: r.root,
+        replies: Number(r.replies),
+        lastAt: Number(r.lastAt),
+        lastSeq: Number(r.lastSeq),
+      }));
     },
     putConvReach(r) {
       db.prepare(

@@ -1,4 +1,5 @@
 // The pinned-messages bar under the header (only when something is pinned) and the list it opens.
+import { useTimeFormat } from "@/lib/use-time-format";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { oneLine } from "@/lib/chat-model";
 import type { ChatMessage } from "@/lib/chat-store";
@@ -13,6 +14,7 @@ export function PinnedBar(props: {
   pinned: readonly ChatMessage[];
   onOpen(): void;
 }) {
+  useTimeFormat();
   const last = props.pinned[props.pinned.length - 1];
   if (last === undefined) return null;
   return (

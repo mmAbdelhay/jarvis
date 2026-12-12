@@ -26,6 +26,7 @@ const DESKTOP_ONLY = new Set([
   "call:notificationAction",
   "call:captionModel",
   "window:appFocus",
+  "window:systemClock",
   "update:state",
   "machine:state",
   "office:changed",

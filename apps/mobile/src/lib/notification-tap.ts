@@ -63,6 +63,14 @@ export function planNavigation(data: unknown, sessionIds: ReadonlySet<string>): 
       return { route: "/voice" };
     case "call":
       return { route: "/call" };
+    case "chat":
+      // A thread reply opens its thread, a message its conversation; an older laptop's push
+      // names neither, and the People tab shows what is new.
+      if (parsed.conv !== undefined && parsed.thread !== undefined) {
+        return { route: `/thread?conv=${parsed.conv}&root=${parsed.thread}` };
+      }
+      if (parsed.conv !== undefined) return { route: `/chat?conv=${parsed.conv}` };
+      return { route: "/people" };
     case "session-done":
     case "session-failed":
     case "session-waiting":

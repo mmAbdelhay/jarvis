@@ -33,7 +33,7 @@ export function ConnectedModeHost(props: { registration: PushRegistration }): nu
   const language = useLanguage();
   const router = useRouter();
   const pathname = usePathname();
-  const params = useGlobalSearchParams<{ conv?: string }>();
+  const params = useGlobalSearchParams<{ conv?: string; root?: string }>();
   const status = useStatus();
   const [view, setView] = useState<PushView>(registration.get());
   const [prefs, setPrefs] = useState(connectedPrefs.get());
@@ -54,8 +54,16 @@ export function ConnectedModeHost(props: { registration: PushRegistration }): nu
     chosen: status.mine?.chosen,
     pathname,
     conv: params.conv,
+    root: params.root,
   });
-  latest.current = { language, prefs, chosen: status.mine?.chosen, pathname, conv: params.conv };
+  latest.current = {
+    language,
+    prefs,
+    chosen: status.mine?.chosen,
+    pathname,
+    conv: params.conv,
+    root: params.root,
+  };
   const names = useRef(new Map<string, string>());
   const notifierRef = useRef<Notifier | undefined>(undefined);
 
@@ -83,7 +91,12 @@ export function ConnectedModeHost(props: { registration: PushRegistration }): nu
       previews: () => latest.current.prefs.notificationPreviews,
       volume: () => volumeFor(latest.current.chosen),
       foreground: () => AppState.currentState === "active",
-      viewing: () => (latest.current.pathname === "/chat" ? latest.current.conv : undefined),
+      viewing: () =>
+        latest.current.pathname === "/chat" || latest.current.pathname === "/thread"
+          ? latest.current.conv
+          : undefined,
+      viewingThread: () =>
+        latest.current.pathname === "/thread" ? latest.current.root : undefined,
       nameOf: (login) => names.current.get(login.toLowerCase()),
       log: (line) => console.log(line),
     });

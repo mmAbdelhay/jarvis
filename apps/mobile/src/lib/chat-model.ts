@@ -78,6 +78,7 @@ export type MessageAction =
   | "react"
   | "thread"
   | "askAgent"
+  | "trackPr"
   | "pin"
   | "unpin"
   | "copy"
@@ -94,6 +95,10 @@ export function messageActions(
   const out: MessageAction[] = ["react"];
   if (!opts.inThread) out.push("thread");
   if (opts.canAskAgent) out.push("askAgent");
+  // A PR link (not yet tracked) can become a PR review thread.
+  if (!opts.inThread && m.pr !== undefined && (m.pr.mode === "none" || m.pr.mode === "stopped")) {
+    out.push("trackPr");
+  }
   out.push(m.pinned ? "unpin" : "pin");
   if (m.att === undefined) out.push("copy");
   if (m.mine) {
@@ -109,6 +114,7 @@ export function isEditable(m: ChatMessage): boolean {
     m.mine &&
     !m.deleted &&
     m.att === undefined &&
+    m.prMarker === undefined &&
     !/^\[GIF \d/.test(m.text) &&
     !m.text.startsWith("[Agent reply ")
   );

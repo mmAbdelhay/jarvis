@@ -124,6 +124,7 @@ export const REMOTE_PUSH_POLICY: {
   "call:notificationAction": "desktop-only",
   "call:captionModel": "desktop-only",
   "window:appFocus": "desktop-only",
+  "window:systemClock": "desktop-only",
   // The Office's activity changed; this window's own.
   "office:changed": "desktop-only",
 
@@ -156,6 +157,8 @@ export const REMOTE_PUSH_POLICY: {
   "status:update": { kind: "latest" },
   // People chat (B1): `{conv}` or `{list:true}`, a refetch hint; every one must arrive.
   "chat:update": { kind: "reliable" },
+  // C3: the Activity log changed (its unread count); the newest count is all that matters.
+  "collab:activityUpdate": { kind: "latest" },
   // Beta 2: "@x is typing" in a conversation; a repeat every few seconds, so only the newest
   // matters (the phone's chat shows "typing…" for a few seconds after the last one).
   "chat:typingUpdate": { kind: "latest" },

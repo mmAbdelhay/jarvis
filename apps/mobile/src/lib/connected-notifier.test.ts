@@ -13,7 +13,9 @@ const CALL = "C".repeat(22);
 const C1 = "a".repeat(22);
 const C2 = "b".repeat(22);
 
-function setup(over: { volume?: NoteVolume; previews?: boolean; viewing?: string } = {}) {
+function setup(
+  over: { volume?: NoteVolume; previews?: boolean; viewing?: string; viewingThread?: string } = {},
+) {
   const rpc = createFakeRpc();
   const shown: LocalNote[] = [];
   const calls: CallNote[] = [];
@@ -28,11 +30,14 @@ function setup(over: { volume?: NoteVolume; previews?: boolean; viewing?: string
     volume: over.volume ?? "normal",
     previews: over.previews ?? true,
     viewing: over.viewing,
+    viewingThread: over.viewingThread,
     foreground: true,
   };
   let conversations: unknown[] = [conv(C1, 0)];
+  let threads: unknown[] = [];
   rpc.answer("collab:status", () => ({ state: "signed-in", login: "Me" }));
   rpc.answer("chat:list", () => conversations);
+  rpc.answer("chat:threads", () => threads);
   rpc.answer("collab:requests", () => []);
   rpc.answer("work:cards", () => ({ cards: [], shares: [], viewing: [], grants: [], sent: [] }));
   const notifier = createConnectedNotifier({
@@ -43,6 +48,7 @@ function setup(over: { volume?: NoteVolume; previews?: boolean; viewing?: string
     volume: () => state.volume as NoteVolume,
     foreground: () => state.foreground,
     viewing: () => state.viewing,
+    viewingThread: () => state.viewingThread,
     nameOf: (login) => (login === "alice" ? "Alice A." : undefined),
     log: () => undefined,
   });
@@ -56,11 +62,15 @@ function setup(over: { volume?: NoteVolume; previews?: boolean; viewing?: string
     setConversations: (c: unknown[]) => {
       conversations = c;
     },
+    setThreads: (x: unknown[]) => {
+      threads = x;
+    },
   };
 }
 
-function conv(id: string, unread: number, from = "alice", text = "hi there") {
+function conv(id: string, unread: number, from = "alice", text = "hi there", threadUnread = 0) {
   return {
+    threadUnread,
     id,
     kind: "direct",
     members: ["alice", "me"],
@@ -139,6 +149,100 @@ describe("connected notifier: messages", () => {
     t.rpc.pushTo("chat:update", {});
     await flush();
     expect(t.shown).toEqual([]);
+  });
+
+  const ROOT = "r".repeat(22);
+  const thread = (unread: number) => ({
+    conv: C1,
+    root: ROOT,
+    from: "me",
+    at: 1,
+    text: "first",
+    mine: true,
+    replies: 1,
+    unread,
+    lastReplyAt: 5,
+    last: { from: "alice", at: 5, text: "a reply" },
+    repliers: ["alice"],
+  });
+
+  it("a thread reply's note carries the thread, and replaces nothing in the main chat", async () => {
+    const t = setup();
+    t.notifier.start();
+    await flush();
+    t.setConversations([conv(C1, 1, "alice", "a reply", 1)]);
+    t.setThreads([thread(1)]);
+    t.rpc.pushTo("chat:update", {});
+    await flush();
+    expect(t.shown).toHaveLength(1);
+    expect(t.shown[0]).toMatchObject({
+      id: `chat:${C1}:${ROOT}`,
+      data: { kind: "chat", conv: C1, thread: ROOT },
+    });
+  });
+
+  it("a reply in a thread I read earlier is not missed behind its stale unread count", async () => {
+    const OTHER = "o".repeat(22);
+    const mk = (root: string, unread: number, lastAt: number, text: string) => ({
+      ...thread(unread),
+      root,
+      lastReplyAt: lastAt,
+      last: { from: "alice", at: lastAt, text },
+    });
+    const t = setup();
+    t.notifier.start();
+    await flush();
+    // One reply each in two threads.
+    t.setConversations([conv(C1, 2, "alice", "x", 2)]);
+    t.setThreads([mk(ROOT, 1, 5, "first A"), mk(OTHER, 1, 6, "first B")]);
+    t.rpc.pushTo("chat:update", {});
+    await flush();
+    expect(t.shown).toHaveLength(1);
+    // I read thread A: the conversation's thread part goes down, the list is not read again.
+    t.setConversations([conv(C1, 1, "alice", "x", 1)]);
+    t.rpc.pushTo("chat:update", {});
+    await flush();
+    // A new reply in A brings its unread count back to what it was.
+    t.setConversations([conv(C1, 2, "alice", "again A", 2)]);
+    t.setThreads([mk(ROOT, 1, 9, "again A"), mk(OTHER, 1, 6, "first B")]);
+    t.rpc.pushTo("chat:update", {});
+    await flush();
+    expect(t.shown).toHaveLength(2);
+    expect(t.shown[1]).toMatchObject({
+      id: `chat:${C1}:${ROOT}`,
+      data: { kind: "chat", conv: C1, thread: ROOT },
+    });
+  });
+
+  it("reads the thread list only when thread replies grew, not for a main-chat message", async () => {
+    const t = setup();
+    t.notifier.start();
+    await flush();
+    const before = t.rpc.calls.filter((c) => c.channel === "chat:threads").length;
+    t.setConversations([conv(C1, 1, "alice", "plain")]);
+    t.rpc.pushTo("chat:update", {});
+    await flush();
+    expect(t.shown).toHaveLength(1);
+    expect(t.rpc.calls.filter((c) => c.channel === "chat:threads").length).toBe(before);
+  });
+
+  it("a thread reply is silent only while that thread is on screen", async () => {
+    const t = setup({ viewing: C1, viewingThread: ROOT });
+    t.notifier.start();
+    await flush();
+    t.setConversations([conv(C1, 1, "alice", "a reply", 1)]);
+    t.setThreads([thread(1)]);
+    t.rpc.pushTo("chat:update", {});
+    await flush();
+    expect(t.shown).toEqual([]);
+    const main = setup({ viewing: C1 });
+    main.notifier.start();
+    await flush();
+    main.setConversations([conv(C1, 1, "alice", "a reply", 1)]);
+    main.setThreads([thread(1)]);
+    main.rpc.pushTo("chat:update", {});
+    await flush();
+    expect(main.shown).toHaveLength(1);
   });
 
   it("a conversation left open in a backgrounded app still notifies", async () => {

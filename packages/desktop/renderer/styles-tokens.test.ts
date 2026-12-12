@@ -38,9 +38,12 @@ describe("design tokens", () => {
     // constant screen size) and each employee's --ow-shirt/skin/hair.
     // code.ts writes --ac-mk on each reply list (its marker column's width).
     // agent-chat.ts writes --ac-term-top on a pane (where its Term panel starts).
+    // people-thread.ts writes --chat-side-w on the chat column (the thread panel's width; its
+    // uses carry a 380px fallback).
     const setAtRuntime = new Set([
       "--ac-mk",
       "--ac-term-top",
+      "--chat-side-w",
       "--tab-color",
       "--terminal-font-size",
       "--office-inv",

@@ -1,5 +1,6 @@
 // Search in this chat: a field under the header and the matches (newest first); tapping one
 // jumps to the message in the feed and highlights it.
+import { useTimeFormat } from "@/lib/use-time-format";
 import { useMemo, useState } from "react";
 import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { oneLine, searchMessages } from "@/lib/chat-model";
@@ -16,6 +17,7 @@ export function SearchPanel(props: {
   onClose(): void;
 }) {
   const { language } = props;
+  useTimeFormat();
   const [query, setQuery] = useState("");
   const results = useMemo(() => searchMessages(props.messages, query), [props.messages, query]);
   const q = query.trim();

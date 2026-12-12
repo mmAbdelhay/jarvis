@@ -3,8 +3,9 @@
 // person, conversation or room. Connect requests wait in the Inbox (the footer links there).
 // Everything shown is a contact's or the laptop's text, already cleaned by the stores.
 
+import { useTimeFormat } from "@/lib/use-time-format";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AppState,
   RefreshControl,
@@ -21,6 +22,7 @@ import { SegmentTabs } from "@/components/SegmentTabs";
 import { Icon } from "@/components/Icon";
 import { StatusSheet } from "@/components/StatusSheet";
 import { END_KEY } from "@/lib/call-store";
+import { chatLocal } from "@/lib/chat-local-file";
 import { type ChatState, createChatStore } from "@/lib/chat-store";
 import { compactWhen, hhmm } from "@/lib/collab-ui";
 import { type CollabState, createCollabStore } from "@/lib/collab-store";
@@ -33,7 +35,13 @@ import {
   peopleSections,
   type RoomRow,
 } from "@/lib/people-model";
-import { type PeopleSegment, callListRows, segmentBadges } from "@/lib/people-segments";
+import {
+  PEOPLE_SEGMENTS,
+  type PeopleSegment,
+  callListRows,
+  segmentBadges,
+} from "@/lib/people-segments";
+import { ThreadsList } from "@/screens/chat/ThreadsList";
 import { createRoomsStore, type RoomsState } from "@/lib/rooms-store";
 import { type ContactStatus, liveContactStatus, STATUS_LABEL } from "@/lib/status-model";
 import { useStatus } from "@/lib/use-status";
@@ -63,6 +71,7 @@ function useStore<S>(store: Openable & { get(): S }): S {
 }
 
 export default function PeopleScreen() {
+  useTimeFormat();
   const language = useLanguage();
   const router = useRouter();
   const client = useRpcClient();
@@ -77,7 +86,18 @@ export default function PeopleScreen() {
   const inbox = useInbox();
   const [query, setQuery] = useState("");
   const [refreshing, setRefreshing] = useState(false);
+  // The mute list, subscribed: muting a conversation moves the Threads badge at once.
+  const [local, setLocal] = useState(chatLocal.get());
+  useEffect(() => {
+    void chatLocal.load();
+    setLocal(chatLocal.get());
+    return chatLocal.subscribe(setLocal);
+  }, []);
   const [segment, setSegment] = useState<PeopleSegment>("chats");
+  // The Threads list is fetched once the segment is opened, then kept fresh by chat updates.
+  useEffect(() => {
+    if (segment === "threads") void chat.loadThreads();
+  }, [segment, chat]);
   const [statusOpen, setStatusOpen] = useState(false);
   const status = useStatus();
 
@@ -119,6 +139,10 @@ export default function PeopleScreen() {
     history: inbox.history,
     dismissed: inbox.dismissed,
     now,
+    // The same number as the tab badge: unread replies per conversation, muted ones left out.
+    threads: chatView.conversations
+      .filter((c) => !local.muted.includes(c.id))
+      .map((c) => ({ unread: c.threadUnread })),
   });
   const names = useMemo(() => {
     const out: Record<string, string | undefined> = {};
@@ -206,7 +230,7 @@ export default function PeopleScreen() {
         <SegmentTabs
           tall
           label={t(language, "people.segments")}
-          tabs={(["chats", "calls", "groups"] as const).map((key) => ({
+          tabs={PEOPLE_SEGMENTS.map((key) => ({
             key,
             label: t(language, `people.seg.${key}`),
             ...(badges[key] > 0 ? { badge: String(badges[key]) } : {}),
@@ -266,11 +290,18 @@ export default function PeopleScreen() {
               onPress={() => router.push("/collab")}
             />
           )}
-        {empty === undefined && segment !== "calls" && nothing && query.trim() !== "" && (
-          <Text style={styles.note}>{t(language, "people.noMatch", { query: query.trim() })}</Text>
-        )}
         {empty === undefined &&
           segment !== "calls" &&
+          segment !== "threads" &&
+          nothing &&
+          query.trim() !== "" && (
+            <Text style={styles.note}>
+              {t(language, "people.noMatch", { query: query.trim() })}
+            </Text>
+          )}
+        {empty === undefined &&
+          segment !== "calls" &&
+          segment !== "threads" &&
           signedIn === undefined &&
           nothing &&
           query.trim() === "" && <Text style={styles.note}>{t(language, "people.loading")}</Text>}
@@ -382,6 +413,23 @@ export default function PeopleScreen() {
             </View>
           </TouchableOpacity>
         ))}
+
+        {segment === "threads" && (
+          <ThreadsList
+            language={language}
+            now={now}
+            threads={chatView.threads}
+            conversations={chatView.conversations}
+            {...(self === undefined ? {} : { self })}
+            query={query}
+            onOpen={(conv, root) => router.push({ pathname: "/thread", params: { conv, root } })}
+            onMarkAll={() => {
+              for (const x of chatView.threads) {
+                if (x.unread > 0) void chat.markThreadRead(x.conv, x.root);
+              }
+            }}
+          />
+        )}
 
         {segment === "calls" && (
           <CallsList

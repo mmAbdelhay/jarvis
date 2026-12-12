@@ -1,5 +1,6 @@
 // Shared by the People view's modules (list, thread, profile): the one small state object, the
 // DOM helpers and the selectors that read it. Nothing here touches the api or the document.
+import { formatClock } from "./chat-prefs.js";
 import type { Contact, Grant } from "@jarvis/core";
 import type { ChatMessageView, ChatSummary } from "../src/core/collab-chat.js";
 import type { CoeditOwnedStatus } from "../src/core/collab-coedit.js";
@@ -37,6 +38,15 @@ export type PeopleApi = Pick<
   | "chatMessages"
   | "chatSend"
   | "chatMarkRead"
+  | "chatMarkThreadsRead"
+  | "chatMarkThreadRead"
+  | "chatThreads"
+  | "collabActivity"
+  | "collabActivityRead"
+  | "onCollabActivity"
+  | "chatPrThreads"
+  | "chatPrTrack"
+  | "chatPrSetState"
   | "chatCreateGroup"
   | "chatReact"
   | "chatEdit"
@@ -52,6 +62,7 @@ export type PeopleApi = Pick<
   | "chatGifMedia"
   | "chatArmClip"
   | "filesOfferClip"
+  | "filesOfferData"
   | "filesMedia"
   | "onChatTyping"
   | "plansOpenLink"
@@ -129,6 +140,10 @@ export type PeopleState = {
   tab: "chats" | "calls" | "groups";
   /** Shown at the top of the profile. */
   profileError: string | undefined;
+  /** The Threads view takes the middle column (no conversation is "in sight" behind it). */
+  threadsOpen: boolean;
+  /** A thread to open as soon as its conversation has loaded (Threads list, notification). */
+  pendingThread?: { conv: string; root: string };
   /** Read-only shares: what I give, what I receive, which viewers are open, and their text. */
   shares: WorkShare[];
   viewing: WorkViewing[];
@@ -156,6 +171,7 @@ export const newState = (): PeopleState => ({
   query: "",
   error: undefined,
   profileError: undefined,
+  threadsOpen: false,
   watching: new Set(),
   grants: {},
   tab: "chats",
@@ -176,6 +192,14 @@ export type Ctx = {
   s: PeopleState;
   render(): void;
   select(next: Selection): void;
+  /** Opens a conversation with one of its threads' panels showing. */
+  openThread(conv: string, root: string): void;
+  /** The Threads view in the middle column. */
+  showThreads(): void;
+  /** A conversation, thread or person from a notification or an Activity line. */
+  open(target: { conv?: string; login?: string; thread?: string }): void;
+  /** The thread panel was opened or closed (told to main so its alerts stay quiet). */
+  viewingChanged(): void;
   loadThread(): Promise<void>;
   reloadContacts(): Promise<void>;
   refreshConvs(): Promise<void>;
@@ -243,8 +267,8 @@ export function pathBdi(text: string, max = 200): HTMLElement {
   return b;
 }
 
-export const clock = (ms: number): string =>
-  new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+/** A chat timestamp's time, in the format chosen in Settings → Collaboration (chat-prefs.ts). */
+export const clock = (ms: number): string => formatClock(ms);
 
 export function dayLabel(ms: number): string {
   const d = new Date(ms);
@@ -274,6 +298,20 @@ export function selectedConv(s: PeopleState): ChatSummary | undefined {
   if (sel.kind === "group") return s.convs.find((c) => c.id === sel.conv);
   return s.convs.find((c) => c.kind === "direct" && c.members.some((m) => lc(m) === sel.login));
 }
+
+/** A conversation's name for a list: the other person in a 1:1, else the group's title or members. */
+export function convLabel(s: PeopleState, conv: string): string {
+  const c = s.convs.find((x) => x.id === conv);
+  if (c === undefined) return "";
+  if (c.kind === "group") return groupName(s, c);
+  const other = c.members.find((m) => !isSelf(s, m));
+  if (other === undefined) return "";
+  const contact = contactOf(s, other);
+  return contact !== undefined ? displayName(contact) : at(other);
+}
+
+/** The thread-reply part of a conversation's unread count, the rest being its main feed. */
+export const threadPart = (c: Pick<ChatSummary, "threadUnread">): number => c.threadUnread ?? 0;
 
 export function groupName(s: PeopleState, g: ChatSummary): string {
   return g.title !== undefined && g.title !== ""

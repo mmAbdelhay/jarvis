@@ -24,6 +24,7 @@ const conv = (
   kind,
   members,
   unread: 0,
+  threadUnread: 0,
   unreachable: [],
   cantReach: [],
   ...extra,
@@ -60,6 +61,18 @@ describe("peopleSections", () => {
     rooms,
     self: "me",
   };
+
+  it("leaves thread replies out of a conversation's own unread pill", () => {
+    const s = peopleSections({
+      ...input,
+      conversations: [
+        conv("c1", "direct", ["me", "bob"], { unread: 7, threadUnread: 2 }),
+        conv("g1", "group", ["me", "bob", "sara"], { unread: 3, threadUnread: 3 }),
+      ],
+    });
+    expect(s.direct[0]?.unread).toBe(5);
+    expect(s.groups[0]?.unread).toBe(0);
+  });
 
   it("matches presence case-insensitively", () => {
     const s = peopleSections({

@@ -29,6 +29,7 @@ import { EmojiSheet } from "@/components/chat/EmojiSheet";
 import { type MenuRow, MenuPopover } from "@/components/chat/MenuSheet";
 import type { Anchor } from "@/components/chat/ChatHeader";
 import { MessageBubble } from "@/components/chat/MessageBubble";
+import { PrHeader } from "@/components/chat/PrBadges";
 import { MessageSheet } from "@/components/chat/MessageSheet";
 import { PinnedBar, PinnedSheet } from "@/components/chat/PinnedBar";
 import { ProfileSheet } from "@/components/chat/ProfileSheet";
@@ -36,6 +37,9 @@ import { SearchPanel } from "@/components/chat/SearchPanel";
 import { Icon } from "@/components/Icon";
 import { agentAsk, agentMentions, askMyAgentText } from "@/lib/chat-agent";
 import { chatLocal } from "@/lib/chat-local-file";
+import { useInbox } from "@/lib/use-inbox";
+import { useTimeFormat } from "@/lib/use-time-format";
+import { FAR_FROM_BOTTOM, jumpPill, newSince } from "@/lib/jump-pill";
 import { gifLine } from "@/lib/chat-markup";
 import { createMediaCache, nativeMediaFiles } from "@/lib/chat-media";
 import {
@@ -52,6 +56,7 @@ import {
   threadOf,
   typingLine,
 } from "@/lib/chat-model";
+import { clipboardImagePicker, sendPastedImage } from "@/lib/chat-paste";
 import { CHAT_PICKERS } from "@/lib/chat-pickers";
 import { createChatUploader, type UploadKind, type UploadState } from "@/lib/chat-upload";
 import {
@@ -112,7 +117,8 @@ export function Conversation(
   const input = useRef<TextInput>(null);
   const scroll = useRef<FlatList<ChatRow>>(null);
   const [away, setAway] = useState(false);
-  const seenAtLeave = useRef(0);
+  const [gap, setGap] = useState({ offset: 0, viewport: 0 });
+  const seenAtLeave = useRef<ReadonlySet<string>>(new Set());
   const [toast, setToast] = useState<string | undefined>();
 
   useEffect(() => {
@@ -168,9 +174,9 @@ export function Conversation(
         client,
         files: nativeRecordingFiles,
         pickers: CHAT_PICKERS,
-        offer: (id, voice) => store.offerUpload(id, voice),
+        offer: (id, voice) => store.offerUpload(id, voice, props.thread),
       }),
-    [client, store],
+    [client, store, props.thread],
   );
   useEffect(() => {
     const off = uploader.subscribe(setUpload);
@@ -182,6 +188,8 @@ export function Conversation(
 
   // ---- the feed ----
   const now = Date.now();
+  const timeFormat = useTimeFormat();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: timeFormat re-draws the row times
   const rows = useMemo(
     () =>
       chatRows(
@@ -191,7 +199,7 @@ export function Conversation(
         language,
         props.thread === undefined ? {} : { thread: props.thread },
       ),
-    [view.messages, memberCount, language, props.thread],
+    [view.messages, memberCount, language, props.thread, timeFormat],
   );
   const attachments = useMemo(
     () => linkAttachments(view.messages, view.transfers),
@@ -215,13 +223,49 @@ export function Conversation(
   }, []);
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const near = e.nativeEvent.contentOffset.y < 120;
+    // Far from the bottom is re-judged only when it flips, to keep scrolling cheap.
+    const far =
+      e.nativeEvent.contentOffset.y >
+      Math.max(e.nativeEvent.layoutMeasurement.height, FAR_FROM_BOTTOM);
+    if (far !== gap.offset > Math.max(gap.viewport, FAR_FROM_BOTTOM)) {
+      setGap({
+        offset: e.nativeEvent.contentOffset.y,
+        viewport: e.nativeEvent.layoutMeasurement.height,
+      });
+    }
     if (near !== nearEnd.current) {
       nearEnd.current = near;
-      if (!near) seenAtLeave.current = view.messages.length;
+      if (!near) seenAtLeave.current = new Set(view.messages.map((m) => m.id));
       setAway(!near);
     }
   };
-  const unseen = Math.max(0, view.messages.length - seenAtLeave.current);
+  useEffect(() => {
+    if (props.thread !== undefined) void store.loadThreads();
+  }, [store, props.thread]);
+  // Opening a thread reads it (and only it): its unread dot and count clear here.
+  // A group thread I am not in is not in the list but its root still says it has unread replies.
+  const threadUnreadHere =
+    conv === undefined || props.thread === undefined
+      ? 0
+      : Math.max(
+          view.threads.find((x) => x.conv === conv && x.root === props.thread)?.unread ?? 0,
+          view.messages.find((x) => x.id === props.thread)?.threadUnread ?? 0,
+        );
+  useEffect(() => {
+    if (conv !== undefined && props.thread !== undefined && threadUnreadHere > 0) {
+      void store.markThreadRead(conv, props.thread);
+    }
+  }, [store, conv, props.thread, threadUnreadHere]);
+  // A PR turn found by polling has no unread message: opening its thread still reads its
+  // Activity lines (once per open).
+  const { readActivityThread: readLines, activityTick } = useInbox();
+  useEffect(() => {
+    // Again whenever the log changed (a PR turn found by polling while the thread is open).
+    void activityTick;
+    if (conv !== undefined && props.thread !== undefined) void readLines(conv, props.thread);
+  }, [readLines, conv, props.thread, activityTick]);
+  const unseen = newSince(view.messages, seenAtLeave.current, props.thread);
+  const pill = jumpPill({ offset: gap.offset, viewport: gap.viewport, unseen, nearEnd: !away });
   const onScrollFail = (info: { index: number; averageItemLength: number }) => {
     scroll.current?.scrollToOffset({
       offset: info.averageItemLength * info.index,
@@ -349,6 +393,29 @@ export function Conversation(
   }, [conv, store]);
 
   const attach = (kind: UploadKind) => void uploader.start(kind);
+  // The clipboard's image waits as a chip in the composer; Send uploads it, then sends the text.
+  const [pasted, setPasted] = useState<PickedFile | undefined>(undefined);
+  const pasteImage = () => {
+    void clipboardImagePicker.pick().then(
+      (file) =>
+        file === undefined ? setNote(t(language, "chat.plus.pasteNone")) : setPasted(file),
+      () => setNote(t(language, "chat.plus.pasteNone")),
+    );
+  };
+  const sendAll = () => {
+    const file = pasted;
+    if (file === undefined || editing !== undefined) return sendDraft();
+    // The image stays as a chip until its upload really starts.
+    void sendPastedImage(uploader, file).then((result) => {
+      if (result === "busy") {
+        setNote(t(language, "chat.plus.pasteBusy"));
+        return;
+      }
+      setPasted(undefined);
+      // The text follows only when the picture went; a failed one shows its Retry.
+      if (result === "ok" && draft.trim() !== "") sendDraft();
+    });
+  };
   const sendVoice = (file: PickedFile) => void uploader.start("voice", file);
   const request = () => {
     if (peer !== undefined) {
@@ -379,6 +446,9 @@ export function Conversation(
             if (r.ok) router.push("/voice");
             else setNote(t(language, "chat.err.action"));
           });
+        return;
+      case "trackPr":
+        void store.prTrack(m.id, true);
         return;
       case "pin":
       case "unpin":
@@ -432,9 +502,11 @@ export function Conversation(
     else store.back();
   };
 
+  // Typing in a thread shows in that thread's screen only; the main chat shows main typing only.
+  const typers = props.thread === undefined ? view.typing : (view.threadTyping[props.thread] ?? []);
   const status = headerStatus({
     language,
-    typing: view.typing,
+    typing: typers,
     group: peer === undefined,
     memberCount,
     online,
@@ -484,9 +556,9 @@ export function Conversation(
 
   const askedBy = (id: string) => view.messages.find((x) => x.id === id);
   const reactEmoji = (m: ChatMessage) => m.reactions.filter((r) => r.mine).map((r) => r.emoji);
-  const typing = typingLine(view.typing, language);
+  const typing = typingLine(typers, language);
   // The header's line is the one live region; iOS ignores live regions, so say it once at the start.
-  const typingNow = view.typing.length > 0;
+  const typingNow = typers.length > 0;
   useEffect(() => {
     if (typingNow && Platform.OS === "ios")
       AccessibilityInfo.announceForAccessibility(typing ?? "");
@@ -549,6 +621,7 @@ export function Conversation(
           onReply={quoteReply}
           onAccept={(x) => void store.accept(x)}
           onDecline={(x) => void store.decline(x)}
+          onTrackPr={(root, on) => void store.prTrack(root, on)}
         />
       </View>
     );
@@ -611,6 +684,22 @@ export function Conversation(
         />
       ) : (
         <>
+          {inThread &&
+            thread?.root?.pr !== undefined &&
+            (thread.root.pr.mode === "tracking" || thread.root.pr.mode === "offered") && (
+              <PrHeader
+                pr={thread.root.pr}
+                rootText={thread.root.text}
+                language={language}
+                {...(view.self === undefined ? {} : { self: view.self })}
+                onSetState={(state) => {
+                  if (thread.root !== undefined) void store.prSetState(thread.root.id, state);
+                }}
+                onTrack={(on) => {
+                  if (thread.root !== undefined) void store.prTrack(thread.root.id, on);
+                }}
+              />
+            )}
           {!inThread && pinned.length > 0 && (
             <PinnedBar language={language} pinned={pinned} onOpen={() => setPinnedOpen(true)} />
           )}
@@ -738,7 +827,7 @@ export function Conversation(
                 />
               }
             />
-            {away && unseen > 0 && (
+            {pill !== undefined && (
               <Pressable
                 style={styles.pill}
                 accessibilityRole="button"
@@ -747,9 +836,10 @@ export function Conversation(
                   scroll.current?.scrollToOffset({ offset: 0, animated: !reduce });
                 }}
               >
-                <Icon name="chevronDown" size={16} color={theme.colors.text} />
                 <Text style={styles.pillText}>
-                  {t(language, "chat.newMessages", { count: String(unseen) })}
+                  {pill.kind === "new"
+                    ? t(language, "chat.newMessages", { count: String(pill.count) })
+                    : t(language, "chat.jumpLatest")}
                 </Text>
               </Pressable>
             )}
@@ -807,12 +897,19 @@ export function Conversation(
                 members={members}
                 {...(view.self === undefined ? {} : { self: view.self })}
                 store={store}
-                onSend={() => sendDraft()}
+                onSend={sendAll}
+                {...(pasted === undefined || editing !== undefined ? {} : { pasted })}
+                onClearPasted={() => {
+                  if (pasted !== undefined) nativeMediaFiles.remove(pasted.uri);
+                  setPasted(undefined);
+                }}
                 onSchedule={schedule}
-                onTyping={() => store.typing()}
+                onTyping={() => store.typing(props.thread)}
                 onSendGif={sendGif}
                 upload={upload}
                 onAttach={attach}
+                clipboardHasImage={() => clipboardImagePicker.available()}
+                onPasteImage={pasteImage}
                 onVoice={sendVoice}
                 onRetryUpload={() => void uploader.retry()}
                 onCancelUpload={() => uploader.cancel()}

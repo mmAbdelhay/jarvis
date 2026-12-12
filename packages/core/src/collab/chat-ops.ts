@@ -7,6 +7,7 @@
 // `typing`), which an older peer's chat service drops without answering. All of it is untrusted
 // contact input, checked here before anything is stored.
 import type { Conversation } from "./chat.js";
+import { stripPrMarker } from "./pr-threads.js";
 import { MAX_CLOCK_SKEW_MS, MAX_TEXT_BYTES } from "./chat.js";
 
 export type ChatOpKind = "react" | "unreact" | "edit" | "delete" | "pin" | "unpin";
@@ -218,7 +219,7 @@ export const PREVIEW_MAX = 80;
 /** A short, plain preview of a message for a notification: markup dropped, a GIF as "GIF", an
  *  attachment as its file label, at most PREVIEW_MAX characters. */
 export function chatPreview(text: string): string {
-  const t = text.trim();
+  const t = stripPrMarker(text.trim());
   if (parseGifLine(t) !== undefined) return "GIF";
   const att = parseAttachmentLine(t);
   if (att !== undefined) return fileLabel(att.name);

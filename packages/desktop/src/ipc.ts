@@ -101,11 +101,15 @@ import type {
 import type {
   ChatMessageView,
   ChatSummary,
+  ThreadView,
   ChatTyping,
   ChatUpdate,
   ScheduledView,
 } from "./core/collab-chat.js";
 import type { ClipKind, TransferView } from "./core/collab-files.js";
+import type { PrListFilter } from "./core/collab-prs.js";
+import type { ActivityEntry, ActivityFilter } from "./core/collab-activity.js";
+import type { PrManualState } from "@jarvis/core";
 import type { GifSearchResult } from "./core/giphy.js";
 import type { CollabAlert } from "./core/collab-alerts.js";
 import type { BindChoice, OwnerStatus, RemoteStatus, SetOwnerPasswordResult } from "@jarvis/remote";
@@ -205,6 +209,14 @@ import {
   validateRemoteImportScalars,
 } from "./remote-import-guard.js";
 
+/** The chat preferences of Settings → Collaboration (`chat:prefs`). */
+export type ChatPrefs = {
+  previews: boolean;
+  sounds: boolean;
+  /** The message sound's volume, 0..100. */
+  volume: number;
+  timeFormat: "auto" | "12h" | "24h";
+};
 export type VoiceNotice = { text: string; language: "ar" | "en" };
 
 export type IpcChannels = {
@@ -241,14 +253,18 @@ export type IpcChannels = {
   // Beta 5: a collaboration alert for this laptop's app (main shows it natively, the window
   // sounds it). Never forwarded to phones (they get their own push).
   "collab:alert": CollabAlert;
+  // C3: the Activity log changed; the unread count. Clients refetch the list when they show it.
+  "collab:activityUpdate": { unread: number; extra: number };
   // Main → window: a notification was clicked; open that conversation (or person).
-  "chat:openTarget": { conv?: string; login?: string };
+  "chat:openTarget": { conv?: string; login?: string; thread?: string };
   // Main → window: Accept or Decline pressed on an incoming call's notification.
   "call:notificationAction": { call: string; action: "accept" | "decline" };
   // Main → window: the speech model download for captions (whisper-model.ts).
   "call:captionModel": ModelProgress;
   // Main → window: the app (any of its windows) gained or lost the keyboard; drives the call PiP.
   "window:appFocus": { focused: boolean };
+  // Main → window: whether the OS clock is 12-hour (macOS reads the 24-hour switch); absent when unknown.
+  "window:systemClock": { hour12?: boolean };
   "turn:new": Turn;
   "voice:listening": boolean;
   "voice:speaking": boolean;
@@ -1294,7 +1310,7 @@ export type RendererApi = {
    *  undefined when signed out, offline with nothing cached, or anything about it is off. */
   collabMyAvatar(): Promise<string | undefined>;
   /** A contact's GitHub photo by login, the same way (collab-avatar.ts), or undefined. */
-  collabAvatarFor(input: { login: string }): Promise<string | undefined>;
+  collabAvatarFor(input: { login: string; force?: boolean }): Promise<string | undefined>;
   collabCreateInvite(opts: { ttlDays?: number }): Promise<{ uri: string; exp: number }>;
   collabPreviewInvite(input: { uri: string }): Promise<InvitePreview>;
   collabAcceptInvite(input: { uri: string }): Promise<AcceptResult>;
@@ -1463,7 +1479,28 @@ export type RendererApi = {
   /** People chat (B1). Message text is a contact's untrusted text: render with textContent only.
    *  createGroup and filesOffer are desktop-only; the rest are readable/usable by a paired phone. */
   chatList(): Promise<ChatSummary[]>;
-  chatMessages(input: { conv: string; limit?: number }): Promise<ChatMessageView[]>;
+  chatMessages(input: {
+    conv: string;
+    limit?: number;
+    /** Also bring in this thread's first message and replies when they are older than the window. */
+    thread?: string;
+  }): Promise<ChatMessageView[]>;
+  /** The threads I am in, newest activity first (one conversation, or all). */
+  chatThreads(input: { conv?: string; limit?: number }): Promise<ThreadView[]>;
+  /** Opening a thread reads it (the conversation's own read mark leaves thread replies alone). */
+  chatMarkThreadRead(input: { conv: string; root: string }): Promise<void>;
+  /** The threads that track a pull request (PR review threads), by whose turn it is. */
+  chatPrThreads(input: { filter?: PrListFilter }): Promise<ThreadView[]>;
+  /** Tracks (or stops tracking) a PR thread; tracking tells the thread's members too. */
+  chatPrTrack(input: { conv: string; root: string; on: boolean }): Promise<void>;
+  /** Posts a PR thread's manual state as a marker reply; `onGithub` also submits an approval or
+   *  a change request through `gh`. */
+  chatPrSetState(input: {
+    conv: string;
+    root: string;
+    state: PrManualState;
+    onGithub?: boolean;
+  }): Promise<{ github?: "ok" | "failed"; error?: string }>;
   /** Beta 6: a chat message mentioning @x-agent, also sent to x's agent as a Request. */
   chatSendToAgent(input: {
     conv?: string;
@@ -1488,7 +1525,7 @@ export type RendererApi = {
   chatDelete(input: { conv: string; id: string }): Promise<void>;
   chatPin(input: { conv: string; id: string; on: boolean }): Promise<void>;
   /** "X is typing…" to the members connected now (throttled, never stored). */
-  chatTyping(input: { conv: string }): Promise<void>;
+  chatTyping(input: { conv: string; thread?: string }): Promise<void>;
   chatMarkUnread(input: { conv: string; id: string }): Promise<void>;
   /** Send later: at `sendAt`, or when the other person of a 1:1 is online. Local only. */
   chatSchedule(input: {
@@ -1508,16 +1545,30 @@ export type RendererApi = {
   /** A GIF on GIPHY's media hosts as a data: URL (the core fetches it); undefined otherwise. */
   chatGifMedia(input: { url: string }): Promise<string | undefined>;
   /** Settings → Collaboration → Chat: "Show message previews in notifications" and
-   *  "Notification sounds". */
-  chatPrefs(): Promise<{ previews: boolean; sounds: boolean }>;
+   *  "Notification sounds", the sound's volume (0..100, default 80) and the time format
+   *  (automatic, 12-hour or 24-hour). */
+  chatPrefs(): Promise<ChatPrefs>;
   chatSetPrefs(input: {
     previews?: boolean;
     sounds?: boolean;
-  }): Promise<{ ok: boolean; previews: boolean; sounds: boolean }>;
+    volume?: number;
+    timeFormat?: ChatPrefs["timeFormat"];
+  }): Promise<{ ok: boolean } & ChatPrefs>;
   /** The Inbox's missed calls the user dismissed (keys `caller:call`); they stay in the call
    *  history. Shared by the laptop and paired phones. */
   inboxDismissedCalls(): Promise<string[]>;
   inboxDismissCall(input: { key: string }): Promise<string[]>;
+  /** The Activity log (what notified me), newest first, with the unread count. */
+  collabActivity(input: { filter?: ActivityFilter; limit?: number; before?: string }): Promise<{
+    entries: ActivityEntry[];
+    unread: number;
+    extra: number;
+  }>;
+  /** Marks one line (`id`), all of them, or a conversation's (`thread` "": its main chat only,
+   *  a root: that thread) read. */
+  collabActivityRead(
+    input: { id: string } | { all: true } | { conv: string; thread?: string },
+  ): Promise<{ unread: number }>;
   collabPhoto(input: {
     login: string;
     have?: string;
@@ -1528,9 +1579,13 @@ export type RendererApi = {
   collabNotifyOnline(input: { login: string; on: boolean }): Promise<{ on: boolean }>;
   /** Desktop-only (main): the conversation this window shows now (or none), so a message alert
    *  for it is skipped while the window has focus. */
-  chatViewing(input: { conv: string | null }): Promise<void>;
+  chatViewing(input: { conv: string | null; thread?: string }): Promise<void>;
   /** Desktop-only (main): sends a test notification; false when this system has none. */
-  collabTestNotification(): Promise<{ supported: boolean }>;
+  collabTestNotification(): Promise<{
+    supported: boolean;
+    failed?: string;
+    unconfirmed?: boolean;
+  }>;
   /** Settings → Collaboration: saves collab.giphyKey (null clears it). */
   collabSetGiphyKey(input: { key: string | null }): Promise<{ ok: boolean; configured: boolean }>;
   /** A recorded voice message or video clip (WebM, base64): written by the core to its own
@@ -1539,6 +1594,18 @@ export type RendererApi = {
     conv: string;
     kind: ClipKind;
     data: string;
+    thread?: string;
+  }): Promise<{ xfers: string[] }>;
+  /** Desktop-only: a pasted or dropped file's bytes (base64, up to 25 MiB) offered like a picked
+   *  file; with `thread`, its message lands in that thread. */
+  filesOfferData(input: {
+    conv: string;
+    name: string;
+    data: string;
+    thread?: string;
+    /** A file bigger than one control frame (the daemon's 16 MiB) goes in order, in chunks of
+     *  at most 9 MiB; it is offered when `last` lands. */
+    part?: { id: string; index: number; last: boolean };
   }): Promise<{ xfers: string[] }>;
   /** Desktop-only, from the record button's click: arms the microphone (and camera for a
    *  video clip) for one getUserMedia, like a call's arm. False when the OS refused. */
@@ -1557,22 +1624,29 @@ export type RendererApi = {
     uploadId: string;
     voice?: boolean;
   }): Promise<{ xfers: string[] }>;
-  chatMarkRead(input: { conv: string }): Promise<void>;
+  chatMarkRead(input: { conv: string; scope?: "main" }): Promise<void>;
+  chatMarkThreadsRead(input: { conv?: string }): Promise<void>;
   chatCreateGroup(input: { members: string[]; title?: string }): Promise<{ conv: string }>;
   /** The host's native picker for a file to send: an opaque, single-use handle (never a path)
    *  and the file's name, or null when cancelled. */
   filesPick(): Promise<{ handle: string; name: string } | null>;
   /** Offers the picked file (its handle from filesPick) to the conversation's members. */
-  filesOffer(input: { conv: string; handle: string }): Promise<{ xfers: string[] }>;
+  filesOffer(input: {
+    conv: string;
+    handle: string;
+    thread?: string;
+  }): Promise<{ xfers: string[] }>;
   filesAccept(input: { xfer: string }): Promise<void>;
   filesDecline(input: { xfer: string }): Promise<void>;
   filesList(input?: { conv?: string }): Promise<TransferView[]>;
   onChat(cb: (update: ChatUpdate) => void): void;
   onChatTyping(cb: (update: ChatTyping) => void): void;
   onCollabAlert(cb: (alert: CollabAlert) => void): void;
-  onChatOpen(cb: (target: { conv?: string; login?: string }) => void): void;
+  onCollabActivity(cb: (update: { unread: number; extra: number }) => void): void;
+  onChatOpen(cb: (target: { conv?: string; login?: string; thread?: string }) => void): void;
   onCallNotificationAction(cb: (a: { call: string; action: "accept" | "decline" }) => void): void;
   onAppFocus(cb: (a: { focused: boolean }) => void): void;
+  onSystemClock(cb: (a: { hour12?: boolean }) => void): void;
   /** Registers this device's Expo push token — remote-legal, and acts only
    *  on the calling device: the laptop never learns any device id but the
    *  authenticated one, whatever this call's own arguments carry. */

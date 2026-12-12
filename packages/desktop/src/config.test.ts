@@ -1848,6 +1848,30 @@ describe("parseConfig collab", () => {
     expect(parseConfig({ ...valid, collab: { messagePreviews: true } }).collab).toBeUndefined();
   });
 
+  it("keeps collab.soundVolume only when it is a whole 0..100 other than 80", () => {
+    expect(parseConfig({ ...valid, collab: { soundVolume: 30 } }).collab).toEqual({
+      soundVolume: 30,
+    });
+    expect(parseConfig({ ...valid, collab: { soundVolume: 0 } }).collab).toEqual({
+      soundVolume: 0,
+    });
+    for (const soundVolume of [80, 101, -1, 3.5, "30"]) {
+      expect(parseConfig({ ...valid, collab: { soundVolume } }).collab).toBeUndefined();
+    }
+  });
+
+  it("keeps collab.timeFormat only when it is 12h or 24h", () => {
+    expect(parseConfig({ ...valid, collab: { timeFormat: "12h" } }).collab).toEqual({
+      timeFormat: "12h",
+    });
+    expect(parseConfig({ ...valid, collab: { timeFormat: "24h" } }).collab).toEqual({
+      timeFormat: "24h",
+    });
+    for (const timeFormat of ["auto", "13h", 12]) {
+      expect(parseConfig({ ...valid, collab: { timeFormat } }).collab).toBeUndefined();
+    }
+  });
+
   it("normalizes rendezvousUrl: http(s) becomes ws(s), other text is kept to be reported", () => {
     const cfg = (rendezvousUrl: unknown) =>
       parseConfig({ ...valid, collab: { githubClientId: "cid", rendezvousUrl } }).collab;

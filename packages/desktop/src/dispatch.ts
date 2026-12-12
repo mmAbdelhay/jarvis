@@ -25,11 +25,13 @@ import {
   parseMediaState,
   parseRepairList,
   parseStartRequest,
+  PR_MANUAL_STATES,
   ROLES,
   readPrompt,
   type HandleOptions,
   type Role,
   type PlanComment,
+  type PrManualState,
   type Session,
   type CollabProject,
   type SessionEditPatch,
@@ -51,7 +53,9 @@ import { bracketedSubmit } from "./bracketed.js";
 import type { CollabCalls } from "./core/collab-calls.js";
 import type { StatusService } from "./core/collab-status.js";
 import type { ChatService } from "./core/collab-chat.js";
-import type { FilesService } from "./core/collab-files.js";
+import type { ActivityFilter, ActivityService } from "./core/collab-activity.js";
+import type { PrsService } from "./core/collab-prs.js";
+import { FILE_MAX_BYTES, type FilesService } from "./core/collab-files.js";
 import type { GifSearchResult } from "./core/giphy.js";
 import type { CollabService } from "./core/collab-service.js";
 import type { CollabNetworkSettings } from "./core/collab-network-settings.js";
@@ -534,6 +538,10 @@ export type DispatchDeps = {
   status?: StatusService;
   // collab-chat.ts / collab-files.ts: people chat and file transfer (B1).
   peopleChat: ChatService;
+  /** PR review threads (collab-prs.ts). Absent: the prTrack / prSetState channels refuse. */
+  peoplePrs?: PrsService;
+  /** The Activity log (collab-activity.ts). Absent: the log is empty and marking is a no-op. */
+  activity?: ActivityService;
   peopleFiles: FilesService;
   /** GIFs in chat (giphy.ts): search with the user's key, GIF images as data: URLs. The key
    *  itself never leaves the core: clients only learn whether one is set. */
@@ -547,12 +555,23 @@ export type DispatchDeps = {
   chatPrefs?: {
     previews(): boolean;
     sounds(): boolean;
-    set(input: { previews?: boolean; sounds?: boolean }): Promise<boolean>;
+    volume?(): number;
+    timeFormat?(): "auto" | "12h" | "24h";
+    set(input: {
+      previews?: boolean;
+      sounds?: boolean;
+      volume?: number;
+      timeFormat?: "auto" | "12h" | "24h";
+    }): Promise<boolean>;
   };
   /** The Inbox's dismissed missed calls (a call preference; history keeps the calls). */
   /** The phone-photo service (phone-photo.ts); absent in a host with no network layer. */
   photos?: {
-    get(login: string, have: string | undefined): Promise<{ rev: string; data?: string } | null>;
+    get(
+      login: string,
+      have: string | undefined,
+      force?: boolean,
+    ): Promise<{ rev: string; data?: string } | null>;
   };
   inboxDismissed?: { list(): string[]; add(key: string): string[] };
   /** "Notify me when @login is online" (compose's online watch). */
@@ -675,6 +694,21 @@ function isDimension(value: unknown): value is number {
  *  gap gets a bounded catch-up, not the whole session's history. */
 export const TURNS_LIST_MAX = 50;
 const CONFIRM_ID_MAX = 64;
+
+/** What `chat:prefs` returns: the notification and time-format preferences as they stand. */
+function currentChatPrefs(deps: DispatchDeps): {
+  previews: boolean;
+  sounds: boolean;
+  volume: number;
+  timeFormat: "auto" | "12h" | "24h";
+} {
+  return {
+    previews: deps.chatPrefs?.previews() ?? true,
+    sounds: deps.chatPrefs?.sounds() ?? true,
+    volume: deps.chatPrefs?.volume?.() ?? 80,
+    timeFormat: deps.chatPrefs?.timeFormat?.() ?? "auto",
+  };
+}
 
 /** A required string field of a collab:* payload. */
 function collabString(input: unknown, field: string): string {
@@ -820,7 +854,12 @@ async function resolvePlansCwd(
   return startDir;
 }
 
+/** The most base64 one `files:offerData` call may carry: well under the 16 MiB control frame. */
+export const OFFER_DATA_CHUNK_BASE64 = 12 * 1024 * 1024;
+
 export function createDispatchTable(deps: DispatchDeps): DispatchTable {
+  /** Chunks of files being pasted or dropped, by conversation and upload id. */
+  const offerParts = new Map<string, { chunks: Buffer[]; size: number; at: number }>();
   // Reviews: every argument a reviews:* channel takes, proven here before
   // the service sees it. A refusal throws (plans:addComment's style) —
   // these channels' own return types have no failure shape to carry one.
@@ -1904,8 +1943,25 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       ) {
         throw new Error("limit must be a positive integer");
       }
+      const thread = optionalString(input, "thread");
       return deps.peopleChat.messages({
         conv: collabString(input, "conv"),
+        ...(limit === undefined ? {} : { limit }),
+        ...(thread === undefined ? {} : { thread }),
+      });
+    },
+    "chat:threads": async ([input]) => {
+      const o = (input ?? {}) as Record<string, unknown>;
+      const limit = o["limit"];
+      if (
+        limit !== undefined &&
+        (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1)
+      ) {
+        throw new Error("limit must be a positive integer");
+      }
+      const conv = optionalString(input, "conv");
+      return deps.peopleChat.threads({
+        ...(conv === undefined ? {} : { conv }),
         ...(limit === undefined ? {} : { limit }),
       });
     },
@@ -1990,7 +2046,13 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         id: collabString(input, "id"),
         on: boolField(input, "on"),
       }),
-    "chat:typing": async ([input]) => deps.peopleChat.typing({ conv: collabString(input, "conv") }),
+    "chat:typing": async ([input]) => {
+      const thread = optionalString(input, "thread");
+      return deps.peopleChat.typing({
+        conv: collabString(input, "conv"),
+        ...(thread === undefined ? {} : { thread }),
+      });
+    },
     "chat:markUnread": async ([input]) =>
       deps.peopleChat.markUnread({
         conv: collabString(input, "conv"),
@@ -2023,24 +2085,36 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "chat:cancelScheduled": async ([input]) =>
       deps.peopleChat.cancelScheduled({ sid: collabString(input, "sid") }),
     "chat:gifStatus": async () => ({ configured: deps.chatGifs?.configured() ?? false }),
-    "chat:prefs": async () => ({
-      previews: deps.chatPrefs?.previews() ?? true,
-      sounds: deps.chatPrefs?.sounds() ?? true,
-    }),
+    "chat:prefs": async () => currentChatPrefs(deps),
     "chat:setPrefs": async ([input]) => {
       const o = (input ?? {}) as Record<string, unknown>;
-      const next: { previews?: boolean; sounds?: boolean } = {};
+      const next: {
+        previews?: boolean;
+        sounds?: boolean;
+        volume?: number;
+        timeFormat?: "auto" | "12h" | "24h";
+      } = {};
       for (const k of ["previews", "sounds"] as const) {
         if (o[k] === undefined) continue;
         if (typeof o[k] !== "boolean") throw new Error(`${k} must be true or false`);
         next[k] = o[k];
       }
+      if (o["volume"] !== undefined) {
+        const v = o["volume"];
+        if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > 100) {
+          throw new Error("volume must be a whole number from 0 to 100");
+        }
+        next.volume = v;
+      }
+      if (o["timeFormat"] !== undefined) {
+        const f = o["timeFormat"];
+        if (f !== "auto" && f !== "12h" && f !== "24h") {
+          throw new Error("timeFormat must be auto, 12h or 24h");
+        }
+        next.timeFormat = f;
+      }
       const ok = (await deps.chatPrefs?.set(next).catch(() => false)) ?? false;
-      return {
-        ok,
-        previews: deps.chatPrefs?.previews() ?? true,
-        sounds: deps.chatPrefs?.sounds() ?? true,
-      };
+      return { ok, ...currentChatPrefs(deps) };
     },
     "collab:photo": async ([input]) => {
       const login = cappedString(input, "login", 39);
@@ -2048,13 +2122,17 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       if (have !== undefined && (typeof have !== "string" || have.length > 32)) {
         throw new Error("have must be a short string");
       }
-      return (await deps.photos?.get(login, have)) ?? null;
+      // The phone re-asking after a failure: skips the backoff (at most once a minute a photo).
+      const force = (input as Record<string, unknown> | null)?.["force"] === true;
+      return (await deps.photos?.get(login, have, force)) ?? null;
     },
     "inbox:dismissedCalls": async () => deps.inboxDismissed?.list() ?? [],
     "inbox:dismissCall": async ([input]) => {
       const key = cappedString(input, "key", 100);
       if (!/^[a-z0-9-]{1,39}:[A-Za-z0-9_-]{1,64}$/.test(key))
         throw new Error("key must be a call key");
+      // Dismissing a missed call also reads its Activity line, so the badges clear.
+      deps.activity?.readCalls({ login: key.slice(0, key.indexOf(":")) });
       return deps.inboxDismissed?.add(key) ?? [];
     },
     "chat:offlineCall": async ([input]) => {
@@ -2086,8 +2164,111 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         (await deps.chatGifs?.setKey(trimmed === "" ? null : trimmed).catch(() => false)) ?? false;
       return { ok, configured: deps.chatGifs?.configured() ?? false };
     },
-    "chat:markRead": async ([input]) =>
-      deps.peopleChat.markRead({ conv: collabString(input, "conv") }),
+    "chat:markRead": async ([input]) => {
+      const scope = (input as Record<string, unknown> | undefined)?.["scope"];
+      if (scope !== undefined && scope !== "main") throw new Error("scope must be main");
+      // The chat service reads the conversation's Activity lines with its read mark.
+      return deps.peopleChat.markRead({
+        conv: collabString(input, "conv"),
+        ...(scope === "main" ? { scope: "main" as const } : {}),
+      });
+    },
+    "chat:markThreadsRead": async ([input]) => {
+      const conv = (input as Record<string, unknown> | undefined)?.["conv"];
+      return deps.peopleChat.markThreadsRead(
+        conv === undefined ? {} : { conv: collabString(input, "conv") },
+      );
+    },
+    "collab:activity": async ([input]) => {
+      const o = (input ?? {}) as Record<string, unknown>;
+      const filter = o["filter"];
+      if (
+        filter !== undefined &&
+        !(["all", "unread", "mention", "thread", "pr", "call"] as unknown[]).includes(filter)
+      ) {
+        throw new Error("filter must be all, unread, mention, thread, pr or call");
+      }
+      const limit = o["limit"];
+      if (
+        limit !== undefined &&
+        (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1)
+      ) {
+        throw new Error("limit must be a positive integer");
+      }
+      const before = optionalString(input, "before");
+      return (
+        deps.activity?.list({
+          ...(filter === undefined ? {} : { filter: filter as ActivityFilter }),
+          ...(limit === undefined ? {} : { limit }),
+          ...(before === undefined ? {} : { before }),
+        }) ?? { entries: [], unread: 0, extra: 0 }
+      );
+    },
+    "collab:activityRead": async ([input]) => {
+      const o = (input ?? {}) as Record<string, unknown>;
+      if (o["all"] === true) deps.activity?.markRead({ all: true });
+      else if (o["id"] !== undefined) deps.activity?.markRead({ id: collabString(input, "id") });
+      else {
+        // A thread (or a conversation's main chat, `thread` ""): opening it reads its lines even
+        // when it has no unread message (a PR turn found by polling).
+        const thread = o["thread"];
+        if (thread !== undefined && typeof thread !== "string") throw new Error("bad thread");
+        deps.activity?.readConversation({
+          conv: collabString(input, "conv"),
+          ...(thread === undefined ? {} : { thread }),
+        });
+      }
+      return { unread: deps.activity?.unread() ?? 0 };
+    },
+    "chat:prThreads": async ([input]) => {
+      const filter = (input as Record<string, unknown> | undefined)?.["filter"];
+      if (
+        filter !== undefined &&
+        filter !== "all" &&
+        filter !== "me" &&
+        filter !== "them" &&
+        filter !== "done"
+      ) {
+        throw new Error("filter must be all, me, them or done");
+      }
+      return deps.peopleChat.prThreads(filter === undefined ? {} : { filter });
+    },
+    "chat:prTrack": async ([input]) => {
+      const on = (input as Record<string, unknown> | undefined)?.["on"];
+      if (typeof on !== "boolean") throw new Error("on must be true or false");
+      const prs = deps.peoplePrs;
+      if (prs === undefined) throw new Error("PR review threads are not available");
+      return prs.track({
+        conv: collabString(input, "conv"),
+        root: collabString(input, "root"),
+        on,
+      });
+    },
+    "chat:prSetState": async ([input], origin) => {
+      const o = (input ?? {}) as Record<string, unknown>;
+      const state = o["state"];
+      if (typeof state !== "string" || !(PR_MANUAL_STATES as readonly string[]).includes(state)) {
+        throw new Error("state must be one of the PR states");
+      }
+      const onGithub = o["onGithub"];
+      if (onGithub !== undefined && typeof onGithub !== "boolean") {
+        throw new Error("onGithub must be true or false");
+      }
+      const prs = deps.peoplePrs;
+      if (prs === undefined) throw new Error("PR review threads are not available");
+      return prs.setState({
+        conv: collabString(input, "conv"),
+        root: collabString(input, "root"),
+        state: state as PrManualState,
+        // `gh` is the laptop's own sign-in: a phone only posts markers.
+        ...(onGithub === true && origin.kind !== "remote" ? { onGithub } : {}),
+      });
+    },
+    "chat:markThreadRead": async ([input]) =>
+      deps.peopleChat.markThreadRead({
+        conv: collabString(input, "conv"),
+        root: collabString(input, "root"),
+      }),
     "chat:createGroup": async ([input]) => {
       const o = (input ?? {}) as Record<string, unknown>;
       const members = o["members"];
@@ -2106,18 +2287,78 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         ...(title === undefined ? {} : { title }),
       });
     },
-    "files:offer": async ([input]) =>
-      deps.peopleFiles.offer({
+    "files:offer": async ([input]) => {
+      const thread = optionalString(input, "thread");
+      return deps.peopleFiles.offer({
         conv: collabString(input, "conv"),
         path: collabString(input, "path"),
-      }),
+        ...(thread === undefined ? {} : { thread }),
+      });
+    },
     "files:offerClip": async ([input]) => {
       const kind = (input as Record<string, unknown> | null | undefined)?.["kind"];
       if (kind !== "voice" && kind !== "video") throw new Error("kind must be voice or video");
+      const thread = optionalString(input, "thread");
       return deps.peopleFiles.offerClip({
         conv: collabString(input, "conv"),
         kind,
         data: cappedString(input, "data", 16 * 1024 * 1024),
+        ...(thread === undefined ? {} : { thread }),
+      });
+    },
+    // A file pasted into, or dropped on, the desktop composer: its bytes as base64 (never a
+    // path), held to the same 25 MiB as a picked file before they are decoded.
+    // One request is one control frame (16 MiB with jarvisd on), so a call carries at most
+    // OFFER_DATA_CHUNK_BASE64 of base64; a bigger file arrives as `part` chunks in order (the
+    // caller's `id`, its `index`, and `last`) and is offered when the last one lands.
+    "files:offerData": async ([input]) => {
+      const conv = collabString(input, "conv");
+      const name = cappedString(input, "name", 255);
+      const thread = optionalString(input, "thread");
+      const data = cappedString(input, "data", OFFER_DATA_CHUNK_BASE64);
+      if (!/^[A-Za-z0-9+/]*={0,2}$/.test(data) || data.length % 4 !== 0) {
+        throw new Error("data must be base64");
+      }
+      let bytes = Buffer.from(data, "base64");
+      const part = (input as Record<string, unknown>)["part"];
+      if (part !== undefined) {
+        const p = (part ?? {}) as Record<string, unknown>;
+        const id =
+          typeof p["id"] === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(p["id"]) ? p["id"] : "";
+        const index = p["index"];
+        if (id === "" || typeof index !== "number" || !Number.isSafeInteger(index) || index < 0) {
+          throw new Error("part must have an id and an index");
+        }
+        const now = Date.now();
+        for (const [k, v] of offerParts) if (now - v.at > 120_000) offerParts.delete(k);
+        const key = `${conv}\n${id}`;
+        const held = offerParts.get(key) ?? { chunks: [], size: 0, at: now };
+        if (index !== held.chunks.length || offerParts.size > 8) {
+          offerParts.delete(key);
+          throw new Error("chunks must arrive in order");
+        }
+        if (held.size + bytes.byteLength > FILE_MAX_BYTES) {
+          offerParts.delete(key);
+          throw new Error("Files are limited to 25 MiB");
+        }
+        held.chunks.push(bytes);
+        held.size += bytes.byteLength;
+        held.at = now;
+        if (p["last"] !== true) {
+          offerParts.set(key, held);
+          return { xfers: [] as string[] };
+        }
+        offerParts.delete(key);
+        bytes = Buffer.concat(held.chunks);
+      }
+      if (bytes.byteLength < 1 || bytes.byteLength > FILE_MAX_BYTES) {
+        throw new Error("Files are limited to 25 MiB");
+      }
+      return deps.peopleFiles.offerBytes({
+        conv,
+        name,
+        bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+        ...(thread === undefined ? {} : { thread }),
       });
     },
     "files:media": async ([input], origin) => {
@@ -2150,6 +2391,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       if (o["voice"] !== undefined && typeof o["voice"] !== "boolean") {
         throw new Error("voice must be true or false");
       }
+      const thread = optionalString(input, "thread");
       const staged = await deps.uploads.resolve(origin.deviceId, uploadId);
       if (staged === undefined) throw new Error("That upload is gone");
       try {
@@ -2158,6 +2400,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
           name: staged.name,
           bytes: staged.bytes,
           ...(o["voice"] === true ? { voice: true } : {}),
+          ...(thread === undefined ? {} : { thread }),
         });
       } finally {
         await deps.uploads.release(origin.deviceId, uploadId).catch(() => undefined);

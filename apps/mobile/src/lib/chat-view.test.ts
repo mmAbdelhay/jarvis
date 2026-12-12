@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { setTimeFormat } from "./collab-ui";
+
+// These expectations are written for the 24-hour clock, whatever the machine's locale.
+beforeAll(() => setTimeFormat("24h"));
 import type { ChatMessage } from "./chat-store";
 import { chatRows, directPeer, receiptLine } from "./chat-view";
 
@@ -104,6 +108,7 @@ describe("directPeer", () => {
     kind: "direct" as const,
     members: ["Me", "bob"],
     unread: 0,
+    threadUnread: 0,
     unreachable: [],
     cantReach: [],
   };

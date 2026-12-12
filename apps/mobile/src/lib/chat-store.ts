@@ -18,7 +18,10 @@ export type ChatSummary = {
   kind: "direct" | "group";
   members: string[];
   title?: string;
+  /** Unread in total: the main chat plus replies in threads I am in. */
   unread: number;
+  /** The part of `unread` that is thread replies (the conversation's own pill leaves it out). */
+  threadUnread: number;
   last?: { from: string; at: number; text: string };
   unreachable: string[];
   /** Members' own reports of other members they can't reach (best effort). */
@@ -40,13 +43,66 @@ export type ChatMessage = {
   /** A reply in a thread: the thread's first message. */
   thread?: string;
   /** A thread's first message: how many replies, the newest one's time, who replied. */
+  /** A thread's first message: replies in it I have not read. */
+  threadUnread?: number;
   replies?: number;
   lastReplyAt?: number;
   repliers?: string[];
+  /** A first message that links or tracks a pull request. */
+  pr?: PrInfo;
+  /** A reply that is a PR marker (the chip it shows; `text` is its readable line). */
+  prMarker?: PrManualState | "track";
   reactions: ChatReaction[];
   /** A file announcement ("📎 name [att:<sha256>]"): the file's name and hash, to find its
    *  transfer. `text` then reads "📎 name". */
   att?: { name: string; sha256: string };
+};
+
+/** One thread I am in (started, replied in, or mentioned in), for the Threads list. */
+export type PrStatus =
+  | "waiting-review"
+  | "changes-requested"
+  | "re-review"
+  | "approved"
+  | "merged"
+  | "closed"
+  | "draft";
+export type PrTurn = "me" | "them" | "none";
+export type PrManualState = "changes-requested" | "approved" | "fixed" | "merged" | "closed";
+export type PrEventInfo = { at: number; kind: string; by?: string; comments?: number };
+
+/** A thread that links (or tracks) a pull request. The laptop derives everything: the phone has
+ *  no `gh` and only shows it and posts markers. */
+export type PrInfo = {
+  repo: string;
+  number: number;
+  /** Always rebuilt from repo and number, never taken from the laptop's text. */
+  url: string;
+  mode: "none" | "offered" | "tracking" | "stopped";
+  offeredBy?: string;
+  title?: string;
+  status?: PrStatus;
+  turn?: PrTurn;
+  round?: number;
+  author?: string;
+  github?: "ok" | "unavailable" | "unknown";
+  checkedAt?: number;
+  events?: PrEventInfo[];
+};
+
+export type ThreadSummary = {
+  conv: string;
+  root: string;
+  from: string;
+  at: number;
+  text: string;
+  mine: boolean;
+  replies: number;
+  unread: number;
+  lastReplyAt: number;
+  last?: { from: string; at: number; text: string };
+  repliers: string[];
+  pr?: PrInfo;
 };
 
 export type ChatReaction = { emoji: string; count: number; mine: boolean; by: string[] };
@@ -97,6 +153,8 @@ export type ChatState = {
   phase: "idle" | "loading" | "ready";
   self?: string;
   conversations: ChatSummary[];
+  /** Threads I am in, newest activity first (the Threads list; empty on older laptops). */
+  threads: ThreadSummary[];
   /** The open conversation, or a 1:1 draft to someone with none yet (`to`). */
   open?: { conv: string } | { to: string };
   messages: ChatMessage[];
@@ -105,8 +163,10 @@ export type ChatState = {
   /** xfer ids whose Accept/Decline is in flight. */
   busy: string[];
   error?: MessageKey;
-  /** Who is typing in the open conversation (cleared a few seconds after the last frame). */
+  /** Who is typing in the open conversation's main chat (cleared a few seconds after the last frame). */
   typing: string[];
+  /** Who is typing a reply, by thread root id (frames from older laptops carry none: main chat). */
+  threadTyping: Record<string, string[]>;
   /** Contacts' chosen statuses by lower-case login (empty when the phone may not read them). */
   statuses: Record<string, ContactStatusInfo>;
   scheduled: ScheduledMessage[];
@@ -118,17 +178,26 @@ export type ChatStore = {
   open(): void;
   close(): void;
   refresh(): void;
-  select(conv: string): void;
+  /** Opens a conversation; `thread` also pulls in that thread's root and replies when they are older than the loaded window. */
+  select(conv: string, thread?: string): void;
   /** Opens the 1:1 with `login`, or a draft to them when there is none yet. */
   startDirect(login: string): void;
   back(): void;
+  /** Reloads the Threads list. */
+  loadThreads(): Promise<void>;
+  /** Marks one thread read (opening its screen does this). */
+  markThreadRead(conv: string, root: string): Promise<void>;
   send(text: string, opts?: { thread?: string }): Promise<boolean>;
   react(id: string, emoji: string, on: boolean): Promise<boolean>;
   edit(id: string, text: string): Promise<boolean>;
   remove(id: string): Promise<boolean>;
   pin(id: string, on: boolean): Promise<boolean>;
+  /** Tracks (or stops tracking) a PR thread; the laptop announces it to the thread's members. */
+  prTrack(root: string, on: boolean): Promise<boolean>;
+  /** Posts a PR thread's manual state as a marker reply (the phone never calls GitHub). */
+  prSetState(root: string, state: PrManualState): Promise<boolean>;
   /** Tells the others we are typing (the laptop throttles it). */
-  typing(): void;
+  typing(thread?: string): void;
   /** Send later: at `sendAt`, or when the contact is next online (`whenOnline`, a 1:1). */
   schedule(input: {
     text: string;
@@ -141,7 +210,7 @@ export type ChatStore = {
   gifStatus(): Promise<boolean>;
   gifSearch(query: string, offset?: number): Promise<GifSearch>;
   /** Offers a file staged on the laptop (remote:uploadFile) to the open conversation. */
-  offerUpload(uploadId: string, voice?: boolean): Promise<boolean>;
+  offerUpload(uploadId: string, voice?: boolean, thread?: string): Promise<boolean>;
   /** A clip's or image's bytes, base64, read in ranges; undefined when it cannot be shown. */
   media(xfer: string): Promise<{ mime: string; data: string } | undefined>;
   accept(xfer: string): Promise<void>;
@@ -235,11 +304,118 @@ export function parseConversations(v: unknown): ChatSummary[] | undefined {
       members,
       ...(title === "" ? {} : { title }),
       unread: c.unread,
+      threadUnread: isCount(c.threadUnread) ? Math.min(c.threadUnread, c.unread) : 0,
       ...(isRecord(last) && isLogin(last.from) && isCount(last.at) && typeof last.text === "string"
         ? { last: { from: last.from, at: last.at, text: clean(last.text, 120) } }
         : {}),
       unreachable,
       cantReach,
+    });
+  }
+  return out;
+}
+
+const PR_REPO_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
+const PR_STATUSES = new Set<string>([
+  "waiting-review",
+  "changes-requested",
+  "re-review",
+  "approved",
+  "merged",
+  "closed",
+  "draft",
+]);
+const PR_STATES = new Set<string>(["changes-requested", "approved", "fixed", "merged", "closed"]);
+const PR_EVENTS = new Set<string>([
+  "asked",
+  "changes-requested",
+  "approved",
+  "fixed",
+  "pushed",
+  "merged",
+  "closed",
+]);
+
+/** The PR view a laptop sends; undefined when it is not one (an older laptop sends none). */
+export function parsePr(v: unknown): PrInfo | undefined {
+  if (
+    !isRecord(v) ||
+    typeof v.repo !== "string" ||
+    !PR_REPO_RE.test(v.repo) ||
+    v.repo.startsWith("-") ||
+    typeof v.number !== "number" ||
+    !Number.isSafeInteger(v.number) ||
+    v.number < 1 ||
+    (v.mode !== "none" && v.mode !== "offered" && v.mode !== "tracking" && v.mode !== "stopped")
+  )
+    return undefined;
+  const events = Array.isArray(v.events)
+    ? v.events.slice(-40).flatMap((e): PrEventInfo[] =>
+        isRecord(e) && isCount(e.at) && typeof e.kind === "string" && PR_EVENTS.has(e.kind)
+          ? [
+              {
+                at: e.at,
+                kind: e.kind,
+                ...(isLogin(e.by) ? { by: e.by } : {}),
+                ...(isCount(e.comments) ? { comments: e.comments } : {}),
+              },
+            ]
+          : [],
+      )
+    : undefined;
+  return {
+    repo: v.repo,
+    number: v.number,
+    url: `https://github.com/${v.repo}/pull/${v.number}`,
+    mode: v.mode,
+    ...(isLogin(v.offeredBy) ? { offeredBy: v.offeredBy } : {}),
+    ...(typeof v.title === "string" && v.title !== "" ? { title: clean(v.title, 200) } : {}),
+    ...(typeof v.status === "string" && PR_STATUSES.has(v.status)
+      ? { status: v.status as PrStatus }
+      : {}),
+    ...(v.turn === "me" || v.turn === "them" || v.turn === "none" ? { turn: v.turn } : {}),
+    ...(isCount(v.round) && v.round >= 1 ? { round: v.round } : {}),
+    ...(isLogin(v.author) ? { author: v.author } : {}),
+    ...(v.github === "ok" || v.github === "unavailable" || v.github === "unknown"
+      ? { github: v.github }
+      : {}),
+    ...(isCount(v.checkedAt) ? { checkedAt: v.checkedAt } : {}),
+    ...(events === undefined ? {} : { events }),
+  };
+}
+
+export function parseThreads(v: unknown): ThreadSummary[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: ThreadSummary[] = [];
+  for (const x of v.slice(0, LIST_MAX)) {
+    if (
+      !isRecord(x) ||
+      !isId(x.conv) ||
+      !isId(x.root) ||
+      !isLogin(x.from) ||
+      !isCount(x.at) ||
+      typeof x.text !== "string" ||
+      !isCount(x.replies) ||
+      !isCount(x.unread) ||
+      !isCount(x.lastReplyAt)
+    )
+      return undefined;
+    const last = x.last;
+    out.push({
+      conv: x.conv,
+      root: x.root,
+      from: x.from,
+      at: x.at,
+      text: clean(x.text, 120),
+      mine: x.mine === true,
+      replies: x.replies,
+      unread: x.unread,
+      lastReplyAt: x.lastReplyAt,
+      ...(isRecord(last) && isLogin(last.from) && isCount(last.at) && typeof last.text === "string"
+        ? { last: { from: last.from, at: last.at, text: clean(last.text, 120) } }
+        : {}),
+      repliers: Array.isArray(x.repliers) ? x.repliers.filter(isLogin).slice(0, 8) : [],
+      ...(parsePr(x.pr) === undefined ? {} : { pr: parsePr(x.pr) as PrInfo }),
     });
   }
   return out;
@@ -275,8 +451,15 @@ export function parseMessages(v: unknown): ChatMessage[] | undefined {
       ...(m.pinned === true && m.deleted !== true ? { pinned: true as const } : {}),
       ...(isId(m.thread) ? { thread: m.thread } : {}),
       ...(isCount(m.replies) && m.replies > 0 ? { replies: m.replies } : {}),
+      ...(isCount(m.threadUnread) && m.threadUnread > 0 ? { threadUnread: m.threadUnread } : {}),
       ...(isCount(m.lastReplyAt) ? { lastReplyAt: m.lastReplyAt } : {}),
       ...(Array.isArray(m.repliers) ? { repliers: m.repliers.filter(isLogin).slice(0, 8) } : {}),
+      ...(parsePr(m.pr) === undefined || m.deleted === true ? {} : { pr: parsePr(m.pr) as PrInfo }),
+      ...(isRecord(m.prMarker) &&
+      (m.prMarker.kind === "track" ||
+        (typeof m.prMarker.kind === "string" && PR_STATES.has(m.prMarker.kind)))
+        ? { prMarker: m.prMarker.kind as PrManualState | "track" }
+        : {}),
       ...(att !== null && m.deleted !== true
         ? { att: { name: clean(att[1] as string, 200), sha256: att[2] as string } }
         : {}),
@@ -383,6 +566,8 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
     sending: false,
     busy: [],
     typing: [],
+    threadTyping: {},
+    threads: [],
     statuses: {},
     scheduled: [],
   };
@@ -412,18 +597,31 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
     }
     const from = payload.from;
     if (from.toLowerCase() === state.self?.toLowerCase()) return;
-    const key = from.toLowerCase();
+    const thread =
+      typeof payload.thread === "string" && payload.thread !== "" ? payload.thread : undefined;
+    const login = from.toLowerCase();
+    const key = `${thread ?? ""}\n${login}`;
+    const current = (): string[] =>
+      thread === undefined ? state.typing : (state.threadTyping[thread] ?? []);
+    const put = (list: string[]): void => {
+      if (thread === undefined) {
+        setState({ typing: list });
+        return;
+      }
+      const next = { ...state.threadTyping };
+      if (list.length === 0) delete next[thread];
+      else next[thread] = list;
+      setState({ threadTyping: next });
+    };
     clearTimeout(typingTimers.get(key));
     typingTimers.set(
       key,
       setTimeout(() => {
         typingTimers.delete(key);
-        setState({ typing: state.typing.filter((l) => l.toLowerCase() !== key) });
+        put(current().filter((l) => l.toLowerCase() !== login));
       }, TYPING_SHOW_MS),
     );
-    if (!state.typing.some((l) => l.toLowerCase() === key)) {
-      setState({ typing: [...state.typing, from] });
-    }
+    if (!current().some((l) => l.toLowerCase() === login)) put([...current(), from]);
   }
 
   /** Contacts' chosen statuses: best effort, only where the paired laptop lets this phone read. */
@@ -474,13 +672,52 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
     const conversations = result.ok ? parseConversations(result.value) : undefined;
     if (conversations === undefined) setState({ error: "chat.err.list", phase: "ready" });
     else setState({ conversations, phase: "ready" });
+    // The Threads list is fetched only once something asked for it (the segment, a thread).
+    if (wantThreads) void loadThreads(gen);
   }
+
+  let wantThreads = false;
+
+  async function loadThreads(gen = generation): Promise<void> {
+    const result = await call("chat:threads");
+    if (!attached || gen !== generation) return;
+    // An older laptop has no such channel: the list stays empty.
+    const threads = result.ok ? parseThreads(result.value) : undefined;
+    if (threads !== undefined) setState({ threads });
+  }
+
+  async function markThreadRead(conv: string, root: string): Promise<void> {
+    const t = state.threads.find((x) => x.conv === conv && x.root === root);
+    const read = await call("chat:markThreadRead", [{ conv, root }]);
+    if (!read.ok || !attached) return;
+    // What this thread had unread when the mark went out (the list may have moved meanwhile).
+    const gone = t?.unread ?? 0;
+    setState({
+      threads: state.threads.map((x) =>
+        x.conv === conv && x.root === root ? { ...x, unread: 0 } : x,
+      ),
+      messages: state.messages.map((m) =>
+        m.id === root && m.threadUnread !== undefined ? { ...m, threadUnread: 0 } : m,
+      ),
+      conversations: state.conversations.map((c) =>
+        c.id === conv
+          ? {
+              ...c,
+              unread: Math.max(0, c.unread - gone),
+              threadUnread: Math.max(0, c.threadUnread - gone),
+            }
+          : c,
+      ),
+    });
+  }
+
+  let wantThread: string | undefined;
 
   async function loadOpen(gen = generation): Promise<void> {
     const conv = openConv();
     if (conv === undefined) return;
     const [m, t] = await Promise.all([
-      call("chat:messages", [{ conv }]),
+      call("chat:messages", [wantThread === undefined ? { conv } : { conv, thread: wantThread }]),
       call("files:list", [{ conv }]),
     ]);
     if (!attached || gen !== generation || openConv() !== conv) return;
@@ -491,11 +728,16 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
       return;
     }
     setState({ messages, transfers });
-    if (state.conversations.find((c) => c.id === conv)?.unread) {
-      const read = await call("chat:markRead", [{ conv }]);
+    // Opening the conversation reads its main chat only; thread replies stay unread until
+    // that thread is opened. `unread` keeps the thread part.
+    const open = state.conversations.find((c) => c.id === conv);
+    if (open !== undefined && open.unread - open.threadUnread > 0) {
+      const read = await call("chat:markRead", [{ conv, scope: "main" }]);
       if (read.ok && attached && gen === generation) {
         setState({
-          conversations: state.conversations.map((c) => (c.id === conv ? { ...c, unread: 0 } : c)),
+          conversations: state.conversations.map((c) =>
+            c.id === conv ? { ...c, unread: c.threadUnread } : c,
+          ),
         });
       }
     }
@@ -546,8 +788,9 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
     void loadStatuses(gen);
   }
 
-  function select(conv: string): void {
+  function select(conv: string, thread?: string): void {
     if (!isId(conv)) return;
+    wantThread = thread !== undefined && isId(thread) ? thread : undefined;
     setState({ open: { conv }, messages: [], transfers: [], error: undefined });
     if (attached) void loadOpen();
   }
@@ -588,12 +831,24 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
       visible = false;
       appStateSub?.remove();
       appStateSub = undefined;
-      setState({ phase: "idle", busy: [], sending: false, typing: [] });
+      setState({
+        phase: "idle",
+        busy: [],
+        sending: false,
+        typing: [],
+        threadTyping: {},
+        threads: [],
+      });
     },
     refresh() {
       if (attached) reload();
     },
     select,
+    loadThreads: () => {
+      wantThreads = true;
+      return loadThreads();
+    },
+    markThreadRead,
     startDirect(raw) {
       const login = raw.trim().replace(/^@/, "");
       if (!isLogin(login)) {
@@ -642,9 +897,13 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
     edit: (id, text) => act("chat:edit", { id, text }),
     remove: (id) => act("chat:delete", { id }),
     pin: (id, on) => act("chat:pin", { id, on }),
-    typing() {
+    prTrack: (root, on) => act("chat:prTrack", { root, on }),
+    prSetState: (root, state) => act("chat:prSetState", { root, state }),
+    typing(thread) {
       const conv = openConv();
-      if (conv !== undefined) void call("chat:typing", [{ conv }]);
+      if (conv !== undefined) {
+        void call("chat:typing", [thread === undefined ? { conv } : { conv, thread }]);
+      }
     },
     async schedule(input) {
       const target = state.open;
@@ -705,11 +964,16 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
       if (!result.ok || !isRecord(result.value)) return { ok: false, reason: "failed" };
       return parseGifSearch(result.value);
     },
-    async offerUpload(uploadId, voice) {
+    async offerUpload(uploadId, voice, thread) {
       const conv = openConv();
       if (conv === undefined) return false;
       const result = await call("files:offerUpload", [
-        { conv, uploadId, ...(voice === true ? { voice: true } : {}) },
+        {
+          conv,
+          uploadId,
+          ...(voice === true ? { voice: true } : {}),
+          ...(thread === undefined ? {} : { thread }),
+        },
       ]);
       if (!result.ok) {
         setState({ error: "chat.err.send" });

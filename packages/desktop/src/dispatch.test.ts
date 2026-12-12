@@ -3,6 +3,7 @@ import type { GitProvider, Session, WorkspaceState, WorkspaceTab } from "@jarvis
 import type { RemoteStatus } from "@jarvis/remote";
 import { describe, expect, it, vi } from "vitest";
 import { INVOKE_CHANNELS } from "./channels.js";
+import { MAX_CONTROL_FRAME_BYTES } from "./daemon/control/frames.js";
 import { ELECTRON_BOUND_CHANNELS } from "./desktop-only.js";
 import {
   DEFAULT_REMOTE,
@@ -13,6 +14,7 @@ import {
 } from "./config.js";
 import {
   createDispatchTable,
+  OFFER_DATA_CHUNK_BASE64,
   DESKTOP_ORIGIN,
   invalidArgument,
   TURNS_LIST_MAX,
@@ -2045,6 +2047,10 @@ describe("dispatch table: collab", () => {
       messages: vi.fn(() => []),
       send: vi.fn(async () => ({ conv: "c", id: "i" })),
       markRead: vi.fn(),
+      markThreadsRead: vi.fn(),
+      markThreadRead: vi.fn(),
+      threads: vi.fn(() => []),
+      prThreads: vi.fn(() => []),
       createGroup: vi.fn(async () => ({ conv: "g" })),
       setFiles: vi.fn(),
       react: vi.fn(async () => undefined),
@@ -2154,7 +2160,124 @@ describe("dispatch table: collab", () => {
       }
       await call(table, "chat:markRead", { conv: "c" });
       expect(c.markRead).toHaveBeenCalledWith({ conv: "c" });
+      // The split is opt-in: only a client that says "main" leaves threads alone.
+      await call(table, "chat:markRead", { conv: "c", scope: "main" });
+      expect(c.markRead).toHaveBeenLastCalledWith({ conv: "c", scope: "main" });
+      await expect(call(table, "chat:markRead", { conv: "c", scope: "x" })).rejects.toThrow();
+      await call(table, "chat:markThreadsRead", {});
+      expect(c.markThreadsRead).toHaveBeenLastCalledWith({});
+      await call(table, "chat:markThreadsRead", { conv: "c" });
+      expect(c.markThreadsRead).toHaveBeenLastCalledWith({ conv: "c" });
       await expect(call(table, "chat:markRead", {})).rejects.toThrow();
+      await call(table, "chat:messages", { conv: "c", thread: "t" });
+      expect(c.messages).toHaveBeenLastCalledWith({ conv: "c", thread: "t" });
+      await call(table, "chat:threads", {});
+      expect(c.threads).toHaveBeenLastCalledWith({});
+      await call(table, "chat:threads", { conv: "c", limit: 5 });
+      expect(c.threads).toHaveBeenLastCalledWith({ conv: "c", limit: 5 });
+      await expect(call(table, "chat:threads", { limit: 0 })).rejects.toThrow();
+      await call(table, "chat:markThreadRead", { conv: "c", root: "r" });
+      expect(c.markThreadRead).toHaveBeenCalledWith({ conv: "c", root: "r" });
+      await expect(call(table, "chat:markThreadRead", { conv: "c" })).rejects.toThrow();
+    });
+
+    it("Activity log: lists with a filter, marks read, and reading a chat reads its lines", async () => {
+      const c = chat();
+      const activity = {
+        list: vi.fn(() => ({ entries: [], unread: 2, extra: 1 })),
+        unread: vi.fn(() => 2),
+        markRead: vi.fn(() => 1),
+        readConversation: vi.fn(),
+        readThreads: vi.fn(),
+        readCalls: vi.fn(),
+      };
+      const table = createDispatchTable(
+        fakeDeps({ peopleChat: c as never, activity: activity as never }),
+      );
+      expect(await call(table, "collab:activity", {})).toEqual({
+        entries: [],
+        unread: 2,
+        extra: 1,
+      });
+      await call(table, "collab:activity", { filter: "pr", limit: 5 });
+      expect(activity.list).toHaveBeenLastCalledWith({ filter: "pr", limit: 5 });
+      await expect(call(table, "collab:activity", { filter: "x" })).rejects.toThrow();
+      await expect(call(table, "collab:activity", { limit: 0 })).rejects.toThrow();
+      await call(table, "collab:activityRead", { id: "a1" });
+      expect(activity.markRead).toHaveBeenLastCalledWith({ id: "a1" });
+      await call(table, "collab:activityRead", { all: true });
+      expect(activity.markRead).toHaveBeenLastCalledWith({ all: true });
+      await expect(call(table, "collab:activityRead", {})).rejects.toThrow();
+      // Opening a thread reads its lines even with no unread message (a PR turn from polling).
+      await call(table, "collab:activityRead", { conv: "c", thread: "r" });
+      expect(activity.readConversation).toHaveBeenLastCalledWith({ conv: "c", thread: "r" });
+      await call(table, "collab:activityRead", { conv: "c", thread: "" });
+      expect(activity.readConversation).toHaveBeenLastCalledWith({ conv: "c", thread: "" });
+      await call(table, "inbox:dismissCall", { key: "sara:call1" });
+      expect(activity.readCalls).toHaveBeenCalledWith({ login: "sara" });
+      await call(table, "collab:activity", { before: "a1" });
+      expect(activity.list).toHaveBeenLastCalledWith({ before: "a1" });
+    });
+
+    it("Activity log: empty without a service", async () => {
+      const table = createDispatchTable(fakeDeps({ peopleChat: chat() as never }));
+      expect(await call(table, "collab:activity", {})).toEqual({
+        entries: [],
+        unread: 0,
+        extra: 0,
+      });
+    });
+
+    it("PR review threads: lists by filter, checks shapes before the service", async () => {
+      const c = chat();
+      const prs = {
+        track: vi.fn(async () => undefined),
+        setState: vi.fn(async () => ({ github: "ok" as const })),
+      };
+      const table = createDispatchTable(
+        fakeDeps({ peopleChat: c as never, peoplePrs: prs as never }),
+      );
+      await call(table, "chat:prThreads", {});
+      expect(c.prThreads).toHaveBeenLastCalledWith({});
+      await call(table, "chat:prThreads", { filter: "me" });
+      expect(c.prThreads).toHaveBeenLastCalledWith({ filter: "me" });
+      await expect(call(table, "chat:prThreads", { filter: "x" })).rejects.toThrow();
+      await call(table, "chat:prTrack", { conv: "c", root: "r", on: true });
+      expect(prs.track).toHaveBeenCalledWith({ conv: "c", root: "r", on: true });
+      await expect(call(table, "chat:prTrack", { conv: "c", root: "r" })).rejects.toThrow();
+      await call(table, "chat:prSetState", {
+        conv: "c",
+        root: "r",
+        state: "approved",
+        onGithub: true,
+      });
+      expect(prs.setState).toHaveBeenLastCalledWith({
+        conv: "c",
+        root: "r",
+        state: "approved",
+        onGithub: true,
+      });
+      // A phone's request never submits on GitHub.
+      await callAs(table, REMOTE_ORIGIN, "chat:prSetState", {
+        conv: "c",
+        root: "r",
+        state: "approved",
+        onGithub: true,
+      });
+      expect(prs.setState).toHaveBeenLastCalledWith({ conv: "c", root: "r", state: "approved" });
+      await call(table, "chat:prSetState", { conv: "c", root: "r", state: "fixed" });
+      expect(prs.setState).toHaveBeenLastCalledWith({ conv: "c", root: "r", state: "fixed" });
+      await expect(
+        call(table, "chat:prSetState", { conv: "c", root: "r", state: "nope" }),
+      ).rejects.toThrow();
+      await expect(
+        call(table, "chat:prSetState", {
+          conv: "c",
+          root: "r",
+          state: "approved",
+          onGithub: "yes",
+        }),
+      ).rejects.toThrow();
     });
 
     it("beta 2 chat ops check their shapes before the service", async () => {
@@ -2191,6 +2314,8 @@ describe("dispatch table: collab", () => {
       const prefs = {
         previews: vi.fn(() => true),
         sounds: vi.fn(() => false),
+        volume: vi.fn(() => 55),
+        timeFormat: vi.fn(() => "12h" as const),
         set: vi.fn(async () => true),
       };
       const notifyOnline = vi.fn(() => true);
@@ -2200,10 +2325,21 @@ describe("dispatch table: collab", () => {
       await call(table, "chat:offlineCall", { to: "bob", kind: "video" });
       expect(c.offlineCall).toHaveBeenCalledWith({ to: "bob", kind: "video" });
       await expect(call(table, "chat:offlineCall", { to: "bob", kind: "phone" })).rejects.toThrow();
-      expect(await call(table, "chat:prefs")).toEqual({ previews: true, sounds: false });
+      expect(await call(table, "chat:prefs")).toEqual({
+        previews: true,
+        sounds: false,
+        volume: 55,
+        timeFormat: "12h",
+      });
       await call(table, "chat:setPrefs", { sounds: true });
       expect(prefs.set).toHaveBeenCalledWith({ sounds: true });
+      await call(table, "chat:setPrefs", { volume: 30, timeFormat: "24h" });
+      expect(prefs.set).toHaveBeenCalledWith({ volume: 30, timeFormat: "24h" });
       await expect(call(table, "chat:setPrefs", { sounds: "yes" })).rejects.toThrow();
+      for (const volume of [-1, 101, 40.5, "40"]) {
+        await expect(call(table, "chat:setPrefs", { volume })).rejects.toThrow();
+      }
+      await expect(call(table, "chat:setPrefs", { timeFormat: "13h" })).rejects.toThrow();
       expect(await call(table, "collab:notifyOnline", { login: "bob", on: true })).toEqual({
         on: true,
       });
@@ -2279,6 +2415,17 @@ describe("dispatch table: collab", () => {
         voice: true,
       });
       expect(release).toHaveBeenCalledWith("d1", ID);
+      await callAs(table, REMOTE_ORIGIN, "files:offerUpload", {
+        conv: "c",
+        uploadId: ID,
+        thread: "m1",
+      });
+      expect(f.offerBytes).toHaveBeenLastCalledWith({
+        conv: "c",
+        name: "cat.jpg",
+        bytes: new Uint8Array([1, 2, 3]),
+        thread: "m1",
+      });
       // A desktop origin has files:offer; a bad id, a gone upload, a bad flag are refused.
       await expect(call(table, "files:offerUpload", { conv: "c", uploadId: ID })).rejects.toThrow();
       await expect(
@@ -2295,6 +2442,102 @@ describe("dispatch table: collab", () => {
       await expect(
         callAs(table, REMOTE_ORIGIN, "files:offerUpload", { conv: "c", uploadId: ID }),
       ).rejects.toThrow();
+      expect(f.offerBytes).toHaveBeenCalledTimes(2);
+    });
+
+    it("files:offerData sends pasted bytes, into a thread when given, within the size limit", async () => {
+      const f = files();
+      const table = createDispatchTable(fakeDeps({ peopleFiles: f }));
+      const data = Buffer.from([1, 2, 3, 4]).toString("base64");
+      await call(table, "files:offerData", { conv: "c", name: "shot.png", data });
+      expect(f.offerBytes).toHaveBeenLastCalledWith({
+        conv: "c",
+        name: "shot.png",
+        bytes: new Uint8Array([1, 2, 3, 4]),
+      });
+      await call(table, "files:offerData", { conv: "c", name: "shot.png", data, thread: "m1" });
+      expect(f.offerBytes).toHaveBeenLastCalledWith({
+        conv: "c",
+        name: "shot.png",
+        bytes: new Uint8Array([1, 2, 3, 4]),
+        thread: "m1",
+      });
+      // Not base64, empty, too long (refused before decoding), a bad name or thread.
+      for (const bad of [
+        { conv: "c", name: "a", data: "not base64!" },
+        { conv: "c", name: "a", data: "" },
+        { conv: "c", name: "a", data: "A".repeat(35 * 1024 * 1024) },
+        { conv: "c", name: "a".repeat(256), data },
+        { conv: "c", name: 7, data },
+        { conv: "c", name: "a", data, thread: "" },
+        { name: "a", data },
+      ]) {
+        await expect(call(table, "files:offerData", bad)).rejects.toThrow();
+      }
+      expect(f.offerBytes).toHaveBeenCalledTimes(2);
+    });
+
+    it("files:offerData takes a 20 MiB file as ordered chunks, each under the daemon's frame", async () => {
+      const f = files();
+      const table = createDispatchTable(fakeDeps({ peopleFiles: f }));
+      expect(OFFER_DATA_CHUNK_BASE64).toBeLessThan(MAX_CONTROL_FRAME_BYTES - 1024);
+      const chunk = (n: number): string => Buffer.alloc(n, 7).toString("base64");
+      const size = 8 * 1024 * 1024 - 2;
+      const rest = 20 * 1024 * 1024 - 2 * size;
+      const part = (index: number, last: boolean) => ({ id: "u1", index, last });
+      await call(table, "files:offerData", {
+        conv: "c",
+        name: "big.bin",
+        data: chunk(size),
+        part: part(0, false),
+      });
+      await call(table, "files:offerData", {
+        conv: "c",
+        name: "big.bin",
+        data: chunk(size),
+        part: part(1, false),
+      });
+      expect(f.offerBytes).not.toHaveBeenCalled();
+      await call(table, "files:offerData", {
+        conv: "c",
+        name: "big.bin",
+        data: chunk(rest),
+        part: part(2, true),
+        thread: "m1",
+      });
+      expect(f.offerBytes).toHaveBeenCalledTimes(1);
+      const sent = (f.offerBytes.mock.calls as unknown as unknown[][])[0]?.[0] as {
+        bytes: Uint8Array;
+        thread?: string;
+      };
+      expect(sent.bytes.byteLength).toBe(20 * 1024 * 1024);
+      expect(sent.thread).toBe("m1");
+      // A single call over the cap, a chunk out of order, and a total over 25 MiB are refused.
+      await expect(
+        call(table, "files:offerData", {
+          conv: "c",
+          name: "x",
+          data: "A".repeat(OFFER_DATA_CHUNK_BASE64 + 4),
+        }),
+      ).rejects.toThrow();
+      await expect(
+        call(table, "files:offerData", {
+          conv: "c",
+          name: "x",
+          data: chunk(3),
+          part: part(1, true),
+        }),
+      ).rejects.toThrow();
+      for (let i = 0; i < 4; i++) {
+        const r = call(table, "files:offerData", {
+          conv: "c",
+          name: "x",
+          data: chunk(size),
+          part: { id: "u2", index: i, last: false },
+        });
+        if (i < 3) await r;
+        else await expect(r).rejects.toThrow();
+      }
       expect(f.offerBytes).toHaveBeenCalledTimes(1);
     });
 
@@ -2303,6 +2546,23 @@ describe("dispatch table: collab", () => {
       const table = createDispatchTable(fakeDeps({ peopleFiles: f }));
       await call(table, "files:offer", { conv: "c", path: "/tmp/a" });
       expect(f.offer).toHaveBeenCalledWith({ conv: "c", path: "/tmp/a" });
+      await call(table, "files:offer", { conv: "c", path: "/tmp/a", thread: "m1" });
+      expect(f.offer).toHaveBeenLastCalledWith({ conv: "c", path: "/tmp/a", thread: "m1" });
+      await call(table, "files:offerClip", {
+        conv: "c",
+        kind: "voice",
+        data: "AAAA",
+        thread: "m1",
+      });
+      expect(f.offerClip).toHaveBeenLastCalledWith({
+        conv: "c",
+        kind: "voice",
+        data: "AAAA",
+        thread: "m1",
+      });
+      await expect(
+        call(table, "files:offer", { conv: "c", path: "/tmp/a", thread: "" }),
+      ).rejects.toThrow();
       await call(table, "files:accept", { xfer: "x" });
       expect(f.accept).toHaveBeenCalledWith({ xfer: "x" });
       await call(table, "files:decline", { xfer: "x" });

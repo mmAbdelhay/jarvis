@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alertPolicy, createOnlineWatch } from "./collab-alerts.js";
+import { alertPolicy, createOnlineWatch, pushKindOf } from "./collab-alerts.js";
 
 describe("alertPolicy", () => {
   it("rings calls whatever the status (the call service already declines under DND)", () => {
@@ -36,5 +36,14 @@ describe("createOnlineWatch", () => {
     w.set("x", true);
     w.set("x", false);
     expect(w.has("x")).toBe(false);
+  });
+});
+
+describe("pushKindOf", () => {
+  it("tags a chat message push so the phone's message-sound switch can silence it", () => {
+    expect(pushKindOf("message")).toBe("chat");
+    expect(pushKindOf("call")).toBe("call");
+    expect(pushKindOf("missed-call")).toBeUndefined();
+    expect(pushKindOf("other")).toBeUndefined();
   });
 });

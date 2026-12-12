@@ -135,7 +135,8 @@ describe("createChatStore", () => {
     await answer(socket, "files:list", [OFFER]);
     expect(store.get().messages.map((m) => m.text)).toEqual(["hi"]);
     expect(store.get().transfers.map((x) => x.name)).toEqual(["notes.txt"]);
-    expect(reqs(socket, "chat:markRead")[0]?.a).toEqual([{ conv: CONV }]);
+    // Main chat only: thread replies keep their own marks (an unscoped call reads them too).
+    expect(reqs(socket, "chat:markRead")[0]?.a).toEqual([{ conv: CONV, scope: "main" }]);
     await answer(socket, "chat:markRead", null);
     expect(store.get().conversations[0]?.unread).toBe(0);
   });
@@ -354,6 +355,19 @@ describe("chat store: beta 2 actions", () => {
     expect(reqs(socket, "chat:pin")[0]?.a).toEqual([{ conv: CONV, id: ID, on: false }]);
   });
 
+  it("track and PR states go to the laptop as markers for the open conversation", async () => {
+    const { store, socket } = await opened();
+    void store.prTrack(ID, true);
+    await flush();
+    expect(reqs(socket, "chat:prTrack")[0]?.a).toEqual([{ conv: CONV, root: ID, on: true }]);
+    await answer(socket, "chat:prTrack", null);
+    void store.prSetState(ID, "approved");
+    await flush();
+    expect(reqs(socket, "chat:prSetState")[0]?.a).toEqual([
+      { conv: CONV, root: ID, state: "approved" },
+    ]);
+  });
+
   it("an action the laptop refuses says so and changes nothing", async () => {
     const { store, socket } = await opened();
     const done = store.edit(ID, "x");
@@ -453,6 +467,17 @@ describe("chat store: beta 2 actions", () => {
     expect(await p).toBe(true);
   });
 
+  it("files:offerUpload carries the thread of a thread screen", async () => {
+    const { store, socket } = await opened();
+    const p = store.offerUpload("a".repeat(32), false, "m1");
+    await flush();
+    expect(reqs(socket, "files:offerUpload")[0]?.a).toEqual([
+      { conv: CONV, uploadId: "a".repeat(32), thread: "m1" },
+    ]);
+    await answer(socket, "files:offerUpload", { xfers: ["x"] });
+    expect(await p).toBe(true);
+  });
+
   it("reads a clip's bytes in ranges and joins them", async () => {
     const { store, socket } = await opened();
     const p = store.media(XFER);
@@ -500,6 +525,31 @@ describe("chat store: beta 2 actions", () => {
     store.close();
   });
 
+  it("keeps thread typing apart from the main chat, and tells the laptop which thread", async () => {
+    const { store, socket } = await opened();
+    const typed = async (p: Record<string, unknown>) => {
+      seq += 1;
+      socket.emit({
+        kind: "message",
+        text: encodeMessage({ t: "psh", ch: "chat:typingUpdate", seq, p }),
+      });
+      await flush();
+    };
+    await typed({ conv: CONV, from: "bob", thread: "t".repeat(22) });
+    expect(store.get().typing).toEqual([]);
+    expect(store.get().threadTyping).toEqual({ ["t".repeat(22)]: ["bob"] });
+    await typed({ conv: CONV, from: "carol" });
+    expect(store.get().typing).toEqual(["carol"]);
+    store.typing("t".repeat(22));
+    store.typing();
+    await flush();
+    const sent = reqs(socket, "chat:typing").map((r) => r.a);
+    expect(sent).toContainEqual([{ conv: CONV, thread: "t".repeat(22) }]);
+    expect(sent).toContainEqual([{ conv: CONV }]);
+    store.close();
+    expect(store.get().threadTyping).toEqual({});
+  });
+
   it("reads contacts' chosen statuses when the laptop lets the phone", async () => {
     const { store, socket } = await openLoaded();
     await answer(socket, "status:get", {
@@ -513,6 +563,124 @@ describe("chat store: beta 2 actions", () => {
       emoji: "🏝",
       text: "Out until Sun",
       until: 9,
+    });
+  });
+
+  describe("threads", () => {
+    it("does not fetch the Threads list until something asks for it", async () => {
+      const { socket } = await openLoaded();
+      await flush();
+      expect(reqs(socket, "chat:threads")).toHaveLength(0);
+    });
+
+    const ROOT = "r".repeat(22);
+    const THREAD = {
+      conv: CONV,
+      root: ROOT,
+      from: "bob",
+      at: 5,
+      text: "first",
+      mine: false,
+      replies: 2,
+      unread: 2,
+      lastReplyAt: 9,
+      last: { from: "bob", at: 9, text: "later" },
+      repliers: ["bob"],
+    };
+
+    it("parses a root's unread replies and clears them when the thread is read", async () => {
+      const env = createEnv();
+      const store = createChatStore({ client: env.client });
+      store.open();
+      await flush();
+      await answer(env.socket, "collab:status", { state: "signed-in", login: "me" });
+      await answer(env.socket, "chat:list", [{ ...SUMMARY, unread: 3, threadUnread: 2 }]);
+      void store.loadThreads();
+      await flush();
+      await answer(env.socket, "chat:threads", [THREAD]);
+      store.select(CONV);
+      await flush();
+      await answer(env.socket, "chat:messages", [
+        { ...MESSAGE, id: ROOT, replies: 2, threadUnread: 2 },
+      ]);
+      await answer(env.socket, "files:list", []);
+      await answer(env.socket, "chat:markRead", null);
+      expect(store.get().messages[0]?.threadUnread).toBe(2);
+      const done = store.markThreadRead(CONV, ROOT);
+      await flush();
+      await answer(env.socket, "chat:markThreadRead", null);
+      await done;
+      expect(store.get().messages[0]?.threadUnread).toBe(0);
+    });
+
+    it("opening a thread asks for its root and replies too", async () => {
+      const { store, socket } = await openLoaded();
+      store.select(CONV, "r".repeat(22));
+      await flush();
+      expect(reqs(socket, "chat:messages")[0]?.a).toEqual([{ conv: CONV, thread: "r".repeat(22) }]);
+    });
+
+    it("loads the Threads list with the conversation list, and parses threadUnread", async () => {
+      const env = createEnv();
+      const store = createChatStore({ client: env.client });
+      store.open();
+      await flush();
+      await answer(env.socket, "collab:status", { state: "signed-in", login: "me" });
+      await answer(env.socket, "chat:list", [{ ...SUMMARY, unread: 3, threadUnread: 2 }]);
+      void store.loadThreads();
+      await flush();
+      await answer(env.socket, "chat:threads", [THREAD]);
+      expect(store.get().conversations[0]?.threadUnread).toBe(2);
+      expect(store.get().threads.map((t) => [t.root, t.unread, t.replies])).toEqual([[ROOT, 2, 2]]);
+    });
+
+    it("opening the conversation reads the main chat only and keeps the thread part", async () => {
+      const env = createEnv();
+      const store = createChatStore({ client: env.client });
+      store.open();
+      await flush();
+      await answer(env.socket, "collab:status", { state: "signed-in", login: "me" });
+      await answer(env.socket, "chat:list", [{ ...SUMMARY, unread: 3, threadUnread: 2 }]);
+      store.select(CONV);
+      await flush();
+      await answer(env.socket, "chat:messages", [MESSAGE]);
+      await answer(env.socket, "files:list", []);
+      expect(reqs(env.socket, "chat:markRead")).toHaveLength(1);
+      await answer(env.socket, "chat:markRead", null);
+      expect(store.get().conversations[0]).toMatchObject({ unread: 2, threadUnread: 2 });
+    });
+
+    it("does not mark the conversation read when only thread replies are unread", async () => {
+      const env = createEnv();
+      const store = createChatStore({ client: env.client });
+      store.open();
+      await flush();
+      await answer(env.socket, "collab:status", { state: "signed-in", login: "me" });
+      await answer(env.socket, "chat:list", [{ ...SUMMARY, unread: 2, threadUnread: 2 }]);
+      store.select(CONV);
+      await flush();
+      await answer(env.socket, "chat:messages", [MESSAGE]);
+      await answer(env.socket, "files:list", []);
+      expect(reqs(env.socket, "chat:markRead")).toHaveLength(0);
+    });
+
+    it("markThreadRead clears that thread and takes its replies off the totals", async () => {
+      const env = createEnv();
+      const store = createChatStore({ client: env.client });
+      store.open();
+      await flush();
+      await answer(env.socket, "collab:status", { state: "signed-in", login: "me" });
+      await answer(env.socket, "chat:list", [{ ...SUMMARY, unread: 3, threadUnread: 2 }]);
+      void store.loadThreads();
+      await flush();
+      await answer(env.socket, "chat:threads", [THREAD]);
+      const done = store.markThreadRead(CONV, ROOT);
+      await flush();
+      expect(reqs(env.socket, "chat:markThreadRead")[0]?.a).toEqual([{ conv: CONV, root: ROOT }]);
+      await answer(env.socket, "chat:markThreadRead", null);
+      await done;
+      expect(store.get().threads[0]?.unread).toBe(0);
+      expect(store.get().conversations[0]).toMatchObject({ unread: 1, threadUnread: 0 });
     });
   });
 });

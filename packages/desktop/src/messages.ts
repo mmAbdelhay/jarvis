@@ -2425,6 +2425,17 @@ export const MESSAGES = {
       soundsDesc: ar
         ? "صوت قصير لكل رسالة جديدة. المكالمات ترن دائمًا، إلا في وضع عدم الإزعاج."
         : "A short sound for each new message. Calls always ring, except in Do not disturb.",
+      volumeTitle: ar ? "مستوى صوت الإشعارات" : "Notification volume",
+      volumeDesc: ar
+        ? "مستوى صوت رسالة جديدة. المكالمات لها رنينها الخاص."
+        : "How loud the new-message sound is. Calls ring on their own.",
+      timeFormatTitle: ar ? "تنسيق الوقت" : "Time format",
+      timeFormatDesc: ar
+        ? "كيف تظهر الأوقات في الدردشة والمكالمات وصندوق الوارد."
+        : "How times show in chat, calls and the Inbox.",
+      timeAuto: ar ? "تلقائي (النظام)" : "Automatic (system)",
+      time12: ar ? "12 ساعة" : "12-hour",
+      time24: ar ? "24 ساعة" : "24-hour",
       testTitle: ar ? "إشعارات سطح المكتب" : "Desktop notifications",
       testNote: ar
         ? "إن لم يظهر شيء، فإشعارات Jarvis متوقفة في إعدادات النظام ← الإشعارات."
@@ -2433,6 +2444,13 @@ export const MESSAGES = {
       testSent: ar
         ? "تم الإرسال. إن لم يظهر، فعّل إشعارات Jarvis في إعدادات النظام ← الإشعارات."
         : "Sent. If it didn't appear, allow notifications for Jarvis in System Settings → Notifications.",
+      testBlocked: ar
+        ? "رفض النظام الإشعار. افتح إعدادات النظام ← الإشعارات ← Jarvis وفعّل السماح بالإشعارات."
+        : "The system refused the notification. Open System Settings → Notifications → Jarvis and turn on Allow notifications.",
+      testWaiting: ar ? "بانتظار النظام…" : "Waiting for the system…",
+      testUnconfirmed: ar
+        ? "لا رد من النظام. إن لم يظهر شيء، فعّل إشعارات Jarvis في إعدادات النظام ← الإشعارات."
+        : "No answer from the system. If nothing appeared, allow Jarvis in the system notification settings (macOS: System Settings → Notifications).",
       testUnsupported: ar
         ? "هذا النظام لا يدعم إشعارات سطح المكتب."
         : "This system has no desktop notifications.",
@@ -3074,6 +3092,16 @@ export const MESSAGES = {
         ? "تُرسل المقاطع كملفات: يجب أن تكونا متصلين، ويقبلها الطرف الآخر ليشغّلها."
         : "Clips go as files: you both need to be online, and they accept it to play it.",
       clipTooBig: ar ? "المقطع كبير جدًا للإرسال." : "That clip is too large to send.",
+      attachmentsDropped: (n: number): string =>
+        ar
+          ? `${n} من المرفقات كانت لمحادثة أخرى ولم تُرسل.`
+          : `${n} ${n === 1 ? "file was" : "files were"} for another chat and ${n === 1 ? "wasn't" : "weren't"} sent.`,
+      fileEmpty: ar ? "الملف فارغ، ولا يمكن إرساله." : "That file is empty and can't be sent.",
+      openConversationFirst: ar ? "افتح محادثة أولًا." : "Open a conversation first.",
+      removeAttachment: ar ? "إزالة المرفق" : "Remove attachment",
+      fileTooBig: ar
+        ? "الملف أكبر من 25 ميغابايت، الحد الأقصى للإرسال."
+        : "That file is over 25 MiB, the limit for sending.",
       typing: (who: string): string => (ar ? `${who} يكتب…` : `${who} is typing…`),
       typingMany: ar ? "عدة أشخاص يكتبون…" : "Several people are typing…",
       react: ar ? "تفاعل" : "React",
@@ -3097,7 +3125,135 @@ export const MESSAGES = {
       lastReply: (time: string): string => (ar ? `آخر رد ${time}` : `Last reply ${time}`),
       thread: ar ? "سلسلة" : "Thread",
       closeThread: ar ? "إغلاق السلسلة" : "Close thread",
+      resizeThread: ar ? "تغيير عرض السلسلة" : "Resize thread panel",
       replyPlaceholder: ar ? "رد…" : "Reply…",
+      threadUnreadAria: (n: number): string =>
+        ar ? `${n} ردود غير مقروءة` : `${n} unread ${n === 1 ? "reply" : "replies"}`,
+      threadNew: (n: number): string => (ar ? `${n} جديدة` : `${n} new`),
+      newMessages: (n: number): string =>
+        ar ? `↓ ${n} رسائل جديدة` : `↓ ${n} new ${n === 1 ? "message" : "messages"}`,
+      jumpLatest: ar ? "↓ الانتقال إلى الأحدث" : "↓ Jump to latest",
+      jumpLatestAria: ar ? "الانتقال إلى أحدث رسالة" : "Jump to the latest message",
+      chatZoom: ar ? "حجم المحادثة" : "Chat zoom",
+      chatZoomShort: "Aa",
+      chatZoomPercent: (n: number): string => `${n}%`,
+      chatZoomWide: ar ? "استخدام العرض الكامل" : "Use the full width",
+      chatZoomHint: (mod: string): string =>
+        ar
+          ? `${mod}+ / ${mod}− / ${mod}0 أثناء تركيز المحادثة. يتغير حجم المحادثة فقط.`
+          : `${mod}+ / ${mod}− / ${mod}0 while the chat has focus. Only the chat changes size.`,
+      activityTitle: ar ? "النشاط" : "Activity",
+      activityOpen: ar ? "النشاط" : "Activity",
+      activityOpenAria: (n: number): string =>
+        ar ? `النشاط، ${n} غير مقروء` : `Activity, ${n} unread`,
+      activityMore: ar ? "عرض المزيد" : "Show more",
+      activityMarkAll: ar ? "تعليم الكل كمقروء" : "Mark all read",
+      activityAll: ar ? "الكل" : "All",
+      activityUnread: ar ? "غير مقروءة" : "Unread",
+      activityMentions: ar ? "الإشارات" : "Mentions",
+      activityThreads: ar ? "السلاسل" : "Threads",
+      activityPrs: ar ? "PR" : "PRs",
+      activityCalls: ar ? "المكالمات" : "Calls",
+      activityEmpty: ar
+        ? "لا نشاط بعد. كل ما يُرسل لك إشعارًا يظهر هنا لمدة 30 يومًا."
+        : "Nothing yet. Everything that notifies you shows up here for 30 days.",
+      activityNoUnread: ar ? "لا نشاط غير مقروء." : "Nothing unread.",
+      activityNoMatch: ar ? "لا شيء في هذا التصنيف." : "Nothing in this filter.",
+      threadsTitle: ar ? "السلاسل" : "Threads",
+      threadsHint: ar ? "كل السلاسل التي تشارك فيها" : "Every thread you are in",
+      threadsAll: ar ? "الكل" : "All",
+      threadsUnread: ar ? "غير مقروءة" : "Unread",
+      threadsPr: ar ? "مراجعات PR" : "PR reviews",
+      threadsMarkAll: ar ? "تعليم الكل كمقروء" : "Mark all read",
+      threadsWaitMe: ar ? "بانتظاري" : "Waiting on me",
+      threadsWaitThem: ar ? "بانتظارهم" : "Waiting on them",
+      threadsDone: ar ? "منتهية" : "Done",
+      threadsNoPr: ar
+        ? "لا مراجعات PR متتبَّعة. افتح رابط PR في محادثة واختر «تتبع كمراجعة PR»."
+        : "No PR reviews tracked. Open a PR link in a chat and choose Track as PR review.",
+      prStatus: (status: string): string =>
+        (
+          ({
+            "waiting-review": ar ? "بانتظار المراجعة" : "Waiting for review",
+            "changes-requested": ar ? "مطلوب تعديلات" : "Changes requested",
+            "re-review": ar ? "مطلوب إعادة مراجعة" : "Re-review requested",
+            approved: ar ? "تمت الموافقة" : "Approved",
+            merged: ar ? "تم الدمج" : "Merged",
+            closed: ar ? "مغلق" : "Closed",
+            draft: ar ? "مسودة" : "Draft",
+          }) as Record<string, string>
+        )[status] ?? status,
+      prTurn: (turn: string, status: string): string => {
+        if (turn === "me") {
+          const why: Record<string, string> = {
+            "waiting-review": ar ? "مراجعة" : "review",
+            "re-review": ar ? "إعادة مراجعة" : "re-review",
+            "changes-requested": ar ? "تعديل" : "fix",
+            approved: ar ? "دمج" : "merge",
+            draft: ar ? "إنهاء" : "finish",
+          };
+          const w = why[status];
+          return ar
+            ? `دورك${w === undefined ? "" : ` · ${w}`}`
+            : `Your turn${w === undefined ? "" : ` · ${w}`}`;
+        }
+        if (turn === "them") return ar ? "بانتظارهم" : "Waiting on them";
+        return ar ? "منتهية" : "Done";
+      },
+      prRound: (n: number): string => (ar ? `الجولة ${n}` : `Round ${n}`),
+      prTrack: ar ? "تتبع كمراجعة PR" : "Track as PR review",
+      prOffer: (who: string): string =>
+        ar ? `${who} يتتبع هذه المراجعة` : `${who} tracks this PR review`,
+      prOfferTrack: ar ? "تتبع" : "Track",
+      prOfferNotNow: ar ? "ليس الآن" : "Not now",
+      prApprove: ar ? "موافقة" : "Approve",
+      prRequestChanges: ar ? "طلب تعديلات" : "Request changes",
+      prFixed: ar ? "تم التعديل · إعادة مراجعة" : "Fixed · re-review",
+      prOpenGh: ar ? "فتح على GitHub" : "Open on GitHub",
+      prMore: ar ? "المزيد" : "More",
+      prMarkMerged: ar ? "تعليم كمدموج" : "Mark merged",
+      prMarkClosed: ar ? "تعليم كمغلق" : "Mark closed",
+      prStop: ar ? "إيقاف التتبع" : "Stop tracking",
+      prAlsoGh: ar ? "وعلى GitHub أيضًا" : "Also on GitHub",
+      prGhUnavailable: ar
+        ? "حالة GitHub غير متاحة (العلامات فقط)"
+        : "GitHub status unavailable (markers only)",
+      prChecked: (time: string): string => (ar ? `آخر فحص ${time}` : `checked ${time}`),
+      prGhFailed: (why: string): string =>
+        ar
+          ? `تعذّر إرسال المراجعة إلى GitHub: ${why}`
+          : `Could not post the review on GitHub: ${why}`,
+      prMarker: (kind: string): string =>
+        (
+          ({
+            track: ar ? "تتبع مراجعة PR" : "Tracking PR review",
+            "changes-requested": ar ? "طلب تعديلات" : "Requested changes",
+            approved: ar ? "وافق" : "Approved",
+            fixed: ar ? "تم التعديل · جاهز لإعادة المراجعة" : "Fixed · ready for re-review",
+            merged: ar ? "تم الدمج" : "Merged",
+            closed: ar ? "أُغلق" : "Closed",
+          }) as Record<string, string>
+        )[kind] ?? kind,
+      prEvent: (kind: string, by: string, comments?: number): string => {
+        const n = comments === undefined ? "" : ` · ${comments}`;
+        const text: Record<string, string> = {
+          asked: ar ? `${by} طلب مراجعة` : `${by} asked for review`,
+          "changes-requested": ar ? `${by} طلب تعديلات${n}` : `${by} requested changes${n}`,
+          approved: ar ? `${by} وافق` : `${by} approved`,
+          fixed: ar ? `${by} عدّل · إعادة مراجعة` : `${by} fixed · re-review`,
+          pushed: ar ? `${by} دفع تعديلات · إعادة مراجعة` : `${by} pushed fixes · re-review`,
+          merged: ar ? "تم الدمج" : "Merged",
+          closed: ar ? "أُغلق" : "Closed",
+        };
+        return text[kind] ?? kind;
+      },
+      threadsEmpty: ar
+        ? "لا سلاسل بعد. السلاسل التي تبدأها أو ترد فيها أو يُشار إليك فيها تظهر هنا."
+        : "No threads yet. Threads you start, reply in or are mentioned in show up here.",
+      threadsNoUnread: ar ? "لا سلاسل غير مقروءة." : "No unread threads.",
+      threadsIn: (name: string): string => (ar ? `في ${name}` : `in ${name}`),
+      threadsOpen: ar ? "فتح السلسلة" : "Open thread",
+      threadsYou: ar ? "أنت" : "You",
       newMarker: ar ? "جديد" : "New",
       pinnedCount: (n: number): string => (ar ? `${n} مثبّتة` : `${n} pinned`),
       pinnedTitle: ar ? "الرسائل المثبّتة" : "Pinned messages",
@@ -5071,6 +5227,8 @@ export const MESSAGES = {
         return language === "ar" ? "ردّ جارفيس على رسالتك." : "Jarvis replied to your message.";
       case "call":
         return language === "ar" ? "مكالمة واردة." : "Incoming call.";
+      case "chat":
+        return language === "ar" ? "رسالة جديدة." : "New message.";
       case "review-comment":
         return language === "ar"
           ? `تعليق مراجعة جديد على ${prLabel}.`

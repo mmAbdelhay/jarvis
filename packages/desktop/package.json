@@ -10,7 +10,7 @@
     "build": "tsc -b ../../tsconfig.json && node scripts/build-stamp.mjs && pnpm --filter @jarvis/partyline-host bundle && pnpm --filter @jarvis/coedit-extension bundle && pnpm --filter @jarvis/rendezvous bundle && node scripts/copy-vendor.mjs && pnpm --dir ../../apps/mobile export:web && node scripts/copy-web.mjs",
     "start": "pnpm run build && node scripts/start.mjs",
     "package": "node scripts/package.mjs",
-    "package:mac": "pnpm run build && electron-builder --mac --arm64 --config electron-builder.yml",
+    "package:mac": "pnpm run build && electron-builder --mac --arm64 --config electron-builder.yml && node scripts/verify-mac-signature.mjs",
     "package:linux": "pnpm run build && electron-builder --linux --x64 --config electron-builder.yml",
     "package:win": "pnpm run build && electron-builder --win --x64 --config electron-builder.yml"
   },

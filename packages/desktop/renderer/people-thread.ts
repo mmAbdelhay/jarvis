@@ -6,6 +6,7 @@
 // Everything a contact wrote is untrusted: message text goes through chat-markup.ts, which builds
 // nodes with textContent only; names and logins are cleaned and isolated in <bdi>; GIFs and clips
 // arrive as data/blob URLs the core fetched or read, never as remote URLs in the page.
+import { hostPlatform } from "./keys.js";
 import type { Contact, Grant } from "@jarvis/core";
 import type { ChatMessageView, ScheduledView } from "../src/core/collab-chat.js";
 import type { TransferView } from "../src/core/collab-files.js";
@@ -30,6 +31,7 @@ import {
   renderMarkup,
 } from "./chat-markup.js";
 import { REASONS, cleanText, formatSize } from "./collab-text.js";
+import { type PrActions, isTracked, prHeader, prMarkerChip, prOffer, prPill } from "./people-pr.js";
 import { icon } from "./collab-icons.js";
 import { avatar, bdi } from "./collab-ui.js";
 import { contactDisplay, contactLine, renderOooBanner } from "./status-ui.js";
@@ -55,9 +57,31 @@ import {
   selKey,
   selectedConv,
 } from "./people-shared.js";
+import {
+  followDecision,
+  isAtBottom,
+  isTextTarget,
+  jumpPill,
+  scrollBoxToEnd,
+  settleStick,
+} from "./chat-scroll.js";
+import {
+  type ChatZoom,
+  ZOOM_STEPS,
+  floatPlacement,
+  loadChatZoom,
+  saveChatZoom,
+  stepZoom,
+} from "./chat-zoom.js";
+import {
+  SIDE_DEFAULT_PX,
+  clampSideWidth,
+  loadSideWidth,
+  saveSideWidth,
+  widthFromPointer,
+} from "./chat-side-width.js";
 
 const MAX_SNIPPET_LINES = 200;
-const NEAR_BOTTOM_PX = 80;
 /** Consecutive messages from one sender within this run together (no repeated name). */
 const RUN_MS = 5 * 60_000;
 const TYPING_SHOW_MS = 6_000;
@@ -78,6 +102,22 @@ export type PeopleThread = {
   setDraft(text: string): void;
   /** Drops any recording in progress (conversation switch, route change, dispose). */
   cancelRecording(): void;
+  /** Frees what the thread put on the document (its composers' listeners). */
+  dispose(): void;
+  /** The People route (or the window) came back into sight: finish a scroll that was deferred. */
+  onShown(): void;
+  /** True when the main feed shows its newest message (for a jump-to-latest control). */
+  isAtBottom(): boolean;
+  /** Scrolls the main feed and the open thread to their newest message. */
+  scrollToLatest(): void;
+  /** The thread whose panel is open now (its first message's id). */
+  openThreadId(): string | undefined;
+  /** Opens a thread's panel; its first message must be in the loaded messages. */
+  openThread(root: string): void;
+  /** The Activity log changed (a PR turn found by polling): an open thread reads its lines again. */
+  activityChanged(): void;
+  /** Chat zoom, a step up (1), down (-1) or back to 100% (0): ⌘+ ⌘− ⌘0 inside People. */
+  zoomBy(dir: -1 | 0 | 1): void;
 };
 
 /** "Sent" / "Delivered" / "Read": the English words are shared with mobile and the tests. */
@@ -120,6 +160,19 @@ const WAVE_DECODE_MAX_BYTES = 2 * 1024 * 1024;
 const VOICE_MAX_SEC = 5 * 60 + 5;
 const VIDEO_MAX_SEC = 2 * 60 + 5;
 
+/** A clipboard screenshot arrives as "image.png": it gets a name that sorts by time. */
+export function pastedName(file: File, now = new Date()): string {
+  const generic = /^image\.(png|jpe?g|gif|webp)$/i.exec(file.name);
+  if (file.name !== "" && generic === null) return file.name;
+  const p = (n: number): string => String(n).padStart(2, "0");
+  const stamp = `${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}`;
+  const ext = generic?.[1]?.toLowerCase() ?? (file.type.split("/")[1] || "bin");
+  return `pasted-${stamp}.${ext}`;
+}
+
+/** One chunk of a big file: a multiple of 3 so every chunk is whole base64, about 8 MiB. */
+const OFFER_CHUNK_BYTES = 8 * 1024 * 1024 - 2;
+
 function base64Of(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -154,6 +207,8 @@ export function createThread(ctx: Ctx): PeopleThread {
   thread.setAttribute("role", "log");
   const typingLine = el("div", "chat-typing");
   typingLine.setAttribute("aria-live", "polite");
+  const sideTypingLine = el("div", "chat-typing chat-typing--side");
+  sideTypingLine.setAttribute("aria-live", "polite");
   const popHost = el("div", "people-pop-host");
   popHost.hidden = true;
   const errorSlot = el("div", "people-error people-error--slot");
@@ -164,9 +219,28 @@ export function createThread(ctx: Ctx): PeopleThread {
   const scheduledHost = el("div", "chat-scheduled");
   const side = el("aside", "chat-side");
   side.hidden = true;
+  const sideHandle = el("div", "chat-side-handle");
+  sideHandle.setAttribute("role", "separator");
+  sideHandle.setAttribute("aria-orientation", "vertical");
+  sideHandle.setAttribute("aria-label", T().resizeThread);
+  sideHandle.tabIndex = 0;
+  sideHandle.setAttribute("aria-valuemin", "320");
   const sideTop = el("div", "chat-side-h");
   const sideList = el("div", "chat-side-list");
+  const sidePr = el("div", "pr-head-host");
+  sidePr.hidden = true;
   const floating = el("div", "chat-float");
+  /** "↓ N new messages" / "↓ Jump to latest": a zero-height row over the end of a feed. */
+  const jumpButton = (): { wrap: HTMLElement; button: HTMLButtonElement } => {
+    const wrap = el("div", "chat-jump-wrap");
+    const button = el("button", "chat-jump");
+    button.type = "button";
+    button.hidden = true;
+    wrap.append(button);
+    return { wrap, button };
+  };
+  const mainJump = jumpButton();
+  const sideJump = jumpButton();
   // Out of office: a banner at the top of the chat with that person (status-ui.ts).
   const oooBanner = el("div", "status-ooo-banner");
   oooBanner.hidden = true;
@@ -175,13 +249,40 @@ export function createThread(ctx: Ctx): PeopleThread {
   let lastKey = "";
   let lastCount = 0;
   let openThread: string | undefined;
-  let editing: { id: string; box: HTMLElement; input: HTMLTextAreaElement } | undefined;
+  /** The thread whose Activity lines were read on opening (once per open). */
+  let markedActivity = "";
+  /** `side`: started in the thread panel (the same message may also be a row in the main feed). */
+  let editing: { id: string; box: HTMLElement; side: boolean } | undefined;
   let searchQuery = "";
   let pinsOpen = false;
   let marker: { key: string; id: string | undefined } = { key: "", id: undefined };
   let scheduled: ScheduledView[] = [];
   let scheduledKey = "";
+  // Who is typing, per conversation and (for a thread reply) thread root: "conv\nthread".
   const typing = new Map<string, Map<string, number>>();
+  const typingKey = (conv: string, thread?: string): string => `${conv}\n${thread ?? ""}`;
+  // Scrolling (chat-scroll.ts): whether each feed was at its bottom when last seen, and a move
+  // that could not happen while the chat was out of sight.
+  let stick = true;
+  let sideStick = true;
+  // A smooth scroll to the bottom is under way: its in-between positions are not "scrolled up".
+  let holdMain = false;
+  let holdSide = false;
+  // Messages from others that arrived while the reader was away from the bottom (jump pill).
+  const pendingMain = new Set<string>();
+  const pendingSide = new Set<string>();
+  let seenMain = new Set<string>();
+  let seenSide = new Set<string>();
+  let markedThread = "";
+  // Chat zoom (chat-zoom.ts): remembered per computer, applied as --chat-scale on the column.
+  let zoom: ChatZoom = loadChatZoom();
+  let deferMain = false;
+  let deferSide = false;
+  let lastSideKey = "";
+  let lastSideCount = 0;
+  const shown = (): boolean =>
+    root.closest("[hidden]") === null && document.visibilityState !== "hidden";
+  const focused = (): boolean => typeof document.hasFocus !== "function" || document.hasFocus();
   let flash: string | undefined;
 
   const convId = (): string | undefined => selectedConv(s)?.id;
@@ -374,6 +475,12 @@ export function createThread(ctx: Ctx): PeopleThread {
     }
   };
 
+  /** The feed (or the thread panel) follows its newest message from now on. */
+  const follow = (thread?: string): void => {
+    if (thread === undefined) stick = true;
+    else sideStick = true;
+  };
+
   const sendTo = async (text: string, thread?: string): Promise<boolean> => {
     const t = target();
     if (t === undefined) return false;
@@ -388,6 +495,9 @@ export function createThread(ctx: Ctx): PeopleThread {
     s.error = undefined;
     try {
       await ctx.api.chatSend({ ...t, text, ...(thread === undefined ? {} : { thread }) });
+      // Your own message is always brought into view, wherever you were reading: once it is
+      // sent (a failed send must not leave the feed following).
+      follow(thread);
       await refresh();
       return true;
     } catch {
@@ -400,12 +510,70 @@ export function createThread(ctx: Ctx): PeopleThread {
   const sendClip = (kind: ClipKind, blob: Blob, target: ClipTarget): void => {
     const conv = target.conv;
     base64Of(blob)
-      .then((data) => ctx.api.filesOfferClip({ conv, kind, data }))
+      .then((data) =>
+        ctx.api.filesOfferClip({
+          conv,
+          kind,
+          data,
+          ...(target.thread === undefined ? {} : { thread: target.thread }),
+        }),
+      )
+      .then((offered) => {
+        follow(target.thread);
+        return offered;
+      })
       .then(okThenLoad, () => ctx.fail(T().clipNeedsOnline));
+  };
+
+  /** The composer's pending attachments go where it points (its thread too), one after the
+   *  other, the way the attach button sends one; screenshots get a dated name. False when one
+   *  failed: the composer keeps them for another try. */
+  const sendPending = async (
+    files: File[],
+    target: ClipTarget,
+    sent?: (file: File) => void,
+  ): Promise<boolean> => {
+    try {
+      for (const file of files) {
+        const name = pastedName(file);
+        const thread = target.thread === undefined ? {} : { thread: target.thread };
+        if (file.size <= OFFER_CHUNK_BYTES) {
+          await ctx.api.filesOfferData({
+            conv: target.conv,
+            name,
+            data: await base64Of(file),
+            ...thread,
+          });
+        } else {
+          // Over one control frame (jarvisd's 16 MiB): in order, in chunks.
+          const id = `u${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+          const count = Math.ceil(file.size / OFFER_CHUNK_BYTES);
+          for (let index = 0; index < count; index++) {
+            await ctx.api.filesOfferData({
+              conv: target.conv,
+              name,
+              data: await base64Of(
+                file.slice(index * OFFER_CHUNK_BYTES, (index + 1) * OFFER_CHUNK_BYTES),
+              ),
+              part: { id, index, last: index === count - 1 },
+              ...thread,
+            });
+          }
+        }
+        // It went: a retry after a later failure never sends it again.
+        sent?.(file);
+      }
+      await okThenLoad();
+      return true;
+    } catch {
+      ctx.fail(T().failed);
+      return false;
+    }
   };
 
   const baseComposer = {
     api: ctx.api,
+    sendFiles: sendPending,
     mentions: mentionCandidates,
     commands,
     attach: () => sendFile(),
@@ -455,11 +623,19 @@ export function createThread(ctx: Ctx): PeopleThread {
   const threadComposer: Composer = createComposer({
     ...baseComposer,
     thread: true,
+    attach: () => sendFile(openThread),
     clipTarget: (): ClipTarget | undefined => {
       const conv = convId();
       return conv === undefined || openThread === undefined
         ? undefined
         : { conv, thread: openThread };
+    },
+    typing: () => {
+      const conv = convId();
+      const thread = openThread;
+      if (conv !== undefined && thread !== undefined) {
+        ctx.api.chatTyping({ conv, thread }).catch(() => undefined);
+      }
     },
     placeholder: () => T().replyPlaceholder,
     laterOnline: () => undefined,
@@ -472,6 +648,7 @@ export function createThread(ctx: Ctx): PeopleThread {
     oooBanner,
     searchBar,
     thread,
+    mainJump.wrap,
     typingLine,
     popHost,
     errorSlot,
@@ -482,13 +659,47 @@ export function createThread(ctx: Ctx): PeopleThread {
     floating,
   );
 
-  function sendFile(): void {
+  // A file dropped on the chat goes to the thread when it landed on the thread panel (and one is
+  // open), else to the conversation.
+  const droppedFiles = (e: DragEvent): boolean => e.dataTransfer?.types.includes("Files") === true;
+  root.addEventListener("dragover", (e) => {
+    if (!droppedFiles(e)) return;
+    e.preventDefault();
+    root.classList.add("is-drop");
+  });
+  root.addEventListener("dragleave", (e) => {
+    if (e.relatedTarget === null || !root.contains(e.relatedTarget as Node)) {
+      root.classList.remove("is-drop");
+    }
+  });
+  root.addEventListener("drop", (e) => {
+    root.classList.remove("is-drop");
+    if (!droppedFiles(e)) return;
+    e.preventDefault();
+    const files = [...(e.dataTransfer?.files ?? [])];
+    if (files.length === 0) return;
+    if (convId() === undefined) {
+      ctx.fail(T().openConversationFirst);
+      return;
+    }
+    if (openThread !== undefined && side.contains(e.target as Node)) threadComposer.addFiles(files);
+    else composer.addFiles(files);
+  });
+
+  function sendFile(thread?: string): void {
     const summary = selectedConv(s);
     if (summary === undefined) return;
     ctx.api
       .filesPick()
       .then(async (picked) => {
-        if (picked) await ctx.api.filesOffer({ conv: summary.id, handle: picked.handle });
+        if (picked) {
+          await ctx.api.filesOffer({
+            conv: summary.id,
+            handle: picked.handle,
+            ...(thread === undefined ? {} : { thread }),
+          });
+          follow(thread);
+        }
         s.error = undefined;
         await ctx.loadThread();
       })
@@ -543,28 +754,38 @@ export function createThread(ctx: Ctx): PeopleThread {
   // ---- typing --------------------------------------------------------------------------------
 
   ctx.api.onChatTyping?.((u) => {
-    const byConv = typing.get(u.conv) ?? new Map<string, number>();
+    const k = typingKey(u.conv, u.thread);
+    const byConv = typing.get(k) ?? new Map<string, number>();
     byConv.set(lc(u.from), Date.now() + TYPING_SHOW_MS);
-    typing.set(u.conv, byConv);
+    typing.set(k, byConv);
     renderTyping();
     setTimeout(renderTyping, TYPING_SHOW_MS + 50);
   });
 
-  function renderTyping(): void {
-    const conv = convId();
+  function fillTyping(line: HTMLElement, key: string | undefined): void {
     const now = Date.now();
-    const who = [...(conv === undefined ? [] : (typing.get(conv) ?? new Map<string, number>()))]
+    const who = [...(key === undefined ? [] : (typing.get(key) ?? new Map<string, number>()))]
       .filter(([, until]) => until > now)
       .map(([l]) => l);
-    typingLine.replaceChildren();
-    typingLine.hidden = who.length === 0;
+    line.replaceChildren();
+    line.hidden = who.length === 0;
     if (who.length === 0) return;
     const dots = el("span", "chat-dots");
     dots.append(el("i"), el("i"), el("i"));
     const first = who[0] as string;
     const c = contactOf(s, first);
     const name = c !== undefined ? displayName(c) : at(first);
-    typingLine.append(dots, who.length > 1 ? T().typingMany : T().typing(isolate(name)));
+    line.append(dots, who.length > 1 ? T().typingMany : T().typing(isolate(name)));
+  }
+
+  /** Main-chat typing under the feed; typing in the open thread under its panel's list. */
+  function renderTyping(): void {
+    const conv = convId();
+    fillTyping(typingLine, conv === undefined ? undefined : typingKey(conv));
+    fillTyping(
+      sideTypingLine,
+      conv === undefined || openThread === undefined ? undefined : typingKey(conv, openThread),
+    );
   }
 
   // ---- popovers (built once per open) --------------------------------------------------------
@@ -706,29 +927,39 @@ export function createThread(ctx: Ctx): PeopleThread {
 
   /** A small floating menu or picker next to `anchor` (reactions, More). Esc closes it. */
   let floatClose: (() => void) | undefined;
+  // The Aa popover hangs off the (unzoomed) header, so it is not zoomed and keeps its place when
+  // the scale changes; any other float is anchored in the zoomed chat and closes instead.
+  let floatUnzoomed = false;
   const closeFloat = (): void => {
     floatClose?.();
     floatClose = undefined;
+    floatUnzoomed = false;
     floating.replaceChildren();
   };
-  const openFloat = (anchor: HTMLElement, node: HTMLElement, focus?: () => void): void => {
+  const openFloat = (
+    anchor: HTMLElement,
+    node: HTMLElement,
+    focus?: () => void,
+    unzoomed = false,
+  ): void => {
     closeFloat();
+    floatUnzoomed = unzoomed;
     node.classList.add("chat-float-box");
+    if (unzoomed) node.classList.add("is-unzoomed");
     floating.replaceChildren(node);
     // Above the anchor when it fits, else below it; always inside the view, on the anchor's
-    // inline-end edge (physical left/right, so RTL lines up too).
-    const r = anchor.getBoundingClientRect();
-    const host = root.getBoundingClientRect();
-    const h = node.offsetHeight;
-    const above = r.top - host.top - 6 - h;
-    const below = r.bottom - host.top + 6;
-    const top = above >= 8 ? above : Math.max(8, Math.min(below, host.height - h - 8));
-    node.style.top = `${Math.round(top)}px`;
-    if (getComputedStyle(root).direction === "rtl") {
-      node.style.left = `${Math.max(8, Math.round(r.left - host.left))}px`;
-    } else {
-      node.style.right = `${Math.max(8, Math.round(host.right - r.right))}px`;
-    }
+    // inline-end edge (physical left/right, so RTL lines up too). The float layer is not zoomed
+    // but the node is (chat zoom), so the offsets are written in the node's own pixels.
+    const place = floatPlacement({
+      anchor: anchor.getBoundingClientRect(),
+      host: root.getBoundingClientRect(),
+      nodeHeight: node.getBoundingClientRect().height,
+      scale: unzoomed ? 1 : zoom.percent / 100,
+      rtl: getComputedStyle(root).direction === "rtl",
+    });
+    node.style.top = `${place.top}px`;
+    if (place.left !== undefined) node.style.left = `${place.left}px`;
+    if (place.right !== undefined) node.style.right = `${place.right}px`;
     const onDown = (e: MouseEvent): void => {
       if (!node.contains(e.target as Node) && e.target !== anchor) closeFloat();
     };
@@ -754,6 +985,26 @@ export function createThread(ctx: Ctx): PeopleThread {
     );
   };
 
+  /** What the PR buttons do for the thread whose first message is `m`. */
+  const prActions = (m: ChatMessageView): PrActions => ({
+    track: (on) => {
+      const conv = convId();
+      if (conv !== undefined) act(ctx.api.chatPrTrack({ conv, root: m.id, on }));
+    },
+    setState: (state, onGithub) => {
+      const conv = convId();
+      if (conv === undefined) return;
+      ctx.api.chatPrSetState({ conv, root: m.id, state, ...(onGithub ? { onGithub } : {}) }).then(
+        (res) => {
+          if (res.github === "failed") ctx.fail(T().prGhFailed(res.error ?? ""));
+          refresh();
+        },
+        () => ctx.fail(T().failed),
+      );
+    },
+    open: openLink,
+  });
+
   const react = (m: ChatMessageView, emoji: string, on: boolean): void => {
     const conv = convId();
     if (conv === undefined) return;
@@ -776,47 +1027,51 @@ export function createThread(ctx: Ctx): PeopleThread {
     openFloat(anchor, picker.el, () => picker.focus());
   };
 
-  const startEdit = (m: ChatMessageView): void => {
-    const input = el("textarea", "people-input chat-edit-input");
-    input.dir = "auto";
-    input.value = m.text;
-    const box = el("div", "chat-edit");
-    const save = (): void => {
+  const stopEdit = (): void => {
+    editing = undefined;
+    ctx.render();
+  };
+  // One edit composer for the whole panel, moved into the row being edited (a composer puts a
+  // listener on the document, so one per edit would leak).
+  const editBox = el("div", "chat-edit");
+  const editComposer: Composer = createComposer({
+    ...baseComposer,
+    mode: "edit",
+    typing: () => undefined,
+    commands: () => [],
+    placeholder: () => T().edit,
+    laterOnline: () => undefined,
+    onCancel: stopEdit,
+    send: async (text) => {
       const conv = convId();
-      const text = input.value;
-      if (conv === undefined || text.trim() === "" || text === m.text) {
+      const cur = editing;
+      const original = s.messages.find((x) => x.id === cur?.id)?.text;
+      if (conv === undefined || cur === undefined || text === original) {
         editing = undefined;
         ctx.render();
-        return;
+        return true;
+      }
+      try {
+        await ctx.api.chatEdit({ conv, id: cur.id, text });
+      } catch {
+        // The edit box stays, with what was typed.
+        ctx.fail(T().failed);
+        return false;
       }
       editing = undefined;
-      act(ctx.api.chatEdit({ conv, id: m.id, text }));
-    };
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        editing = undefined;
-        ctx.render();
-      } else if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-        e.preventDefault();
-        save();
-      }
-    });
-    const row = el("div", "chat-edit-row");
-    row.append(
-      el("span", "chat-hint", T().editHint),
-      btn(T().cancel, () => {
-        editing = undefined;
-        ctx.render();
-      }),
-      btn(T().save, save, "people-btn people-btn--pri"),
-    );
-    box.append(input, row);
-    editing = { id: m.id, box, input };
+      await refresh();
+      return true;
+    },
+    schedule: async () => false,
+  });
+  editBox.append(editComposer.el);
+
+  const startEdit = (m: ChatMessageView, side: boolean): void => {
+    editing = { id: m.id, box: editBox, side };
+    editComposer.setDraft(m.text);
     ctx.render();
-    input.focus();
-    input.setSelectionRange(input.value.length, input.value.length);
+    editComposer.focus();
+    editComposer.input.setSelectionRange(m.text.length, m.text.length);
   };
 
   const moreMenu = (m: ChatMessageView, anchor: HTMLElement): void => {
@@ -853,6 +1108,14 @@ export function createThread(ctx: Ctx): PeopleThread {
           },
           true,
         ),
+      );
+    }
+    if (m.pr !== undefined && (m.pr.mode === "none" || m.pr.mode === "stopped") && !m.deleted) {
+      items.push(
+        item(T().prTrack, () => {
+          closeFloat();
+          prActions(m).track(true);
+        }),
       );
     }
     // "Copy link" comes back once jarvis://chat links open the message.
@@ -901,7 +1164,7 @@ export function createThread(ctx: Ctx): PeopleThread {
     };
     b(T().react, "☺", (me) => reactPicker(m, me));
     if (!inThread) b(T().replyThread, ICONS.thread(), () => openThreadPanel(m.id));
-    if (m.mine) b(T().edit, ICONS.edit(), () => startEdit(m));
+    if (m.mine && m.prMarker === undefined) b(T().edit, ICONS.edit(), () => startEdit(m, inThread));
     b(m.pinned ? T().unpin : T().pin, ICONS.pin(), () => {
       const conv = convId();
       if (conv !== undefined) act(ctx.api.chatPin({ conv, id: m.id, on: !m.pinned }));
@@ -1173,9 +1436,10 @@ export function createThread(ctx: Ctx): PeopleThread {
   const bubbleClass = (m: ChatMessageView): string =>
     `people-msg${m.mine ? " people-msg--mine" : ""}`;
 
-  const content = (m: ChatMessageView): HTMLElement => {
+  const content = (m: ChatMessageView, inThread = false): HTMLElement => {
     if (m.deleted) return el("div", `${bubbleClass(m)} chat-deleted`, T().deleted);
-    if (editing?.id === m.id) return editing.box;
+    if (editing?.id === m.id && editing.side === inThread) return editing.box;
+    if (m.prMarker !== undefined) return prMarkerChip(m.prMarker.kind);
     const att = parseAttachmentLine(m.text.trim());
     if (att !== undefined) {
       const t = attachments.get(m.id);
@@ -1301,11 +1565,15 @@ export function createThread(ctx: Ctx): PeopleThread {
     b.type = "button";
     const minis = el("span", "chat-thread-avs");
     for (const l of (m.repliers ?? []).slice(0, 3)) minis.append(avatar(l, { size: "sm" }));
-    b.append(
-      minis,
-      el("span", undefined, T().replies(m.replies)),
-      el("span", "chat-thread-last", T().lastReply(clock(m.lastReplyAt ?? m.at))),
-    );
+    b.append(minis, el("span", undefined, T().replies(m.replies)));
+    const unread = m.threadUnread ?? 0;
+    if (unread > 0) {
+      const mark = el("span", "chat-thread-new");
+      mark.setAttribute("aria-label", T().threadUnreadAria(unread));
+      mark.append(el("span", "chat-thread-udot"), el("span", "mono", T().threadNew(unread)));
+      b.append(mark);
+    }
+    b.append(el("span", "chat-thread-last", T().lastReply(clock(m.lastReplyAt ?? m.at))));
     b.addEventListener("click", () => openThreadPanel(m.id));
     return b;
   };
@@ -1347,7 +1615,15 @@ export function createThread(ctx: Ctx): PeopleThread {
       row.classList.add("chat-msg--reply");
       col.append(el("div", "chat-reply-note", T().inThread));
     }
-    col.append(content(m));
+    col.append(content(m, o.inThread));
+    // A PR review thread: its status under the first message, an offer to track under a link.
+    if (m.pr !== undefined && !m.deleted && !o.inThread) {
+      if (isTracked(m.pr)) col.append(prPill(m.pr));
+      else {
+        const offer = prOffer(m.pr, m.mine, prActions(m));
+        if (offer !== undefined) col.append(offer);
+      }
+    }
     const chip = agentChip(m);
     if (chip) col.append(chip);
     const r = reactions(m);
@@ -1370,7 +1646,8 @@ export function createThread(ctx: Ctx): PeopleThread {
       line.append(...under);
       col.append(line);
     }
-    if (!m.deleted && editing?.id !== m.id) col.append(hoverBar(m, o.inThread));
+    if (!m.deleted && !(editing?.id === m.id && editing.side === o.inThread))
+      col.append(hoverBar(m, o.inThread));
     return row;
   };
 
@@ -1430,11 +1707,44 @@ export function createThread(ctx: Ctx): PeopleThread {
 
   function openThreadPanel(id: string): void {
     // A recording in another thread's panel was meant for that thread.
-    if (openThread !== id) threadComposer.cancelRecording();
+    if (openThread !== id) {
+      threadComposer.cancelRecording();
+      threadComposer.clearPending();
+    }
+    markedActivity = "";
     openThread = id;
     renderSide();
     threadComposer.render();
     threadComposer.focus();
+  }
+
+  /** Opening a thread reads it: the conversation's own read mark leaves its replies alone. */
+  function markOpenThreadRead(): void {
+    const conv = convId();
+    const root = openThread;
+    if (conv === undefined || root === undefined || !shown()) return;
+    // A PR turn found by polling has no unread message: opening its thread still reads its lines.
+    const seen = `${conv}\n${root}`;
+    if (seen !== markedActivity) {
+      markedActivity = seen;
+      ctx.api.collabActivityRead({ conv, thread: root }).catch(() => {
+        markedActivity = "";
+      });
+    }
+    const m = s.messages.find((x) => x.id === root);
+    // The root's count covers threads I am in; a group thread I am not in has none, but its
+    // unread replies are still read by opening it (so a later mention starts from here).
+    const n = Math.max(
+      m?.threadUnread ?? 0,
+      s.messages.filter((x) => x.thread === root && x.unread && !x.mine).length,
+    );
+    if (n <= 0) return;
+    const key = `${conv}\n${root}\n${n}`;
+    if (key === markedThread) return;
+    markedThread = key;
+    ctx.api.chatMarkThreadRead({ conv, root }).catch(() => {
+      markedThread = "";
+    });
   }
 
   function renderSide(): void {
@@ -1446,13 +1756,33 @@ export function createThread(ctx: Ctx): PeopleThread {
       if (openThread !== undefined && s.messages.length > 0) {
         openThread = undefined;
         threadComposer.cancelRecording();
+        threadComposer.clearPending();
       }
       sideTop.replaceChildren();
+      sidePr.replaceChildren();
+      sidePr.hidden = true;
       sideList.replaceChildren();
+      lastSideKey = "";
+      lastSideCount = 0;
+      pendingSide.clear();
+      seenSide = new Set();
+      sideJump.button.hidden = true;
+      ctx.viewingChanged();
       return;
     }
     // The composer stays where it is: re-attaching it would take the focus out of it.
-    if (threadComposer.el.parentElement !== side) side.append(sideTop, sideList, threadComposer.el);
+    if (threadComposer.el.parentElement !== side) {
+      side.append(
+        sideHandle,
+        sideTop,
+        sidePr,
+        sideList,
+        sideJump.wrap,
+        sideTypingLine,
+        threadComposer.el,
+      );
+    }
+    applySideWidth();
     const top = sideTop;
     top.replaceChildren();
     top.append(el("b", undefined, T().thread));
@@ -1460,11 +1790,32 @@ export function createThread(ctx: Ctx): PeopleThread {
       iconBtn(T().closeThread, "close", () => {
         openThread = undefined;
         threadComposer.cancelRecording();
+        threadComposer.clearPending();
         renderSide();
         composer.focus();
       }),
     );
+    const prHost = sidePr;
+    const parentPr = parent.pr;
+    if (parentPr !== undefined && (parentPr.mode === "tracking" || parentPr.mode === "offered")) {
+      prHost.hidden = false;
+      prHost.replaceChildren(
+        prHeader(parentPr, {
+          rootText: parent.text,
+          self: selfLogin(),
+          actions: prActions(parent),
+        }),
+      );
+    } else {
+      prHost.hidden = true;
+      prHost.replaceChildren();
+    }
     const list = sideList;
+    const sideKeyNow = `${convId() ?? ""}\n${parent.id}`;
+    // The flag the scroll listener keeps: content that grows below a reader at the bottom
+    // (a clip's metadata, a file card) must not make them look "scrolled up".
+    const wasAtBottomSide = sideStick;
+    const prevTop = list.scrollTop;
     list.replaceChildren();
     linkAttachments();
     const names = s.selection?.kind === "group";
@@ -1491,11 +1842,35 @@ export function createThread(ctx: Ctx): PeopleThread {
       if (e.key === "Escape" && !e.defaultPrevented) {
         openThread = undefined;
         threadComposer.cancelRecording();
+        threadComposer.clearPending();
         renderSide();
         composer.focus();
       }
     };
-    list.scrollTop = list.scrollHeight;
+    const replyCount = replies.length;
+    const how = followDecision({
+      keyChanged: sideKeyNow !== lastSideKey,
+      newItems: replyCount > lastSideCount,
+      shown: shown(),
+      focused: focused(),
+      wasAtBottom: wasAtBottomSide,
+    });
+    if (how === "bottom") {
+      list.scrollTop = list.scrollHeight;
+      sideStick = true;
+      deferSide = false;
+    } else {
+      list.scrollTop = prevTop;
+      if (how === "defer") deferSide = true;
+    }
+    trackPending(pendingSide, seenSide, replies, sideKeyNow !== lastSideKey || wasAtBottomSide);
+    seenSide = new Set(replies.map((m) => m.id));
+    lastSideKey = sideKeyNow;
+    lastSideCount = replyCount;
+    renderTyping();
+    paintJump(sideJump.button, sideList, pendingSide, false);
+    markOpenThreadRead();
+    ctx.viewingChanged();
   }
 
   // ---- header --------------------------------------------------------------------------------
@@ -1580,6 +1955,76 @@ export function createThread(ctx: Ctx): PeopleThread {
     return b;
   };
 
+  // ---- chat zoom (Aa) ------------------------------------------------------------------------
+
+  let zoomSync: (() => void) | undefined;
+  /** Keeps a reader at the bottom after a reflow (zoom, width): set once the feeds exist. */
+  let afterReflow: (() => void) | undefined;
+  const applyZoom = (): void => {
+    root.style.setProperty("--chat-scale", String(zoom.percent / 100));
+    root.dataset["wide"] = zoom.wide ? "on" : "off";
+    if (!side.hidden) applySideWidth();
+    // A menu or picker anchored inside the chat would drift off its anchor at the new scale.
+    if (floatClose !== undefined && !floatUnzoomed) closeFloat();
+    zoomSync?.();
+    afterReflow?.();
+  };
+  const setZoom = (next: ChatZoom): void => {
+    zoom = next;
+    saveChatZoom(next);
+    applyZoom();
+  };
+  const zoomPopover = (): HTMLElement => {
+    const box = el("div", "chat-zoom");
+    box.append(el("h4", "chat-zoom-h", T().chatZoom));
+    const seg = el("div", "chat-zoom-seg");
+    const steps = ZOOM_STEPS.map((p) => {
+      const b = el("button", "chat-zoom-step", T().chatZoomPercent(p));
+      b.type = "button";
+      b.addEventListener("click", () => setZoom({ ...zoom, percent: p }));
+      return [p, b] as const;
+    });
+    seg.append(...steps.map(([, b]) => b));
+    const row = el("div", "chat-zoom-row");
+    const tog = el("button", "chat-zoom-tog");
+    tog.type = "button";
+    tog.setAttribute("role", "switch");
+    tog.setAttribute("aria-label", T().chatZoomWide);
+    tog.addEventListener("click", () => setZoom({ ...zoom, wide: !zoom.wide }));
+    row.append(el("span", undefined, T().chatZoomWide), el("span", "chat-zoom-sp"), tog);
+    box.append(
+      seg,
+      row,
+      el("div", "chat-zoom-hint", T().chatZoomHint(hostPlatform() === "darwin" ? "⌘" : "Ctrl")),
+    );
+    zoomSync = () => {
+      for (const [p, b] of steps) {
+        b.classList.toggle("is-on", p === zoom.percent);
+        b.setAttribute("aria-pressed", String(p === zoom.percent));
+      }
+      tog.classList.toggle("is-on", zoom.wide);
+      tog.setAttribute("aria-checked", String(zoom.wide));
+    };
+    zoomSync();
+    return box;
+  };
+  const zoomButton = (): HTMLButtonElement => {
+    const b = el("button", "chat-zoom-btn", T().chatZoomShort);
+    b.type = "button";
+    b.setAttribute("aria-label", T().chatZoom);
+    b.setAttribute("aria-haspopup", "dialog");
+    b.title = T().chatZoom;
+    b.addEventListener("click", () => {
+      const node = zoomPopover();
+      openFloat(b, node, () => node.querySelector<HTMLButtonElement>(".is-on")?.focus(), true);
+      floatClose = ((prev) => () => {
+        prev?.();
+        zoomSync = undefined;
+      })(floatClose);
+    });
+    return b;
+  };
+
   const renderHead = (): void => {
     head.replaceChildren();
     oooBanner.hidden = true;
@@ -1656,6 +2101,7 @@ export function createThread(ctx: Ctx): PeopleThread {
         callBtn(T().groupVideoCall, "video", anyOn, T().groupOffline, () => call(others, "video")),
       );
     }
+    head.append(zoomButton());
     const toggle = iconBtn(s.profileOpen ? T().hideProfile : T().showProfile, "panel", () => {
       s.profileOpen = !s.profileOpen;
       ctx.render();
@@ -1750,23 +2196,27 @@ export function createThread(ctx: Ctx): PeopleThread {
   // ---- thread --------------------------------------------------------------------------------
 
   const renderThread = (): void => {
-    const wasNearBottom =
-      thread.scrollHeight - thread.scrollTop - thread.clientHeight <= NEAR_BOTTOM_PX;
+    // A hidden feed measures 0 high ("at the bottom"), so go by where the reader was when last seen.
+    const wasAtBottom = stick;
+    const prevTop = thread.scrollTop;
     thread.replaceChildren();
     const sel = s.selection;
     if (sel === undefined) return;
     const key = selKey(sel);
     const summary = selectedConv(s);
     const members = summary?.members.length ?? 2;
-    // The unread line: where this conversation's unread messages began when it was opened.
-    if (marker.key !== key && s.messages.length > 0) {
-      marker = { key, id: s.messages.find((m) => m.unread && !m.mine)?.id };
-    }
     const ids = new Set(s.messages.map((m) => m.id));
     const q = searchQuery;
+    // A reply lives in its thread panel (unless its first message is not loaded).
+    const isReplyShown = (m: ChatMessageView): boolean =>
+      m.thread !== undefined && ids.has(m.thread);
+    // The unread line: where this conversation's unread messages began when it was opened.
+    if (marker.key !== key && s.messages.length > 0) {
+      marker = { key, id: s.messages.find((m) => m.unread && !m.mine && !isReplyShown(m))?.id };
+    }
     const visibleMsgs = s.messages.filter((m) => {
       // Replies live in their thread panel, unless their first message is not loaded.
-      if (m.thread !== undefined && ids.has(m.thread) && q === "") return false;
+      if (isReplyShown(m) && q === "") return false;
       if (q !== "") return !m.deleted && plainText(m.text).toLowerCase().includes(q);
       return true;
     });
@@ -1844,12 +2294,38 @@ export function createThread(ctx: Ctx): PeopleThread {
       thread.append(...ctx.outgoing.cards(sel.login), ...ctx.shares.cards(sel.login));
     }
     const count = items.length;
-    if (flash === undefined && (key !== lastKey || count > lastCount || wasNearBottom))
+    const how = followDecision({
+      keyChanged: key !== lastKey,
+      newItems: count > lastCount,
+      shown: shown(),
+      focused: focused(),
+      wasAtBottom,
+    });
+    if (flash !== undefined) thread.scrollTop = prevTop;
+    else if (how === "bottom") {
       thread.scrollTop = thread.scrollHeight;
+      stick = true;
+      deferMain = false;
+    } else {
+      thread.scrollTop = prevTop;
+      if (how === "defer") deferMain = true;
+    }
+    trackPending(
+      pendingMain,
+      seenMain,
+      items.flatMap((it) => (it.kind === "msg" ? [it.m] : [])),
+      key !== lastKey || wasAtBottom,
+    );
+    // Everything held counts as seen, not only what the search filter shows: clearing a search
+    // must not turn old messages into "new" ones.
+    seenMain = new Set(s.messages.map((m) => m.id));
+    paintJump(mainJump.button, thread, pendingMain, true);
     if (key !== lastKey) {
       openThread = undefined;
       composer.cancelRecording();
+      composer.clearPending();
       threadComposer.cancelRecording();
+      threadComposer.clearPending();
       editing = undefined;
       searchQuery = "";
       searchInput.value = "";
@@ -1860,6 +2336,205 @@ export function createThread(ctx: Ctx): PeopleThread {
     lastCount = count;
   };
 
+  /** Messages from others that came in while the reader was away from the bottom. A reader at
+   *  the bottom (or a different conversation) is followed instead: nothing is pending. */
+  const trackPending = (
+    pending: Set<string>,
+    seen: ReadonlySet<string>,
+    msgs: readonly ChatMessageView[],
+    followed: boolean,
+  ): void => {
+    if (followed) {
+      pending.clear();
+      return;
+    }
+    for (const m of msgs) if (!m.mine && !m.deleted && !seen.has(m.id)) pending.add(m.id);
+  };
+
+  /** The pill over a feed: "↓ N new messages" or "↓ Jump to latest", hidden at the bottom. */
+  const paintJump = (
+    button: HTMLButtonElement,
+    box: HTMLElement,
+    pending: Set<string>,
+    withKey: boolean,
+  ): void => {
+    const pill = shown() ? jumpPill(box, pending.size) : undefined;
+    button.hidden = pill === undefined;
+    if (pill === undefined) return;
+    const label = pill.kind === "new" ? T().newMessages(pill.count) : T().jumpLatest;
+    button.setAttribute("aria-label", pill.kind === "new" ? label : T().jumpLatestAria);
+    button.replaceChildren(label, ...(withKey ? [el("span", "chat-jump-k", "End")] : []));
+  };
+
+  const jumpEnd = (side: boolean): void => {
+    const box = side ? sideList : thread;
+    (side ? pendingSide : pendingMain).clear();
+    if (side) {
+      sideStick = true;
+      deferSide = false;
+      holdSide = true;
+    } else {
+      stick = true;
+      deferMain = false;
+      holdMain = true;
+    }
+    scrollBoxToEnd(box, true);
+    paintJump(
+      side ? sideJump.button : mainJump.button,
+      box,
+      side ? pendingSide : pendingMain,
+      !side,
+    );
+    // If the browser never reports the end (no animation), do not hold the flag forever.
+    setTimeout(() => {
+      if (side) holdSide = false;
+      else holdMain = false;
+      const at = isAtBottom(box);
+      if (side) sideStick = at;
+      else stick = at;
+      paintJump(
+        side ? sideJump.button : mainJump.button,
+        box,
+        side ? pendingSide : pendingMain,
+        !side,
+      );
+    }, 900);
+  };
+  mainJump.button.addEventListener("click", () => jumpEnd(false));
+  sideJump.button.addEventListener("click", () => jumpEnd(true));
+  // End jumps to the latest message unless it belongs to a text field.
+  root.addEventListener("keydown", (e) => {
+    if (e.key !== "End" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (e.defaultPrevented || isTextTarget(e.target)) return;
+    const inSide = side.contains(e.target as Node);
+    e.preventDefault();
+    jumpEnd(inSide);
+  });
+  // A deliberate scroll, key or press on a feed ends the "hold" of a jump in progress, so a
+  // message arriving meanwhile cannot pull a reader who has just scrolled up.
+  for (const [box, release] of [
+    [thread, () => (holdMain = false)],
+    [sideList, () => (holdSide = false)],
+  ] as const) {
+    for (const ev of ["wheel", "touchstart", "pointerdown", "keydown"] as const) {
+      box.addEventListener(ev, release, { passive: true });
+    }
+  }
+  // A click on the feed gives it the keyboard, so End reaches it.
+  thread.tabIndex = -1;
+  sideList.tabIndex = -1;
+
+  thread.addEventListener("scroll", () => {
+    if (!shown()) return;
+    const r = settleStick(thread, holdMain);
+    stick = r.stick;
+    holdMain = r.holding;
+    if (stick) pendingMain.clear();
+    paintJump(mainJump.button, thread, pendingMain, true);
+  });
+  sideList.addEventListener("scroll", () => {
+    if (!shown()) return;
+    const r = settleStick(sideList, holdSide);
+    sideStick = r.stick;
+    holdSide = r.holding;
+    if (sideStick) pendingSide.clear();
+    paintJump(sideJump.button, sideList, pendingSide, false);
+  });
+
+  // Late growth (media metadata, a file card replacing its placeholder) keeps a reader who is
+  // at the bottom at the bottom.
+  const regrow = (box: HTMLElement, isStuck: () => boolean): void => {
+    if (shown() && isStuck()) box.scrollTop = box.scrollHeight;
+  };
+  for (const ev of ["load", "loadedmetadata"]) {
+    thread.addEventListener(ev, () => regrow(thread, () => stick), true);
+    sideList.addEventListener(ev, () => regrow(sideList, () => sideStick), true);
+  }
+
+  afterReflow = (): void => {
+    regrow(thread, () => stick);
+    regrow(sideList, () => sideStick);
+    paintJump(mainJump.button, thread, pendingMain, true);
+    paintJump(sideJump.button, sideList, pendingSide, false);
+  };
+
+  const scrollToLatest = (): void => {
+    thread.scrollTop = thread.scrollHeight;
+    sideList.scrollTop = sideList.scrollHeight;
+    stick = true;
+    sideStick = true;
+    deferMain = false;
+    deferSide = false;
+    pendingMain.clear();
+    pendingSide.clear();
+    paintJump(mainJump.button, thread, pendingMain, true);
+    paintJump(sideJump.button, sideList, pendingSide, false);
+  };
+  const onShown = (): void => {
+    if (!shown()) return;
+    if (deferMain || stick) {
+      thread.scrollTop = thread.scrollHeight;
+      pendingMain.clear();
+    }
+    if (deferSide || sideStick) {
+      sideList.scrollTop = sideList.scrollHeight;
+      pendingSide.clear();
+    }
+    deferMain = false;
+    deferSide = false;
+    paintJump(mainJump.button, thread, pendingMain, true);
+    paintJump(sideJump.button, sideList, pendingSide, false);
+  };
+
+  // ---- thread panel width --------------------------------------------------------------------
+
+  let sideWidth = loadSideWidth() ?? SIDE_DEFAULT_PX;
+  const applySideWidth = (width: number = sideWidth): number => {
+    const w = clampSideWidth(width, root.clientWidth);
+    root.style.setProperty("--chat-side-w", `${w}px`);
+    sideHandle.setAttribute("aria-valuenow", String(Math.round(w)));
+    if (root.clientWidth > 0) {
+      sideHandle.setAttribute("aria-valuemax", String(Math.round(root.clientWidth * 0.6)));
+    }
+    afterReflow?.();
+    return w;
+  };
+  const dragTo = (clientX: number): void => {
+    const rtl = getComputedStyle(root).direction === "rtl";
+    sideWidth = applySideWidth(widthFromPointer(clientX, root.getBoundingClientRect(), rtl));
+  };
+  sideHandle.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    sideHandle.setPointerCapture?.(e.pointerId);
+    root.classList.add("chat-main--resizing");
+    const move = (ev: PointerEvent): void => dragTo(ev.clientX);
+    const end = (): void => {
+      sideHandle.removeEventListener("pointermove", move);
+      sideHandle.removeEventListener("pointerup", end);
+      sideHandle.removeEventListener("pointercancel", end);
+      root.classList.remove("chat-main--resizing");
+      saveSideWidth(sideWidth);
+    };
+    sideHandle.addEventListener("pointermove", move);
+    sideHandle.addEventListener("pointerup", end);
+    sideHandle.addEventListener("pointercancel", end);
+  });
+  sideHandle.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const rtl = getComputedStyle(root).direction === "rtl";
+    // The handle sits on the panel's inline-start edge: moving it toward the start widens it.
+    const grow = (e.key === "ArrowLeft") !== rtl;
+    sideWidth = applySideWidth(sideWidth + (grow ? 24 : -24));
+    saveSideWidth(sideWidth);
+  });
+  window.addEventListener("resize", () => {
+    if (!side.hidden) applySideWidth();
+  });
+
+  applyZoom();
+
   const render = (): void => {
     const sel = s.selection;
     const c = sel?.kind === "direct" ? contactOf(s, sel.login) : undefined;
@@ -1868,6 +2543,8 @@ export function createThread(ctx: Ctx): PeopleThread {
     if (pop !== undefined && (pop.key !== selKey(sel) || c?.state !== "active")) closePop();
     else pop?.refresh();
 
+    // The feed is rebuilt: a row moved in the DOM drops the focus, so give it back to the edit box.
+    const editFocused = editing !== undefined && editBox.contains(document.activeElement);
     head.hidden = !has;
     if (has) {
       renderThread();
@@ -1883,6 +2560,8 @@ export function createThread(ctx: Ctx): PeopleThread {
       lastCount = 0;
     }
     renderTyping();
+    if (editFocused && editing !== undefined && !editComposer.input.matches(":focus"))
+      editComposer.focus();
 
     errorSlot.hidden = s.error === undefined;
     errorSlot.textContent = s.error ?? "";
@@ -1911,10 +2590,29 @@ export function createThread(ctx: Ctx): PeopleThread {
     getDraft: () => composer.getDraft(),
     cancelRecording() {
       composer.cancelRecording();
+      composer.clearPending();
       threadComposer.cancelRecording();
+      threadComposer.clearPending();
     },
     setDraft(text) {
       composer.setDraft(text);
     },
+    dispose() {
+      composer.dispose();
+      threadComposer.dispose();
+      editComposer.dispose();
+    },
+    onShown,
+    isAtBottom: () => (shown() ? isAtBottom(thread) : stick),
+    scrollToLatest,
+    openThreadId: () => openThread,
+    activityChanged() {
+      markedActivity = "";
+      markOpenThreadRead();
+    },
+    openThread: (id) => {
+      if (s.messages.some((m) => m.id === id)) openThreadPanel(id);
+    },
+    zoomBy: (dir) => setZoom({ ...zoom, percent: stepZoom(zoom.percent, dir) }),
   };
 }

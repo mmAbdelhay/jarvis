@@ -21,6 +21,7 @@ import { deviceOrientationPolicy } from "@/lib/app-orientation";
 import { authChannel } from "@/lib/auth-channel";
 import type { AuthSession } from "@/lib/auth-session";
 import { clientPlatformFor, clientStringFor } from "@/lib/client-platform";
+import { refreshSystemClock } from "@/lib/collab-ui";
 import { realClock } from "@/lib/clock";
 import type { ConnectionStore } from "@/lib/connection-store";
 import { shouldConnectOnRoute } from "@/lib/dashboard-entry";
@@ -219,6 +220,8 @@ export default function RootLayout() {
       sessions.setAppActive(false);
     }
     const subscription = AppState.addEventListener("change", (next) => {
+      // The OS clock format may have changed while we were away.
+      if (next === "active") refreshSystemClock();
       const activity = appActivityFor(next);
       if (activity === "activate") {
         sessions.setAppActive(true);

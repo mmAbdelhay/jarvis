@@ -23,4 +23,5 @@ if (script === undefined) {
 }
 
 const child = spawn("pnpm", ["run", script], { stdio: "inherit" });
+// package:mac itself ends with scripts/verify-mac-signature.mjs, so a bad signature fails here.
 child.on("close", (code) => process.exit(code ?? 0));

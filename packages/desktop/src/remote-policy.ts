@@ -409,6 +409,14 @@ export const CHANNEL_POLICY = {
   // the owner still approves it under their own role rules).
   "chat:sendToAgent": "remote",
   "chat:markRead": "remote",
+  "chat:markThreadsRead": "remote",
+  // The Threads list and reading one thread: the phone has the same segment.
+  "chat:threads": "remote",
+  "chat:markThreadRead": "remote",
+  // PR review threads: the phone lists them and posts markers (gh stays on the laptop).
+  "chat:prThreads": "remote",
+  "chat:prTrack": "remote",
+  "chat:prSetState": "remote",
   "chat:createGroup": "desktop-only",
   "files:pick": "desktop-only",
   "files:offer": "desktop-only",
@@ -437,11 +445,16 @@ export const CHANNEL_POLICY = {
   "inbox:dismissCall": "remote",
   // A contact's cached photo (data URL, <=256 KB, active contacts and me only): a read.
   "collab:photo": "remote",
+  // The Activity log: the phone's Inbox has the same list.
+  "collab:activity": "remote",
+  "collab:activityRead": "remote",
   "collab:notifyOnline": "desktop-only",
   "chat:viewing": "desktop-only",
   "collab:testNotification": "desktop-only",
   "chat:setPrefs": "desktop-only",
   "files:offerClip": "desktop-only",
+  // A pasted or dropped file's bytes (base64, 25 MiB cap) from the desktop window.
+  "files:offerData": "desktop-only",
   "chat:armClip": "desktop-only",
   // The phone plays a finished clip and shows an image attachment (bytes of a transfer the
   // person's own laptop holds; the service refuses anything that is not a clip or an image).
@@ -763,11 +776,19 @@ export const REMOTE_EFFECT = {
   "inbox:dismissedCalls": "read",
   "inbox:dismissCall": "mutate",
   "collab:photo": "read",
+  "collab:activity": "read",
+  "collab:activityRead": "mutate",
   "chat:messages": "read",
   "chat:send": "mutate",
   "chat:sendToAgent": "mutate",
   "chat:offlineCall": "mutate",
   "chat:markRead": "mutate",
+  "chat:markThreadsRead": "mutate",
+  "chat:threads": "read",
+  "chat:markThreadRead": "mutate",
+  "chat:prThreads": "read",
+  "chat:prTrack": "mutate",
+  "chat:prSetState": "mutate",
   "files:accept": "mutate",
   "files:decline": "mutate",
   "files:list": "read",

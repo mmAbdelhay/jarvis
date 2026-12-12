@@ -3,6 +3,8 @@
 // (http/https, no credentials) are tappable, and a mention of me is highlighted.
 import { Linking, StyleSheet, Text, View } from "react-native";
 import { type Block, type Inline, parseMarkup } from "@/lib/chat-markup";
+import { scaledFont } from "@/lib/chat-text-size";
+import { useChatTextScale } from "@/lib/use-chat-text-scale";
 import { t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { theme } from "@/lib/theme";
@@ -84,13 +86,15 @@ function Inlines(props: {
   );
 }
 
-function BlockView(props: { block: Block; self?: string }) {
+function BlockView(props: { block: Block; self?: string; scale: number }) {
   const { block } = props;
+  const text = scaledFont({ fontSize: 14.5, lineHeight: 21 }, props.scale);
+  const mono = scaledFont({ fontSize: 12.5, lineHeight: 18 }, props.scale);
   const self = props.self === undefined ? {} : { self: props.self };
   switch (block.t) {
     case "p":
       return (
-        <Text selectable style={styles.text}>
+        <Text selectable style={[styles.text, text]}>
           {block.lines.map((line, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: lines are positional and static.
             <Text key={i}>
@@ -103,7 +107,7 @@ function BlockView(props: { block: Block; self?: string }) {
     case "pre":
       return (
         <View style={styles.pre}>
-          <Text selectable style={styles.preText}>
+          <Text selectable style={[styles.preText, mono]}>
             {block.v}
           </Text>
         </View>
@@ -111,7 +115,7 @@ function BlockView(props: { block: Block; self?: string }) {
     case "quote":
       return (
         <View style={styles.quote}>
-          <Text selectable style={[styles.text, styles.quoteText]}>
+          <Text selectable style={[styles.text, text, styles.quoteText]}>
             {block.lines.map((line, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: lines are positional and static.
               <Text key={i}>
@@ -129,8 +133,10 @@ function BlockView(props: { block: Block; self?: string }) {
           {block.items.map((item, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: items are positional and static.
             <View key={i} style={styles.item}>
-              <Text style={styles.marker}>{block.t === "ul" ? "•" : `${block.start + i}.`}</Text>
-              <Text selectable style={[styles.text, styles.itemText]}>
+              <Text style={[styles.marker, text]}>
+                {block.t === "ul" ? "•" : `${block.start + i}.`}
+              </Text>
+              <Text selectable style={[styles.text, text, styles.itemText]}>
                 <Inlines nodes={item} {...self} />
               </Text>
             </View>
@@ -141,12 +147,14 @@ function BlockView(props: { block: Block; self?: string }) {
 }
 
 export function MarkupText(props: { text: string; self?: string }) {
+  const scale = useChatTextScale();
   const blocks = parseMarkup(props.text.trim());
+  const self = props.self === undefined ? {} : { self: props.self };
   return (
     <View style={styles.root}>
       {blocks.map((b, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: blocks are positional and static.
-        <BlockView key={i} block={b} {...(props.self === undefined ? {} : { self: props.self })} />
+        <BlockView key={i} block={b} scale={scale} {...self} />
       ))}
     </View>
   );

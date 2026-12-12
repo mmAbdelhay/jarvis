@@ -31,6 +31,11 @@ describe("phone photos", () => {
     expect(r?.rev).toMatch(/^[0-9a-f]{16}$/);
     expect(t.get).toHaveBeenCalledWith("https://avatars.githubusercontent.com/alice");
   });
+  it("passes a forced ask (the phone retrying after a failure) to the cache", async () => {
+    const t = setup();
+    await t.photos.get("alice", undefined, true);
+    expect(t.get).toHaveBeenCalledWith("https://avatars.githubusercontent.com/alice", true);
+  });
   it("serves me, but never a pending contact or a stranger (nothing is fetched)", async () => {
     const t = setup();
     expect((await t.photos.get("me", undefined))?.data).toBe(DATA);

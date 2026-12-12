@@ -23,10 +23,81 @@ export function initials(login: string, name?: string): string {
   return first.toLocaleUpperCase();
 }
 
-/** 24-hour HH:MM, Latin digits in both languages (as the desktop clock). */
-export function hhmm(at: number): string {
+export type TimeFormat = "auto" | "12h" | "24h";
+
+let timeFormat: TimeFormat = "auto";
+
+/** The chosen clock format for every chat time (Settings; "auto" follows the device). */
+export function setTimeFormat(format: TimeFormat): void {
+  if (format === timeFormat) return;
+  timeFormat = format;
+  for (const l of [...formatListeners]) l();
+}
+
+const formatListeners = new Set<() => void>();
+
+/** Runs `fn` after the chosen format changes (mounted screens redraw their times). */
+export function onTimeFormatChange(fn: () => void): () => void {
+  formatListeners.add(fn);
+  return () => formatListeners.delete(fn);
+}
+
+export function timeFormatSetting(): TimeFormat {
+  return timeFormat;
+}
+
+/** The OS's own 12/24-hour switch (or the locale's), read from the platform. */
+function readSystemUses12Hour(): boolean {
+  // The OS's own 12/24-hour switch (iOS "24-Hour Time", Android "Use 24-hour format").
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { getCalendars } = require("expo-localization") as {
+      getCalendars(): { uses24hourClock?: boolean | null }[];
+    };
+    const uses24 = getCalendars()[0]?.uses24hourClock;
+    if (typeof uses24 === "boolean") return !uses24;
+  } catch {
+    // Not available (tests, an older build): the locale decides.
+  }
+  try {
+    const o = new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions();
+    if (o.hourCycle !== undefined) return o.hourCycle === "h11" || o.hourCycle === "h12";
+    if (typeof o.hour12 === "boolean") return o.hour12;
+  } catch {
+    // No Intl: the 24-hour clock this app always had.
+  }
+  return false;
+}
+
+let systemClock12: boolean | undefined;
+
+/** True when the device writes the time on a 12-hour clock. Read from the OS once and kept
+ *  (every timestamp asks); `refreshSystemClock` re-reads it when the app comes back. */
+export function systemUses12Hour(): boolean {
+  systemClock12 ??= readSystemUses12Hour();
+  return systemClock12;
+}
+
+/** Reads the OS clock setting again (it may have been flipped while the app was in the
+ *  background). Mounted screens redraw their times when "Automatic" is chosen and it changed.
+ *  `read` is a seam for tests. */
+export function refreshSystemClock(read: () => boolean = readSystemUses12Hour): void {
+  const next = read();
+  if (next === systemClock12) return;
+  const first = systemClock12 === undefined;
+  systemClock12 = next;
+  if (!first && timeFormat === "auto") for (const l of [...formatListeners]) l();
+}
+
+/** HH:MM (24-hour) or H:MM AM/PM (12-hour), Latin digits in both languages (as the desktop
+ *  clock). `format` defaults to the setting; "auto" asks the device's locale. */
+export function hhmm(at: number, format: TimeFormat = timeFormat): string {
   const d = new Date(at);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const twelve = format === "12h" || (format === "auto" && systemUses12Hour());
+  if (!twelve) return `${String(d.getHours()).padStart(2, "0")}:${mm}`;
+  const h = d.getHours();
+  return `${h % 12 === 0 ? 12 : h % 12}:${mm} ${h < 12 ? "AM" : "PM"}`;
 }
 
 /** A running timer, MM:SS (H:MM:SS past an hour). */
