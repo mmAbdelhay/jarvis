@@ -305,7 +305,14 @@ export default function TodoPointRoute() {
             )}
           </ScrollView>
           {point !== undefined && detail !== undefined && (
-            <View style={styles.composer}>
+            <View
+              style={[
+                styles.composer,
+                // Same rule as chat's composer: clear the Android nav bar
+                // when the keyboard is closed (edge-to-edge draws under it).
+                { paddingBottom: 12 + (wide || keyboardHeight > 0 ? 0 : insets.bottom) },
+              ]}
+            >
               {errorCode === "commentFailed" && (
                 <Text style={styles.error}>{t(language, "todos.commentFailed")}</Text>
               )}
