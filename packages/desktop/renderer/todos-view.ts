@@ -468,37 +468,53 @@ export function initTodos(deps: {
     ).length;
   }
 
+  /**
+   * A point's sharing, as the page treats it. An owner's share that ended is a
+   * plain point again (editable, shareable once more), so it counts as none.
+   */
+  function shareById(id: string): ShareInfo | undefined {
+    const found = snap?.shares[id];
+    return found !== undefined && found.role === "owner" && found.state !== "active"
+      ? undefined
+      : found;
+  }
+
+  /** My own login, known once any point of mine is shared (the owner of my shares). */
+  function selfLogin(): string | undefined {
+    for (const share of Object.values(snap?.shares ?? {})) {
+      if (share.role === "owner") return share.owner;
+    }
+    return undefined;
+  }
+
   /** The sharing state of a point, or of the shared point it is a sub-task of. */
   function shareFor(point: Point): ShareInfo | undefined {
-    const shares = snap?.shares ?? {};
     const byId = new Map((snap?.points ?? []).map((p) => [p.id, p]));
     let cursor: Point | undefined = point;
     for (let depth = 0; cursor !== undefined && depth < 16; depth++) {
-      const found = shares[cursor.id];
+      const found = shareById(cursor.id);
       if (found !== undefined) return found;
       cursor = cursor.parentId === undefined ? undefined : byId.get(cursor.parentId);
     }
     return undefined;
   }
-  /** A shared point whose sharing ended (or that I left): nothing on it can change. */
+  /** A mirror whose sharing ended (or that I left): nothing on it can change. */
   const readOnlyOf = (point: Point): boolean => {
     const share = shareFor(point);
-    return share !== undefined && share.state !== "active";
+    return share !== undefined && share.role === "mirror" && share.state !== "active";
   };
   /** A direct sub-task of a shared point: the sharing is one level deep. */
   const isSharedSub = (point: Point): boolean =>
-    point.parentId !== undefined && snap?.shares[point.parentId] !== undefined;
+    point.parentId !== undefined && shareById(point.parentId) !== undefined;
 
   function sharedPoints(): Point[] {
-    const shares = snap?.shares ?? {};
     return (snap?.points ?? []).filter(
-      (p) => p.parentId === undefined && shares[p.id] !== undefined,
+      (p) => p.parentId === undefined && shareById(p.id) !== undefined,
     );
   }
   function openSharedCount(): number {
-    return sharedPoints().filter(
-      (p) => snap?.shares[p.id]?.state === "active" && p.status !== "done",
-    ).length;
+    return sharedPoints().filter((p) => shareById(p.id)?.state === "active" && p.status !== "done")
+      .length;
   }
 
   // ---- rail ---------------------------------------------------------------
@@ -860,7 +876,7 @@ export function initTodos(deps: {
     );
     if (point.ticket !== undefined) row.append(chip(point.ticket.key, "todos-chip--ticket"));
     row.append(chip(statusLabel(point.status), `todos-chip--${point.status}`));
-    const share = snap?.shares[point.id];
+    const share = shareById(point.id);
     if (share !== undefined) {
       row.classList.toggle("todos-row--readonly", share.state !== "active");
       row.classList.toggle("todos-row--waiting", share.pending > 0);
@@ -1329,7 +1345,7 @@ export function initTodos(deps: {
   /** A shared point shows its chat thread (and the pre-share comments apart); others their comments. */
   function renderConversation(): void {
     if (detail === undefined) return;
-    const shared = snap?.shares[detail.point.id] !== undefined;
+    const shared = shareById(detail.point.id) !== undefined;
     const readOnly = readOnlyOf(detail.point);
     commentBox.disabled = readOnly;
     commentSend.disabled = readOnly;
@@ -1365,7 +1381,11 @@ export function initTodos(deps: {
       const item = el("div", "todos-comment");
       const head = el("div", "todos-comment-head");
       head.append(
-        el("span", "todos-comment-author", `@${line.from}`),
+        el(
+          "span",
+          "todos-comment-author",
+          line.from === selfLogin() ? taskUi("you") : `@${line.from}`,
+        ),
         el("span", "todos-comment-at mono", formatAgo(line.at, now().getTime(), L)),
       );
       item.append(head, el("div", "todos-comment-text", line.text));
@@ -1392,7 +1412,8 @@ export function initTodos(deps: {
   async function loadTargets(pointId: string): Promise<void> {
     try {
       targetsFor.set(pointId, await api.todosShareTargets({ pointId }));
-    } catch {
+    } catch (error) {
+      showError(refusalOf(error).text);
       return;
     }
     if (detail?.point.id === pointId) renderAssignee(detail.point);
@@ -1411,7 +1432,7 @@ export function initTodos(deps: {
   }
 
   function renderAssignee(point: Point): void {
-    const share = snap?.shares[point.id];
+    const share = shareById(point.id);
     const row = $("todos-assignee-row");
     const text = $("todos-assignee-text");
     row.hidden = share === undefined;
@@ -1419,7 +1440,12 @@ export function initTodos(deps: {
     const editable = share.role === "owner" && share.state === "active";
     assigneeSelect.hidden = !editable;
     text.hidden = editable;
-    text.textContent = share.assignee === undefined ? taskUi("nobody") : `@${share.assignee}`;
+    text.textContent =
+      share.assignee === undefined
+        ? taskUi("nobody")
+        : share.assignee === selfLogin()
+          ? `@${share.assignee} (${taskUi("you")})`
+          : `@${share.assignee}`;
     if (!editable) return;
     const members = [
       ...(targetsFor.get(point.id)?.convs.find((c) => c.conv === share.conv)?.members ?? []),
@@ -1446,12 +1472,16 @@ export function initTodos(deps: {
   }
 
   function renderShare(point: Point, force: boolean): void {
-    const share = snap?.shares[point.id];
+    const share = shareById(point.id);
     const owning = share?.role === "owner" && share.state === "active";
     shareOpen.hidden = share !== undefined || point.parentId !== undefined;
-    makeOwnerButton.hidden = !(owning && share?.assignee !== undefined);
-    if (share?.assignee !== undefined) makeOwnerButton.title = `@${share.assignee}`;
+    makeOwnerButton.hidden = !owning;
     unshareButton.hidden = !owning;
+    if (force || !owning) {
+      unshareArmed = false;
+      unshareButton.textContent = taskUi("stopSharing");
+      closeOwnerPick();
+    }
     const badge = $("todos-detail-badge");
     badge.hidden = share === undefined;
     badge.replaceChildren(...(share === undefined ? [] : shareChips(share)));
@@ -2031,18 +2061,89 @@ export function initTodos(deps: {
   assigneeSelect.addEventListener("change", () => {
     if (detail === undefined) return;
     const assignee = assigneeSelect.value === "" ? null : assigneeSelect.value;
-    void runShare(() => api.todosAssign({ pointId: detail?.point.id ?? "", assignee }));
+    void runShare(() => api.todosAssign({ pointId: detail?.point.id ?? "", assignee })).then(
+      (done) => {
+        // A refused pick must not stay on the select.
+        if (done === undefined && detail !== undefined) {
+          assigneeSelect.value = shareById(detail.point.id)?.assignee ?? "";
+        }
+      },
+    );
   });
-  makeOwnerButton.addEventListener("click", () => {
-    const login = detail === undefined ? undefined : snap?.shares[detail.point.id]?.assignee;
-    if (detail === undefined || login === undefined) return;
+  // Make owner: a small picker of the members I can reach (never me), the assignee first.
+  const ownerPick = $("todos-owner-pick");
+  const ownerPickSelect = $("todos-owner-pick-select") as HTMLSelectElement;
+  const ownerPickGo = $("todos-owner-pick-go") as HTMLButtonElement;
+  $("todos-owner-pick-cancel").textContent = MESSAGES.todosCancel(L);
+  let unshareArmed = false;
+  let sharing = false;
+
+  function closeOwnerPick(): void {
+    ownerPick.hidden = true;
+  }
+  function labelOwnerGo(): void {
+    ownerPickGo.textContent = taskUi("makeLoginOwner", ownerPickSelect.value);
+    ownerPickGo.disabled = ownerPickSelect.value === "";
+  }
+  makeOwnerButton.addEventListener("click", async () => {
+    if (detail === undefined) return;
+    const { id } = detail.point;
+    const share = shareById(id);
+    if (share === undefined) return;
+    if (!ownerPick.hidden) {
+      closeOwnerPick();
+      return;
+    }
+    let targets = targetsFor.get(id);
+    if (targets === undefined) {
+      targets = await runShare(() => api.todosShareTargets({ pointId: id }));
+      if (targets === undefined) return;
+      targetsFor.set(id, targets);
+    }
+    if (detail?.point.id !== id) return;
+    const members = targets.convs.find((c) => c.conv === share.conv)?.members ?? [];
+    ownerPickSelect.replaceChildren();
+    for (const m of members) {
+      const option = new Option(
+        m.reachable ? `@${m.login}` : `@${m.login} · ${taskUi("cantReach")}`,
+        m.login,
+      );
+      option.disabled = !m.reachable;
+      ownerPickSelect.append(option);
+    }
+    const preferred = members.find((m) => m.login === share.assignee && m.reachable);
+    ownerPickSelect.value = (preferred ?? members.find((m) => m.reachable))?.login ?? "";
+    labelOwnerGo();
+    ownerPick.hidden = false;
+    ownerPickSelect.focus();
+  });
+  ownerPickSelect.addEventListener("change", labelOwnerGo);
+  $("todos-owner-pick-cancel").addEventListener("click", closeOwnerPick);
+  ownerPickGo.addEventListener("click", () => {
+    if (detail === undefined || ownerPickSelect.value === "" || sharing) return;
     const pointId = detail.point.id;
-    void runShare(() => api.todosMakeOwner({ pointId, login }));
+    const login = ownerPickSelect.value;
+    sharing = true;
+    closeOwnerPick();
+    void runShare(() => api.todosMakeOwner({ pointId, login })).then(() => {
+      sharing = false;
+    });
   });
   unshareButton.addEventListener("click", () => {
-    if (detail === undefined) return;
+    if (detail === undefined || sharing) return;
+    // It ends the syncing for everyone: ask once.
+    if (!unshareArmed) {
+      unshareArmed = true;
+      unshareButton.textContent = taskUi("confirmStop");
+      return;
+    }
     const pointId = detail.point.id;
-    void runShare(() => api.todosUnshare({ pointId }));
+    unshareArmed = false;
+    unshareButton.textContent = taskUi("stopSharing");
+    sharing = true;
+    void runShare(() => api.todosUnshare({ pointId })).then(() => {
+      sharing = false;
+    });
   });
   $("todos-from-chat").addEventListener("click", () => {
     const source = detail === undefined ? undefined : snap?.sources[detail.point.id];

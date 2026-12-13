@@ -10028,6 +10028,8 @@ button.todos-tw:hover { color: var(--text); }
 .todos-select[hidden] { display: none; }
 .todos-dlg-scrim[hidden] { display: none; }
 .todos-dlg-confirm[hidden] { display: none; }
+.todos-pick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.todos-pick[hidden] { display: none; }
 .todos-detail-badge { display: inline-flex; align-items: center; gap: var(--s1); }
 .todos-chip--from { background: var(--ooo-quiet); color: var(--ooo-text); }
 .todos-chip--with { background: var(--accent-quiet); color: var(--accent-text); }

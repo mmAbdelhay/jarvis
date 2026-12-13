@@ -1832,6 +1832,14 @@ describe("shared points", () => {
     expect($("todos-owner").textContent).toBe("You");
     expect(($("todos-assignee") as HTMLSelectElement).value).toBe("gaber");
     click($("todos-make-owner"));
+    await flush();
+    expect($("todos-owner-pick-go").textContent).toBe("Make @gaber the owner");
+    click($("todos-owner-pick-go"));
+    await flush();
+    // Stopping the sharing asks once.
+    click($("todos-unshare"));
+    expect($("todos-unshare").textContent).toBe("Stop sharing for everyone?");
+    expect(owned.api.todosUnshare).not.toHaveBeenCalled();
     click($("todos-unshare"));
     await flush();
     expect(owned.api.todosMakeOwner).toHaveBeenCalledWith({ pointId: "own", login: "gaber" });
@@ -1868,6 +1876,91 @@ describe("shared points", () => {
     select.dispatchEvent(new Event("change", { bubbles: true }));
     await flush();
     expect(api.todosAssign).toHaveBeenCalledWith({ pointId: "own", assignee: null });
+  });
+
+  describe("Make owner", () => {
+    const group = share({ conv: "c2", assignee: undefined });
+    const openPick = async (s: ShareInfo = group) => {
+      const ctx = await startShared(sharedSnap({ own: s }, [OWNED]), detailOf(OWNED));
+      await ctx.view.open("own");
+      await flush();
+      click($("todos-make-owner"));
+      await flush();
+      return ctx;
+    };
+
+    it("a group point with nobody assigned can be handed to a member", async () => {
+      const { api } = await openPick();
+      expect(visible("todos-make-owner")).toBe(true);
+      const select = $("todos-owner-pick-select") as HTMLSelectElement;
+      expect($("todos-owner-pick").hidden).toBe(false);
+      // The first reachable member is the default.
+      expect(select.value).toBe("gaber");
+      expect($("todos-owner-pick-go").textContent).toBe("Make @gaber the owner");
+      click($("todos-owner-pick-go"));
+      await flush();
+      expect(api.todosMakeOwner).toHaveBeenCalledWith({ pointId: "own", login: "gaber" });
+      expect($("todos-owner-pick").hidden).toBe(true);
+    });
+
+    it("an unreachable member can't be picked", async () => {
+      const { api } = await openPick();
+      const select = $("todos-owner-pick-select") as HTMLSelectElement;
+      const sara = [...select.options].find((o) => o.value === "sara");
+      expect(sara?.disabled).toBe(true);
+      expect(sara?.textContent).toBe("@sara · can't reach");
+      click($("todos-owner-pick-cancel"));
+      expect($("todos-owner-pick").hidden).toBe(true);
+      expect(api.todosMakeOwner).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("after Stop sharing", () => {
+    it("the owner's point is editable and can be shared again", async () => {
+      const snap = sharedSnap({ own: share({ state: "unshared" }) }, [OWNED]);
+      const { api, view } = await startShared(snap, detailOf(OWNED));
+      await view.open("own");
+      expect(visible("todos-share-open")).toBe(true);
+      expect(visible("todos-make-owner")).toBe(false);
+      expect(visible("todos-unshare")).toBe(false);
+      expect($("todos-owner-row").hidden).toBe(true);
+      expect($("todos-assignee-row").hidden).toBe(true);
+      expect($("todos-stopped-note").hidden).toBe(true);
+      const title = $("todos-detail-title") as HTMLInputElement;
+      expect(title.readOnly).toBe(false);
+      title.value = "Fix login redirect now";
+      title.dispatchEvent(new Event("blur"));
+      await flush();
+      expect(api.todosUpdatePoint).toHaveBeenCalledWith("own", { title: "Fix login redirect now" });
+      click($("todos-share-open"));
+      await flush();
+      expect($("todos-share-dlg").hidden).toBe(false);
+    });
+
+    it("is not in the Shared list any more", async () => {
+      await startShared(sharedSnap({ own: share({ state: "unshared" }) }, [OWNED]));
+      expect(railShared()?.querySelector(".todos-rail-count")?.textContent).toBe("0");
+      click(railShared() ?? null);
+      expect(document.querySelectorAll("#todos-list .todos-row").length).toBe(0);
+    });
+  });
+
+  it("shows (you) on my own assignment and in the thread", async () => {
+    const mine = point({ id: "mir", title: "Mirror" });
+    const snap = sharedSnap(
+      {
+        own: share({ owner: "me1" }),
+        mir: share({ role: "mirror", owner: "sara", assignee: "me1" }),
+      },
+      [OWNED, mine],
+    );
+    const detail = detailOf(mine, {
+      thread: [{ id: "m", from: "me1", at: 1, text: "on it", quiet: false }],
+    });
+    const { view } = await startShared(snap, detail);
+    await view.open("mir");
+    expect($("todos-assignee-text").textContent).toBe("@me1 (you)");
+    expect($("todos-comments").querySelector(".todos-comment-author")?.textContent).toBe("you");
   });
 
   describe("the Share with… dialog", () => {

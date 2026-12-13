@@ -80,6 +80,9 @@ const TASK_UI = {
   waitingOnThem: { en: "Waiting on them", ar: "بانتظارهم" },
   done: { en: "Done", ar: "منجزة" },
   owner: { en: "Owner", ar: "المالك" },
+  makeLoginOwner: { en: "Make @{login} the owner", ar: "اجعل @{login} المالك" },
+  confirmStop: { en: "Stop sharing for everyone?", ar: "إيقاف المشاركة للجميع؟" },
+  you: { en: "you", ar: "أنت" },
   assignee: { en: "Assignee", ar: "المُسنَد إليه" },
   nobody: { en: "Nobody", ar: "لا أحد" },
   source: { en: "Source", ar: "المصدر" },
@@ -89,7 +92,7 @@ const TASK_UI = {
     ar: "توقفت المشاركة. هذه المهمة للقراءة فقط.",
   },
   replyInThread: { en: "Reply in thread", ar: "الرد في النقاش" },
-  shareTitle: { en: 'Share "{login}"', ar: "مشاركة «{login}»" },
+  shareTitle: { en: 'Share "{title}"', ar: "مشاركة «{title}»" },
   shareSub: {
     en: "Posts a task card in the conversation you pick.",
     ar: "ينشر بطاقة مهمة في المحادثة التي تختارها.",
@@ -5780,7 +5783,8 @@ export const MESSAGES = {
   /** Short UI strings for shared todos (the Todos view, the Tasks view, the thread card). */
   taskUi: (key: TaskUiKey, language: "ar" | "en", login = ""): string => {
     const t = TASK_UI[key];
-    return t[language].replace("{login}", login);
+    // The one argument fills {login}, or {title} for the share dialog's heading.
+    return t[language].replace("{login}", login).replace("{title}", login);
   },
   /** Why a share was refused (TaskShareError / TaskCapError reason). */
   taskShareRefusal: (reason: TaskRefusalReason, language: "ar" | "en"): string =>
