@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shared todos: screens for approval</title>
+<style>
+:root{
+  --ground:#0b0d12;--surface:#10131b;--surface-alt:#151826;--surface-dim:#0e1119;
+  --hairline:#1f2433;--border:#23283a;
+  --text:#f4f5f7;--text-secondary:#c9d0e0;--text-muted:#9aa1b2;--text-dim:#7c8598;--text-faint:#5c6478;
+  --accent:#5ca3ff;--accent-quiet:#14203a;--accent-text:#8cbeff;--accent-dim:#2b4a7a;
+  --good:#3ecf8e;--good-quiet:#143226;--warn:#f5b93f;--warn-quiet:#3a2c10;--bad:#ff6b6b;--bad-quiet:#3a1618;
+  --violet:#b48cff;--violet-quiet:#2a1f45;--mine:#1b2b47;
+  --selected:#1e2433;--sans:"Manrope",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#05060a;color:var(--text);font-family:var(--sans);font-size:13.5px;-webkit-font-smoothing:antialiased;padding:24px}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:transparent}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:20px;margin:0 0 4px}
+.lead{color:#99a;font-size:12.5px;line-height:1.6;margin:0 0 14px}
+.lead b,.note b{color:#dde}
+.review{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 16px;font-size:12px}
+.review button{background:#262a35;border:1px solid #333847;border-radius:6px;padding:5px 10px;color:#ccd}
+.review button.on{background:#3a4a6a;border-color:#5ca3ff;color:#fff}
+.screen{display:none}.screen.on{display:block}
+.note{color:#99a;font-size:12.5px;line-height:1.55;margin:0 0 12px}
+.cap{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-dim);font-weight:700;margin:14px 0 8px}
+.pair{display:flex;gap:28px;align-items:flex-start;flex-wrap:wrap;margin-bottom:10px}
+.pair>.d{flex:1;min-width:520px}
+.win{background:var(--ground);border-radius:12px;border:1px solid #1c1f2a;overflow:hidden;display:flex;position:relative}
+.win.h1{height:420px}.win.h2{height:560px}.win.h3{height:600px}
+
+/* shared atoms */
+.icon{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.av{width:28px;height:28px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:700;font-size:12px;color:#fff;position:relative;background:linear-gradient(140deg,#3d6fb6,#22375e)}
+.av.g{background:linear-gradient(140deg,#9a5a2e,#5a2f17)}
+.av.s2{background:linear-gradient(140deg,#7a4fb0,#3d2563)}
+.av.s{width:20px;height:20px;font-size:9.5px}
+.av.cant{box-shadow:0 0 0 2px var(--warn)}
+.pill{min-width:20px;height:18px;padding:0 6px;border-radius:9px;background:var(--accent);color:#06101f;font-size:11px;font-weight:700;display:grid;place-items:center}
+.pill.dim{background:var(--surface-alt);color:var(--text-muted)}
+.badge{min-width:17px;height:17px;padding:0 5px;border-radius:9px;background:var(--bad);color:#fff;font-size:10.5px;font-weight:700;display:grid;place-items:center}
+.st{height:22px;padding:0 9px;border-radius:11px;font-size:11.5px;font-weight:700;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.st::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.st.todo{background:var(--surface-alt);color:var(--text-muted)}
+.st.doing{background:var(--accent-quiet);color:var(--accent-text)}
+.st.blocked{background:var(--bad-quiet);color:var(--bad)}
+.st.done{background:var(--good-quiet);color:var(--good)}
+.turn{height:22px;padding:0 9px;border-radius:11px;font-size:11.5px;font-weight:700;display:inline-flex;align-items:center}
+.turn.me{background:var(--accent);color:#06101f}.turn.them{background:var(--surface-alt);color:var(--text-muted)}
+.chipd{height:22px;padding:0 9px;border-radius:11px;font-size:11.5px;font-weight:600;display:inline-flex;align-items:center;gap:5px;background:var(--surface-alt);color:var(--text-secondary);white-space:nowrap}
+.chipd.warn{background:var(--warn-quiet);color:var(--warn)}
+.chipd.from{background:var(--violet-quiet);color:var(--violet)}
+.chipd.with{background:var(--accent-quiet);color:var(--accent-text)}
+.chipd.wait{background:var(--warn-quiet);color:var(--warn)}
+.cant-badge{height:18px;padding:0 7px;border-radius:9px;font-size:10.5px;font-weight:700;display:inline-flex;align-items:center;gap:4px;background:var(--warn-quiet);color:var(--warn)}
+.prog{display:inline-flex;align-items:center;gap:7px;font-size:11.5px;color:var(--text-muted);font-family:var(--mono)}
+.prog i{display:block;width:70px;height:5px;border-radius:3px;background:var(--surface-alt);overflow:hidden}
+.prog i b{display:block;height:100%;background:var(--good);border-radius:3px}
+.btn{height:28px;padding:0 11px;border-radius:8px;background:var(--surface-alt);color:var(--text-secondary);font-size:12px;font-weight:600;box-shadow:inset 0 0 0 1px var(--border);display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn.pri{background:var(--accent);color:#06101f;box-shadow:none}
+.btn.dng{color:var(--bad)}
+.sel{height:28px;padding:0 9px;border-radius:8px;background:var(--surface-alt);color:var(--text-secondary);font-size:12px;font-weight:600;box-shadow:inset 0 0 0 1px var(--border);display:inline-flex;align-items:center;gap:6px}
+.sel::after{content:"";width:5px;height:5px;border-right:1.5px solid var(--text-muted);border-bottom:1.5px solid var(--text-muted);transform:rotate(45deg) translateY(-2px);margin-left:4px}
+.mono{font-family:var(--mono)}
+
+/* task card (sibling of .pr-head) */
+.tk{margin:12px;padding:12px;border-radius:12px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--border)}
+.tk .r1{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tk .r1 .sp{flex:1}
+.tk .ttl{font-weight:700;margin:8px 0 8px;font-size:14.5px}
+.tk .meta{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.tk .who{display:inline-flex;align-items:center;gap:6px;color:var(--text-secondary);font-size:12px;font-weight:600}
+.tk .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.tk .warnl{margin-top:8px;font-size:12px;color:var(--warn)}
+.tk.inbubble{margin:6px 0 0;background:var(--surface-dim)}
+.tk .subs{margin-top:10px;border-top:1px solid var(--hairline);padding-top:8px;display:flex;flex-direction:column;gap:2px}
+.sub{display:flex;align-items:center;gap:8px;padding:4px 2px;color:var(--text-secondary);font-size:12.5px}
+.sub .cb{width:15px;height:15px;border-radius:4px;box-shadow:inset 0 0 0 1.5px var(--text-dim);flex:none;display:grid;place-items:center}
+.sub.done .cb{background:var(--good);box-shadow:none;color:#06101f}
+.sub.done .cb::after{content:"";width:6px;height:3px;border-left:2px solid #06101f;border-bottom:2px solid #06101f;transform:rotate(-45deg) translate(1px,-1px)}
+.sub.done span{color:var(--text-dim);text-decoration:line-through}
+.sub .sp{flex:1}
+.sub.add{color:var(--text-dim)}
+.ctl{display:flex;gap:10px;align-items:center;padding:6px 0;font-size:12px;color:var(--text-muted)}
+.ctl label{width:70px;flex:none;font-weight:700;letter-spacing:.04em;text-transform:uppercase;font-size:10.5px;color:var(--text-dim)}
+
+/* chat feed */
+.feed{flex:1;overflow:hidden;padding:12px 16px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.day{display:flex;align-items:center;gap:10px;color:var(--text-dim);font-size:11px;letter-spacing:.1em;text-transform:uppercase;font-weight:700;margin:6px 0}
+.day::before,.day::after{content:"";flex:1;height:1px;background:var(--hairline)}
+.msg{display:flex;gap:12px;padding:6px 10px;border-radius:10px}
+.msg.hov{background:var(--surface-dim)}
+.msg .b{flex:1;min-width:0;position:relative}
+.msg .m{display:flex;gap:8px;align-items:baseline}
+.msg .w{font-weight:700}.msg .t{color:var(--text-dim);font-size:.85em;font-family:var(--mono)}
+.msg p{margin:3px 0 0;line-height:1.5;color:var(--text-secondary)}
+.tline{display:flex;gap:8px;align-items:center;padding:3px 10px 3px 20px;font-size:12px;color:var(--text-faint)}
+.tline .d{width:6px;height:6px;border-radius:50%;background:var(--text-faint);flex:none}
+.tline .when{margin-left:auto;font-family:var(--mono);font-size:10.5px}
+.tline.loud{color:var(--text);font-weight:600;background:var(--accent-quiet);border-radius:8px;padding:7px 10px;margin:4px 0 4px 10px;box-shadow:inset 3px 0 0 var(--accent)}
+.tline.loud .d{background:var(--accent)}
+.tline.loud .when{color:var(--text-dim);font-weight:400}
+.tp{width:430px;flex:none;border-left:1px solid var(--hairline);display:flex;flex-direction:column;background:var(--ground)}
+.tph{display:flex;align-items:center;gap:8px;padding:11px 16px;border-bottom:1px solid var(--hairline);font-weight:700}
+.tph .sp{flex:1}
+.comp{margin:0 16px 14px;border-radius:12px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--border);padding:11px 14px;color:var(--text-faint)}
+
+/* menus */
+.pop{background:var(--surface-alt);border-radius:12px;box-shadow:0 14px 40px rgba(0,0,0,.55),0 0 0 1px var(--hairline);padding:6px}
+.mi{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:8px;color:var(--text-secondary);font-size:13px}
+.mi.on{background:var(--selected);color:var(--text)}
+.mi .k{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--text-faint)}
+.mi.dng{color:var(--bad)}
+.sep{height:1px;background:var(--hairline);margin:4px 6px}
+.hbar{position:absolute;right:14px;top:-14px;display:flex;gap:2px;padding:3px;border-radius:9px;background:var(--surface-alt);box-shadow:0 0 0 1px var(--border)}
+.hbar .ib{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;color:var(--text-muted)}
+.hbar .ib.on{background:var(--selected);color:var(--text)}
+
+/* todos page */
+.nav{width:58px;border-right:1px solid var(--hairline);display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 0;flex:none}
+.rb{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;color:var(--text-muted)}
+.rb.on{background:var(--selected);color:var(--text)}
+.trail{width:230px;border-right:1px solid var(--hairline);padding:12px 8px;flex:none;display:flex;flex-direction:column;gap:2px}
+.ri{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:9px;color:var(--text-secondary)}
+.ri.on{background:var(--selected);color:var(--text)}
+.ri .n{flex:1}
+.ri .c{font-family:var(--mono);font-size:11px;color:var(--text-dim)}
+.rsect{padding:12px 10px 4px;color:var(--text-dim);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;font-weight:700}
+.tmain{flex:1;min-width:0;display:flex;flex-direction:column}
+.th{padding:14px 18px 8px;display:flex;align-items:center;gap:10px}
+.th h3{margin:0;font-size:16px;flex:1}
+.tr{display:flex;align-items:center;gap:10px;padding:9px 18px;border-top:1px solid var(--hairline)}
+.tr .ck{width:17px;height:17px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--text-dim);flex:none}
+.tr .tt{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
+.tr.wait .tt{color:var(--text-muted)}
+.tr .ck.pend{box-shadow:inset 0 0 0 1.5px var(--warn);border-style:dashed}
+.tr.ro .tt{color:var(--text-muted)}
+.detail{width:420px;flex:none;border-left:1px solid var(--hairline);display:flex;flex-direction:column;min-width:0}
+.dbar{display:flex;gap:6px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--hairline);flex-wrap:wrap}
+.dbar .sp{flex:1}
+.dbody{padding:14px 16px;overflow:hidden;display:flex;flex-direction:column;gap:8px}
+.dt{font-size:16px;font-weight:700}
+.kv{display:flex;align-items:center;gap:10px;padding:5px 0;font-size:12.5px;color:var(--text-secondary)}
+.kv label{width:78px;flex:none;color:var(--text-dim);font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+.sec{margin-top:8px;color:var(--text-dim);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;font-weight:700;display:flex;align-items:center;gap:8px}
+.sec::after{content:"";flex:1;height:1px;background:var(--hairline)}
+.priv{background:var(--surface-dim);border-radius:10px;padding:8px 10px;box-shadow:inset 0 0 0 1px var(--hairline);color:var(--text-muted);font-size:12.5px;line-height:1.5}
+.priv .lk{font-size:11px;color:var(--text-faint);margin-bottom:3px}
+.fromchat{display:inline-flex;align-items:center;gap:6px;color:var(--accent-text);font-size:12px;font-weight:600;text-decoration:underline;text-decoration-color:var(--accent-dim)}
+
+/* dialog */
+.scrim{position:absolute;inset:0;background:rgba(3,4,8,.62);display:grid;place-items:center}
+.dlg{width:460px;background:var(--surface);border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.6),0 0 0 1px var(--border);padding:16px}
+.dlg h4{margin:0 0 4px;font-size:15px}
+.dlg .sub2{color:var(--text-muted);font-size:12px;margin-bottom:10px}
+.cv{display:flex;align-items:center;gap:10px;padding:7px 9px;border-radius:9px;color:var(--text-secondary)}
+.cv.on{background:var(--accent-quiet);box-shadow:inset 0 0 0 1px var(--accent-dim);color:var(--text)}
+.cv .n{flex:1}
+.cv .k{color:var(--text-dim);font-size:11.5px}
+.radio{display:flex;gap:16px;padding:4px 0;font-size:12.5px;color:var(--text-secondary)}
+.radio span{display:inline-flex;align-items:center;gap:7px}
+.radio span::before{content:"";width:14px;height:14px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--text-dim)}
+.radio span.on::before{box-shadow:inset 0 0 0 4px var(--accent),inset 0 0 0 7px #06101f;background:var(--accent)}
+.err{margin-top:8px;padding:7px 10px;border-radius:8px;background:var(--bad-quiet);color:var(--bad);font-size:12.5px;font-weight:600}
+.confirm{margin-top:8px;padding:10px;border-radius:10px;background:var(--warn-quiet);color:var(--text-secondary);font-size:12.5px;line-height:1.5}
+.confirm b{color:var(--warn);display:block;margin-bottom:2px}
+.dfoot{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
+
+/* threads view */
+.chips{display:flex;gap:6px;padding:10px 16px;border-bottom:1px solid var(--hairline);align-items:center;flex-wrap:wrap}
+.chip{height:28px;padding:0 12px;border-radius:14px;background:var(--surface);color:var(--text-secondary);font-size:12.5px;font-weight:600;display:inline-flex;align-items:center;gap:6px;box-shadow:inset 0 0 0 1px var(--border);white-space:nowrap}
+.chip.on{background:var(--accent-quiet);color:var(--accent-text);box-shadow:inset 0 0 0 1px var(--accent-dim)}
+.chip .c{font-family:var(--mono);font-size:11px;opacity:.85}
+.chips.sub2{padding:8px 16px;background:var(--surface-dim)}
+.chips.sub2 .chip{height:24px;font-size:12px;padding:0 10px}
+.chips .sp{flex:1}
+.card{display:flex;gap:12px;padding:12px;border-radius:12px;margin:0 12px 6px;background:var(--surface-dim);box-shadow:inset 0 0 0 1px var(--hairline)}
+.card.unread{box-shadow:inset 3px 0 0 var(--accent),inset 0 0 0 1px var(--hairline)}
+.card .b{flex:1;min-width:0}
+.card .top{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--text-dim)}
+.card .top b{color:var(--text-secondary)}
+.card .title{margin:4px 0 6px;font-weight:700;color:var(--text)}
+.card .foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+/* phone */
+.phone{width:340px;height:720px;border-radius:34px;border:8px solid #1b1d24;background:var(--ground);overflow:hidden;position:relative;display:flex;flex-direction:column;flex:none}
+.pwrap{width:340px}
+.sb{height:26px;display:flex;justify-content:space-between;padding:6px 20px 0;font-size:11px;color:var(--text-secondary);flex:none}
+.ptop{padding:10px 16px 6px;display:flex;align-items:center;gap:10px}
+.ptop h3{margin:0;font-size:20px;flex:1}
+.hd{display:flex;align-items:center;gap:10px;padding:6px 12px 10px;border-bottom:1px solid var(--hairline)}
+.hd .who{flex:1;min-width:0;line-height:1.25}.hd .nm{font-weight:700;font-size:15px}.hd .sb2{color:var(--text-muted);font-size:12px}
+.pseg{display:flex;gap:6px;padding:4px 14px 8px;overflow:hidden;flex-wrap:nowrap}
+.pseg.sub2{padding-top:0}
+.plist{flex:1;overflow:hidden;padding:0 0 4px}
+.pfeed{flex:1;overflow:hidden;padding:10px 12px;display:flex;flex-direction:column;gap:4px}
+.bub{max-width:88%;padding:8px 11px;border-radius:16px;background:var(--surface-alt);line-height:1.45;font-size:13px}
+.bub.me{align-self:flex-end;background:var(--mine);border-bottom-right-radius:5px}
+.bub.them{border-bottom-left-radius:5px}
+.bub.wide{max-width:96%;padding:6px}
+.pmeta{font-size:10px;color:var(--text-dim);font-family:var(--mono);margin:1px 4px 6px}
+.ptab{display:flex;justify-content:space-around;padding:10px 0 20px;border-top:1px solid var(--hairline);color:var(--text-muted);font-size:10.5px;flex:none}
+.ptab div{display:flex;flex-direction:column;align-items:center;gap:4px}
+.ptab .on{color:var(--text)}
+.prow{display:flex;align-items:center;gap:10px;padding:11px 16px;border-top:1px solid var(--hairline)}
+.prow .ck{width:19px;height:19px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--text-dim);flex:none}
+.prow .tt{flex:1;min-width:0}
+.prow .tt div:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prow .tt .s{margin-top:4px;display:flex;gap:6px;flex-wrap:wrap}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--surface-alt);border-radius:20px 20px 0 0;padding:8px 8px 22px;box-shadow:0 -10px 40px rgba(0,0,0,.6)}
+.sheet .grab{width:36px;height:4px;border-radius:2px;background:var(--text-faint);margin:2px auto 8px}
+.sheet .mi{padding:12px 14px;font-size:14.5px}
+.pscrim{position:absolute;inset:0;background:rgba(3,4,8,.55)}
+.pdet{padding:12px 16px;display:flex;flex-direction:column;gap:6px;overflow:hidden;flex:1}
+.pcomp{margin:0 12px 12px;padding:10px 12px;border-radius:20px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--border);color:var(--text-faint);font-size:13px}
+.legend{font-size:12px;color:#99a;line-height:1.6;margin:6px 0 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Shared todos: screens for approval</h1>
+<p class="lead">Task 0 gate. Desktop and phone mockups for <b>message to todo</b>, <b>share a point</b>, <b>assign and sync</b>, and the <b>Tasks</b> filter in Threads. Static, English only: Arabic strings exist and are added with the build. Fonts fall back to the system sans when Manrope is not installed. People: <b>you</b>, <b>@gaber</b>, <b>@sara</b>. Gaber is in a 1:1 with you and in the group "Backend" with Sara.</p>
+<div class="review">
+  <button class="on" data-s="s1">1 Task card</button>
+  <button data-s="s2">2 Thread header controls</button>
+  <button data-s="s3">3 Thread timeline</button>
+  <button data-s="s4">4 Todos rail + Shared list</button>
+  <button data-s="s5">5 Point detail + Share dialog</button>
+  <button data-s="s6">6 Add to Todos + From chat</button>
+  <button data-s="s7">7 Threads: Tasks chip</button>
+</div>
+
+<!-- ============ 1 ============ -->
+<section class="screen on" id="s1">
+<p class="note"><b>1. The thread root is a task card</b>, the sibling of the PR review header: same surface, border and radius. Title, status pill, assignee avatar, sub-task bar (2/5), due chip, "from @you" (the owner). Below it, the same card when a group member cannot be reached.</p>
+<div class="pair">
+ <div class="d">
+  <div class="cap">Desktop: chat with Gaber, thread root</div>
+  <div class="win h1"><div class="feed">
+    <div class="day">Today</div>
+    <div class="msg"><div class="av">Y</div><div class="b"><div class="m"><span class="w">You</span><span class="t">10:58</span></div>
+      <div class="tk" style="margin:6px 0 0;max-width:520px">
+        <div class="r1"><span class="st doing">Doing</span><span class="chipd">Task</span><span class="sp"></span><span class="chipd from">from @you</span></div>
+        <div class="ttl">Fix login redirect</div>
+        <div class="meta"><span class="who"><span class="av g s">G</span>@gaber</span><span class="prog"><i><b style="width:40%"></b></i>2/5</span><span class="chipd">Due Fri</span><span class="turn them">Waiting on @gaber</span></div>
+      </div>
+      <div class="tsum" style="margin-top:8px;color:var(--accent-text);font-weight:600;font-size:12.5px">3 replies <span style="color:var(--text-dim);font-weight:500">last 11:20</span></div></div></div>
+  </div></div>
+  <div class="cap">Variant: group "Backend", a member can't be reached</div>
+  <div class="win h1" style="height:250px"><div class="feed">
+    <div class="msg"><div class="av">Y</div><div class="b"><div class="m"><span class="w">You</span><span class="t">09:12</span></div>
+      <div class="tk" style="margin:6px 0 0;max-width:520px">
+        <div class="r1"><span class="st doing">Doing</span><span class="chipd">Task</span><span class="sp"></span><span class="chipd from">from @you</span></div>
+        <div class="ttl">Fix login redirect</div>
+        <div class="meta"><span class="who"><span class="av g s">G</span>@gaber</span><span class="prog"><i><b style="width:40%"></b></i>2/5</span><span class="chipd">Due Fri</span>
+          <span class="who"><span class="av s2 s cant">S</span>@sara <span class="cant-badge">can't reach</span></span></div>
+        <div class="warnl">@sara hasn't got this yet. It is delivered when she is back online.</div>
+      </div></div></div>
+  </div></div>
+ </div>
+ <div class="pwrap"><div class="cap">Phone: task card in a bubble</div>
+  <div class="phone"><div class="sb"><span>9:41</span><span>5G</span></div>
+   <div class="hd"><svg class="icon" viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg><div class="av g">G</div><div class="who"><div class="nm">Gaber</div><div class="sb2">online</div></div></div>
+   <div class="pfeed">
+     <div class="bub them">Can you take the login thing?</div><div class="pmeta">10:41</div>
+     <div class="bub me wide"><div class="tk inbubble" style="margin:0">
+        <div class="r1"><span class="st doing">Doing</span><span class="sp"></span><span class="chipd from">from @you</span></div>
+        <div class="ttl" style="margin:7px 0">Fix login redirect</div>
+        <div class="meta"><span class="who"><span class="av g s">G</span>@gaber</span><span class="prog"><i style="width:44px"><b style="width:40%"></b></i>2/5</span><span class="chipd">Fri</span></div></div></div>
+     <div class="pmeta" style="align-self:flex-end">10:58 · 3 replies</div>
+     <div class="bub me wide"><div class="tk inbubble" style="margin:0">
+        <div class="r1"><span class="st todo">To do</span><span class="sp"></span><span class="chipd from">from @you</span></div>
+        <div class="ttl" style="margin:7px 0">Rotate API keys</div>
+        <div class="meta"><span class="who"><span class="av s2 s cant">S</span>@sara <span class="cant-badge">can't reach</span></span></div></div></div>
+     <div class="pmeta" style="align-self:flex-end">11:05</div>
+   </div>
+   <div class="pcomp">Message</div></div></div>
+</div></section>
+
+<!-- ============ 2 ============ -->
+<section class="screen" id="s2">
+<p class="note"><b>2. Thread side-panel header.</b> Status select, sub-task checkboxes, Assign, Make owner, Stop sharing. Make owner and Stop sharing show to the owner only. Sub-tasks are one level (no "add sub-task" on a sub-task). A member who left the conversation sees no controls.</p>
+<div class="pair"><div class="d">
+ <div class="cap">Owner view (you)</div>
+ <div class="win h3"><div class="feed" style="flex:1"><div class="day">Today</div><div class="msg"><div class="av">Y</div><div class="b"><div class="m"><span class="w">You</span><span class="t">10:58</span></div><p>Shared a task with Gaber.</p></div></div></div>
+ <div class="tp"><div class="tph">Thread <span class="sp"></span><span class="chipd">Fix login redirect</span></div>
+  <div class="tk">
+   <div class="r1"><span class="st doing">Doing</span><span class="sp"></span><span class="chipd from">from @you</span></div>
+   <div class="ttl">Fix login redirect</div>
+   <div class="ctl"><label>Status</label><span class="sel">Doing</span><label style="width:auto;margin-left:6px">Due</label><span class="sel">Fri 18 Dec</span></div>
+   <div class="ctl"><label>Assignee</label><span class="who" style="display:inline-flex;align-items:center;gap:6px"><span class="av g s">G</span>@gaber</span></div>
+   <div class="subs">
+     <div class="sub done"><span class="cb"></span><span>Reproduce on staging</span></div>
+     <div class="sub done"><span class="cb"></span><span>Find the redirect loop</span></div>
+     <div class="sub"><span class="cb"></span><span>Write tests</span></div>
+     <div class="sub"><span class="cb"></span><span>Fix cookie scope</span></div>
+     <div class="sub"><span class="cb"></span><span>Ship to staging</span></div>
+     <div class="sub add">+ Add sub-task</div>
+   </div>
+   <div class="acts"><span class="btn">Assign…</span><span class="btn">Make @gaber the owner</span><span class="btn dng">Stop sharing</span></div>
+  </div>
+  <div class="feed"></div></div></div>
+ <div class="d"><div class="cap">Mirror view (Gaber, not the owner)</div>
+ <div class="win h3" style="height:360px"><div class="feed"></div>
+ <div class="tp"><div class="tph">Thread</div>
+  <div class="tk"><div class="r1"><span class="st doing">Doing</span><span class="sp"></span><span class="chipd from">from @you</span></div>
+   <div class="ttl">Fix login redirect</div>
+   <div class="ctl"><label>Status</label><span class="sel">Doing</span></div>
+   <div class="ctl"><label>Assignee</label><span class="who" style="display:inline-flex;align-items:center;gap:6px"><span class="av g s">G</span>@gaber (you)</span></div>
+   <div class="subs"><div class="sub done"><span class="cb"></span><span>Reproduce on staging</span></div><div class="sub"><span class="cb"></span><span>Write tests</span></div></div>
+   <div class="acts"><span class="btn">Assign…</span></div>
+   <div class="warnl">Your change waits until @you is online: shown as "waiting".</div>
+  </div></div></div></div>
+</div></section>
+
+<!-- ============ 3 ============ -->
+<section class="screen" id="s3">
+<p class="note"><b>3. Timeline.</b> Routine changes are <b>quiet</b>: one dim line, no bubble, no notification. Replies are normal bubbles. Changes that concern you are <b>loud</b>: highlighted line (assigned to you, made you the owner, done on your point). Quiet lines cannot be edited or reacted to.</p>
+<div class="pair"><div class="d">
+ <div class="cap">Desktop: thread panel feed</div>
+ <div class="win h2"><div class="tp" style="width:100%;border:0">
+  <div class="tph">Thread <span class="sp"></span><span class="chipd">Fix login redirect</span></div>
+  <div class="feed">
+   <div class="day">Today</div>
+   <div class="tline"><span class="d"></span>You shared this with Gaber<span class="when">10:58</span></div>
+   <div class="tline loud"><span class="d"></span>Gaber assigned this to you<span class="when">11:02</span></div>
+   <div class="tline"><span class="d"></span>Gaber changed status to Doing<span class="when">11:05</span></div>
+   <div class="msg"><div class="av g">G</div><div class="b"><div class="m"><span class="w">Gaber</span><span class="t">11:12</span></div><p>Found it, the cookie is scoped to the old subdomain. Writing the test next.</p></div></div>
+   <div class="tline"><span class="d"></span>Gaber marked 'Write tests' done<span class="when">11:20</span></div>
+   <div class="tline"><span class="d"></span>Gaber marked 'Find the redirect loop' done<span class="when">11:20</span></div>
+   <div class="tline"><span class="d"></span>Change dropped: sub-task 'Fix cookie scope' was deleted<span class="when">11:21</span></div>
+   <div class="msg"><div class="av">Y</div><div class="b"><div class="m"><span class="w">You</span><span class="t">11:24</span></div><p>Nice. Ping me when staging is up.</p></div></div>
+  </div><div class="comp">Reply in thread</div></div></div></div>
+ <div class="pwrap"><div class="cap">Phone: same rules</div>
+  <div class="phone"><div class="sb"><span>9:41</span><span>5G</span></div>
+   <div class="hd"><svg class="icon" viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg><div class="who"><div class="nm">Fix login redirect</div><div class="sb2">Thread · Doing · 2/5</div></div></div>
+   <div class="pfeed">
+    <div class="tline" style="padding:3px 4px"><span class="d"></span>You shared this with Gaber</div>
+    <div class="tline loud" style="margin:2px 0"><span class="d"></span>Gaber assigned this to you</div>
+    <div class="bub them">Found it, the cookie is scoped to the old subdomain.</div><div class="pmeta">11:12</div>
+    <div class="tline" style="padding:3px 4px"><span class="d"></span>Gaber marked 'Write tests' done</div>
+    <div class="bub me">Nice. Ping me when staging is up.</div><div class="pmeta" style="align-self:flex-end">11:24</div>
+   </div><div class="pcomp">Reply</div></div></div>
+</div></section>
+
+<!-- ============ 4 ============ -->
+<section class="screen" id="s4">
+<p class="note"><b>4. Todos rail.</b> "Shared" sits after Upcoming with its open count. Rows carry a badge: <b>from @gaber</b> (a mirror) or <b>with @gaber</b> (I own it). A <b>waiting</b> row is a change sent while the owner is offline (dashed circle, dim title). Points assigned to me also appear in Today. Phone: a Shared pill in the /todos filter row.</p>
+<div class="pair"><div class="d">
+ <div class="cap">Desktop: Shared list</div>
+ <div class="win h2">
+  <div class="nav"><div class="rb"><svg class="icon" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="2"/></svg></div><div class="rb on"><svg class="icon" viewBox="0 0 16 16"><path d="m3 8 3 3 7-7"/></svg></div></div>
+  <div class="trail">
+   <div class="ri"><span class="n">Today</span><span class="c">4</span></div>
+   <div class="ri"><span class="n">Upcoming</span><span class="c">7</span></div>
+   <div class="ri on"><span class="n">Shared</span><span class="c">3</span></div>
+   <div class="rsect">Lists</div>
+   <div class="ri"><span class="n">Work</span><span class="c">9</span></div>
+   <div class="ri"><span class="n">Home</span><span class="c">2</span></div>
+   <div class="rsect">Archived</div>
+  </div>
+  <div class="tmain">
+   <div class="th"><h3>Shared</h3><span class="chipd">3 open</span></div>
+   <div class="tr"><span class="ck"></span><span class="tt">Fix login redirect</span><span class="st doing">Doing</span><span class="chipd with">with @gaber</span></div>
+   <div class="tr"><span class="ck"></span><span class="tt">Review payment webhook PR</span><span class="st todo">To do</span><span class="chipd from">from @gaber</span></div>
+   <div class="tr wait"><span class="ck pend"></span><span class="tt">Rotate API keys</span><span class="chipd wait">waiting · @sara offline</span><span class="chipd from">from @sara</span></div>
+   <div class="rsect" style="padding-left:18px">Stopped sharing</div>
+   <div class="tr ro"><span class="ck"></span><span class="tt">Draft Q4 report</span><span class="chipd">read-only</span><span class="chipd from">from @gaber</span></div>
+  </div></div></div>
+ <div class="pwrap"><div class="cap">Phone: /todos with a Shared pill</div>
+  <div class="phone"><div class="sb"><span>9:41</span><span>5G</span></div>
+   <div class="ptop"><h3>Todos</h3><svg class="icon" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></div>
+   <div class="pseg"><span class="chip">Today <span class="c">4</span></span><span class="chip">Upcoming <span class="c">7</span></span><span class="chip on">Shared <span class="c">3</span></span><span class="chip">Lists</span></div>
+   <div class="plist">
+    <div class="prow"><span class="ck"></span><div class="tt"><div>Fix login redirect</div><div class="s"><span class="st doing">Doing</span><span class="chipd with">with @gaber</span></div></div></div>
+    <div class="prow"><span class="ck"></span><div class="tt"><div>Review payment webhook PR</div><div class="s"><span class="st todo">To do</span><span class="chipd from">from @gaber</span></div></div></div>
+    <div class="prow"><span class="ck" style="border:1.5px dashed var(--warn);box-shadow:none"></span><div class="tt"><div style="color:var(--text-muted)">Rotate API keys</div><div class="s"><span class="chipd wait">waiting · @sara offline</span><span class="chipd from">from @sara</span></div></div></div>
+   </div>
+   <div class="ptab"><div>Chats</div><div>Threads</div><div class="on">Todos</div><div>More</div></div></div></div>
+</div></section>
+
+<!-- ============ 5 ============ -->
+<section class="screen" id="s5">
+<p class="note"><b>5. Point detail of a shared point.</b> Owner and Assignee rows. The thread replaces comments, and sending posts to the thread. Earlier comments stay private under "Private notes". Make owner and Stop sharing are in the detail bar, owner only. Below, the <b>Share with…</b> dialog and its two warnings.</p>
+<div class="pair"><div class="d">
+ <div class="cap">Desktop: detail (owner view)</div>
+ <div class="win h3">
+  <div class="tmain"><div class="th"><h3>Shared</h3></div>
+   <div class="tr" style="background:var(--selected)"><span class="ck"></span><span class="tt">Fix login redirect</span><span class="st doing">Doing</span><span class="chipd with">with @gaber</span></div>
+   <div class="tr"><span class="ck"></span><span class="tt">Review payment webhook PR</span><span class="chipd from">from @gaber</span></div></div>
+  <div class="detail" style="width:470px">
+   <div class="dbar"><span class="btn">Share with…</span><span class="btn">Make @gaber the owner</span><span class="btn dng">Stop sharing</span></div>
+   <div class="dbody">
+    <div class="dt">Fix login redirect</div>
+    <div class="kv"><label>Status</label><span class="sel">Doing</span><label style="width:auto">Due</label><span class="sel">Fri</span></div>
+    <div class="kv"><label>Owner</label><span class="who" style="display:inline-flex;align-items:center;gap:6px"><span class="av s">Y</span>You</span></div>
+    <div class="kv"><label>Assignee</label><span class="sel"><span class="av g s" style="margin-right:2px">G</span>@gaber</span></div>
+    <div class="subs" style="margin:0;display:flex;flex-direction:column"><div class="sub done"><span class="cb"></span><span>Reproduce on staging</span></div><div class="sub"><span class="cb"></span><span>Write tests</span></div><div class="sub add">+ Add sub-task</div></div>
+    <div class="sec">Thread with Gaber</div>
+    <div class="tline"><span class="d"></span>Gaber marked 'Write tests' done<span class="when">11:20</span></div>
+    <div class="msg" style="padding:2px 0"><div class="av g s">G</div><div class="b"><div class="m"><span class="w">Gaber</span><span class="t">11:12</span></div><p style="margin-top:1px">Cookie scope is the culprit.</p></div></div>
+    <div class="comp" style="margin:2px 0">Reply in thread</div>
+    <div class="sec">Private notes</div>
+    <div class="priv"><div class="lk">Only you · from before sharing</div>Check the SSO callback URL too.</div>
+   </div></div></div>
+  <div class="cap">Mirror: Make owner and Stop sharing hidden</div>
+  <div class="win" style="height:150px"><div class="detail" style="width:100%;border:0"><div class="dbar"><span class="chipd from">from @you</span><span class="sp"></span><span class="chipd">Shared with you</span></div>
+   <div class="dbody"><div class="kv"><label>Owner</label>@you</div><div class="kv"><label>Assignee</label>@gaber (you)</div></div></div></div>
+ </div>
+ <div class="pwrap"><div class="cap">Phone: /todos/[id]</div>
+  <div class="phone"><div class="sb"><span>9:41</span><span>5G</span></div>
+   <div class="hd"><svg class="icon" viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg><div class="who"><div class="nm">Fix login redirect</div></div><span class="st doing">Doing</span></div>
+   <div class="pdet">
+    <div class="kv"><label>Owner</label><span>You</span></div>
+    <div class="kv"><label>Assignee</label><span class="sel"><span class="av g s" style="margin-right:2px">G</span>@gaber</span></div>
+    <div class="subs" style="margin:0;border:0;padding:0"><div class="sub done"><span class="cb"></span><span>Reproduce on staging</span></div><div class="sub"><span class="cb"></span><span>Write tests</span></div></div>
+    <div class="sec">Thread</div>
+    <div class="tline" style="padding:2px 0"><span class="d"></span>Gaber marked 'Write tests' done</div>
+    <div class="bub them">Cookie scope is the culprit.</div>
+    <div class="sec">Private notes</div>
+    <div class="priv"><div class="lk">Only you</div>Check the SSO callback URL too.</div>
+    <div style="display:flex;gap:6px;margin-top:6px"><span class="btn">Make owner</span><span class="btn dng">Stop sharing</span></div>
+   </div><div class="pcomp">Reply in thread</div></div></div>
+</div>
+<div class="cap">Share with… dialog (desktop). Three states: normal, caps error, deep-levels confirm</div>
+<div class="pair">
+ <div class="win" style="height:430px;flex:1;min-width:480px"><div class="scrim"><div class="dlg">
+   <h4>Share "Fix login redirect"</h4><div class="sub2">Posts a task card in the conversation you pick.</div>
+   <div class="cv on"><span class="av g s">G</span><span class="n">Gaber</span><span class="k">Direct message</span></div>
+   <div class="cv"><span class="av s2 s">B</span><span class="n">Backend</span><span class="k">Group · 4 members</span></div>
+   <div class="ctl" style="margin-top:6px"><label style="width:80px">Assign to</label><span class="sel">@gaber</span></div>
+   <div class="ctl"><label style="width:80px">Owner</label><div class="radio"><span class="on">Me</span><span>The assignee</span></div></div>
+   <div class="dfoot"><span class="btn">Cancel</span><span class="btn pri">Share</span></div></div></div></div>
+ <div class="win" style="height:430px;flex:1;min-width:480px"><div class="scrim"><div class="dlg">
+   <h4>Share "Migrate all endpoints"</h4><div class="sub2">Posts a task card in the conversation you pick.</div>
+   <div class="cv"><span class="av g s">G</span><span class="n">Gaber</span><span class="k">Direct message</span></div>
+   <div class="cv on"><span class="av s2 s">B</span><span class="n">Backend</span><span class="k">Group · 4 members</span></div>
+   <div class="ctl" style="margin-top:6px"><label style="width:80px">Assign to</label><span class="sel">Nobody</span></div>
+   <div class="ctl"><label style="width:80px">Owner</label><div class="radio"><span class="on">Me</span><span>The assignee</span></div></div>
+   <div class="err">Too large to share: 30 sub-tasks at most</div>
+   <div class="dfoot"><span class="btn">Cancel</span><span class="btn pri" style="opacity:.45">Share</span></div></div></div></div>
+</div>
+<div class="pair"><div class="win" style="height:330px;flex:1;min-width:480px"><div class="scrim"><div class="dlg">
+   <h4>Share "Redesign onboarding"</h4>
+   <div class="cv on"><span class="av g s">G</span><span class="n">Gaber</span><span class="k">Direct message</span></div>
+   <div class="confirm"><b>Deeper sub-tasks stay private</b>Only the first level of sub-tasks is shared. 4 deeper sub-tasks stay on your laptop and are not sent.</div>
+   <div class="dfoot"><span class="btn">Cancel</span><span class="btn pri">Share anyway</span></div></div></div></div></div>
+</section>
+
+<!-- ============ 6 ============ -->
+<section class="screen" id="s6">
+<p class="note"><b>6. Message to todo.</b> Every non-deleted message gets "Add to Todos" in its more menu. A toast offers "Open". The new point links back with a "From chat" line: click it to open the chat at that message. Phone: the long-press sheet.</p>
+<div class="pair"><div class="d">
+ <div class="cap">Desktop: message hover bar and more menu</div>
+ <div class="win h2"><div class="feed">
+  <div class="day">Today</div>
+  <div class="msg"><div class="av g">G</div><div class="b"><div class="m"><span class="w">Gaber</span><span class="t">10:42</span></div><p>The login page redirects to the old domain after SSO. Can you look at it before Friday?</p></div></div>
+  <div class="msg hov"><div class="av">Y</div><div class="b"><div class="m"><span class="w">You</span><span class="t">10:44</span></div><p>Sure, I'll take a look.</p>
+    <div class="hbar"><span class="ib">+</span><span class="ib">&#8617;</span><span class="ib on">&#8943;</span></div>
+    <div class="pop" style="position:absolute;right:14px;top:18px;width:230px;z-index:4">
+     <div class="mi">Reply in thread</div><div class="mi">Copy text</div><div class="mi on">Add to Todos<span class="k">T</span></div><div class="mi">Edit</div><div class="sep"></div><div class="mi dng">Delete</div></div></div></div>
+  <div class="msg" style="margin-top:100px"><div class="av g">G</div><div class="b"><div class="m"><span class="w">Gaber</span><span class="t">10:50</span></div><p>Thanks!</p></div></div>
+  <div class="pop" style="position:absolute;left:50%;bottom:20px;transform:translateX(-50%);display:flex;gap:14px;align-items:center;padding:9px 14px"><span>Added to Todos</span><span class="mini" style="color:var(--accent-text);font-weight:700">Open</span></div>
+ </div></div>
+ <div class="cap">Point detail: From chat link</div>
+ <div class="win" style="height:200px"><div class="detail" style="width:100%;border:0"><div class="dbody"><div class="dt">Look at login redirect after SSO</div>
+   <div class="kv"><label>Source</label><span class="fromchat">From chat &middot; Gaber, 10:42</span></div>
+   <div class="kv"><label>List</label><span class="sel">Work</span></div></div></div></div>
+ </div>
+ <div class="pwrap"><div class="cap">Phone: long-press sheet</div>
+  <div class="phone"><div class="sb"><span>9:41</span><span>5G</span></div>
+   <div class="hd"><svg class="icon" viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg><div class="av g">G</div><div class="who"><div class="nm">Gaber</div><div class="sb2">online</div></div></div>
+   <div class="pfeed"><div class="bub them">The login page redirects to the old domain after SSO. Can you look at it before Friday?</div><div class="pmeta">10:42</div>
+    <div class="bub me">Sure, I'll take a look.</div></div>
+   <div class="pscrim"></div>
+   <div class="sheet"><div class="grab"></div>
+    <div class="mi">Reply in thread</div><div class="mi">Copy</div><div class="mi on">Add to Todos</div><div class="mi">Forward</div><div class="sep"></div><div class="mi dng">Delete</div></div></div></div>
+</div></section>
+
+<!-- ============ 7 ============ -->
+<section class="screen" id="s7">
+<p class="note"><b>7. Threads view.</b> A "Tasks" chip sits next to "PR reviews". With it selected, sub-chips split by turn: Waiting on me (2), Waiting on them (1), Done (4). Cards reuse the PR review card layout. Turn: waiting on the assignee while to do or doing, on the owner when blocked or unassigned, nobody when done.</p>
+<div class="pair"><div class="d">
+ <div class="cap">Desktop</div>
+ <div class="win h2"><div style="flex:1;display:flex;flex-direction:column;min-width:0">
+  <div class="chips"><span class="chip">All <span class="c">12</span></span><span class="chip">Unread <span class="c">3</span></span><span class="chip">PR reviews <span class="c">5</span></span><span class="chip on">Tasks <span class="c">7</span></span></div>
+  <div class="chips sub2"><span class="chip on">Waiting on me <span class="c">2</span></span><span class="chip">Waiting on them <span class="c">1</span></span><span class="chip">Done <span class="c">4</span></span></div>
+  <div style="padding-top:10px;overflow:hidden">
+   <div class="card unread"><div class="av g">G</div><div class="b"><div class="top"><b>Gaber</b> in DM <span style="margin-left:auto" class="mono">11:30</span></div>
+     <div class="title">Review payment webhook PR</div><div class="foot"><span class="st todo">To do</span><span class="turn me">Waiting on you</span><span class="prog"><i><b style="width:0"></b></i>0/3</span><span class="chipd">Due Thu</span><span class="chipd from">from @gaber</span></div></div></div>
+   <div class="card"><div class="av s2">S</div><div class="b"><div class="top"><b>Sara</b> in Backend <span style="margin-left:auto" class="mono">Tue</span></div>
+     <div class="title">Unblock deploy pipeline</div><div class="foot"><span class="st blocked">Blocked</span><span class="turn me">Waiting on you</span><span class="chipd with">with @sara</span></div></div></div>
+   <div class="card"><div class="av g">G</div><div class="b"><div class="top"><b>Gaber</b> in DM <span style="margin-left:auto" class="mono">10:58</span></div>
+     <div class="title">Fix login redirect</div><div class="foot"><span class="st doing">Doing</span><span class="turn them">Waiting on @gaber</span><span class="prog"><i><b style="width:40%"></b></i>2/5</span><span class="chipd">Due Fri</span><span class="chipd with">with @gaber</span></div></div></div>
+  </div></div></div></div>
+ <div class="pwrap"><div class="cap">Phone: ThreadsList, Tasks chip</div>
+  <div class="phone"><div class="sb"><span>9:41</span><span>5G</span></div>
+   <div class="ptop"><h3>Threads</h3></div>
+   <div class="pseg"><span class="chip">All <span class="c">12</span></span><span class="chip">PR reviews <span class="c">5</span></span><span class="chip on">Tasks <span class="c">7</span></span></div>
+   <div class="pseg sub2"><span class="chip on">On me <span class="c">2</span></span><span class="chip">On them <span class="c">1</span></span><span class="chip">Done <span class="c">4</span></span></div>
+   <div class="plist" style="padding-top:4px">
+    <div class="card unread" style="margin:0 10px 6px"><div class="av g">G</div><div class="b"><div class="top"><b>Gaber</b><span style="margin-left:auto" class="mono">11:30</span></div><div class="title">Review payment webhook PR</div><div class="foot"><span class="st todo">To do</span><span class="turn me">On you</span><span class="chipd">Thu</span></div></div></div>
+    <div class="card" style="margin:0 10px 6px"><div class="av s2">S</div><div class="b"><div class="top"><b>Sara</b> · Backend<span style="margin-left:auto" class="mono">Tue</span></div><div class="title">Unblock deploy pipeline</div><div class="foot"><span class="st blocked">Blocked</span><span class="turn me">On you</span></div></div></div>
+   </div>
+   <div class="ptab"><div>Chats</div><div class="on">Threads</div><div>Todos</div><div>More</div></div></div></div>
+</div></section>
+<p class="legend">Status colours: To do grey, Doing blue, Blocked red, Done green (same tokens as the PR status pills). Violet marks "from @owner", blue marks "with @assignee", amber marks waiting and "can't reach".</p>
+</div>
+<script>
+document.querySelectorAll('.review button').forEach(function(b){b.addEventListener('click',function(){
+  document.querySelectorAll('.review button').forEach(function(x){x.classList.toggle('on',x===b)});
+  document.querySelectorAll('.screen').forEach(function(s){s.classList.toggle('on',s.id===b.dataset.s)});
+});});
+</script>
+</body>
+</html>
