@@ -18,7 +18,6 @@ const row = (id: string, over: Partial<ActivityRow> = {}): ActivityRow => ({
   ...over,
 });
 
-
 const opened: ReturnType<typeof createSqliteCollabStore>[] = [];
 function openStore(file: string): ReturnType<typeof createSqliteCollabStore> {
   const s = createSqliteCollabStore(file);

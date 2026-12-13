@@ -35,7 +35,6 @@ const row = (over: Partial<PrThreadRow> = {}): PrThreadRow => ({
   ...over,
 });
 
-
 const opened: ReturnType<typeof createSqliteCollabStore>[] = [];
 function openStore(file: string): ReturnType<typeof createSqliteCollabStore> {
   const s = createSqliteCollabStore(file);
