@@ -2692,6 +2692,32 @@ describe("people view: jump to latest and chat zoom", () => {
     expect(api.chatMarkThreadRead).toHaveBeenCalledWith({ conv: "d1", root: "t1" });
   });
 
+  it("a thread read once is read again when a new reply lands while its panel is still open (same unread count)", async () => {
+    let unread = 1;
+    const { root, api, handlers } = await open({
+      chatList: vi.fn(async () => [
+        conv("d1", ["me", "bob"], { unread, threadUnread: unread }),
+      ]),
+      chatMessages: vi.fn(async () => [
+        msg("t1", { replies: 1, ...(unread > 0 ? { threadUnread: unread } : {}) }),
+        msg("rr", { thread: "t1", at: NOW + 1, unread: unread > 0 }),
+      ]),
+    });
+    (root.querySelector(".chat-thread-sum") as HTMLButtonElement).click();
+    await flush();
+    expect(api.chatMarkThreadRead).toHaveBeenCalledTimes(1);
+    // Main marked it: the next push shows nothing unread, then another reply makes it 1 again.
+    unread = 0;
+    handlers.chat?.({ conv: "d1" });
+    await flush();
+    await flush();
+    unread = 1;
+    handlers.chat?.({ conv: "d1" });
+    await flush();
+    await flush();
+    expect(api.chatMarkThreadRead).toHaveBeenCalledTimes(2);
+  });
+
   it("the zoom shortcuts act only inside People and step 100 -> 110 -> 100", async () => {
     const { root } = await open();
     const column = root.querySelector(".people-main") as HTMLElement;

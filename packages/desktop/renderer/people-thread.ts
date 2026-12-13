@@ -1712,6 +1712,7 @@ export function createThread(ctx: Ctx): PeopleThread {
       threadComposer.clearPending();
     }
     markedActivity = "";
+    markedThread = "";
     openThread = id;
     renderSide();
     threadComposer.render();
@@ -1738,7 +1739,11 @@ export function createThread(ctx: Ctx): PeopleThread {
       m?.threadUnread ?? 0,
       s.messages.filter((x) => x.thread === root && x.unread && !x.mine).length,
     );
-    if (n <= 0) return;
+    if (n <= 0) {
+      // Read: the next unread reply (the same count again) must be marked too.
+      markedThread = "";
+      return;
+    }
     const key = `${conv}\n${root}\n${n}`;
     if (key === markedThread) return;
     markedThread = key;
