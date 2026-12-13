@@ -738,4 +738,19 @@ describe("hostile and oversized input", () => {
     expect(set).toMatchObject({ v: 3, fields: { title: "After" } });
     expect(set?.applied).toBeUndefined();
   });
+
+  it("a resync and a coalesced flush that fire together post v2 and v3, never the same v twice", async () => {
+    const { pointId, taskId, root } = await shared();
+    store.updatePoint(pointId, { title: "Changed" });
+    svc.ownerEdited(pointId);
+    await vi.advanceTimersByTimeAsync(990);
+    deliver("bob", { readable: "resync", resync: 0 }, root, taskId);
+    await vi.advanceTimersByTimeAsync(1100);
+    const vs = sentBySelf()
+      .filter((m) => m.thread)
+      .map(parsed)
+      .map((p) => p.snap?.v ?? p.set?.v);
+    expect(vs).toEqual([2, 3]);
+    expect(store.shareByTask(taskId)?.v).toBe(3);
+  });
 });

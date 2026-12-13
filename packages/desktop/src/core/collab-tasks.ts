@@ -329,15 +329,23 @@ export function createTasksService(deps: TasksDeps): TasksService {
     }
   };
 
-  const inflight = new Set<string>();
+  /** Every post that moves a task's v runs one after the other, so each reads v after the last. */
+  const tails = new Map<string, Promise<unknown>>();
+  const serial = <T>(taskId: string, fn: () => Promise<T>): Promise<T> => {
+    const run = (tails.get(taskId) ?? Promise.resolve()).then(fn);
+    tails.set(
+      taskId,
+      run.catch(() => {}),
+    );
+    return run;
+  };
   const attempts = new Map<string, number>();
 
   /** Posts the pending batch as one set (v+1; v moves only once the send resolved). Nothing to
    *  say = nothing posted. A failed send keeps the batch for the next tick, three tries at most. */
-  const flush = async (taskId: string): Promise<void> => {
+  const flushNow = async (taskId: string): Promise<void> => {
     timers.get(taskId)?.();
     timers.delete(taskId);
-    if (inflight.has(taskId)) return schedule(taskId);
     const share = store.shareByTask(taskId);
     if (share?.role !== "owner" || share.state !== "active") return;
     const cur = buildSnap(share);
@@ -367,7 +375,6 @@ export function createTasksService(deps: TasksDeps): TasksService {
       batch.delete(taskId);
       return;
     }
-    inflight.add(taskId);
     try {
       await deps.send({ conv: share.conv, text: sent.text, thread: share.root });
     } catch (e) {
@@ -381,8 +388,6 @@ export function createTasksService(deps: TasksDeps): TasksService {
         schedule(taskId);
       }
       return;
-    } finally {
-      inflight.delete(taskId);
     }
     attempts.delete(taskId);
     batch.set(
@@ -397,13 +402,13 @@ export function createTasksService(deps: TasksDeps): TasksService {
   };
 
   /** Posts a full snapshot of my copy (v+1) with `extra` markers; the share moves on success. */
-  const postFull = async (
+  const postFullNow = async (
     s: PointShare,
     key: TaskLineKey,
     over: Partial<TaskSnapshot>,
     extra: { owner?: string },
   ): Promise<PointShare> => {
-    await flush(s.taskId);
+    await flushNow(s.taskId);
     const fresh = store.shareByTask(s.taskId) ?? s;
     const cur = buildSnap(fresh);
     if (!cur) throw new TaskShareError("notShared");
@@ -428,6 +433,10 @@ export function createTasksService(deps: TasksDeps): TasksService {
     deps.changed(s.conv);
     return next;
   };
+
+  const flush = (taskId: string): Promise<void> => serial(taskId, () => flushNow(taskId));
+  const postFull: typeof postFullNow = (s, ...rest) =>
+    serial(s.taskId, () => postFullNow(s, ...rest));
 
   function schedule(taskId: string): void {
     if (timers.has(taskId)) return;
