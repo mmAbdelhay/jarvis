@@ -45,3 +45,6 @@ packages/desktop/web/
 # `android.googleServicesFile` otherwise, so a build never fails for lacking
 # one — but it must never be committed.
 apps/mobile/google-services.json
+
+# Gradle output of the local native modules (a local APK build writes it)
+apps/mobile/modules/*/android/build/
