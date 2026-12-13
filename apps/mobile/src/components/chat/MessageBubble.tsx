@@ -153,7 +153,9 @@ function BubbleImpl(props: BubbleProps) {
       />
     );
   } else {
-    body = <MarkupText text={visible} {...(props.self === undefined ? {} : { self: props.self })} />;
+    body = (
+      <MarkupText text={visible} {...(props.self === undefined ? {} : { self: props.self })} />
+    );
   }
 
   const isAgent = agentReply !== undefined;

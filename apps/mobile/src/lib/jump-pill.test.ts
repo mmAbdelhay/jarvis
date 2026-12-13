@@ -50,7 +50,12 @@ describe("caughtUpAfterSend", () => {
     expect(after.away).toBe(false);
     expect(newSince(msgs, after.seen)).toBe(0);
     expect(
-      jumpPill({ offset: 0, viewport: 600, unseen: newSince(msgs, after.seen), nearEnd: !after.away }),
+      jumpPill({
+        offset: 0,
+        viewport: 600,
+        unseen: newSince(msgs, after.seen),
+        nearEnd: !after.away,
+      }),
     ).toBeUndefined();
   });
 });

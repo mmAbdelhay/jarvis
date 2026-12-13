@@ -2695,9 +2695,7 @@ describe("people view: jump to latest and chat zoom", () => {
   it("a thread read once is read again when a new reply lands while its panel is still open (same unread count)", async () => {
     let unread = 1;
     const { root, api, handlers } = await open({
-      chatList: vi.fn(async () => [
-        conv("d1", ["me", "bob"], { unread, threadUnread: unread }),
-      ]),
+      chatList: vi.fn(async () => [conv("d1", ["me", "bob"], { unread, threadUnread: unread })]),
       chatMessages: vi.fn(async () => [
         msg("t1", { replies: 1, ...(unread > 0 ? { threadUnread: unread } : {}) }),
         msg("rr", { thread: "t1", at: NOW + 1, unread: unread > 0 }),
