@@ -149,7 +149,15 @@ export function ThreadsList(props: {
 }
 
 const styles = StyleSheet.create({
-  bar: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8 },
+  // Same side padding (16) as the Chats list rows.
+  bar: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+  },
   spacer: { flex: 1 },
   chip: {
     minHeight: 36,
@@ -169,6 +177,7 @@ const styles = StyleSheet.create({
     gap: 12,
     minHeight: 64,
     paddingVertical: 10,
+    paddingHorizontal: 16,
   },
   body: { flex: 1, minWidth: 0, gap: 2 },
   top: { flexDirection: "row", alignItems: "center", gap: 8 },

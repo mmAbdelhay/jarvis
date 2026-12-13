@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { jumpPill, newSince } from "./jump-pill";
+import { caughtUpAfterSend, jumpPill, newSince } from "./jump-pill";
 
 describe("jumpPill", () => {
   it("shows nothing near the newest message", () => {
@@ -34,5 +34,23 @@ describe("newSince", () => {
     ];
     expect(newSince(msgs, new Set(["a"]))).toBe(1);
     expect(newSince(msgs, new Set(), "a")).toBe(1);
+  });
+});
+
+describe("caughtUpAfterSend", () => {
+  it("clears the pill: reader is back at the bottom and everything in the feed is seen", () => {
+    const msgs = [
+      { id: "a", mine: false },
+      { id: "b", mine: false },
+      { id: "mine", mine: true },
+    ];
+    const before = newSince(msgs, new Set(["a"]));
+    expect(before).toBe(1);
+    const after = caughtUpAfterSend(msgs);
+    expect(after.away).toBe(false);
+    expect(newSince(msgs, after.seen)).toBe(0);
+    expect(
+      jumpPill({ offset: 0, viewport: 600, unseen: newSince(msgs, after.seen), nearEnd: !after.away }),
+    ).toBeUndefined();
   });
 });

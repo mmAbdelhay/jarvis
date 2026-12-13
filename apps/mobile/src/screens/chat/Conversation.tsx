@@ -39,7 +39,7 @@ import { agentAsk, agentMentions, askMyAgentText } from "@/lib/chat-agent";
 import { chatLocal } from "@/lib/chat-local-file";
 import { useInbox } from "@/lib/use-inbox";
 import { useTimeFormat } from "@/lib/use-time-format";
-import { FAR_FROM_BOTTOM, jumpPill, newSince } from "@/lib/jump-pill";
+import { caughtUpAfterSend, FAR_FROM_BOTTOM, jumpPill, newSince } from "@/lib/jump-pill";
 import { gifLine } from "@/lib/chat-markup";
 import { createMediaCache, nativeMediaFiles } from "@/lib/chat-media";
 import {
@@ -299,8 +299,26 @@ export function Conversation(
   };
 
   // ---- sending ----
-  const sendText = async (text: string): Promise<boolean> =>
-    store.send(text, props.thread === undefined ? undefined : { thread: props.thread });
+  // My own message always takes me to the bottom (the conversation and the thread screen alike),
+  // and never counts toward the "new messages" pill.
+  const toBottomAfterSend = () => {
+    nearEnd.current = true;
+    const caught = caughtUpAfterSend(view.messages);
+    seenAtLeave.current = caught.seen;
+    setAway(caught.away);
+    const go = () => scroll.current?.scrollToOffset({ offset: 0, animated: false });
+    go();
+    // Again once my message is in the list (it lands after the send resolves).
+    setTimeout(go, 150);
+  };
+  const sendText = async (text: string): Promise<boolean> => {
+    const ok = await store.send(
+      text,
+      props.thread === undefined ? undefined : { thread: props.thread },
+    );
+    if (ok) toBottomAfterSend();
+    return ok;
+  };
 
   const sendDraft = (project?: string) => {
     const text = draft;
@@ -322,10 +340,7 @@ export function Conversation(
     const login = agents[0];
     if (login === undefined) {
       void sendText(text).then((ok) => {
-        if (ok) {
-          setDraft("");
-          nearEnd.current = true;
-        }
+        if (ok) setDraft("");
       });
       return;
     }
@@ -412,6 +427,7 @@ export function Conversation(
         return;
       }
       setPasted(undefined);
+      if (result === "ok") toBottomAfterSend();
       // The text follows only when the picture went; a failed one shows its Retry.
       if (result === "ok" && draft.trim() !== "") sendDraft();
     });

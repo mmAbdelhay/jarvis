@@ -32,3 +32,13 @@ export function newSince(
   }
   return n;
 }
+
+/** Sending my own message always takes me to the bottom: the feed counts as caught up (every
+ *  message now in it is seen), so the pill never offers "new messages" for what I sent or for
+ *  what arrived while I was higher up. */
+export function caughtUpAfterSend(messages: readonly { id: string }[]): {
+  away: false;
+  seen: ReadonlySet<string>;
+} {
+  return { away: false, seen: new Set(messages.map((m) => m.id)) };
+}
