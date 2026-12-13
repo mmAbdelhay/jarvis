@@ -33,6 +33,9 @@ export default defineConfig({
       "scripts/**/*.test.ts",
     ],
     environment: "node",
+    // The Windows runner opens sqlite files several times slower than macOS or Linux; a
+    // database test there can pass 5 s on a busy run.
+    ...(process.platform === "win32" ? { testTimeout: 30_000, hookTimeout: 30_000 } : {}),
     // Runs in every environment, and does nothing outside jsdom. See the
     // file for why xterm cannot be constructed in a jsdom test without it.
     setupFiles: ["./vitest.setup.ts"],
