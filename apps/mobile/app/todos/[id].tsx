@@ -594,9 +594,7 @@ export default function TodoPointRoute() {
             members={
               sheet === "owner" ? ownerOptions(targets, share, self) : assignOptions(targets, share)
             }
-            {...(sheet === "owner" || share.assignee === undefined
-              ? {}
-              : { current: share.assignee })}
+            {...(share.assignee === undefined ? {} : { current: share.assignee })}
             withNobody={sheet !== "owner"}
             onPick={(login) => {
               if (sheet === "owner") {

@@ -178,6 +178,10 @@ describe("long-press actions", () => {
     );
     expect(messageActions(msg("a", { deleted: true }), opts)).not.toContain("addTodo");
   });
+  it("a task line has no action sheet", () => {
+    expect(messageActions(msg("a", { taskLine: { quiet: true } }), opts)).toEqual([]);
+    expect(messageActions(msg("a", { mine: true, taskLine: { quiet: false } }), opts)).toEqual([]);
+  });
   it("task lines are not editable", () => {
     expect(isEditable(msg("a", { mine: true, taskLine: { quiet: true } }))).toBe(false);
     expect(isEditable(msg("a", { mine: true, taskLine: { quiet: false } }))).toBe(false);

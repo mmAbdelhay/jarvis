@@ -330,7 +330,8 @@ export function controlsFor(point: Point, share: ShareInfo | undefined): ShareCo
   return {
     canShare: share === undefined && point.parentId === undefined,
     showRows: share !== undefined,
-    canAssign: owning,
+    // The owner and an active mirror may assign (a mirror's change goes to the owner as an op).
+    canAssign: share?.state === "active",
     canMakeOwner: owning,
     canUnshare: owning,
     readOnly: isReadOnly(share),
@@ -370,27 +371,21 @@ export function openSharedCount(
   return sharedGroups(points, shares).open.length;
 }
 
-/** The people a share can be assigned to: the picked conversation's members, plus the one
- *  already assigned (who stays pickable even when they cannot be reached now). */
+/** The people a share can be assigned to: the conversation's current members (someone who has
+ *  left is not offered). */
 export function assignOptions(targets: ShareTargets | undefined, share: ShareInfo): ShareMember[] {
-  const members = [...(targets?.convs.find((c) => c.conv === share.conv)?.members ?? [])];
-  if (
-    share.assignee !== undefined &&
-    !members.some((m) => lc(m.login) === lc(share.assignee ?? ""))
-  ) {
-    members.push({ login: share.assignee, reachable: true });
-  }
-  return members;
+  return [...(targets?.convs.find((c) => c.conv === share.conv)?.members ?? [])];
 }
 
-/** Whom "Make owner" can name: reachable members other than me and the current owner. */
+/** Whom "Make owner" can name: the conversation's current members other than me and the
+ *  current owner; the ones that cannot be reached are listed (disabled) too. */
 export function ownerOptions(
   targets: ShareTargets | undefined,
   share: ShareInfo,
   self: string | undefined,
 ): ShareMember[] {
   return assignOptions(targets, share).filter(
-    (m) => m.reachable && lc(m.login) !== self?.toLowerCase() && lc(m.login) !== lc(share.owner),
+    (m) => lc(m.login) !== self?.toLowerCase() && lc(m.login) !== lc(share.owner),
   );
 }
 

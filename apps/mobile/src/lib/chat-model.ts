@@ -92,7 +92,8 @@ export function messageActions(
   m: ChatMessage,
   opts: { inThread: boolean; editable: boolean; canAskAgent: boolean },
 ): MessageAction[] {
-  if (m.deleted) return [];
+  // A shared-task line is a status note, not a message to act on.
+  if (m.deleted || m.taskLine !== undefined) return [];
   const out: MessageAction[] = ["react"];
   if (!opts.inThread) out.push("thread");
   if (opts.canAskAgent) out.push("askAgent");

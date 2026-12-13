@@ -143,7 +143,7 @@ describe("which controls a role and state allow", () => {
   });
   it("gives a mirror no owner controls and locks its tags; a stopped mirror is read-only", () => {
     const live = controlsFor(point("a"), share({ role: "mirror" }));
-    expect(live).toMatchObject({ canAssign: false, canMakeOwner: false, canUnshare: false });
+    expect(live).toMatchObject({ canAssign: true, canMakeOwner: false, canUnshare: false });
     expect(live.tagsLocked).toBe(true);
     expect(live.readOnly).toBe(false);
     expect(controlsFor(point("a"), share({ role: "mirror", state: "unshared" })).readOnly).toBe(
@@ -232,11 +232,13 @@ describe("the share sheet", () => {
     });
     expect(shareOutcome({ text: "boom" }, false)).toMatchObject({ locked: false });
   });
-  it("lists assignees, keeping the assigned one, and owner picks reachable others", () => {
+  it("lists only current members; owner picks keep the unreachable (disabled by the screen)", () => {
     const s = share({ conv: "grp", assignee: "zed", owner: "me-login" });
-    const opts = assignOptions(targets, s);
-    expect(opts.map((m) => m.login)).toEqual(["gaber", "sara", "zed"]);
-    expect(ownerOptions(targets, s, "me-login").map((m) => m.login)).toEqual(["gaber", "zed"]);
+    expect(assignOptions(targets, s).map((m) => m.login)).toEqual(["gaber", "sara"]);
+    expect(ownerOptions(targets, s, "me-login")).toEqual([
+      { login: "gaber", reachable: true },
+      { login: "sara", reachable: false },
+    ]);
   });
 });
 

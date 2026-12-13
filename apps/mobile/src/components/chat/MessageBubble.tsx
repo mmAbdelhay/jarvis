@@ -105,16 +105,7 @@ function BubbleImpl(props: BubbleProps) {
 
   // A routine change of a shared task is one dim line, not a bubble.
   if (m.taskLine !== undefined && !m.deleted) {
-    return (
-      <TaskLine
-        text={visible}
-        quiet={m.taskLine.quiet}
-        onLongPress={() => {
-          haptic();
-          props.onLongPress(m);
-        }}
-      />
-    );
+    return <TaskLine text={visible} quiet={m.taskLine.quiet} />;
   }
 
   let body: React.ReactNode;

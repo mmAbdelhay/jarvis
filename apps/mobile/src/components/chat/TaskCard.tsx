@@ -89,12 +89,12 @@ export function TaskCard(props: {
 }
 
 /** A routine change as one dim line (a loud one, one that concerns me, reads brighter). */
-export function TaskLine(props: { text: string; quiet: boolean; onLongPress?: () => void }) {
+export function TaskLine(props: { text: string; quiet: boolean }) {
   return (
-    <Pressable onLongPress={props.onLongPress} delayLongPress={320} style={styles.line}>
+    <View style={styles.line}>
       <View style={styles.dot} />
       <Text style={[styles.lineText, !props.quiet && styles.lineLoud, userText]}>{props.text}</Text>
-    </Pressable>
+    </View>
   );
 }
 
