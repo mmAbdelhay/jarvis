@@ -1,0 +1,49 @@
+# The sim peer
+
+A virtual colleague for trying the chat features by hand when no real second
+person is around. It is test tooling: it signs in against a **fake GitHub**
+(a local server that accepts the two logins it lists), so it must never point
+at a real account and is not part of any release.
+
+The sim world is one background process holding:
+
+- a fake GitHub on `127.0.0.1:7792` with two users, `you` ("You Tester") and
+  `sim-gaber` ("Sim Gaber", with a generated avatar the fake serves);
+- a rendezvous on `127.0.0.1:7791`;
+- Gaber's own daemon, run headless;
+- a control API on `127.0.0.1:7790` that the `sim` command calls.
+
+Everything lives under `~/.jarvis-sim`: `you/` is the HOME of the desktop you
+drive, `gaber/` is Gaber's, and `state.json` holds the ports and pids. The homes
+persist, so a restart keeps the data; `--fresh` wipes them.
+
+## Commands
+
+Run `pnpm build` once (the sim uses the built daemon), then:
+
+| Command | What it does |
+|---|---|
+| `pnpm sim start [--fresh] [--no-auto]` | start the world |
+| `pnpm sim desktop` | launch the packaged `release/mac-arm64/Jarvis.app` against `~/.jarvis-sim/you` (debug port 9312, log `you/jarvis.log`) |
+| `pnpm sim connect` | sign `you` in, make you and Gaber contacts, and print a `jarvis://pair` link for a phone |
+| `pnpm sim pair` / `approve-pair` | print a fresh pairing link / approve the phone's request |
+| `pnpm sim status`, `pnpm sim stop` | report / stop everything the sim started, desktop included |
+
+Gaber, toward `you`:
+
+| Command | |
+|---|---|
+| `say <text>`, `reply <text> [--root id]` | a message, or a reply in the latest thread |
+| `typing [--thread]`, `burst <n>`, `mention` | typing for about 5 s, n messages a second apart, an `@you` message |
+| `pr open <url>`, `pr request-changes\|fixed\|approve\|merged` | a PR thread tracked from his side, and a marker in the latest PR thread |
+| `call-miss`, `file <MB>`, `image` | ring for 8 s then hang up, send a generated file or PNG |
+| `edit-last <text>`, `react <emoji>` | edit his last message, react to yours |
+| `auto on\|off` | auto-reply ("got it: ...", in the thread when you replied in one) after 2 s; on by default |
+| `rpc <channel> [json]` | a raw call to the `you` daemon, for scripting checks |
+
+`pnpm -s sim pair` (silent) prints only the link, ready for
+`adb shell am start -d '<link>'`.
+
+The `you` daemon keeps real ICE candidates so a phone on the same Wi-Fi can join
+calls; Gaber's daemon stays loopback-only, which still connects to it on the same
+machine.

@@ -8,7 +8,8 @@
 // config dir. Needs `pnpm build` first.
 import { type ChildProcess, spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -93,11 +94,10 @@ export function client(home: string) {
 export type Client = Awaited<ReturnType<typeof client>>;
 
 /** A small solid-colour square PNG whose colour comes from the login: a stand-in profile photo. */
-export function avatarPng(login: string): Buffer {
+export function avatarPng(login: string, size = 64): Buffer {
   let h = 0;
   for (const ch of login) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   const rgb = [64 + (h & 0x7f), 64 + ((h >> 8) & 0x7f), 64 + ((h >> 16) & 0x7f)];
-  const size = 64;
   const row = Buffer.alloc(1 + size * 3);
   for (let x = 0; x < size; x++) {
     row[1 + x * 3] = rgb[0] as number;
@@ -143,8 +143,28 @@ export type FakeGithub = {
   close(): Promise<void>;
 };
 
-export async function fakeGithub(users: Record<string, string>): Promise<FakeGithub> {
+/** `port` 0 (the default) picks a free one; the sim world pins it so a restart keeps the URLs. */
+export async function fakeGithub(
+  users: Record<string, string>,
+  port = 0,
+  /** A JSON file that keeps the signing keys across a restart (the sim world): without them a
+   *  contact can no longer verify a peer that signed in before the restart. */
+  keysFile?: string,
+): Promise<FakeGithub> {
   const keys = new Map<string, string[]>();
+  if (keysFile !== undefined) {
+    try {
+      const saved = JSON.parse(await readFile(keysFile, "utf8")) as Record<string, string[]>;
+      for (const [login, list] of Object.entries(saved)) keys.set(login, list);
+    } catch {
+      // No file yet.
+    }
+  }
+  const saveKeys = (): void => {
+    if (keysFile !== undefined) {
+      writeFileSync(keysFile, JSON.stringify(Object.fromEntries(keys)));
+    }
+  };
   const removed = new Map<string, string[]>();
   const tokenCalls = new Map<string, number>();
   /** "a>b": a follows b (lowercase). */
@@ -224,6 +244,7 @@ export async function fakeGithub(users: Record<string, string>): Promise<FakeGit
         const mine = keys.get(me.toLowerCase()) ?? [];
         mine.push(key);
         keys.set(me.toLowerCase(), mine);
+        saveKeys();
         return send(201, { id: mine.length, key });
       }
       const list = /^\/users\/([^/]+)\/ssh_signing_keys$/.exec(path);
@@ -316,10 +337,10 @@ export async function fakeGithub(users: Record<string, string>): Promise<FakeGit
       send(404, { message: "Not Found" });
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
   const address = server.address();
-  const port = typeof address === "object" && address ? address.port : 0;
-  base = `http://127.0.0.1:${port}`;
+  const bound = typeof address === "object" && address ? address.port : 0;
+  base = `http://127.0.0.1:${bound}`;
   return {
     forLogin: (login) => ({
       apiBase: `${base}/as/${encodeURIComponent(login)}`,

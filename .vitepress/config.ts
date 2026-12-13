@@ -86,6 +86,7 @@ export default defineConfig({
           { text: "Architecture", link: "/docs/develop/architecture" },
           { text: "Conventions", link: "/docs/develop/conventions" },
           { text: "Testing", link: "/docs/develop/testing" },
+          { text: "The sim peer", link: "/docs/develop/sim-peer" },
           { text: "Adding a Workspace tab", link: "/docs/develop/adding-a-tab" },
           { text: "Contributing", link: "/CONTRIBUTING" },
         ],
