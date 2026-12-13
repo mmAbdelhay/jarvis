@@ -528,7 +528,7 @@ sent when they are back.
 Owner and assignee are separate. A point can be owned by you and assigned to a
 colleague, or owned and assigned to the same person. **Make @x the owner** hands the point
 over: their copy becomes the real one and yours becomes a mirror. **Stop sharing**
-ends it; mirrors become read-only and move to Archived.
+ends it; mirrors become read-only and show under "Stopped sharing" in the Shared list.
 
 ### Who gets alerted
 

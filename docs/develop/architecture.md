@@ -441,6 +441,7 @@ comment and send parity with the desktop panel, never a reduced view of it.
 |---|---|
 | `plans:list`, `plans:read`, `plans:writeBlock`, `plans:comments`, `plans:addComment`, `plans:updateComment`, `plans:deleteComment`, `plans:send` | remote — the same content parity this table gives sessions/git/bookmarks; each path is re-checked against `PlanFiles.isAllowed` in the handler regardless of origin, so this only decides whether a phone may call the channel at all |
 | `plans:openLink` | desktop-only — runs Electron's `shell.openExternal` on the laptop; a paired phone opens a plan's links with its own OS |
+
 ## Shared todos
 
 A todo point shared into a chat is one thread, and it adds no wire frame or op
