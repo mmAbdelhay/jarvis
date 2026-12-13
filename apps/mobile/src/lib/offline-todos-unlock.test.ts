@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { createOfflineTodosUnlock, offlineTodosUnlockAllowed } from "./offline-todos-unlock";
+import {
+  createOfflineTodosUnlock,
+  offlineTodosUnlockAllowed,
+  subscribeSynced,
+} from "./offline-todos-unlock";
 
 describe("offline todos unlock flag", () => {
   it("starts locked, unlocks, clears and notifies", () => {
@@ -32,6 +36,22 @@ describe("offline todos unlock flag", () => {
     expect(flag.get()).toBe(true);
     flag.appStateChanged("background");
     expect(flag.get()).toBe(false);
+  });
+
+  it("a machine switch clears the offline todos flag and the new tree sees false", () => {
+    const flag = createOfflineTodosUnlock();
+    flag.unlock();
+    // The new tree rendered before the old one's cleanup: its state is stale.
+    let newTree = flag.get();
+    expect(newTree).toBe(true);
+    flag.clear(); // prepareSwitch / old tree cleanup
+    const stop = subscribeSynced(flag, (v) => (newTree = v));
+    expect(newTree).toBe(false);
+    flag.unlock();
+    expect(newTree).toBe(true);
+    flag.appStateChanged("background");
+    expect(newTree).toBe(false);
+    stop();
   });
 
   it("is offered only without a connection, with a cache and a device check", () => {

@@ -52,6 +52,7 @@ import { PushProvider } from "@/lib/push-context";
 import { coldStartMachine } from "@/lib/push-context-support";
 import { createDeviceAuth } from "@/lib/device-auth";
 import { offlineTodosUnlock } from "@/lib/offline-todos-unlock";
+import { useOfflineTodosUnlocked } from "@/lib/use-offline-todos-unlocked";
 import { refreshLock } from "@/lib/refresh-lock";
 import { refreshStore } from "@/lib/refresh-store";
 import { takeRevokedSignal } from "@/lib/revoked-signal";
@@ -155,6 +156,8 @@ export default function RootLayout() {
       }),
       onForgotten: (id) => clearTodosCache(id),
       prepareSwitch: () => {
+        // Before the next tree renders: it must never read a stale `true`.
+        offlineTodosUnlock.clear();
         switchingRef.current = true;
         prepareSwitchRoute(routerRef.current, gate, log);
       },
@@ -723,8 +726,7 @@ function ScopeRouteEffects(props: {
   }, [routing, connectionState]);
   // The lock-screen "Open offline todos" flag (memory only): cleared once the
   // client is open, when the app leaves the foreground, and with this tree.
-  const [offlineTodosUnlocked, setOfflineTodosUnlocked] = useState(offlineTodosUnlock.get());
-  useEffect(() => offlineTodosUnlock.subscribe(setOfflineTodosUnlocked), []);
+  const offlineTodosUnlocked = useOfflineTodosUnlocked();
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (next) =>
       offlineTodosUnlock.appStateChanged(next),

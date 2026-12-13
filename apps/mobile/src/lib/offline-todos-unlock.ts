@@ -43,6 +43,16 @@ export function createOfflineTodosUnlock(): OfflineTodosUnlock {
 
 export const offlineTodosUnlock = createOfflineTodosUnlock();
 
+/** Re-reads the flag, then follows it: a reader that mounted before an older
+ *  tree's cleanup cleared the flag never keeps a stale `true`. */
+export function subscribeSynced(
+  flag: Pick<OfflineTodosUnlock, "get" | "subscribe">,
+  cb: (unlocked: boolean) => void,
+): () => void {
+  cb(flag.get());
+  return flag.subscribe(cb);
+}
+
 /** The lock screen's "Open offline todos" button: only without a connection,
  *  with something cached, on a phone that can run the device-owner check. */
 export function offlineTodosUnlockAllowed(input: {
