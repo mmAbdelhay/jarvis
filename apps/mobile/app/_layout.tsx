@@ -14,6 +14,7 @@ import {
 import type React from "react";
 import { AppState, I18nManager, Platform, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { NavBarInset } from "@/components/NavBarInset";
 import { TopBanners } from "@/components/TopBanners";
 import { APP_FONTS } from "@/lib/app-fonts";
 import { appActivityFor } from "@/lib/app-lifecycle";
@@ -39,6 +40,7 @@ import {
   unpairedHandlerFor,
 } from "@/lib/machine-sessions";
 import { machineStore, openMachineStore } from "@/lib/machine-store-instance";
+import { clearTodosCache } from "@/lib/todos-shared";
 import { createNativeNotificationsAdapter } from "@/lib/native-notifications";
 import { nativeTransport } from "@/lib/native-transport";
 import { NotificationTapHost } from "@/lib/notification-tap-host";
@@ -150,6 +152,7 @@ export default function RootLayout() {
           })(),
         log,
       }),
+      onForgotten: clearTodosCache,
       prepareSwitch: () => {
         switchingRef.current = true;
         prepareSwitchRoute(routerRef.current, gate, log);
@@ -409,6 +412,7 @@ function ScopedTree(props: {
           <SafeAreaProvider>
             {/* Every touch anywhere restarts the idle-lock window. */}
             <View style={{ flex: 1 }} onTouchStart={() => authSession.touch()}>
+              <NavBarInset>
               <TopBanners
                 store={connectionStore}
                 onRetry={() => {
@@ -658,6 +662,7 @@ function ScopedTree(props: {
                 switchingRef={switchingRef}
                 gate={gate}
               />
+              </NavBarInset>
             </View>
           </SafeAreaProvider>
         </VoiceProvider>
