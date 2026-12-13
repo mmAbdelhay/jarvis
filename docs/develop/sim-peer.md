@@ -19,7 +19,9 @@ persist, so a restart keeps the data; `--fresh` wipes them.
 
 ## Commands
 
-Run `pnpm build` once (the sim uses the built daemon), then:
+The sim needs a built tree (`pnpm build`, or `pnpm --filter @jarvis/desktop package:mac`, which builds first). It reads the packaged app's own build stamp for the `you` daemon, so a later `pnpm build` does not break the handshake.
+
+Then:
 
 | Command | What it does |
 |---|---|
@@ -43,6 +45,10 @@ Gaber, toward `you`:
 
 `pnpm -s sim pair` (silent) prints only the link, ready for
 `adb shell am start -d '<link>'`.
+
+`connect` sets the phone bridge's owner password to `jarvis-sim-owner-1` (the bridge will not pair
+without one) and prints it with the link. The link lasts 2 minutes; `pair` makes a new one, and
+`approve-pair` approves the phone's request once it asks (otherwise approve it in the desktop's dialog).
 
 The `you` daemon keeps real ICE candidates so a phone on the same Wi-Fi can join
 calls; Gaber's daemon stays loopback-only, which still connects to it on the same

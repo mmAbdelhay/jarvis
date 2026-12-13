@@ -114,6 +114,7 @@ try {
       else {
         console.log(`pairing link (expires in ${result.pairing.expiresInSeconds}s):`);
         console.log(result.pairing.uri);
+        console.log(`owner password for the phone: ${result.pairing.ownerPassword}`);
       }
     } else print(result);
   }

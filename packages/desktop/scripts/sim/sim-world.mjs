@@ -5,12 +5,12 @@
 //
 // It reuses the e2e helpers in dist (so `pnpm build` or `tsc -b` first): the fake GitHub, the
 // scratch config seeding, the daemon launcher and the control-socket client.
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, openSync } from "node:fs";
+import { closeSync, openSync, readFileSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { homedir, networkInterfaces } from "node:os";
+import { homedir, networkInterfaces, userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startNodeRendezvous } from "@jarvis/rendezvous/node";
@@ -30,6 +30,9 @@ const CONTROL_ENDPOINT = await import(
 );
 const LIVENESS = await import(
   new URL("../../dist/src/daemon/control/liveness.js", import.meta.url)
+);
+const SERVICE_NAME = await import(
+  new URL("../../dist/src/daemon/service-name.js", import.meta.url)
 );
 const BUILD_ID = await import(new URL("../../dist/src/daemon/build-id.js", import.meta.url));
 const SOCKET_CLIENT = await import(
@@ -55,6 +58,8 @@ export const APP = join(
 const YOU = "you";
 const GABER = "sim-gaber";
 const MIB = 1024 * 1024;
+/** The owner password the sim sets on the phone bridge (the bridge needs one before it pairs). */
+export const OWNER_PASSWORD = "jarvis-sim-owner-1";
 
 // The e2e helpers' own startDaemon/client resolve dist relative to their source file, so under
 // dist they would look in the wrong place: these two are theirs, pointed at the right one.
@@ -74,10 +79,36 @@ function startDaemon(home) {
   };
   return { child, stop };
 }
+/** One file out of an Electron asar archive (plain node cannot open it): the header is a JSON
+ *  tree after four size words, and file data starts right behind the header. */
+function asarFile(archive, name) {
+  const bytes = readFileSync(archive);
+  const headerSize = bytes.readUInt32LE(4);
+  const header = JSON.parse(bytes.toString("utf8", 16, 16 + bytes.readUInt32LE(12)));
+  let node = header;
+  for (const part of name.split("/")) node = node.files?.[part];
+  if (!node || node.offset === undefined) throw new Error(`${name} is not in ${archive}`);
+  const start = 8 + headerSize + Number(node.offset);
+  return bytes.toString("utf8", start, start + node.size);
+}
+/** The build the desktop's daemon reports: the packaged app's own stamp once it was launched
+ *  (a `pnpm build` since then changes dist's), else dist's. */
+function buildFor(home) {
+  if (home === YOU_HOME && packagedLaunched) {
+    try {
+      const archive = join(APP, "..", "..", "Resources", "app.asar");
+      return BUILD_ID.readBuildId("dist/build-stamp.json", () =>
+        asarFile(archive, "dist/build-stamp.json"),
+      );
+    } catch {}
+  }
+  return BUILD_ID.readBuildId(join(DIST, "build-stamp.json"));
+}
+let packagedLaunched = false;
 function client(home) {
   const platform = process.platform;
   const runDirectory = CONTROL_ENDPOINT.runDirectoryFor({ platform, home });
-  const build = BUILD_ID.readBuildId(join(DIST, "build-stamp.json"));
+  const build = buildFor(home);
   return SOCKET_CLIENT.connectSocketCoreClient({
     connect: () =>
       CONTROL_CLIENT.connectControl({
@@ -182,6 +213,7 @@ export async function serve({ fresh = false, auto = true } = {}) {
   const bridge = bridgeAddress();
   await seedHomes(github, rendezvous, bridge);
 
+  const previous = await readFile(STATE_FILE, "utf8").then(JSON.parse, () => undefined);
   const state = {
     pid: process.pid,
     ready: false,
@@ -193,9 +225,11 @@ export async function serve({ fresh = false, auto = true } = {}) {
     youHome: YOU_HOME,
     gaberHome: GABER_HOME,
     gaberPid: undefined,
-    desktopPid: undefined,
+    desktopPid:
+      previous?.desktopPid && alive(previous.desktopPid) ? previous.desktopPid : undefined,
     auto,
   };
+  packagedLaunched = state.desktopPid !== undefined;
   const save = () => writeFile(STATE_FILE, `${JSON.stringify(state, null, 2)}\n`);
 
   // ---- Gaber ----
@@ -226,7 +260,7 @@ export async function serve({ fresh = false, auto = true } = {}) {
     return youClient;
   };
   const y = async (channel, arg) =>
-    (await youLink()).invoke(channel, arg === undefined ? [] : [arg]);
+    (await youLink()).invoke(channel, arg === undefined ? [] : Array.isArray(arg) ? arg : [arg]);
 
   // ---- bot helpers (all act as sim-gaber toward `you`) ----
   const convOf = async () =>
@@ -297,6 +331,12 @@ export async function serve({ fresh = false, auto = true } = {}) {
   // ---- the pairing link ----
   const pairingLink = async () => {
     let s = await y("remote:status");
+    if (s.problem === "no-owner-password") {
+      const set = await y("remote:setOwnerPassword", [null, OWNER_PASSWORD]).catch(() => undefined);
+      if (set?.ok !== true)
+        throw new Error(`could not set the owner password: ${JSON.stringify(set)}`);
+      s = await y("remote:status");
+    }
     if (s.pairing.kind !== "open") {
       const opened = await y("remote:pair");
       if (!opened.ok) throw new Error(opened.text);
@@ -304,6 +344,7 @@ export async function serve({ fresh = false, auto = true } = {}) {
     }
     if (s.pairing.kind !== "open") throw new Error(`pairing is ${s.pairing.kind}`);
     return {
+      ownerPassword: OWNER_PASSWORD,
       uri: s.pairing.uri,
       expiresInSeconds: Math.round((s.pairing.expiresAt - Date.now()) / 1000),
     };
@@ -394,6 +435,7 @@ export async function serve({ fresh = false, auto = true } = {}) {
       child.unref();
       closeSync(log);
       state.desktopPid = child.pid;
+      packagedLaunched = true;
       await save();
       return { pid: child.pid, debugPort: PORTS.debug, log: join(YOU_HOME, "jarvis.log") };
     },
@@ -473,7 +515,7 @@ export async function serve({ fresh = false, auto = true } = {}) {
     async "edit-last"(args) {
       const conv = await needConv();
       const mine = (await messagesOf(conv))
-        .filter((m) => m.mine && !m.deleted && !m.prMarker)
+        .filter((m) => m.mine && !m.deleted && !m.prMarker && !m.pr && !m.thread)
         .sort((a, b) => a.at - b.at)
         .at(-1);
       if (!mine) throw new Error("gaber has no message to edit");
@@ -509,6 +551,18 @@ export async function serve({ fresh = false, auto = true } = {}) {
       } catch {}
       for (let i = 0; i < 30 && alive(state.desktopPid); i++) await sleep(500);
     }
+    // The desktop may have installed a launchd job for its daemon (a label of its own, since this
+    // HOME is not the account's); take only that one down, or launchd would respawn the daemon.
+    const instance = SERVICE_NAME.serviceInstanceId(YOU_HOME, userInfo().homedir);
+    if (process.platform === "darwin" && instance !== undefined) {
+      await new Promise((resolve) =>
+        execFile(
+          "launchctl",
+          ["bootout", `gui/${process.getuid()}/dev.jarvis.daemon.${instance}`],
+          () => resolve(),
+        ),
+      );
+    }
     try {
       await CONTROL_CLIENT.requestControlStop({
         platform: process.platform,
@@ -516,7 +570,7 @@ export async function serve({ fresh = false, auto = true } = {}) {
           platform: process.platform,
           home: YOU_HOME,
         }),
-        build: BUILD_ID.readBuildId(join(DIST, "build-stamp.json")),
+        build: buildFor(YOU_HOME),
         deps: CONTROL_DEPS.nodeControlDeps(),
       });
     } catch {}
