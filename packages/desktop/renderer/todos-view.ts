@@ -1,8 +1,20 @@
 import type { Comment, Point, PointStatus, Priority, Session, TodoList } from "@jarvis/core";
 import type { RendererApi } from "../src/ipc.js";
-import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import {
+  MESSAGES,
+  PRIMARY_LANGUAGE,
+  type TaskRefusalReason,
+  type TaskUiKey,
+} from "../src/messages.js";
 import { searchPoints } from "../src/todo-search.js";
-import type { LinkedSession, PointDetail, TodoSnapshot } from "../src/todo-service.js";
+import type {
+  LinkedSession,
+  PointDetail,
+  ShareInfo,
+  ShareTargets,
+  ThreadLine,
+  TodoSnapshot,
+} from "../src/todo-service.js";
 import { formatAgo } from "./format.js";
 
 // The Todos page: a rail of lists on the left, the grouped points in the
@@ -31,6 +43,11 @@ export type TodosApi = Pick<
   | "todosDeleteComment"
   | "todosLink"
   | "todosUnlink"
+  | "todosShare"
+  | "todosAssign"
+  | "todosMakeOwner"
+  | "todosUnshare"
+  | "todosShareTargets"
   | "listSessions"
   | "getHistory"
   | "onTodosChanged"
@@ -45,7 +62,11 @@ export type TodosView = {
   setAgents(agents: string[]): void;
 };
 
-type Scope = { kind: "today" } | { kind: "upcoming" } | { kind: "list"; id: string };
+type Scope =
+  | { kind: "today" }
+  | { kind: "upcoming" }
+  | { kind: "shared" }
+  | { kind: "list"; id: string };
 type Group = { key: string; label: string; points: Point[]; tone?: "bad" };
 
 const L = PRIMARY_LANGUAGE;
@@ -196,11 +217,49 @@ function dotKind(state: LinkedSession["state"]): "running" | "ended" | "missing"
 /** At most this many sessions in the picker, newest first within each group. */
 const PICKER_LIMIT = 40;
 
+/** The refusal codes the share channels throw (MESSAGES.taskShareRefusal words each). */
+const REFUSAL_CODES: readonly TaskRefusalReason[] = [
+  "conv",
+  "assignee",
+  "unreachable",
+  "shared",
+  "subtask",
+  "deep",
+  "notShared",
+  "notOwner",
+  "self",
+  "tooLarge",
+  "title",
+  "notes",
+  "subtasks",
+  "subTitle",
+  "tags",
+];
+/** Refusals that only the point itself can fix: the dialog's Share stays off until it is reopened. */
+const CAP_CODES: readonly string[] = ["tooLarge", "title", "notes", "subtasks", "subTitle", "tags"];
+
+/**
+ * A share channel's refusal. The error text is "<channel>: <code>" (or
+ * "<channel>: <free text>"); IPC may prefix it, so only what follows the last
+ * ": " counts. A known code gets its worded reason, anything else is shown as is.
+ */
+function refusalOf(error: unknown): { code?: string; text: string } {
+  const message = error instanceof Error ? error.message : String(error);
+  const at = message.lastIndexOf(": ");
+  const tail = (at === -1 ? message : message.slice(at + 2)).trim();
+  const code = REFUSAL_CODES.find((c) => c === tail);
+  return code === undefined
+    ? { text: tail }
+    : { code, text: MESSAGES.taskShareRefusal(code, PRIMARY_LANGUAGE) };
+}
+
 export function initTodos(deps: {
   api: TodosApi;
   now?: () => Date;
   /** Opens a session in the Session view (the existing open-session path). */
   openSession?: (session: Session) => void | Promise<void>;
+  /** Opens the chat at a message (the "From chat" link); wired by the chat side. */
+  openMessage?: (conv: string, messageId: string) => void;
 }): TodosView {
   const { api } = deps;
   const now = deps.now ?? (() => new Date());
@@ -235,6 +294,7 @@ export function initTodos(deps: {
   const expanded = new Set<string>();
 
   const quick = $("todos-quick") as HTMLInputElement;
+  const quickWrap = $("todos-quick-wrap");
   const newListButton = $("todos-new-list");
   const newListInput = $("todos-new-list-input") as HTMLInputElement;
   const priority = $("todos-priority") as HTMLSelectElement;
@@ -258,6 +318,13 @@ export function initTodos(deps: {
   const page = $("view-todos");
   const handle = $("todos-resize");
   const widenButton = $("todos-widen");
+  const shareOpen = $("todos-share-open");
+  const makeOwnerButton = $("todos-make-owner");
+  const unshareButton = $("todos-unshare");
+  const assigneeSelect = $("todos-assignee") as HTMLSelectElement;
+  const commentSend = $("todos-comment-send") as HTMLButtonElement;
+
+  const taskUi = (key: TaskUiKey, login = ""): string => MESSAGES.taskUi(key, L, login);
 
   // ---- static labels ------------------------------------------------------
   $("todos-group").setAttribute("aria-label", MESSAGES.todosGroupBy(L));
@@ -311,6 +378,24 @@ export function initTodos(deps: {
   commentBox.placeholder = MESSAGES.todosCommentPlaceholder(L);
   commentBox.setAttribute("aria-label", MESSAGES.todosCommentPlaceholder(L));
   $("todos-comment-send").textContent = MESSAGES.todosSend(L);
+  shareOpen.textContent = taskUi("shareWith");
+  makeOwnerButton.textContent = taskUi("makeOwner");
+  unshareButton.textContent = taskUi("stopSharing");
+  $("todos-owner-label").textContent = taskUi("owner");
+  $("todos-assignee-label").textContent = taskUi("assignee");
+  assigneeSelect.setAttribute("aria-label", taskUi("assignee"));
+  $("todos-source-label").textContent = taskUi("source");
+  $("todos-from-chat").textContent = taskUi("fromChat");
+  $("todos-private-label").textContent = taskUi("privateNotes");
+  $("todos-stopped-note").textContent = taskUi("stoppedNote");
+  $("todos-share-sub").textContent = taskUi("shareSub");
+  $("todos-share-assign-label").textContent = taskUi("assignTo");
+  $("todos-share-owner-label").textContent = taskUi("owner");
+  $("todos-share-owner-me-text").textContent = taskUi("ownerMe");
+  $("todos-share-owner-assignee-text").textContent = taskUi("ownerAssignee");
+  $("todos-share-confirm-title").textContent = taskUi("deepTitle");
+  $("todos-share-confirm-body").textContent = taskUi("deepBody");
+  $("todos-share-cancel").textContent = MESSAGES.todosCancel(L);
   for (const p of PRIORITIES) {
     priority.append(new Option(`P${p} · ${MESSAGES.todosPriorityName(p, L)}`, String(p)));
   }
@@ -383,6 +468,39 @@ export function initTodos(deps: {
     ).length;
   }
 
+  /** The sharing state of a point, or of the shared point it is a sub-task of. */
+  function shareFor(point: Point): ShareInfo | undefined {
+    const shares = snap?.shares ?? {};
+    const byId = new Map((snap?.points ?? []).map((p) => [p.id, p]));
+    let cursor: Point | undefined = point;
+    for (let depth = 0; cursor !== undefined && depth < 16; depth++) {
+      const found = shares[cursor.id];
+      if (found !== undefined) return found;
+      cursor = cursor.parentId === undefined ? undefined : byId.get(cursor.parentId);
+    }
+    return undefined;
+  }
+  /** A shared point whose sharing ended (or that I left): nothing on it can change. */
+  const readOnlyOf = (point: Point): boolean => {
+    const share = shareFor(point);
+    return share !== undefined && share.state !== "active";
+  };
+  /** A direct sub-task of a shared point: the sharing is one level deep. */
+  const isSharedSub = (point: Point): boolean =>
+    point.parentId !== undefined && snap?.shares[point.parentId] !== undefined;
+
+  function sharedPoints(): Point[] {
+    const shares = snap?.shares ?? {};
+    return (snap?.points ?? []).filter(
+      (p) => p.parentId === undefined && shares[p.id] !== undefined,
+    );
+  }
+  function openSharedCount(): number {
+    return sharedPoints().filter(
+      (p) => snap?.shares[p.id]?.state === "active" && p.status !== "done",
+    ).length;
+  }
+
   // ---- rail ---------------------------------------------------------------
   function railItem(label: string, count: number, on: boolean, go: () => void): HTMLElement {
     const item = el("button", on ? "todos-rail-item todos-rail-item--on" : "todos-rail-item");
@@ -408,15 +526,16 @@ export function initTodos(deps: {
       railItem(MESSAGES.todosUpcoming(L), snap.upcoming.length, scope.kind === "upcoming", () =>
         setScope({ kind: "upcoming" }),
       ),
+      railItem(taskUi("shared"), openSharedCount(), scope.kind === "shared", () =>
+        setScope({ kind: "shared" }),
+      ),
     );
     for (const [kind, heading] of [
       ["project", MESSAGES.todosProjects(L)],
       ["custom", MESSAGES.todosLists(L)],
     ] as const) {
-      // The shared list renders with the custom lists until it gets its own rail.
-      const lists = snap.lists.filter(
-        (l) => l.kind === kind || (kind === "custom" && l.kind === "shared"),
-      );
+      // The shared list has its own rail item above.
+      const lists = snap.lists.filter((l) => l.kind === kind);
       if (lists.length === 0) continue;
       rail.append(el("div", "todos-lbl", heading));
       for (const list of lists) {
@@ -533,6 +652,28 @@ export function initTodos(deps: {
           key: "upcoming",
           label: MESSAGES.todosUpcoming(L),
           points: snap.upcoming,
+        },
+      ];
+    }
+    if (scope.kind === "shared") {
+      const shares = snap.shares;
+      const mine = sharedPoints().sort(byUrgency);
+      const live = mine.filter((p) => shares[p.id]?.state === "active");
+      return [
+        {
+          key: "open",
+          label: MESSAGES.todosGroupOpen(L),
+          points: live.filter((p) => p.status !== "done"),
+        },
+        {
+          key: "done",
+          label: MESSAGES.todosGroupDone(L),
+          points: live.filter((p) => p.status === "done"),
+        },
+        {
+          key: "stopped",
+          label: taskUi("stoppedSharing"),
+          points: mine.filter((p) => shares[p.id]?.state !== "active"),
         },
       ];
     }
@@ -656,6 +797,7 @@ export function initTodos(deps: {
       check.type = "button";
       check.setAttribute("aria-label", MESSAGES.todosMarkDone(child.title, done, L));
       check.setAttribute("aria-pressed", String(done));
+      check.disabled = readOnlyOf(child);
       check.addEventListener("click", () => update(child.id, { status: done ? "todo" : "done" }));
       const name = el("button", "todos-sub-title");
       name.type = "button";
@@ -666,6 +808,21 @@ export function initTodos(deps: {
       if (grand && isOpen(child.id, ctx)) box.append(renderSubs(child.id, level + 1, ctx));
     }
     return box;
+  }
+
+  /** "from @owner" (a mirror) or "with @assignee" (mine), plus waiting and stopped. */
+  function shareChips(share: ShareInfo): HTMLElement[] {
+    const out: HTMLElement[] = [];
+    if (share.state !== "active") out.push(chip(taskUi("stoppedSharing"), "todos-chip--stopped"));
+    else if (share.pending > 0) out.push(chip(taskUi("waiting"), "todos-chip--waiting"));
+    if (share.role === "mirror") {
+      out.push(chip(taskUi("fromLogin", share.owner), "todos-chip--from"));
+    } else if (share.assignee !== undefined) {
+      out.push(chip(taskUi("withLogin", share.assignee), "todos-chip--with"));
+    } else {
+      out.push(chip(taskUi("shared"), "todos-chip--with"));
+    }
+    return out;
   }
 
   function renderRow(point: Point, ctx: Ctx): HTMLElement {
@@ -686,6 +843,7 @@ export function initTodos(deps: {
     check.type = "button";
     check.setAttribute("aria-label", MESSAGES.todosMarkDone(point.title, done, L));
     check.setAttribute("aria-pressed", String(done));
+    check.disabled = readOnlyOf(point);
     check.addEventListener("click", (event) => {
       event.stopPropagation();
       update(point.id, { status: done ? "todo" : "done" });
@@ -702,6 +860,12 @@ export function initTodos(deps: {
     );
     if (point.ticket !== undefined) row.append(chip(point.ticket.key, "todos-chip--ticket"));
     row.append(chip(statusLabel(point.status), `todos-chip--${point.status}`));
+    const share = snap?.shares[point.id];
+    if (share !== undefined) {
+      row.classList.toggle("todos-row--readonly", share.state !== "active");
+      row.classList.toggle("todos-row--waiting", share.pending > 0);
+      row.append(...shareChips(share));
+    }
     if (point.agentAccount !== undefined) {
       row.append(chip(point.agentAccount.agentId, "todos-chip--account"));
     }
@@ -770,6 +934,11 @@ export function initTodos(deps: {
       listConfirm.hidden = true;
       title.textContent = MESSAGES.todosUpcoming(L);
       sub.textContent = "";
+    } else if (scope.kind === "shared") {
+      listActions.hidden = true;
+      listConfirm.hidden = true;
+      title.textContent = taskUi("shared");
+      sub.textContent = "";
     } else {
       const id = scope.id;
       const found = [...snap.lists, ...snap.archivedLists].find((l) => l.id === id);
@@ -783,6 +952,8 @@ export function initTodos(deps: {
       sub.textContent = "";
     }
     renderListActions();
+    // quickAdd never files into Shared: no field there.
+    quickWrap.hidden = scope.kind === "shared";
     const toggle = $("todos-group");
     toggle.hidden = scope.kind !== "today";
     for (const [id, mode] of [
@@ -923,6 +1094,7 @@ export function initTodos(deps: {
         check.type = "button";
         check.setAttribute("aria-label", MESSAGES.todosMarkDone(child.title, done, L));
         check.setAttribute("aria-pressed", String(done));
+        check.disabled = readOnlyOf(child);
         check.addEventListener("click", () => update(child.id, { status: done ? "todo" : "done" }));
         const name = el("button", "todos-subtask-title", child.title);
         name.type = "button";
@@ -938,7 +1110,8 @@ export function initTodos(deps: {
     $("todos-subtasks-bar").hidden = total === 0;
     $("todos-subtasks-fill").style.width =
       `${total === 0 ? 0 : Math.round((finished * 100) / total)}%`;
-    subtaskAdd.hidden = depthOf(point) >= MAX_DEPTH;
+    // A shared point's sub-tasks are one level deep, and a stopped one is read-only.
+    subtaskAdd.hidden = depthOf(point) >= MAX_DEPTH || isSharedSub(point) || readOnlyOf(point);
   }
 
   // The tag set this page last asked for, until the push brings it back: a
@@ -1150,7 +1323,161 @@ export function initTodos(deps: {
   }
 
   function redrawComments(): void {
-    if (detail !== undefined) renderComments(detail.comments);
+    renderConversation();
+  }
+
+  /** A shared point shows its chat thread (and the pre-share comments apart); others their comments. */
+  function renderConversation(): void {
+    if (detail === undefined) return;
+    const shared = snap?.shares[detail.point.id] !== undefined;
+    const readOnly = readOnlyOf(detail.point);
+    commentBox.disabled = readOnly;
+    commentSend.disabled = readOnly;
+    const hint = shared ? taskUi("replyInThread") : MESSAGES.todosCommentPlaceholder(L);
+    commentBox.placeholder = hint;
+    commentBox.setAttribute("aria-label", hint);
+    $("todos-private-sec").hidden = !shared || detail.comments.length === 0;
+    if (shared) {
+      renderThread(detail.thread ?? []);
+      renderPrivateNotes(detail.comments);
+    } else {
+      renderComments(detail.comments);
+    }
+  }
+
+  function renderThread(lines: ThreadLine[]): void {
+    const box = $("todos-comments");
+    box.replaceChildren();
+    $("todos-thread-label").textContent = MESSAGES.todosThread(L);
+    if (lines.length === 0) box.append(el("div", "todos-empty", MESSAGES.todosNoComments(L)));
+    for (const line of lines) {
+      if (line.quiet) {
+        // A routine change: one dim line, no bubble.
+        const row = el("div", "todos-tline");
+        row.append(
+          el("span", "todos-tline-dot"),
+          el("span", "todos-tline-text", line.text),
+          el("span", "todos-comment-at mono", formatAgo(line.at, now().getTime(), L)),
+        );
+        box.append(row);
+        continue;
+      }
+      const item = el("div", "todos-comment");
+      const head = el("div", "todos-comment-head");
+      head.append(
+        el("span", "todos-comment-author", `@${line.from}`),
+        el("span", "todos-comment-at mono", formatAgo(line.at, now().getTime(), L)),
+      );
+      item.append(head, el("div", "todos-comment-text", line.text));
+      box.append(item);
+    }
+  }
+
+  /** The comments from before the point was shared: only mine, never sent. */
+  function renderPrivateNotes(comments: Comment[]): void {
+    const box = $("todos-private");
+    box.replaceChildren();
+    for (const c of comments) {
+      const item = el("div", "todos-comment");
+      const head = el("div", "todos-comment-head");
+      head.append(el("span", "todos-comment-at mono", formatAgo(c.at, now().getTime(), L)));
+      item.append(head, el("div", "todos-comment-text", c.text));
+      box.append(item);
+    }
+  }
+
+  // ---- sharing: owner/assignee rows, bar buttons ---------------------------------
+  const targetsFor = new Map<string, ShareTargets>();
+
+  async function loadTargets(pointId: string): Promise<void> {
+    try {
+      targetsFor.set(pointId, await api.todosShareTargets({ pointId }));
+    } catch {
+      return;
+    }
+    if (detail?.point.id === pointId) renderAssignee(detail.point);
+  }
+
+  /** A shared point's sharing refusals read as their reason, anything else as its own text. */
+  async function runShare<T>(call: () => Promise<T>): Promise<T | undefined> {
+    try {
+      const result = await call();
+      showError(null);
+      return result;
+    } catch (error) {
+      showError(refusalOf(error).text);
+      return undefined;
+    }
+  }
+
+  function renderAssignee(point: Point): void {
+    const share = snap?.shares[point.id];
+    const row = $("todos-assignee-row");
+    const text = $("todos-assignee-text");
+    row.hidden = share === undefined;
+    if (share === undefined) return;
+    const editable = share.role === "owner" && share.state === "active";
+    assigneeSelect.hidden = !editable;
+    text.hidden = editable;
+    text.textContent = share.assignee === undefined ? taskUi("nobody") : `@${share.assignee}`;
+    if (!editable) return;
+    const members = [
+      ...(targetsFor.get(point.id)?.convs.find((c) => c.conv === share.conv)?.members ?? []),
+    ];
+    const logins = members.map((m) => m.login);
+    if (share.assignee !== undefined && !logins.includes(share.assignee)) {
+      members.push({ login: share.assignee, reachable: true });
+    }
+    const want = members.map((m) => `${m.login}:${m.reachable}`).join("\n");
+    if (assigneeSelect.dataset["options"] !== want) {
+      assigneeSelect.dataset["options"] = want;
+      assigneeSelect.replaceChildren(new Option(taskUi("nobody"), ""));
+      for (const m of members) {
+        const option = new Option(
+          m.reachable ? `@${m.login}` : `@${m.login} · ${taskUi("cantReach")}`,
+          m.login,
+        );
+        // Someone already assigned stays pickable even when they cannot be reached now.
+        option.disabled = !m.reachable && m.login !== share.assignee;
+        assigneeSelect.append(option);
+      }
+    }
+    fill(assigneeSelect, share.assignee ?? "", false);
+  }
+
+  function renderShare(point: Point, force: boolean): void {
+    const share = snap?.shares[point.id];
+    const owning = share?.role === "owner" && share.state === "active";
+    shareOpen.hidden = share !== undefined || point.parentId !== undefined;
+    makeOwnerButton.hidden = !(owning && share?.assignee !== undefined);
+    if (share?.assignee !== undefined) makeOwnerButton.title = `@${share.assignee}`;
+    unshareButton.hidden = !owning;
+    const badge = $("todos-detail-badge");
+    badge.hidden = share === undefined;
+    badge.replaceChildren(...(share === undefined ? [] : shareChips(share)));
+    const ownerRow = $("todos-owner-row");
+    ownerRow.hidden = share === undefined;
+    if (share !== undefined) {
+      const me = MESSAGES.todosMe(L);
+      setText(
+        $("todos-owner"),
+        share.role === "owner"
+          ? me.charAt(0).toLocaleUpperCase(L) + me.slice(1)
+          : `@${share.owner}`,
+      );
+    }
+    renderAssignee(point);
+    if (force && owning) void loadTargets(point.id);
+    const source = snap?.sources[point.id];
+    $("todos-source-row").hidden = source === undefined || deps.openMessage === undefined;
+    const ro = readOnlyOf(point);
+    $("todos-stopped-note").hidden = !ro;
+    // A mirror's tags and the fields of a stopped point cannot change.
+    $("todos-tags-row").hidden = shareFor(point)?.role === "mirror";
+    for (const field of [priority, status, due, account]) field.disabled = ro;
+    titleInput.readOnly = ro;
+    notes.readOnly = ro;
+    ($("todos-detail-check") as HTMLButtonElement).disabled = ro;
   }
 
   function cancelCommentEdit(): void {
@@ -1361,7 +1688,8 @@ export function initTodos(deps: {
     renderPointTags(point);
     renderSubtasks(point);
     renderSessions();
-    renderComments(detail.comments);
+    renderShare(point, force);
+    renderConversation();
   }
 
   // ---- reading ------------------------------------------------------------
@@ -1698,6 +2026,200 @@ export function initTodos(deps: {
     deleteButton.textContent = MESSAGES.todosDelete(L);
     void run(() => api.todosDeletePoint(id));
   });
+
+  // ---- sharing: bar buttons and the Share with… dialog ----------------------------
+  assigneeSelect.addEventListener("change", () => {
+    if (detail === undefined) return;
+    const assignee = assigneeSelect.value === "" ? null : assigneeSelect.value;
+    void runShare(() => api.todosAssign({ pointId: detail?.point.id ?? "", assignee }));
+  });
+  makeOwnerButton.addEventListener("click", () => {
+    const login = detail === undefined ? undefined : snap?.shares[detail.point.id]?.assignee;
+    if (detail === undefined || login === undefined) return;
+    const pointId = detail.point.id;
+    void runShare(() => api.todosMakeOwner({ pointId, login }));
+  });
+  unshareButton.addEventListener("click", () => {
+    if (detail === undefined) return;
+    const pointId = detail.point.id;
+    void runShare(() => api.todosUnshare({ pointId }));
+  });
+  $("todos-from-chat").addEventListener("click", () => {
+    const source = detail === undefined ? undefined : snap?.sources[detail.point.id];
+    if (source !== undefined) deps.openMessage?.(source.conv, source.messageId);
+  });
+
+  type ShareDraft = {
+    pointId: string;
+    title: string;
+    targets: ShareTargets;
+    conv: string;
+    assignee: string;
+    owner: "me" | "assignee";
+    error: string | null;
+    /** A refusal only the point itself can fix: Share stays off. */
+    locked: boolean;
+    /** The deeper-levels warning is up: the next Share goes with confirmDeep. */
+    deep: boolean;
+    busy: boolean;
+  };
+  let draft: ShareDraft | undefined;
+  const dialog = $("todos-share-dlg");
+  const shareAssignee = $("todos-share-assignee") as HTMLSelectElement;
+  const shareGo = $("todos-share-go") as HTMLButtonElement;
+  const ownerMe = $("todos-share-owner-me") as HTMLInputElement;
+  const ownerAssignee = $("todos-share-owner-assignee") as HTMLInputElement;
+
+  function membersOf(d: ShareDraft): { login: string; reachable: boolean }[] {
+    return d.targets.convs.find((c) => c.conv === d.conv)?.members ?? [];
+  }
+
+  /** Picks a conversation: a direct message assigns its other person, a group assigns nobody. */
+  function pickConv(d: ShareDraft, conv: string): void {
+    d.conv = conv;
+    const members = membersOf(d);
+    const only = members.length === 1 ? members[0] : undefined;
+    d.assignee = only?.reachable ? only.login : "";
+    if (d.assignee === "") d.owner = "me";
+    d.error = null;
+    d.locked = false;
+    d.deep = false;
+  }
+
+  function renderShareDialog(): void {
+    const d = draft;
+    dialog.hidden = d === undefined;
+    if (d === undefined) return;
+    setText($("todos-share-title"), taskUi("shareTitle", d.title));
+    const convs = $("todos-share-convs");
+    convs.replaceChildren();
+    if (d.targets.convs.length === 0) {
+      convs.append(el("div", "todos-empty", taskUi("noConversations")));
+    }
+    for (const c of d.targets.convs) {
+      const on = c.conv === d.conv;
+      const button = el("button", on ? "todos-dlg-conv todos-dlg-conv--on" : "todos-dlg-conv");
+      button.type = "button";
+      button.dataset["conv"] = c.conv;
+      button.setAttribute("aria-pressed", String(on));
+      const kind =
+        c.members.length === 1
+          ? taskUi("directMessage")
+          : `${taskUi("group")} · ${c.members.length}`;
+      button.append(
+        el("span", "todos-dlg-conv-name", c.title),
+        el("span", "todos-dlg-conv-kind", kind),
+      );
+      button.addEventListener("click", () => {
+        pickConv(d, c.conv);
+        renderShareDialog();
+      });
+      convs.append(button);
+    }
+    shareAssignee.replaceChildren(new Option(taskUi("nobody"), ""));
+    for (const m of membersOf(d)) {
+      const option = new Option(
+        m.reachable ? `@${m.login}` : `@${m.login} · ${taskUi("cantReach")}`,
+        m.login,
+      );
+      option.disabled = !m.reachable;
+      shareAssignee.append(option);
+    }
+    shareAssignee.value = d.assignee;
+    // Handing the task to nobody makes no sense: the radio needs an assignee.
+    ownerAssignee.disabled = d.assignee === "";
+    if (d.assignee === "") d.owner = "me";
+    ownerMe.checked = d.owner === "me";
+    ownerAssignee.checked = d.owner === "assignee";
+    $("todos-share-confirm").hidden = !d.deep;
+    const err = $("todos-share-error");
+    err.hidden = d.error === null;
+    err.textContent = d.error ?? "";
+    shareGo.textContent = d.deep ? taskUi("shareAnyway") : taskUi("share");
+    shareGo.disabled = d.busy || d.locked || d.conv === "";
+  }
+
+  function closeShareDialog(): void {
+    draft = undefined;
+    renderShareDialog();
+    shareOpen.focus();
+  }
+
+  async function openShareDialog(): Promise<void> {
+    if (detail === undefined) return;
+    const { id, title } = detail.point;
+    const targets = await runShare(() => api.todosShareTargets({ pointId: id }));
+    if (targets === undefined) return;
+    const d: ShareDraft = {
+      pointId: id,
+      title,
+      targets,
+      conv: "",
+      assignee: "",
+      owner: "me",
+      error: null,
+      locked: false,
+      deep: false,
+      busy: false,
+    };
+    const first = targets.convs[0];
+    if (first !== undefined) pickConv(d, first.conv);
+    draft = d;
+    renderShareDialog();
+    shareGo.focus();
+  }
+
+  async function submitShare(): Promise<void> {
+    const d = draft;
+    if (d === undefined || d.busy || d.locked || d.conv === "") return;
+    d.busy = true;
+    renderShareDialog();
+    try {
+      await api.todosShare({
+        pointId: d.pointId,
+        conv: d.conv,
+        ...(d.assignee === "" ? {} : { assignee: d.assignee }),
+        owner: d.owner,
+        ...(d.deep ? { confirmDeep: true } : {}),
+      });
+      showError(null);
+      if (draft === d) closeShareDialog();
+    } catch (error) {
+      const refused = refusalOf(error);
+      d.busy = false;
+      if (refused.code === "deep" && !d.deep) {
+        d.deep = true;
+        d.error = null;
+      } else {
+        d.error = refused.text;
+        d.locked = refused.code !== undefined && CAP_CODES.includes(refused.code);
+      }
+      if (draft === d) renderShareDialog();
+    }
+  }
+
+  shareOpen.addEventListener("click", () => void openShareDialog());
+  shareGo.addEventListener("click", () => void submitShare());
+  $("todos-share-cancel").addEventListener("click", closeShareDialog);
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog) closeShareDialog();
+  });
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.isComposing) return;
+    event.stopPropagation();
+    closeShareDialog();
+  });
+  shareAssignee.addEventListener("change", () => {
+    if (draft === undefined) return;
+    draft.assignee = shareAssignee.value;
+    renderShareDialog();
+  });
+  for (const radio of [ownerMe, ownerAssignee]) {
+    radio.addEventListener("change", () => {
+      if (draft === undefined) return;
+      draft.owner = ownerAssignee.checked ? "assignee" : "me";
+    });
+  }
 
   // ---- search and tag filters ---------------------------------------------
   search.addEventListener("input", () => {

@@ -79,6 +79,37 @@ const TASK_UI = {
   waitingOnMe: { en: "Waiting on me", ar: "بانتظاري" },
   waitingOnThem: { en: "Waiting on them", ar: "بانتظارهم" },
   done: { en: "Done", ar: "منجزة" },
+  owner: { en: "Owner", ar: "المالك" },
+  assignee: { en: "Assignee", ar: "المُسنَد إليه" },
+  nobody: { en: "Nobody", ar: "لا أحد" },
+  source: { en: "Source", ar: "المصدر" },
+  stoppedSharing: { en: "Stopped sharing", ar: "توقفت المشاركة" },
+  stoppedNote: {
+    en: "Stopped sharing. This point is read-only.",
+    ar: "توقفت المشاركة. هذه المهمة للقراءة فقط.",
+  },
+  replyInThread: { en: "Reply in thread", ar: "الرد في النقاش" },
+  shareTitle: { en: 'Share "{login}"', ar: "مشاركة «{login}»" },
+  shareSub: {
+    en: "Posts a task card in the conversation you pick.",
+    ar: "ينشر بطاقة مهمة في المحادثة التي تختارها.",
+  },
+  directMessage: { en: "Direct message", ar: "رسالة مباشرة" },
+  group: { en: "Group", ar: "مجموعة" },
+  noConversations: {
+    en: "No conversations to share into yet.",
+    ar: "لا محادثات للمشاركة فيها بعد.",
+  },
+  assignTo: { en: "Assign to", ar: "أسند إلى" },
+  ownerMe: { en: "Me", ar: "أنا" },
+  ownerAssignee: { en: "The assignee", ar: "المُسنَد إليه" },
+  share: { en: "Share", ar: "شارك" },
+  shareAnyway: { en: "Share anyway", ar: "شارك على أي حال" },
+  deepTitle: { en: "Deeper sub-tasks stay private", ar: "المهام الفرعية الأعمق تبقى خاصة" },
+  deepBody: {
+    en: "Only the first level of sub-tasks is shared. Deeper sub-tasks stay on your laptop and are not sent.",
+    ar: "يُشارَك المستوى الأول من المهام الفرعية فقط. الأعمق يبقى على جهازك ولا يُرسَل.",
+  },
 } satisfies Record<string, Bi>;
 export type TaskUiKey = keyof typeof TASK_UI;
 

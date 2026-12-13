@@ -113,3 +113,52 @@ describe("Todos v2 CSS", () => {
     expect(css.slice(from, to).match(/#[0-9a-fA-F]{3,8}\b/g) ?? []).toEqual([]);
   });
 });
+
+describe("Todos shared points CSS", () => {
+  for (const selector of [
+    ".todos-quick",
+    ".todos-prop",
+    ".todos-sec",
+    ".todos-detail-badge",
+    ".todos-note",
+    ".todos-dlg-scrim",
+    ".todos-dlg-confirm",
+  ]) {
+    it(`${selector}[hidden] hides it`, () => {
+      expect(css).toMatch(
+        new RegExp(`${selector.replace(".", "\\.")}\\[hidden\\][^{]*\\{[^}]*display: none`),
+      );
+    });
+  }
+
+  for (const selector of [
+    ".todos-note",
+    ".todos-tline-text",
+    ".todos-dlg-title",
+    ".todos-dlg-confirm",
+  ]) {
+    it(`${selector} wraps a long word`, () => {
+      expect(declarations(selector)).toContain("overflow-wrap: anywhere");
+    });
+  }
+
+  it("the badges use the violet, blue and amber tokens", () => {
+    expect(declarations(".todos-chip--from")).toContain("var(--ooo-quiet)");
+    expect(declarations(".todos-chip--with")).toContain("var(--accent-quiet)");
+    expect(declarations(".todos-chip--waiting")).toContain("var(--warn-quiet)");
+  });
+
+  it("the Share dialog sits over the page and writes no hex colour", () => {
+    const rules = declarations(".todos-dlg-scrim");
+    expect(rules).toContain("position: fixed");
+    expect(rules).toContain("var(--scrim)");
+    const from = css.indexOf("Todos: shared points");
+    expect(from).toBeGreaterThan(-1);
+    expect(
+      css
+        .slice(from)
+        .split("\n/*")[0]
+        ?.match(/#[0-9a-fA-F]{3,8}\b/g) ?? [],
+    ).toEqual([]);
+  });
+});

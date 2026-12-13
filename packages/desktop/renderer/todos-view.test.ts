@@ -7,7 +7,13 @@
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Point, Session, TodoList } from "@jarvis/core";
-import type { LinkedSession, PointDetail, TodoSnapshot } from "../src/todo-service.js";
+import type {
+  LinkedSession,
+  PointDetail,
+  ShareInfo,
+  ShareTargets,
+  TodoSnapshot,
+} from "../src/todo-service.js";
 import { TAG_WORD as CORE_TAG_WORD } from "@jarvis/core";
 import { initTodos, TAG_WORD, type TodosApi } from "./todos-view.js";
 
@@ -1508,7 +1514,8 @@ describe("the Todos page, v2", () => {
       const p3 = point({ id: "p3", listId: "l2", title: "gamma" });
       const s: TodoSnapshot = { ...snapshot([p1, p2, p3]), lists: [LIST, L2] };
       await start(s);
-      click($("todos-rail-items").querySelectorAll(".todos-rail-item")[2] ?? null);
+      // Today, Upcoming and Shared come first.
+      click($("todos-rail-items").querySelectorAll(".todos-rail-item")[3] ?? null);
       typeSearch("needle");
       expect(names()).toEqual(["alpha needle"]);
       click($("todos-scope-all"));
@@ -1690,5 +1697,373 @@ describe("Todos v2, fix round 1", () => {
     expect(names).toEqual(["+zeta"]);
     add("beta");
     expect(api.todosUpdatePoint).toHaveBeenLastCalledWith("a", { tags: ["zeta", "beta"] });
+  });
+});
+
+describe("shared points", () => {
+  const OWNED = point({ id: "own", title: "Fix login redirect", status: "doing" });
+  const MIRROR = point({ id: "mir", title: "Review payment webhook PR" });
+  const share = (over: Partial<ShareInfo> = {}): ShareInfo => ({
+    taskId: "t1",
+    role: "owner",
+    owner: "me1",
+    assignee: "gaber",
+    state: "active",
+    pending: 0,
+    conv: "c1",
+    root: "r1",
+    ...over,
+  });
+  const TARGETS: ShareTargets = {
+    convs: [
+      {
+        conv: "c1",
+        title: "Gaber",
+        members: [{ login: "gaber", reachable: true }],
+      },
+      {
+        conv: "c2",
+        title: "Backend",
+        members: [
+          { login: "gaber", reachable: true },
+          { login: "sara", reachable: false },
+        ],
+      },
+    ],
+  };
+  const sharedSnap = (shares: TodoSnapshot["shares"], points: Point[]): TodoSnapshot => ({
+    ...snapshot(points),
+    shares,
+    sources: {},
+  });
+  const detailOf = (p: Point, over: Partial<PointDetail> = {}): PointDetail => ({
+    point: p,
+    children: [],
+    comments: [],
+    sessions: [],
+    ...over,
+  });
+  const click = (target: Element | null): void => (target as HTMLElement).click();
+  const err = (text: string) =>
+    new Error(`Error invoking remote method 'todos:share': Error: ${text}`);
+
+  async function startShared(
+    snap: TodoSnapshot,
+    detail?: PointDetail,
+    over: Record<string, unknown> = {},
+    openMessage?: (conv: string, messageId: string) => void,
+  ) {
+    const fake = fakeApi(snap, detail);
+    const extra = {
+      todosShare: vi.fn(async () => ({ taskId: "t1", root: "r1" })),
+      todosAssign: vi.fn(async () => ({ ok: true as const })),
+      todosMakeOwner: vi.fn(async () => ({ ok: true as const })),
+      todosUnshare: vi.fn(async () => ({ ok: true as const })),
+      todosShareTargets: vi.fn(async () => TARGETS),
+      ...over,
+    };
+    const api = Object.assign(fake.api, extra);
+    const view = initTodos({ api, now: () => NOW, openMessage });
+    await view.refresh();
+    return { api, view, fire: fake.fire };
+  }
+
+  const railShared = (): Element | undefined =>
+    [...document.querySelectorAll("#todos-rail-items .todos-rail-item")].find((n) =>
+      n.textContent?.startsWith("Shared"),
+    );
+  const visible = (id: string): boolean => !$(id).hidden;
+
+  it("Shared rail item lists shared points with from/with badges", async () => {
+    const snap = sharedSnap(
+      { own: share(), mir: share({ role: "mirror", owner: "sara", assignee: undefined }) },
+      [OWNED, MIRROR],
+    );
+    await startShared(snap);
+    const item = railShared() as HTMLElement;
+    expect(item.querySelector(".todos-rail-count")?.textContent).toBe("2");
+    click(item);
+    expect($("todos-title").textContent).toBe("Shared");
+    const chips = (id: string): string[] =>
+      [
+        ...(document
+          .querySelector(`.todos-row[data-id="${id}"]`)
+          ?.querySelectorAll(".todos-chip") ?? []),
+      ].map((n) => n.textContent ?? "");
+    expect(chips("own")).toContain("with @gaber");
+    expect(chips("mir")).toContain("from @sara");
+    expect(document.querySelector(".todos-chip--from")?.textContent).toBe("from @sara");
+  });
+
+  it("marks a row waiting while changes are unconfirmed", async () => {
+    const snap = sharedSnap(
+      { mir: share({ role: "mirror", owner: "sara", assignee: undefined, pending: 2 }) },
+      [MIRROR],
+    );
+    await startShared(snap);
+    click(railShared() ?? null);
+    const row = document.querySelector('.todos-row[data-id="mir"]') as HTMLElement;
+    expect(row.classList.contains("todos-row--waiting")).toBe(true);
+    expect(row.querySelector(".todos-chip--waiting")?.textContent).toBe("waiting");
+  });
+
+  it("files stopped shares under their own group and hides quick-add on Shared", async () => {
+    const snap = sharedSnap(
+      { own: share(), mir: share({ role: "mirror", owner: "sara", state: "unshared" }) },
+      [OWNED, MIRROR],
+    );
+    await startShared(snap);
+    click(railShared() ?? null);
+    const labels = [...document.querySelectorAll("#todos-list .todos-group-label")].map(
+      (n) => n.textContent,
+    );
+    expect(labels).toEqual(["Open · 1", "Stopped sharing · 1"]);
+    expect($("todos-quick-wrap").hidden).toBe(true);
+    click(document.querySelector("#todos-rail-items .todos-rail-item"));
+    expect($("todos-quick-wrap").hidden).toBe(false);
+  });
+
+  it("owner sees Make owner and Stop sharing; mirror does not", async () => {
+    const owned = await startShared(sharedSnap({ own: share() }, [OWNED]), detailOf(OWNED));
+    await owned.view.open("own");
+    expect(visible("todos-make-owner")).toBe(true);
+    expect(visible("todos-unshare")).toBe(true);
+    expect(visible("todos-share-open")).toBe(false);
+    expect($("todos-owner").textContent).toBe("You");
+    expect(($("todos-assignee") as HTMLSelectElement).value).toBe("gaber");
+    click($("todos-make-owner"));
+    click($("todos-unshare"));
+    await flush();
+    expect(owned.api.todosMakeOwner).toHaveBeenCalledWith({ pointId: "own", login: "gaber" });
+    expect(owned.api.todosUnshare).toHaveBeenCalledWith({ pointId: "own" });
+
+    const mirror = await startShared(
+      sharedSnap({ mir: share({ role: "mirror", owner: "sara" }) }, [MIRROR]),
+      detailOf(MIRROR),
+    );
+    await mirror.view.open("mir");
+    expect(visible("todos-make-owner")).toBe(false);
+    expect(visible("todos-unshare")).toBe(false);
+    expect($("todos-owner").textContent).toBe("@sara");
+    expect(($("todos-assignee") as HTMLSelectElement).hidden).toBe(true);
+    // A mirror's tags cannot change.
+    expect($("todos-tags-row").hidden).toBe(true);
+  });
+
+  it("assigning from the detail calls todosAssign", async () => {
+    const { api, view } = await startShared(
+      sharedSnap({ own: share({ conv: "c2" }) }, [OWNED]),
+      detailOf(OWNED),
+    );
+    await view.open("own");
+    await flush();
+    const select = $("todos-assignee") as HTMLSelectElement;
+    const options = [...select.options].map((o) => [o.value, o.disabled]);
+    expect(options).toEqual([
+      ["", false],
+      ["gaber", false],
+      ["sara", true],
+    ]);
+    select.value = "";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await flush();
+    expect(api.todosAssign).toHaveBeenCalledWith({ pointId: "own", assignee: null });
+  });
+
+  describe("the Share with… dialog", () => {
+    const plain = point({ id: "p", title: "Fix login redirect" });
+    const open = async (over: Record<string, unknown> = {}) => {
+      const ctx = await startShared(sharedSnap({}, [plain]), detailOf(plain), over);
+      await ctx.view.open("p");
+      click($("todos-share-open"));
+      await flush();
+      return ctx;
+    };
+
+    it('share dialog sends todos:share with owner "assignee"', async () => {
+      const { api } = await open();
+      expect($("todos-share-dlg").hidden).toBe(false);
+      expect($("todos-share-title").textContent).toBe('Share "Fix login redirect"');
+      // A direct message is selected first and assigns its other person.
+      expect(($("todos-share-assignee") as HTMLSelectElement).value).toBe("gaber");
+      click($("todos-share-owner-assignee"));
+      $("todos-share-owner-assignee").dispatchEvent(new Event("change", { bubbles: true }));
+      click($("todos-share-go"));
+      await flush();
+      expect(api.todosShare).toHaveBeenCalledWith({
+        pointId: "p",
+        conv: "c1",
+        assignee: "gaber",
+        owner: "assignee",
+      });
+      expect($("todos-share-dlg").hidden).toBe(true);
+    });
+
+    it("a group assigns nobody until one is picked, and cannot reach everyone", async () => {
+      const { api } = await open();
+      click(document.querySelector('.todos-dlg-conv[data-conv="c2"]'));
+      const select = $("todos-share-assignee") as HTMLSelectElement;
+      expect(select.value).toBe("");
+      expect(($("todos-share-owner-assignee") as HTMLInputElement).disabled).toBe(true);
+      const sara = [...select.options].find((o) => o.value === "sara");
+      expect(sara?.disabled).toBe(true);
+      expect(sara?.textContent).toBe("@sara · can't reach");
+      click($("todos-share-go"));
+      await flush();
+      expect(api.todosShare).toHaveBeenCalledWith({ pointId: "p", conv: "c2", owner: "me" });
+    });
+
+    it("caps refusal shows the error line", async () => {
+      const { api } = await open({
+        todosShare: vi.fn(async () => {
+          throw err("todos:share: tooLarge");
+        }),
+      });
+      click($("todos-share-go"));
+      await flush();
+      expect($("todos-share-error").hidden).toBe(false);
+      expect($("todos-share-error").textContent).toBe("This point is too large to share.");
+      expect(($("todos-share-go") as HTMLButtonElement).disabled).toBe(true);
+      expect(api.todosShare).toHaveBeenCalledTimes(1);
+      // Another conversation clears it.
+      click(document.querySelector('.todos-dlg-conv[data-conv="c2"]'));
+      expect($("todos-share-error").hidden).toBe(true);
+      expect(($("todos-share-go") as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it("shows an unknown refusal's own text", async () => {
+      await open({
+        todosShare: vi.fn(async () => {
+          throw err("todos:share: the relay is asleep");
+        }),
+      });
+      click($("todos-share-go"));
+      await flush();
+      expect($("todos-share-error").textContent).toBe("the relay is asleep");
+    });
+
+    it("asks before deeper sub-tasks stay private, then retries with confirmDeep", async () => {
+      const share = vi
+        .fn()
+        .mockRejectedValueOnce(err("todos:share: deep"))
+        .mockResolvedValue({ taskId: "t", root: "r" });
+      await open({ todosShare: share });
+      click($("todos-share-go"));
+      await flush();
+      expect($("todos-share-confirm").hidden).toBe(false);
+      expect($("todos-share-confirm-title").textContent).toBe("Deeper sub-tasks stay private");
+      expect($("todos-share-go").textContent).toBe("Share anyway");
+      expect($("todos-share-error").hidden).toBe(true);
+      click($("todos-share-go"));
+      await flush();
+      expect(share).toHaveBeenLastCalledWith({
+        pointId: "p",
+        conv: "c1",
+        assignee: "gaber",
+        owner: "me",
+        confirmDeep: true,
+      });
+      expect($("todos-share-dlg").hidden).toBe(true);
+    });
+
+    it("Escape and Cancel close it without sharing", async () => {
+      const { api } = await open();
+      $("todos-share-dlg").dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+      expect($("todos-share-dlg").hidden).toBe(true);
+      click($("todos-share-open"));
+      await flush();
+      click($("todos-share-cancel"));
+      expect($("todos-share-dlg").hidden).toBe(true);
+      expect(api.todosShare).not.toHaveBeenCalled();
+    });
+
+    it("does not offer Share on a sub-task", async () => {
+      const sub = point({ id: "s", parentId: "p" });
+      const { view } = await startShared(sharedSnap({}, [plain, sub]), detailOf(sub));
+      await view.open("s");
+      expect(visible("todos-share-open")).toBe(false);
+    });
+  });
+
+  it("shared point shows thread instead of comments and send posts addComment", async () => {
+    const detail = detailOf(OWNED, {
+      comments: [{ id: "c", pointId: "own", author: "me", text: "check the SSO URL", at: 1 }],
+      thread: [
+        { id: "m1", from: "gaber", at: 2, text: "Cookie scope is the culprit.", quiet: false },
+        { id: "m2", from: "gaber", at: 3, text: "Gaber marked 'Repro' done", quiet: true },
+      ],
+    });
+    const { api, view } = await startShared(sharedSnap({ own: share() }, [OWNED]), detail);
+    api.todosAddComment.mockResolvedValue({ ok: true });
+    await view.open("own");
+    const box = $("todos-comments");
+    expect(box.textContent).toContain("Cookie scope is the culprit.");
+    expect(box.textContent).toContain("@gaber");
+    expect(box.querySelector(".todos-tline")?.textContent).toContain("Gaber marked 'Repro' done");
+    expect(box.textContent).not.toContain("check the SSO URL");
+    // The pre-share comment sits apart, private, with no way to edit it.
+    expect($("todos-private-sec").hidden).toBe(false);
+    expect($("todos-private").textContent).toContain("check the SSO URL");
+    expect($("todos-private").querySelector("button")).toBeNull();
+    expect(($("todos-comment") as HTMLTextAreaElement).placeholder).toBe("Reply in thread");
+    const input = $("todos-comment") as HTMLTextAreaElement;
+    input.value = "On it";
+    click($("todos-comment-send"));
+    await flush();
+    expect(api.todosAddComment).toHaveBeenCalledWith("own", "On it");
+  });
+
+  it("no add-sub-task on a sub-task of a shared point", async () => {
+    const sub = point({ id: "sub", parentId: "own", title: "Write tests" });
+    const snap = sharedSnap({ own: share() }, [OWNED, sub]);
+    const top = await startShared(snap, detailOf(OWNED));
+    await top.view.open("own");
+    expect($("todos-subtask-add").hidden).toBe(false);
+    const inner = await startShared(snap, detailOf(sub));
+    await inner.view.open("sub");
+    expect($("todos-subtask-add").hidden).toBe(true);
+  });
+
+  it("an unshared mirror is read-only and says so", async () => {
+    const snap = sharedSnap({ mir: share({ role: "mirror", owner: "sara", state: "unshared" }) }, [
+      MIRROR,
+    ]);
+    const { view } = await startShared(snap, detailOf(MIRROR));
+    await view.open("mir");
+    expect($("todos-stopped-note").hidden).toBe(false);
+    expect($("todos-stopped-note").textContent).toBe("Stopped sharing. This point is read-only.");
+    expect(($("todos-detail-title") as HTMLInputElement).readOnly).toBe(true);
+    expect(($("todos-status") as HTMLSelectElement).disabled).toBe(true);
+    expect(($("todos-detail-check") as HTMLButtonElement).disabled).toBe(true);
+    expect(($("todos-comment") as HTMLTextAreaElement).disabled).toBe(true);
+    expect($("todos-subtask-add").hidden).toBe(true);
+  });
+
+  it("From chat link calls openMessage(conv, messageId)", async () => {
+    const p = point({ id: "p", title: "Look at the redirect" });
+    const snap: TodoSnapshot = {
+      ...sharedSnap({}, [p]),
+      sources: { p: { conv: "c9", messageId: "m42" } },
+    };
+    const openMessage = vi.fn();
+    const { view } = await startShared(snap, detailOf(p), {}, openMessage);
+    await view.open("p");
+    expect($("todos-source-row").hidden).toBe(false);
+    expect($("todos-from-chat").textContent).toBe("From chat");
+    click($("todos-from-chat"));
+    expect(openMessage).toHaveBeenCalledWith("c9", "m42");
+  });
+
+  it("hides the From chat link while nothing can open the message", async () => {
+    const p = point({ id: "p" });
+    const snap: TodoSnapshot = {
+      ...sharedSnap({}, [p]),
+      sources: { p: { conv: "c9", messageId: "m42" } },
+    };
+    const { view } = await startShared(snap, detailOf(p));
+    await view.open("p");
+    expect($("todos-source-row").hidden).toBe(true);
   });
 });

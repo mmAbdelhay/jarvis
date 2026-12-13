@@ -447,7 +447,7 @@
           <button id="todos-scope-all" class="todos-seg-btn" type="button"></button>
         </fieldset>
       </search>
-      <label class="todos-quick">
+      <label class="todos-quick" id="todos-quick-wrap">
         <span class="todos-quick-plus" aria-hidden="true">+</span>
         <input id="todos-quick" class="todos-quick-input" type="text" dir="auto" autocomplete="off" />
       </label>
@@ -466,6 +466,10 @@
           <span id="todos-crumb-point" class="todos-crumb todos-crumb--on"></span>
           <button id="todos-detail-parent" class="todos-link-btn" type="button" hidden></button>
           <div class="todos-spacer"></div>
+          <span id="todos-detail-badge" class="todos-detail-badge" hidden></span>
+          <button id="todos-share-open" class="todos-link-btn" type="button" hidden></button>
+          <button id="todos-make-owner" class="todos-link-btn" type="button" hidden></button>
+          <button id="todos-unshare" class="todos-link-btn todos-link-btn--bad" type="button" hidden></button>
           <button id="todos-widen" class="todos-icon-btn" type="button" aria-pressed="false">⇤</button>
           <button id="todos-detail-delete" class="todos-link-btn todos-link-btn--bad" type="button"></button>
           <button id="todos-detail-close" class="todos-icon-btn" type="button">✕</button>
@@ -480,7 +484,10 @@
             <div class="todos-prop"><span id="todos-priority-label" class="todos-prop-lbl"></span><span class="todos-prop-val"><select id="todos-priority" class="todos-select"></select></span></div>
             <div class="todos-prop"><span id="todos-due-label" class="todos-prop-lbl"></span><span class="todos-prop-val"><input id="todos-due" class="todos-select" type="date" /></span></div>
             <div class="todos-prop"><span id="todos-account-label" class="todos-prop-lbl"></span><span class="todos-prop-val"><select id="todos-account" class="todos-select"></select></span></div>
-            <div class="todos-prop"><span id="todos-tags-row-label" class="todos-prop-lbl"></span><span class="todos-prop-val todos-prop-val--tags">
+            <div id="todos-owner-row" class="todos-prop" hidden><span id="todos-owner-label" class="todos-prop-lbl"></span><span id="todos-owner" class="todos-prop-val"></span></div>
+            <div id="todos-assignee-row" class="todos-prop" hidden><span id="todos-assignee-label" class="todos-prop-lbl"></span><span class="todos-prop-val"><select id="todos-assignee" class="todos-select" hidden></select><span id="todos-assignee-text" hidden></span></span></div>
+            <div id="todos-source-row" class="todos-prop" hidden><span id="todos-source-label" class="todos-prop-lbl"></span><span class="todos-prop-val"><button id="todos-from-chat" class="todos-link-btn" type="button"></button></span></div>
+            <div id="todos-tags-row" class="todos-prop"><span id="todos-tags-row-label" class="todos-prop-lbl"></span><span class="todos-prop-val todos-prop-val--tags">
               <span id="todos-point-tags" class="todos-tag-list"></span>
               <button id="todos-tag-add" class="todos-tag todos-tag--add" type="button"></button>
               <input id="todos-tag-input" class="todos-tag-input" type="text" dir="auto" maxlength="40" autocomplete="off" hidden />
@@ -507,6 +514,7 @@
             </div>
             <div id="todos-sessions" class="todos-sessions"></div>
           </div>
+          <div id="todos-stopped-note" class="todos-note" hidden></div>
           <div class="todos-sec">
             <div id="todos-thread-label" class="todos-lbl"></div>
             <div id="todos-comments" class="todos-comments"></div>
@@ -515,9 +523,32 @@
               <button id="todos-comment-send" class="todos-send" type="button"></button>
             </div>
           </div>
+          <div id="todos-private-sec" class="todos-sec" hidden>
+            <div id="todos-private-label" class="todos-lbl"></div>
+            <div id="todos-private" class="todos-comments"></div>
+          </div>
         </div>
       </div>
     </aside>
+  </div>
+  <div id="todos-share-dlg" class="todos-dlg-scrim" hidden>
+    <div class="todos-dlg" role="dialog" aria-modal="true" aria-labelledby="todos-share-title">
+      <h4 id="todos-share-title" class="todos-dlg-title">Share</h4>
+      <div id="todos-share-sub" class="todos-dlg-sub"></div>
+      <div id="todos-share-convs" class="todos-dlg-convs"></div>
+      <div class="todos-dlg-ctl"><label id="todos-share-assign-label" class="todos-prop-lbl" for="todos-share-assignee">Assign to</label><select id="todos-share-assignee" class="todos-select"></select></div>
+      <fieldset class="todos-dlg-ctl todos-dlg-radio">
+        <legend id="todos-share-owner-label" class="todos-prop-lbl"></legend>
+        <label class="todos-dlg-opt"><input id="todos-share-owner-me" type="radio" name="todos-share-owner" value="me" checked /><span id="todos-share-owner-me-text">Me</span></label>
+        <label class="todos-dlg-opt"><input id="todos-share-owner-assignee" type="radio" name="todos-share-owner" value="assignee" /><span id="todos-share-owner-assignee-text">The assignee</span></label>
+      </fieldset>
+      <div id="todos-share-confirm" class="todos-dlg-confirm" role="alert" hidden><b id="todos-share-confirm-title"></b><span id="todos-share-confirm-body"></span></div>
+      <div id="todos-share-error" class="todos-error" role="alert" hidden></div>
+      <div class="todos-dlg-foot">
+        <button id="todos-share-cancel" class="todos-dlg-btn" type="button"></button>
+        <button id="todos-share-go" class="todos-dlg-btn todos-dlg-btn--pri" type="button"></button>
+      </div>
+    </div>
   </div>
   <!-- /Todos view -->
 
