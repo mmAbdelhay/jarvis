@@ -16,6 +16,7 @@ import {
   newTaskId,
   parseTaskMessage,
   type Point,
+  TaskCapError,
   type TaskFields,
   type TaskLoud,
   type TaskMessage,
@@ -80,6 +81,8 @@ export type TasksDeps = {
   activity: (e: { kind: "task"; conv: string; root: string; by: string; text: string }) => void;
   /** Push chat:update {conv} + todos:changed. */
   changed: (conv: string) => void;
+  /** Failures worth a line in the log (default console.warn). */
+  log?: (line: string) => void;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => () => void;
 };
@@ -135,6 +138,8 @@ const COALESCE_MS = 1000;
 const RESYNC_GAP_MS = 60_000;
 const RECENT_APPLIED = 50;
 const READABLE_MAX = 200;
+const SEND_ATTEMPTS = 3;
+const blank = (t: string): boolean => t.trim() === "";
 const IGNORED = { handled: true, quiet: true } as const;
 
 const lc = (s: string): string => s.toLowerCase();
@@ -218,22 +223,48 @@ export function createTasksService(deps: TasksDeps): TasksService {
   const childrenOf = (p: Point): Point[] =>
     store.points(p.listId).filter((c) => c.parentId === p.id);
 
-  const buildSnap = (share: PointShare): TaskSnapshot | undefined => {
-    const p = store.point(share.pointId);
-    if (!p) return undefined;
+  const snapOfPoint = (
+    p: Point,
+    v: number,
+    owner: string,
+    assignee: string | undefined,
+  ): TaskSnapshot => {
     const snap: TaskSnapshot = {
-      v: share.v,
-      owner: share.owner,
+      v,
+      owner,
       title: p.title,
       status: p.status,
       priority: p.priority,
       subtasks: childrenOf(p).map((c) => ({ id: c.id, title: c.title, status: c.status })),
       tags: p.tags,
     };
-    if (share.assignee) snap.assignee = share.assignee;
+    if (assignee) snap.assignee = assignee;
     if (p.notes) snap.notes = p.notes;
     if (p.due) snap.due = p.due;
     return snap;
+  };
+
+  const buildSnap = (share: PointShare): TaskSnapshot | undefined => {
+    const p = store.point(share.pointId);
+    return p ? snapOfPoint(p, share.v, share.owner, share.assignee) : undefined;
+  };
+
+  /** Whether a snapshot can be written without the store refusing part of it. */
+  const writable = (share: PointShare, snap: TaskSnapshot): boolean => {
+    if (blank(snap.title) || snap.subtasks.some((t) => blank(t.title))) return false;
+    const mine = new Set(
+      store
+        .points()
+        .filter((c) => c.parentId === share.pointId)
+        .map((c) => c.id),
+    );
+    const seen = new Set<string>();
+    for (const t of snap.subtasks) {
+      if (seen.has(t.id) || t.id === share.pointId) return false;
+      seen.add(t.id);
+      if (!mine.has(t.id) && store.point(t.id) !== undefined) return false;
+    }
+    return true;
   };
 
   /** Makes the direct children of the point match `subs` (ids kept). */
@@ -282,48 +313,129 @@ export function createTasksService(deps: TasksDeps): TasksService {
     recent.set(taskId, [...(recent.get(taskId) ?? []), ...ids].slice(-RECENT_APPLIED));
   };
 
-  /** Posts the pending batch as one set (v+1). Nothing to say = nothing posted. */
-  const flush = (taskId: string): void => {
+  const log = (line: string): void => (deps.log ?? console.warn)(`tasks: ${line}`);
+
+  /** Formats a message with as many `applied` ids as fit: the oldest are dropped first, and if
+   *  even none fit it is built without. Throws only when the message itself is too big. */
+  const fit = (build: (applied: string[] | undefined) => string, ids: string[]) => {
+    let list = ids.slice(-100);
+    for (;;) {
+      try {
+        return { text: build(list.length > 0 ? list : undefined), used: list };
+      } catch (e) {
+        if (!(e instanceof TaskCapError) || list.length === 0) throw e;
+        list = list.slice(1);
+      }
+    }
+  };
+
+  const inflight = new Set<string>();
+  const attempts = new Map<string, number>();
+
+  /** Posts the pending batch as one set (v+1; v moves only once the send resolved). Nothing to
+   *  say = nothing posted. A failed send keeps the batch for the next tick, three tries at most. */
+  const flush = async (taskId: string): Promise<void> => {
     timers.get(taskId)?.();
     timers.delete(taskId);
+    if (inflight.has(taskId)) return schedule(taskId);
     const share = store.shareByTask(taskId);
     if (share?.role !== "owner" || share.state !== "active") return;
     const cur = buildSnap(share);
     if (!cur) return;
     const prev = posted.get(taskId) ?? cur;
     const fields = diffFields(prev, cur);
-    const applied = (batch.get(taskId) ?? []).slice(-100);
-    if (fields === undefined && applied.length === 0) return;
+    const taken = (batch.get(taskId) ?? []).slice(-100);
+    if (fields === undefined && taken.length === 0) return;
     const v = share.v + 1;
     const { key, vars } =
       fields === undefined
         ? { key: "dropped" as const, vars: { title: cur.title } }
         : describe(prev, cur);
-    let text: string;
+    let sent: { text: string; used: string[] };
     try {
-      text = formatTaskMessage({
-        readable: line(key, { who: share.owner, ...vars }),
-        taskId,
-        set: { v, fields: fields ?? {}, ...(applied.length > 0 ? { applied } : {}) },
-      });
-    } catch {
-      return; // over a cap: nothing is truncated or sent; the next edit retries
+      sent = fit(
+        (applied) =>
+          formatTaskMessage({
+            readable: line(key, { who: share.owner, ...vars }),
+            taskId,
+            set: { v, fields: fields ?? {}, ...(applied ? { applied } : {}) },
+          }),
+        taken,
+      );
+    } catch (e) {
+      log(`set for ${taskId} does not fit, dropped: ${String(e)}`);
+      batch.delete(taskId);
+      return;
     }
-    batch.delete(taskId);
-    remember(taskId, applied);
-    store.putShare({ ...share, v, lastSnapAt: now() });
+    inflight.add(taskId);
+    try {
+      await deps.send({ conv: share.conv, text: sent.text, thread: share.root });
+    } catch (e) {
+      const n = (attempts.get(taskId) ?? 0) + 1;
+      log(`send for ${taskId} failed (${n}/${SEND_ATTEMPTS}): ${String(e)}`);
+      if (n >= SEND_ATTEMPTS) {
+        attempts.delete(taskId);
+        batch.delete(taskId);
+      } else {
+        attempts.set(taskId, n);
+        schedule(taskId);
+      }
+      return;
+    } finally {
+      inflight.delete(taskId);
+    }
+    attempts.delete(taskId);
+    batch.set(
+      taskId,
+      (batch.get(taskId) ?? []).filter((id) => !taken.includes(id)),
+    );
+    remember(taskId, taken);
+    const fresh = store.shareByTask(taskId) ?? share;
+    store.putShare({ ...fresh, v, lastSnapAt: now() });
     posted.set(taskId, { ...cur, v });
-    deps.send({ conv: share.conv, text, thread: share.root }).catch(() => {});
     deps.changed(share.conv);
   };
 
-  const schedule = (taskId: string): void => {
+  /** Posts a full snapshot of my copy (v+1) with `extra` markers; the share moves on success. */
+  const postFull = async (
+    s: PointShare,
+    key: TaskLineKey,
+    over: Partial<TaskSnapshot>,
+    extra: { owner?: string },
+  ): Promise<PointShare> => {
+    await flush(s.taskId);
+    const fresh = store.shareByTask(s.taskId) ?? s;
+    const cur = buildSnap(fresh);
+    if (!cur) throw new TaskShareError("notShared");
+    const v = fresh.v + 1;
+    const { text } = fit(
+      (applied) =>
+        formatTaskMessage({
+          readable: line(key, {
+            who: deps.self() ?? "",
+            title: cur.title,
+            owner: extra.owner ?? "",
+          }),
+          taskId: s.taskId,
+          ...extra,
+          snap: { ...cur, ...over, v, ...(applied ? { applied } : {}) },
+        }),
+      recent.get(s.taskId) ?? [],
+    );
+    await deps.send({ conv: s.conv, text, thread: s.root });
+    const next = { ...(store.shareByTask(s.taskId) ?? fresh), v, lastSnapAt: now() };
+    store.putShare(next);
+    deps.changed(s.conv);
+    return next;
+  };
+
+  function schedule(taskId: string): void {
     if (timers.has(taskId)) return;
     timers.set(
       taskId,
-      setTimer(() => flush(taskId), COALESCE_MS),
+      setTimer(() => void flush(taskId), COALESCE_MS),
     );
-  };
+  }
 
   // ---- members -----------------------------------------------------------------------------
 
@@ -359,18 +471,7 @@ export function createTasksService(deps: TasksDeps): TasksService {
       .some((c) => c.parentId !== undefined && kidIds.has(c.parentId));
     if (deep && i.confirmDeep !== true) throw new TaskShareError("deep");
 
-    const snap: TaskSnapshot = {
-      v: 1,
-      owner,
-      title: p.title,
-      status: p.status,
-      priority: p.priority,
-      subtasks: kids.map((c) => ({ id: c.id, title: c.title, status: c.status })),
-      tags: p.tags,
-    };
-    if (assignee) snap.assignee = assignee;
-    if (p.notes) snap.notes = p.notes;
-    if (p.due) snap.due = p.due;
+    const snap = snapOfPoint(p, 1, owner, assignee);
     checkTaskCaps(snap);
 
     const taskId = newTaskId();
@@ -412,29 +513,18 @@ export function createTasksService(deps: TasksDeps): TasksService {
     const to = lc(login);
     if (to === me || !members(s.conv).includes(to)) throw new TaskShareError("assignee");
     if (!deps.reachable(to)) throw new TaskShareError("unreachable");
-    flush(s.taskId);
-    const fresh = store.shareByTask(s.taskId) ?? s;
-    const cur = buildSnap(fresh);
-    if (!cur) throw new TaskShareError("notShared");
-    const v = fresh.v + 1;
-    const applied = recent.get(s.taskId);
-    const snap: TaskSnapshot = { ...cur, v, owner: to, ...(applied?.length ? { applied } : {}) };
-    const text = formatTaskMessage({
-      readable: line("owner", { who: me ?? "", title: cur.title, owner: to }),
-      taskId: s.taskId,
-      owner: to,
-      snap,
-    });
-    await deps.send({ conv: s.conv, text, thread: s.root });
-    store.putShare({ ...fresh, v, owner: to, role: "mirror", lastSnapAt: now() });
+    const next = await postFull(s, "owner", { owner: to }, { owner: to });
+    store.putShare({ ...next, owner: to, role: "mirror" });
     posted.delete(s.taskId);
+    batch.delete(s.taskId);
+    recent.delete(s.taskId);
     deps.changed(s.conv);
   };
 
   const unshare: TasksService["unshare"] = async ({ pointId }) => {
     const me = selfLogin();
     const s = ownedShare(pointId);
-    flush(s.taskId);
+    await flush(s.taskId);
     const title = store.point(pointId)?.title ?? "";
     const text = formatTaskMessage({
       readable: line("unshared", { who: me ?? "", title }),
@@ -456,6 +546,7 @@ export function createTasksService(deps: TasksDeps): TasksService {
     const { assignee: _old, ...rest } = s;
     store.putShare(next === undefined ? rest : { ...rest, assignee: next });
     schedule(s.taskId);
+    deps.changed(s.conv);
   };
 
   const ownerEdited = (pointId: string): void => {
@@ -480,13 +571,25 @@ export function createTasksService(deps: TasksDeps): TasksService {
     if ("next" in res) {
       const bad =
         ("assign" in op && op.assign !== null && !members(s.conv).includes(op.assign)) ||
-        ("addSubtask" in op && store.point(op.id) !== undefined);
+        ("addSubtask" in op && (store.point(op.id) !== undefined || blank(op.addSubtask))) ||
+        ("subtask" in op && op.title !== undefined && blank(op.title)) ||
+        ("set" in op && op.set === "title" && typeof op.to === "string" && blank(op.to));
       if (bad) res = { dropped: "caps" };
     }
     batch.set(taskId, [...(batch.get(taskId) ?? []), op.opId]);
     schedule(taskId);
     if (!("next" in res)) return { prev };
     const n = res.next;
+    try {
+      writeOp(s, p, prev, n);
+    } catch (e) {
+      log(`op ${op.opId} refused by the store: ${String(e)}`);
+      return { prev };
+    }
+    return { prev, next: n };
+  };
+
+  const writeOp = (s: PointShare, p: Point, prev: TaskSnapshot, n: TaskSnapshot): void => {
     const patch: Record<string, unknown> = {};
     if (n.title !== prev.title) patch.title = n.title;
     if (n.notes !== prev.notes) patch.notes = n.notes ?? "";
@@ -499,7 +602,6 @@ export function createTasksService(deps: TasksDeps): TasksService {
       const { assignee: _old, ...rest } = s;
       store.putShare(n.assignee ? { ...rest, assignee: n.assignee } : rest);
     }
-    return { prev, next: n };
   };
 
   const alert = (
@@ -526,13 +628,29 @@ export function createTasksService(deps: TasksDeps): TasksService {
     messageId: string,
   ): boolean => {
     const before = buildSnap(old);
-    let s = old;
-    if (msg.snap && msg.snap.v > old.v) s = writeSnapshot(s, msg.snap);
-    s = { ...s, owner: me, role: "owner", state: "active" };
+    // The role flips first, whatever happens to the content.
+    let s: PointShare = { ...old, owner: me, role: "owner", state: "active" };
     store.putShare(s);
+    let keep = msg.snap === undefined || msg.snap.v <= old.v;
+    try {
+      if (!keep && msg.snap && writable(s, msg.snap)) {
+        s = writeSnapshot(s, msg.snap);
+        keep = true;
+      }
+    } catch (e) {
+      log(`ownership snapshot for ${s.taskId} not written: ${String(e)}`);
+    }
     const base = buildSnap(s);
     if (!base) return false;
     posted.set(s.taskId, base);
+    if (!keep && msg.snap) {
+      // Keep my copy and tell everyone what it is, above the version the old owner announced.
+      s = { ...s, v: Math.max(s.v, msg.snap.v) };
+      store.putShare(s);
+      postFull(s, "resync", {}, {}).catch((e) =>
+        log(`snapshot after handover failed: ${String(e)}`),
+      );
+    }
 
     const thread = deps.thread(s.conv, s.root);
     const ok = new Set(members(s.conv));
@@ -572,9 +690,18 @@ export function createTasksService(deps: TasksDeps): TasksService {
   };
 
   const onMessage: TasksService["onMessage"] = (m) => {
+    try {
+      return handle(m);
+    } catch (e) {
+      log(`message ${m.id} failed: ${String(e)}`);
+      return isTaskText(m.text) ? IGNORED : { handled: false, quiet: false };
+    }
+  };
+
+  const handle: TasksService["onMessage"] = (m) => {
     if (!isTaskText(m.text)) return { handled: false, quiet: false };
     const msg = parseTaskMessage(m.text);
-    if (!msg) return { handled: false, quiet: false };
+    if (!msg) return IGNORED;
     const me = selfLogin();
     const sender = lc(m.sender);
     if (me === undefined || sender === me || m.thread === undefined) return IGNORED;
@@ -611,25 +738,9 @@ export function createTasksService(deps: TasksDeps): TasksService {
     if (msg.resync !== undefined) {
       if (now() - (lastResync.get(s.taskId) ?? -Infinity) < RESYNC_GAP_MS) return IGNORED;
       lastResync.set(s.taskId, now());
-      flush(s.taskId);
-      const fresh = store.shareByTask(s.taskId) ?? s;
-      const cur = buildSnap(fresh);
-      if (!cur) return IGNORED;
-      const v = fresh.v + 1;
-      const applied = recent.get(s.taskId);
-      const snap: TaskSnapshot = { ...cur, v, ...(applied?.length ? { applied } : {}) };
-      try {
-        const text = formatTaskMessage({
-          readable: line("resync", { title: cur.title }),
-          taskId: s.taskId,
-          snap,
-        });
-        store.putShare({ ...fresh, v, lastSnapAt: now() });
-        posted.set(s.taskId, { ...cur, v });
-        deps.send({ conv: m.conv, text, thread: s.root }).catch(() => {});
-      } catch {
-        // over a cap: nothing sent
-      }
+      postFull(s, "resync", {}, {}).catch((e) =>
+        log(`resync for ${s.taskId} failed: ${String(e)}`),
+      );
     }
     // Snapshots, sets and unshare markers from anyone but the current owner (me) are ignored.
     return IGNORED;

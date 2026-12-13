@@ -38,6 +38,8 @@ let activity: { by: string; text: string }[];
 let unreachable: Set<string>;
 let members: string[];
 let selfLogin: string;
+let logs: string[];
+let failSends: number;
 
 const parsed = (m: Msg): TaskMessage => parseTaskMessage(m.text) as TaskMessage;
 const sentBySelf = (): Msg[] => msgs.filter((m) => m.from === selfLogin);
@@ -63,6 +65,8 @@ beforeEach(() => {
   unreachable = new Set();
   members = MEMBERS;
   selfLogin = "alice";
+  logs = [];
+  failSends = 0;
   svc = makeSvc();
 });
 
@@ -77,7 +81,12 @@ function makeSvc(): TasksService {
   return createTasksService({
     store,
     self: () => selfLogin,
+    log: (l) => logs.push(l),
     send: async ({ conv, text, thread }) => {
+      if (failSends > 0) {
+        failSends--;
+        throw new Error("offline");
+      }
       const id = `m${++seq}`.padEnd(22, "x");
       msgs.push({ id, from: selfLogin, at: seq, text, ...(thread ? { thread } : {}) });
       return { conv, id };
@@ -511,12 +520,15 @@ describe("unshare and resync", () => {
   it("resync answers with a full snapshot at most once a minute", async () => {
     const { taskId, root } = await shared();
     deliver("bob", { readable: "resync", resync: 0 }, root, taskId);
+    await vi.advanceTimersByTimeAsync(0);
     const snaps = () => sentBySelf().filter((m) => parsed(m).snap && m.thread).length;
     expect(snaps()).toBe(1);
     deliver("carol", { readable: "resync", resync: 0 }, root, taskId);
+    await vi.advanceTimersByTimeAsync(0);
     expect(snaps()).toBe(1);
     await vi.advanceTimersByTimeAsync(61_000);
     deliver("carol", { readable: "resync", resync: 0 }, root, taskId);
+    await vi.advanceTimersByTimeAsync(0);
     expect(snaps()).toBe(2);
     expect(
       sentBySelf()
@@ -590,5 +602,140 @@ describe("alerts and views", () => {
     svc.ownerEdited(pointId);
     await vi.advanceTimersByTimeAsync(1100);
     expect(lastSet()).toMatchObject({ v: 2, fields: { title: "Renamed" } });
+  });
+});
+
+describe("hostile and oversized input", () => {
+  it("drops an op with a blank title and acks it, without throwing", async () => {
+    const { pointId, taskId, root } = await shared({}, ["a"]);
+    const sub = store.points().find((p) => p.parentId === pointId) as { id: string };
+    for (const o of [
+      op({ opId: "b1", set: "title", to: "   " }),
+      op({ opId: "b2", subtask: sub.id, title: "  " }),
+      op({ opId: "b3", addSubtask: " ", id: "newsub" }),
+    ]) {
+      expect(() => deliver("bob", opMsg(o), root, taskId)).not.toThrow();
+    }
+    expect(store.point(pointId)?.title).toBe("Fix login");
+    expect(store.point(sub.id)?.title).toBe("a");
+    await vi.advanceTimersByTimeAsync(1100);
+    const last = sentBySelf().at(-1) as Msg;
+    expect(last.text.split("\n")[0]).toMatch(/^dropped/);
+    expect(parsed(last).set?.applied).toEqual(["b1", "b2", "b3"]);
+  });
+
+  it("onMessage never throws: a failing dependency is logged and the text ignored", async () => {
+    const { taskId, root } = await shared();
+    members = new Proxy([] as string[], {
+      get() {
+        throw new Error("boom");
+      },
+    });
+    const r = deliver("bob", opMsg(op({ set: "title", to: "x" })), root, taskId).res;
+    expect(r).toEqual({ handled: true, quiet: true });
+    expect(logs.join("\n")).toMatch(/failed/);
+    expect(svc.onMessage({ conv: CONV, id: "z", sender: "bob", at: 1, text: "plain" })).toEqual({
+      handled: false,
+      quiet: false,
+    });
+  });
+
+  it("malformed task text is handled and quiet", () => {
+    const r = svc.onMessage({
+      conv: CONV,
+      id: "z",
+      sender: "bob",
+      at: 1,
+      text: "hi\njarvis-task-op:@@@",
+      thread: "t",
+    });
+    expect(r).toEqual({ handled: true, quiet: true });
+  });
+
+  it("an ownership snapshot that cannot be written still makes me owner and posts my copy", async () => {
+    const pointId = mkPoint("Fix login", ["a"]);
+    const other = store.addPoint({ listId: store.createList("Other").id, title: "unrelated" });
+    const taskId = newTaskId();
+    const root = deliver(
+      "bob",
+      { readable: "shared", taskId, owner: "bob", snap: snapOf({ v: 1, owner: "bob" }) },
+      undefined,
+    ).id;
+    store.putShare({
+      pointId,
+      taskId,
+      conv: CONV,
+      root,
+      owner: "bob",
+      v: 1,
+      role: "mirror",
+      state: "active",
+    });
+    const bad = snapOf({
+      v: 5,
+      owner: "alice",
+      title: "Theirs",
+      subtasks: [{ id: other.id, title: "x", status: "todo" }],
+    });
+    deliver("bob", { readable: "owner", owner: "alice", snap: bad }, root, taskId);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.shareByTask(taskId)).toMatchObject({ role: "owner", owner: "alice" });
+    expect(store.point(pointId)?.title).toBe("Fix login");
+    expect(store.point(other.id)?.title).toBe("unrelated");
+    const full = sentBySelf()
+      .map(parsed)
+      .find((p) => p.snap);
+    expect(full?.snap).toMatchObject({ title: "Fix login", owner: "alice" });
+    expect(full?.snap?.v).toBeGreaterThan(5);
+  });
+
+  it("trims applied ids so a near-cap set still goes out", async () => {
+    const ar = (n: number, c = "ب") => c.repeat(n);
+    const pointId = mkPoint(ar(200));
+    const listId = store.point(pointId)?.listId as string;
+    store.updatePoint(pointId, { notes: ar(2000) });
+    for (let i = 0; i < 12; i++) store.addPoint({ listId, parentId: pointId, title: ar(150, "ت") });
+    const { taskId, root } = await svc.share({ pointId, conv: CONV, owner: "me" }).then((r) => r);
+    for (let i = 0; i < 50; i++) {
+      deliver(
+        "bob",
+        opMsg(op({ opId: `op-${"x".repeat(26)}-${i}`, subtask: "nope", status: "done" })),
+        root,
+        taskId,
+      );
+    }
+    store.updatePoint(pointId, { notes: ar(1999) });
+    const kid = store.points(listId).find((p) => p.parentId === pointId) as { id: string };
+    store.updatePoint(kid.id, { title: ar(149, "ت") });
+    svc.ownerEdited(pointId);
+    await vi.advanceTimersByTimeAsync(1100);
+    const set = lastSet();
+    expect(set?.v).toBe(2);
+    expect(set?.applied?.length ?? 0).toBeLessThan(50);
+    expect(store.shareByTask(taskId)?.v).toBe(2);
+    expect(logs).toEqual([]);
+  });
+
+  it("keeps the batch on a failed send, retries, and gives up after three", async () => {
+    const { pointId, taskId, root } = await shared();
+    deliver("bob", opMsg(op({ opId: "keep", subtask: "nope" })), root, taskId);
+    failSends = 1;
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(store.shareByTask(taskId)?.v).toBe(1);
+    expect(logs).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(lastSet()).toMatchObject({ v: 2, applied: ["keep"] });
+
+    deliver("bob", opMsg(op({ opId: "lost", subtask: "nope" })), root, taskId);
+    failSends = 3;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(store.shareByTask(taskId)?.v).toBe(2);
+    expect(logs).toHaveLength(4);
+    store.updatePoint(pointId, { title: "After" });
+    svc.ownerEdited(pointId);
+    await vi.advanceTimersByTimeAsync(1100);
+    const set = lastSet();
+    expect(set).toMatchObject({ v: 3, fields: { title: "After" } });
+    expect(set?.applied).toBeUndefined();
   });
 });
