@@ -12,6 +12,7 @@ import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { crc32, deflateSync } from "node:zlib";
 import { connectSocketCoreClient } from "../core/socket-core-client.js";
 import { readBuildId } from "./build-id.js";
 import { connectControl } from "./control/client.js";
@@ -91,6 +92,40 @@ export function client(home: string) {
 }
 export type Client = Awaited<ReturnType<typeof client>>;
 
+/** A small solid-colour square PNG whose colour comes from the login: a stand-in profile photo. */
+export function avatarPng(login: string): Buffer {
+  let h = 0;
+  for (const ch of login) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const rgb = [64 + (h & 0x7f), 64 + ((h >> 8) & 0x7f), 64 + ((h >> 16) & 0x7f)];
+  const size = 64;
+  const row = Buffer.alloc(1 + size * 3);
+  for (let x = 0; x < size; x++) {
+    row[1 + x * 3] = rgb[0] as number;
+    row[2 + x * 3] = rgb[1] as number;
+    row[3 + x * 3] = rgb[2] as number;
+  }
+  const raw = Buffer.concat(Array.from({ length: size }, () => row));
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body) >>> 0);
+    return Buffer.concat([len, body, crc]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(size, 0);
+  header.writeUInt32BE(size, 4);
+  header[8] = 8; // bit depth
+  header[9] = 2; // RGB
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
 /** A fake GitHub: device flow, profile, signing keys, and (beta 2, "Connect from GitHub")
  *  followers/following and public gists. Each daemon gets its own URL prefix (`forLogin`), and
  *  that prefix, not call order, decides who the device flow signs in as. */
@@ -120,6 +155,9 @@ export async function fakeGithub(users: Record<string, string>): Promise<FakeGit
   const gists = new Map<string, { owner: string; files: Record<string, string> }>();
   let gistSeq = 0;
   const nameOf = (login: string): string | undefined => users[login];
+  // Set once the server listens; the handlers only run after that.
+  let base = "http://127.0.0.1";
+  const avatarUrlOf = (login: string): string => `${base}/avatar/${encodeURIComponent(login)}.png`;
   const server: Server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
@@ -171,7 +209,14 @@ export async function fakeGithub(users: Record<string, string>): Promise<FakeGit
       }
       if (req.method === "GET" && path === "/user") {
         if (!me) return send(401, { message: "Bad credentials" });
-        return send(200, { login: me, name: nameOf(me), avatar_url: "http://127.0.0.1/a.png" });
+        return send(200, { login: me, name: nameOf(me), avatar_url: avatarUrlOf(me) });
+      }
+      const avatar = /^\/avatar\/([^/]+)\.png$/.exec(url.pathname);
+      if (req.method === "GET" && avatar) {
+        const login = decodeURIComponent(avatar[1] as string);
+        if (nameOf(login) === undefined) return send(404, { message: "Not Found" });
+        res.writeHead(200, { "content-type": "image/png" });
+        return res.end(avatarPng(login));
       }
       if (req.method === "POST" && path === "/user/ssh_signing_keys") {
         if (!me) return send(401, { message: "Bad credentials" });
@@ -203,7 +248,7 @@ export async function fakeGithub(users: Record<string, string>): Promise<FakeGit
           .sort()
           // GitHub spells a login as its owner chose.
           .map((l) => Object.keys(users).find((u) => u.toLowerCase() === l) ?? l)
-          .map((l) => ({ login: l, avatar_url: "http://127.0.0.1/a.png" }));
+          .map((l) => ({ login: l, avatar_url: avatarUrlOf(l) }));
         return send(200, all.slice((page - 1) * per, page * per));
       }
       const edge = /^\/users\/([^/]+)\/following\/([^/]+)$/.exec(path);
@@ -274,7 +319,7 @@ export async function fakeGithub(users: Record<string, string>): Promise<FakeGit
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : 0;
-  const base = `http://127.0.0.1:${port}`;
+  base = `http://127.0.0.1:${port}`;
   return {
     forLogin: (login) => ({
       apiBase: `${base}/as/${encodeURIComponent(login)}`,
