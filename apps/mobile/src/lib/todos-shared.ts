@@ -1,28 +1,42 @@
-// The one module-level offline cache every Todos store of the app shares, so
-// the list, the detail and the dashboard agree. Tests inject a fake file via
-// `setSharedTodosOfflineForTests`.
+// One offline cache per machine, shared by every Todos store of that machine,
+// so the list, the detail and the dashboard agree and one laptop's todos and
+// queue never reach another. Tests inject via `setSharedTodosOfflineForTests`.
+import type { MachineId } from "./machine-index";
 import type { RpcClient } from "./rpc-client";
-import { fileTodosCache } from "./todos-cache-file";
+import { todosCacheFor } from "./todos-cache-file";
 import { createTodosOffline, type TodosOffline } from "./todos-offline";
 import { createTodosStore, type TodosStore } from "./todos-store";
 
-let shared: TodosOffline | undefined;
+const shared = new Map<MachineId, TodosOffline>();
 
-export function sharedTodosOffline(): TodosOffline {
-  shared ??= createTodosOffline(fileTodosCache);
-  return shared;
+export function sharedTodosOffline(machineId: MachineId): TodosOffline {
+  let offline = shared.get(machineId);
+  if (offline === undefined) {
+    offline = createTodosOffline(todosCacheFor(machineId), { machineId });
+    shared.set(machineId, offline);
+  }
+  return offline;
 }
 
-export function setSharedTodosOfflineForTests(offline: TodosOffline | undefined): void {
-  shared = offline;
+export function setSharedTodosOfflineForTests(
+  machineId: MachineId,
+  offline: TodosOffline | undefined,
+): void {
+  if (offline === undefined) shared.delete(machineId);
+  else shared.set(machineId, offline);
 }
 
-/** Unpair / forget a machine: another laptop must never see these todos. */
-export async function clearTodosCache(): Promise<void> {
-  await sharedTodosOffline().clear();
+/** Forget a machine: only its cache and queue go; other machines keep theirs. */
+export async function clearTodosCache(machineId: MachineId): Promise<void> {
+  const offline = sharedTodosOffline(machineId);
+  shared.delete(machineId);
+  await offline.clear();
 }
 
-/** A store backed by the shared offline cache; each screen makes its own. */
-export function createAppTodosStore(client: RpcClient): TodosStore {
-  return createTodosStore({ client, offline: sharedTodosOffline() });
+/** A store for one machine's client; no machine id (unpaired) means online-only. */
+export function createAppTodosStore(client: RpcClient, machineId: MachineId | null): TodosStore {
+  return createTodosStore({
+    client,
+    ...(machineId === null ? {} : { offline: sharedTodosOffline(machineId) }),
+  });
 }

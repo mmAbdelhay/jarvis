@@ -511,6 +511,11 @@ export function createTodosStore(deps: TodosStoreDeps): TodosStore {
           if (next === "open") void syncNow();
         });
         stopCache = cache.onChange(() => {
+          // Another store's optimistic change: follow the shared cache.
+          if (!isOpen()) {
+            state.snapshot = cache.snapshot() ?? state.snapshot;
+            if (openId !== undefined) state.detail = cache.detail(openId) ?? state.detail;
+          }
           refreshOffline();
           emit();
         });

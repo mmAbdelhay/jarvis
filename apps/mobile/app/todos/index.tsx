@@ -20,7 +20,7 @@ import { WidePanel } from "@/components/WidePanel";
 import { WideShell } from "@/components/WideShell";
 import { t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
-import { useRpcClient } from "@/lib/rpc-context";
+import { useMachineId, useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
 import { createAppTodosStore } from "@/lib/todos-shared";
 import type { TodosState } from "@/lib/todos-store";
@@ -53,7 +53,8 @@ export default function TodosRoute() {
   const client = useRpcClient();
   const insets = useSafeAreaInsets();
   const wide = useLayoutClass().kind === "wide";
-  const store = useMemo(() => createAppTodosStore(client), [client]);
+  const machineId = useMachineId();
+  const store = useMemo(() => createAppTodosStore(client, machineId), [client, machineId]);
   const [state, setState] = useState<TodosState>({ ...store.state });
   const [refreshing, setRefreshing] = useState(false);
   const [listId, setListId] = useState<string | undefined>(undefined);

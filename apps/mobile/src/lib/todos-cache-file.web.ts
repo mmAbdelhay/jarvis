@@ -3,13 +3,24 @@
 // todos-cache-file.ts: a missing value reads as `undefined`.
 import type { CacheFile } from "./todos-offline";
 
-const CACHE_KEY = "jarvis.todos-cache";
+const LEGACY_KEY = "jarvis.todos-cache";
+let legacyRemoved = false;
 
-export const fileTodosCache: CacheFile = {
-  async read() {
-    return window.localStorage.getItem(CACHE_KEY) ?? undefined;
-  },
-  async write(text: string) {
-    window.localStorage.setItem(CACHE_KEY, text);
-  },
-};
+export function todosCacheFor(machineId: string): CacheFile {
+  if (!legacyRemoved) {
+    legacyRemoved = true;
+    window.localStorage.removeItem(LEGACY_KEY);
+  }
+  const key = `${LEGACY_KEY}.${machineId}`;
+  return {
+    async read() {
+      return window.localStorage.getItem(key) ?? undefined;
+    },
+    async write(text: string) {
+      window.localStorage.setItem(key, text);
+    },
+    async remove() {
+      window.localStorage.removeItem(key);
+    },
+  };
+}

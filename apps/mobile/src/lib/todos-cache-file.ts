@@ -5,16 +5,36 @@
 import { File, Paths } from "expo-file-system";
 import type { CacheFile } from "./todos-offline";
 
-const cacheFile = new File(Paths.document, "todos-cache.json");
+// One file per machine: a machine's todos and queue never mix with another's.
+// The first todosCacheFor() also deletes the old global todos-cache.json (its
+// laptop is unknown, so its queue must never be replayed).
+let legacyRemoved = false;
+function removeLegacy(): void {
+  if (legacyRemoved) return;
+  legacyRemoved = true;
+  try {
+    const legacy = new File(Paths.document, "todos-cache.json");
+    if (legacy.exists) legacy.delete();
+  } catch {
+    // best effort
+  }
+}
 
-export const fileTodosCache: CacheFile = {
-  async read() {
-    if (!cacheFile.exists) {
-      return undefined;
-    }
-    return cacheFile.text();
-  },
-  async write(text: string) {
-    cacheFile.write(text);
-  },
-};
+export function todosCacheFor(machineId: string): CacheFile {
+  removeLegacy();
+  const cacheFile = new File(Paths.document, `todos-cache-${encodeURIComponent(machineId)}.json`);
+  return {
+    async read() {
+      if (!cacheFile.exists) {
+        return undefined;
+      }
+      return cacheFile.text();
+    },
+    async write(text: string) {
+      cacheFile.write(text);
+    },
+    async remove() {
+      if (cacheFile.exists) cacheFile.delete();
+    },
+  };
+}

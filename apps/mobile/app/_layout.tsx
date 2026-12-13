@@ -152,7 +152,7 @@ export default function RootLayout() {
           })(),
         log,
       }),
-      onForgotten: clearTodosCache,
+      onForgotten: (id) => clearTodosCache(id),
       prepareSwitch: () => {
         switchingRef.current = true;
         prepareSwitchRoute(routerRef.current, gate, log);

@@ -30,7 +30,7 @@ import { WideShell } from "@/components/WideShell";
 import { t } from "@/lib/i18n";
 import { keyboardAvoidingBehavior, keyboardBottomPadding } from "@/lib/keyboard-offset";
 import { useLanguage } from "@/lib/language-context";
-import { useRpcClient } from "@/lib/rpc-context";
+import { useMachineId, useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
 import { createAppTodosStore } from "@/lib/todos-shared";
 import type { PointDetailView, TodosState } from "@/lib/todos-store";
@@ -59,7 +59,8 @@ export default function TodoPointRoute() {
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
   const wide = useLayoutClass().kind === "wide";
-  const store = useMemo(() => createAppTodosStore(client), [client]);
+  const machineId = useMachineId();
+  const store = useMemo(() => createAppTodosStore(client, machineId), [client, machineId]);
   const [state, setState] = useState<TodosState>({ ...store.state });
   const [subtask, setSubtask] = useState("");
   const [comment, setComment] = useState("");
@@ -333,7 +334,7 @@ export default function TodoPointRoute() {
                   {pendingComments.map((c) => (
                     <View key={c.opId} style={styles.comment}>
                       <Text style={styles.meta}>
-                        me · {t(language, "todos.pending")}
+                        {t(language, "todos.me")} · {t(language, "todos.pending")}
                       </Text>
                       <Text style={styles.body}>{c.text}</Text>
                     </View>

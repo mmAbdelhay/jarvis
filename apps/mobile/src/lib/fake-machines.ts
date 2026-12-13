@@ -188,7 +188,7 @@ export function machinesHarness(
     ids?: MachineId[];
     active?: MachineId;
     singleSlot?: boolean;
-    onForgotten?: () => void;
+    onForgotten?: (id: MachineId) => void;
   } = {},
 ) {
   const { secure, refresh, prefs } = seedPhone(options.ids, options.active);

@@ -79,7 +79,7 @@ export default function DashboardScreen() {
   const reviewsStore = useMemo(() => createReviewsStore({ client }), [client]);
   const [reviews, setReviews] = useState<ReviewListItem[] | undefined>(undefined);
   // TODOS next to REVIEWS: the laptop's Today points, live via todos:changed.
-  const todosStore = useMemo(() => createAppTodosStore(client), [client]);
+  const todosStore = useMemo(() => createAppTodosStore(client, machineId), [client, machineId]);
   const [todos, setTodos] = useState<TodosState>({});
   useReconnectReload(() => void todosStore.load());
   // Keep awake: the laptop's stay-awake switch, live via awake:changed.

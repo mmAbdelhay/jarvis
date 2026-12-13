@@ -2460,6 +2460,7 @@ export const STRINGS = {
     ar: "غير متصل — ستتم مزامنة التغييرات عند عودة حاسوبك",
   },
   "todos.pending": { en: "Waiting", ar: "بالانتظار" },
+  "todos.me": { en: "me", ar: "أنا" },
   "todos.waiting": { en: "Waiting to sync", ar: "بانتظار المزامنة" },
   "todos.syncDropped": {
     en: "{n} change(s) could not be synced and were dropped. Tap to dismiss",

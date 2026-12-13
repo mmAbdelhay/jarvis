@@ -18,6 +18,8 @@ import {
 export type CacheFile = {
   read(): Promise<string | undefined>;
   write(text: string): Promise<void>;
+  /** Delete the file (forgetting a machine). */
+  remove?(): Promise<void>;
 };
 
 type Base = { opId: string; queuedAt: number };
@@ -235,7 +237,7 @@ export type TodosOffline = {
 
 export function createTodosOffline(
   file: CacheFile,
-  options: { now?: () => number; newId?: () => string } = {},
+  options: { now?: () => number; newId?: () => string; machineId?: string } = {},
 ): TodosOffline {
   const now = options.now ?? Date.now;
   let counter = 0;
@@ -256,7 +258,13 @@ export function createTodosOffline(
   }
 
   function persist(): void {
-    const text = JSON.stringify({ v: FILE_VERSION, snapshot, details, queue });
+    const text = JSON.stringify({
+      v: FILE_VERSION,
+      machineId: options.machineId,
+      snapshot,
+      details,
+      queue,
+    });
     writing = writing.then(() => file.write(text)).catch(() => undefined);
   }
 
@@ -276,6 +284,8 @@ export function createTodosOffline(
         return;
       }
       if (raw === undefined || raw.v !== FILE_VERSION) return;
+      // Defence in depth: a file stamped for another machine is never ours.
+      if (options.machineId !== undefined && raw.machineId !== options.machineId) return;
       // A write made before the read finished wins over the file.
       if (snapshot === undefined && raw.snapshot !== undefined) {
         snapshot = parseTodoSnapshot(raw.snapshot);
@@ -406,6 +416,7 @@ export function createTodosOffline(
       if (snapshot !== undefined) snapshot = setStatusInSnapshot(snapshot, id, status);
       details = details.map((d) => setStatusInDetail(d, id, status));
       persist();
+      changed();
     },
     replay(call) {
       inflight ??= run(call).finally(() => {
@@ -421,6 +432,11 @@ export function createTodosOffline(
       notice = undefined;
       persist();
       await writing;
+      try {
+        await file.remove?.();
+      } catch {
+        // the emptied file is already written
+      }
       changed();
     },
     onChange(cb) {

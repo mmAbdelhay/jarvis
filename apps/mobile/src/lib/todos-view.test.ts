@@ -135,6 +135,18 @@ describe("listPills / dashboardPoints / subtitle", () => {
     });
     expect(dashboardPoints(s).map((p) => p.id)).toEqual(["a", "b", "c"]);
   });
+  it("skips points ticked offline (done) so the tap shows", () => {
+    const s = snapshot({
+      today: {
+        overdue: [],
+        today: [point("a", { status: "done" }), point("b")],
+        doing: [],
+        blocked: [],
+        stale: [],
+      },
+    });
+    expect(dashboardPoints(s).map((p) => p.id)).toEqual(["b"]);
+  });
   it("words the counts in both languages", () => {
     const counts = { openToday: 3, overdue: 2 };
     expect(todosSubtitle("en", counts)).toBe("3 due today · 2 overdue");

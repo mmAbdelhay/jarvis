@@ -178,6 +178,8 @@ export function dashboardPoints(snapshot: TodoSnapshotView, limit = 3): Point[] 
     for (const p of group) {
       if (seen.has(p.id)) continue;
       seen.add(p.id);
+      // A point ticked offline stays in its group until the laptop reloads it.
+      if (p.status === "done") continue;
       out.push(p);
     }
   }
