@@ -31,7 +31,13 @@ const snap = (over: Partial<TaskSnapshot> = {}): TaskSnapshot => ({
   ...over,
 });
 
-const b64 = (o: unknown): string => btoa(JSON.stringify(o)).replace(/=+$/, "");
+const b64 = (o: unknown): string => {
+  const ascii = JSON.stringify(o).replace(
+    /[^ -~]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+  return btoa(ascii).replace(/=+$/, "");
+};
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -313,5 +319,88 @@ describe("loudFor", () => {
   it("is undefined for a title change", () => {
     expect(loudFor(snap(), snap({ title: "New" }), "alice")).toBeUndefined();
     expect(loudFor(snap(), snap({ title: "New" }), "bob")).toBeUndefined();
+  });
+});
+
+describe("fix round 1", () => {
+  const reasonOf = (f: () => unknown): string | undefined => {
+    try {
+      f();
+    } catch (e) {
+      return e instanceof TaskCapError ? e.reason : "plain";
+    }
+  };
+
+  it("round-trips each marker kind alone", () => {
+    const id = newTaskId();
+    for (const m of [
+      { readable: "r", taskId: id },
+      { readable: "r", owner: "alice" },
+      { readable: "r", snap: snap() },
+      { readable: "r", set: { v: 2, fields: { title: "t" } } },
+      { readable: "r", op: { opId: "o", assign: "bob" } },
+      { readable: "r", unshared: true as const },
+      { readable: "r", resync: 0 },
+    ] satisfies TaskMessage[]) {
+      expect(parseTaskMessage(formatTaskMessage(m))).toEqual(m);
+    }
+  });
+
+  it("refuses to format anything a peer would reject", () => {
+    expect(reasonOf(() => formatTaskMessage({ readable: "r", taskId: "short" }))).toBe("plain");
+    expect(reasonOf(() => formatTaskMessage({ readable: "r", owner: "Bad Login" }))).toBe("plain");
+    expect(reasonOf(() => formatTaskMessage({ readable: "r", owner: "Alice" }))).toBe("plain");
+    expect(reasonOf(() => formatTaskMessage({ readable: "r", resync: -1 }))).toBe("plain");
+    expect(reasonOf(() => formatTaskMessage({ readable: "r", resync: 1.5 }))).toBe("plain");
+    expect(
+      reasonOf(() =>
+        formatTaskMessage({ readable: "r", set: { v: 2, fields: { title: "a".repeat(201) } } }),
+      ),
+    ).toBe("title");
+    expect(reasonOf(() => formatTaskMessage({ readable: "r", set: { v: 0, fields: {} } }))).toBe(
+      "plain",
+    );
+    expect(
+      reasonOf(() =>
+        formatTaskMessage({ readable: "r", op: { opId: "o", set: "notes", to: "a".repeat(2001) } }),
+      ),
+    ).toBe("notes");
+    expect(
+      reasonOf(() =>
+        formatTaskMessage({
+          readable: "r",
+          op: { opId: "o", addSubtask: "a".repeat(201), id: "x" },
+        }),
+      ),
+    ).toBe("subTitle");
+    expect(
+      reasonOf(() =>
+        formatTaskMessage({ readable: "r", op: { opId: "o", set: "priority", to: 9 } }),
+      ),
+    ).toBe("plain");
+  });
+
+  it("applyTaskOp drops a change whose result would not fit the encoded limit", () => {
+    const sub = (i: number) => ({ id: `s${i}`, title: "ع".repeat(200), status: "todo" as const });
+    const s = snap({
+      title: "ع".repeat(200),
+      notes: undefined,
+      subtasks: Array.from({ length: 19 }, (_, i) => sub(i)),
+    });
+    expect(() => checkTaskCaps(s)).not.toThrow();
+    expect(applyTaskOp(s, { opId: "o", addSubtask: "ع".repeat(200), id: "new" })).toEqual({
+      dropped: "caps",
+    });
+    expect(applyTaskOp(s, { opId: "o", addSubtask: "x", id: "new" })).toHaveProperty("next");
+  });
+
+  it("parse applies the core tag rule", () => {
+    const parse = (tags: unknown) =>
+      parseTaskMessage(`hi\njarvis-task-snap:${b64({ ...snap(), tags })}`);
+    expect(parse(["+1"])).toBeUndefined();
+    expect(parse(["a b"])).toBeUndefined();
+    expect(parse(["x".repeat(33)])).toBeUndefined();
+    expect(parse(["B", "a", "a"])?.snap?.tags).toEqual(["a", "b"]);
+    expect(parse(["عمل"])?.snap?.tags).toEqual(["عمل"]);
   });
 });

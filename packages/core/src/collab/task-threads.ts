@@ -15,7 +15,7 @@
 //
 // Everything here is pure (no Node-only imports): the marker format, the caps, how a change or a
 // set is applied, and whose turn a task is. The desktop service holds the state.
-import { isDue, MAX_TAGS } from "../todos/rules.js";
+import { isDue, MAX_TAGS, normalizeTags } from "../todos/rules.js";
 import type { PointStatus } from "../todos/types.js";
 
 export type TaskStatus = PointStatus;
@@ -70,7 +70,6 @@ export const TASK_CAPS = {
 
 const READABLE_MAX = 200;
 const ID_MAX = 64;
-const TAG_MAX = 50;
 const APPLIED_MAX = 100;
 const MAX_V = 2 ** 31;
 
@@ -167,8 +166,11 @@ function subList(x: unknown): TaskSub[] | undefined {
 }
 
 function tagList(x: unknown): string[] | undefined {
-  if (!Array.isArray(x) || x.length > MAX_TAGS) return undefined;
-  return x.every((t) => isStr(t, TAG_MAX) && t !== "") ? (x as string[]) : undefined;
+  try {
+    return normalizeTags(x);
+  } catch {
+    return undefined;
+  }
 }
 
 /** The fields shared by a snapshot and a set. `undefined` for the whole result = invalid; a
@@ -344,19 +346,69 @@ export function formatTaskMessage(m: TaskMessage): string {
   }
   if (MARKER_LINE_RE.test(m.readable)) throw new Error("readable line must not be a marker");
   const lines = [m.readable];
-  if (m.taskId !== undefined) lines.push(`jarvis-task:${m.taskId}`);
-  if (m.owner !== undefined) lines.push(`jarvis-task-owner:${m.owner}`);
+  if (m.taskId !== undefined) {
+    if (!TASK_ID_RE.test(m.taskId)) throw new Error("malformed task id");
+    lines.push(`jarvis-task:${m.taskId}`);
+  }
+  if (m.owner !== undefined) {
+    if (login(m.owner) !== m.owner) throw new Error("malformed owner login");
+    lines.push(`jarvis-task-owner:${m.owner}`);
+  }
   if (m.snap !== undefined) {
     checkTaskCaps(m.snap);
     lines.push(`jarvis-task-snap:${payload(m.snap)}`);
   }
-  if (m.set !== undefined) lines.push(`jarvis-task-set:${payload(m.set)}`);
-  if (m.op !== undefined) lines.push(`jarvis-task-op:${payload(m.op)}`);
+  if (m.set !== undefined) {
+    checkFieldCaps(m.set.fields);
+    lines.push(`jarvis-task-set:${payload(m.set)}`);
+  }
+  if (m.op !== undefined) {
+    checkOpCaps(m.op);
+    lines.push(`jarvis-task-op:${payload(m.op)}`);
+  }
   if (m.unshared) lines.push("jarvis-task-state:unshared");
+  if (m.resync !== undefined) {
+    if (!isInt(m.resync, 0)) throw new Error("malformed resync version");
+  }
   if (m.resync !== undefined) lines.push(`jarvis-task-resync:${m.resync}`);
   const text = lines.join("\n");
   if (byteLength(text) > TASK_CAPS.messageBytes) throw new TaskCapError("tooLarge");
+  // Whatever a peer would reject, we refuse to send.
+  if (parseTaskMessage(text) === undefined) {
+    throw new Error("task message would be rejected by peers");
+  }
   return text;
+}
+
+function checkFieldCaps(f: TaskFields): void {
+  if (f.title !== undefined && (f.title === "" || f.title.length > TASK_CAPS.title)) {
+    throw new TaskCapError("title");
+  }
+  if (typeof f.notes === "string" && f.notes.length > TASK_CAPS.notes) {
+    throw new TaskCapError("notes");
+  }
+  if (f.subtasks !== undefined) {
+    if (f.subtasks.length > TASK_CAPS.subtasks) throw new TaskCapError("subtasks");
+    if (f.subtasks.some((t) => t.title === "" || t.title.length > TASK_CAPS.subTitle)) {
+      throw new TaskCapError("subTitle");
+    }
+  }
+  if (f.tags !== undefined && f.tags.length > MAX_TAGS) throw new TaskCapError("tags");
+}
+
+function checkOpCaps(op: TaskOp): void {
+  if ("set" in op) {
+    if (op.set === "title" && (typeof op.to !== "string" || op.to.length > TASK_CAPS.title)) {
+      throw new TaskCapError("title");
+    }
+    if (op.set === "notes" && typeof op.to === "string" && op.to.length > TASK_CAPS.notes) {
+      throw new TaskCapError("notes");
+    }
+  } else if ("addSubtask" in op && op.addSubtask.length > TASK_CAPS.subTitle) {
+    throw new TaskCapError("subTitle");
+  } else if ("subtask" in op && (op.title?.length ?? 0) > TASK_CAPS.subTitle) {
+    throw new TaskCapError("subTitle");
+  }
 }
 
 /** Cheap check: does any line start with `jarvis-task`? */
@@ -451,7 +503,14 @@ export function applyTaskOp(
   s: TaskSnapshot,
   op: TaskOp,
 ): { next: TaskSnapshot } | { dropped: "no-subtask" | "caps" | "same" } {
-  const done = (next: TaskSnapshot) => ({ next });
+  const done = (next: TaskSnapshot): { next: TaskSnapshot } | { dropped: "caps" } => {
+    try {
+      checkTaskCaps(next);
+    } catch {
+      return { dropped: "caps" };
+    }
+    return { next };
+  };
   if ("set" in op) {
     const to = op.to;
     switch (op.set) {
