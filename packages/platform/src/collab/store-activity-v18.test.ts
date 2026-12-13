@@ -18,17 +18,35 @@ const row = (id: string, over: Partial<ActivityRow> = {}): ActivityRow => ({
   ...over,
 });
 
+
+const opened: ReturnType<typeof createSqliteCollabStore>[] = [];
+function openStore(file: string): ReturnType<typeof createSqliteCollabStore> {
+  const s = createSqliteCollabStore(file);
+  opened.push(s);
+  return s;
+}
+
 let dir: string;
 let path: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "collab-v18-"));
   path = join(dir, "collab.db");
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => {
+  // Windows refuses to delete a database file that is still open.
+  for (const s of opened.splice(0)) {
+    try {
+      s.close();
+    } catch {
+      // already closed by the test
+    }
+  }
+  rmSync(dir, { recursive: true, force: true });
+});
 
 describe("activity_log (schema v18)", () => {
   it("stores lines newest first and ignores a repeated id", () => {
-    const s = createSqliteCollabStore(path);
+    const s = openStore(path);
     s.putActivity(row("a", { at: 1 }));
     s.putActivity(row("b", { at: 3 }));
     s.putActivity(row("c", { at: 2 }));
@@ -40,7 +58,7 @@ describe("activity_log (schema v18)", () => {
   });
 
   it("marks read by id, conversation, thread, threads and all", () => {
-    const s = createSqliteCollabStore(path);
+    const s = openStore(path);
     s.putActivity(row("main1", { conv: "c1" }));
     s.putActivity(row("th1", { conv: "c1", thread: "r1", kind: "thread" }));
     s.putActivity(row("th2", { conv: "c2", thread: "r2", kind: "thread" }));
@@ -61,7 +79,7 @@ describe("activity_log (schema v18)", () => {
   });
 
   it("prunes by age and by cap, keeping the newest", () => {
-    const s = createSqliteCollabStore(path);
+    const s = openStore(path);
     for (let i = 1; i <= 6; i++) s.putActivity(row(`r${i}`, { at: i * 10 }));
     s.pruneActivity(25, 100);
     expect(s.activity(10).map((r) => r.id)).toEqual(["r6", "r5", "r4", "r3"]);
@@ -70,14 +88,14 @@ describe("activity_log (schema v18)", () => {
   });
 
   it("keeps a line after its conversation is deleted", () => {
-    const s = createSqliteCollabStore(path);
+    const s = openStore(path);
     s.putActivity(row("a", { conv: "gone" }));
     s.deleteConversation("gone");
     expect(s.activity(10)).toHaveLength(1);
   });
 
   it("pages, narrows by kind or unread, and counts unread by kind", () => {
-    const s = createSqliteCollabStore(path);
+    const s = openStore(path);
     for (let i = 1; i <= 5; i++) {
       s.putActivity(row(`r${i}`, { at: i, kind: i % 2 === 0 ? "pr" : "message", read: i === 5 }));
     }
@@ -90,7 +108,7 @@ describe("activity_log (schema v18)", () => {
   });
 
   it("drops quoted text with clearActivityBodies, a deleted conversation or message", () => {
-    const s = createSqliteCollabStore(path);
+    const s = openStore(path);
     s.putActivity(row("a", { body: "quote", kind: "message" }));
     s.putActivity(row("b", { body: "pr title", kind: "pr" }));
     s.putActivity(row("c", { body: "Voice", kind: "call" }));
@@ -102,7 +120,7 @@ describe("activity_log (schema v18)", () => {
   });
 
   it("counts alone: calls and polled PR turns, not a PR turn a marker reply raised", () => {
-    const s = createSqliteCollabStore(path);
+    const s = openStore(path);
     s.putActivity(row("call1", { kind: "call", login: "sara" }));
     s.putActivity(row("call2", { kind: "call", login: "omar" }));
     s.putActivity(row("poll", { kind: "pr", login: "" }));
@@ -116,7 +134,7 @@ describe("activity_log (schema v18)", () => {
   });
 
   it("an edited or deleted message clears its conversation's quoted bodies", () => {
-    const s = createSqliteCollabStore(path);
+    const s = openStore(path);
     const conv = {
       id: "conv".padEnd(22, "x"),
       kind: "direct" as const,
@@ -146,12 +164,12 @@ describe("activity_log (schema v18)", () => {
   });
 
   it("upgrades a v17 database in place and keeps its data", () => {
-    const first = createSqliteCollabStore(path);
+    const first = openStore(path);
     first.putActivity(row("a"));
     const raw = new DatabaseSync(path);
     raw.exec("DROP TABLE activity_log; PRAGMA user_version = 17;");
     raw.close();
-    const s = createSqliteCollabStore(path);
+    const s = openStore(path);
     expect(s.activity(10)).toEqual([]);
     s.putActivity(row("b"));
     expect(s.activity(10)).toHaveLength(1);
@@ -161,21 +179,21 @@ describe("activity_log (schema v18)", () => {
   });
 
   it("repairs a v18 database that lost the table", () => {
-    createSqliteCollabStore(path);
+    openStore(path);
     const raw = new DatabaseSync(path);
     raw.exec("DROP TABLE activity_log");
     raw.close();
-    const s = createSqliteCollabStore(path);
+    const s = openStore(path);
     s.putActivity(row("a"));
     expect(s.activity(10)).toHaveLength(1);
   });
 
   it("opens a newer database without touching it", () => {
-    createSqliteCollabStore(path);
+    openStore(path);
     const raw = new DatabaseSync(path);
     raw.exec("PRAGMA user_version = 19");
     raw.close();
-    createSqliteCollabStore(path);
+    openStore(path);
     const check = new DatabaseSync(path);
     expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 19 });
     check.close();

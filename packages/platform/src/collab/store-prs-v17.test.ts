@@ -35,17 +35,35 @@ const row = (over: Partial<PrThreadRow> = {}): PrThreadRow => ({
   ...over,
 });
 
+
+const opened: ReturnType<typeof createSqliteCollabStore>[] = [];
+function openStore(file: string): ReturnType<typeof createSqliteCollabStore> {
+  const s = createSqliteCollabStore(file);
+  opened.push(s);
+  return s;
+}
+
 let dir: string;
 let path: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "collab-v17-"));
   path = join(dir, "collab.db");
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => {
+  // Windows refuses to delete a database file that is still open.
+  for (const s of opened.splice(0)) {
+    try {
+      s.close();
+    } catch {
+      // already closed by the test
+    }
+  }
+  rmSync(dir, { recursive: true, force: true });
+});
 
 describe("pr_threads (schema v17)", () => {
   it("stores, updates, lists and deletes a tracked thread", () => {
-    const s = createSqliteCollabStore(path);
+    const s = openStore(path);
     s.putConversation(conv());
     expect(s.prThreads()).toEqual([]);
     s.putPrThread(row());
@@ -58,7 +76,7 @@ describe("pr_threads (schema v17)", () => {
   });
 
   it("drops a conversation's PR rows with the conversation", () => {
-    const s = createSqliteCollabStore(path);
+    const s = openStore(path);
     s.putConversation(conv());
     s.putPrThread(row());
     s.deleteConversation(CONV);
@@ -66,12 +84,12 @@ describe("pr_threads (schema v17)", () => {
   });
 
   it("refuses a row for an unknown conversation", () => {
-    const s = createSqliteCollabStore(path);
+    const s = openStore(path);
     expect(() => s.putPrThread(row())).toThrow();
   });
 
   it("upgrades a v16 database in place and keeps its data", () => {
-    const first = createSqliteCollabStore(path);
+    const first = openStore(path);
     first.putConversation(conv());
     first.putChatMessage({
       conv: CONV,
@@ -85,7 +103,7 @@ describe("pr_threads (schema v17)", () => {
     const raw = new DatabaseSync(path);
     raw.exec("DROP TABLE pr_threads; PRAGMA user_version = 16;");
     raw.close();
-    const s = createSqliteCollabStore(path);
+    const s = openStore(path);
     expect(s.chatMessage(CONV, ROOT)?.text).toBe("hello");
     s.putPrThread(row());
     expect(s.prThreads()).toHaveLength(1);
@@ -95,21 +113,21 @@ describe("pr_threads (schema v17)", () => {
   });
 
   it("repairs a v17 database that lost the table", () => {
-    createSqliteCollabStore(path).putConversation(conv());
+    openStore(path).putConversation(conv());
     const raw = new DatabaseSync(path);
     raw.exec("DROP TABLE pr_threads");
     raw.close();
-    const s = createSqliteCollabStore(path);
+    const s = openStore(path);
     s.putPrThread(row());
     expect(s.prThreads()).toHaveLength(1);
   });
 
   it("opens a newer database without touching it", () => {
-    createSqliteCollabStore(path);
+    openStore(path);
     const raw = new DatabaseSync(path);
     raw.exec("PRAGMA user_version = 19");
     raw.close();
-    createSqliteCollabStore(path);
+    openStore(path);
     const check = new DatabaseSync(path);
     expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 19 });
     check.close();
