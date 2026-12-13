@@ -33,6 +33,8 @@ export type ActivityInput = {
   conv?: string;
   thread?: string;
   login?: string;
+  /** Logged as already read (a line that must not raise the bell). */
+  read?: boolean;
 };
 
 export const ACTIVITY_MAX = 2000;
@@ -148,7 +150,7 @@ export function createActivityService(deps: {
         conv: input.conv ?? "",
         thread: input.thread ?? "",
         login: input.login ?? "",
-        read: false,
+        read: input.read === true,
       });
       prune();
       announce();

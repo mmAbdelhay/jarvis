@@ -319,6 +319,7 @@ describe("shared points", () => {
       assign: vi.fn(async () => undefined),
       ownerEdited: vi.fn(),
       forward: vi.fn(async () => true),
+      checkForward: vi.fn((): string | undefined => undefined),
       leave: vi.fn((pointId: string) => store.deletePoint(pointId)),
       onMessage: vi.fn(),
       forConv: vi.fn(),
@@ -439,6 +440,30 @@ describe("shared points", () => {
     expect(tasks.forward).toHaveBeenCalledWith(p.id, { subtask: c.id, status: "done" });
     expect(() => svc.updatePoint(p.id, { tags: ["x"] })).toThrow(/tags/);
     expect(() => svc.updatePoint(p.id, { listId: listNamed("jarvis").id })).toThrow(/list/);
+  });
+
+  it("a mirror edit the owner side would drop is refused up front, nothing written or sent", () => {
+    const p = mirror();
+    tasks.checkForward.mockReturnValueOnce("over the limit for a shared point");
+    expect(() => svc.updatePoint(p.id, { title: "x".repeat(201), remindAt: 5 })).toThrow(
+      /over the limit/,
+    );
+    expect(tasks.checkForward).toHaveBeenCalledWith(p.id, { set: "title", to: "x".repeat(201) });
+    expect(tasks.forward).not.toHaveBeenCalled();
+    expect(store.point(p.id)?.remindAt).toBeUndefined();
+  });
+
+  it("addPoint of a blank sub-task on a mirror throws and creates nothing", () => {
+    const p = mirror();
+    expect(() => svc.addPoint({ listId: p.listId, parentId: p.id, title: "  " })).toThrow(
+      /title is required/,
+    );
+    tasks.checkForward.mockReturnValueOnce("over the limit for a shared point");
+    expect(() => svc.addPoint({ listId: p.listId, parentId: p.id, title: "ok" })).toThrow(
+      /over the limit/,
+    );
+    expect(tasks.forward).not.toHaveBeenCalled();
+    expect(store.points(p.listId).filter((x) => x.parentId === p.id)).toEqual([]);
   });
 
   it("a read-only (unshared) mirror refuses edits", () => {

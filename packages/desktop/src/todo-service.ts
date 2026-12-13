@@ -432,6 +432,15 @@ export function createTodoService(deps: {
 
   /** Sends a mirror's edits to the owner one after the other; the point changes when the owner
    *  (or the optimistic write) says so. */
+  /** Refuses (TodoInputError) an edit the owner side would drop: blank, over a cap, invalid. */
+  const checkOps = (rootId: string, ops: Omit<TaskOp, "opId">[]): void => {
+    const t = needTasks();
+    for (const op of ops) {
+      const why = t.checkForward(rootId, op);
+      if (why !== undefined) throw new TodoInputError(why);
+    }
+  };
+
   const forwardAll = (rootId: string, ops: Omit<TaskOp, "opId">[]): void => {
     const t = needTasks();
     void (async () => {
@@ -467,6 +476,7 @@ export function createTodoService(deps: {
     if (sub.title !== undefined || sub.status !== undefined) {
       ops.push({ subtask: p.id, ...sub });
     }
+    checkOps(top.id, ops);
     let out = p;
     if (Object.keys(local).length > 0) {
       out = mutate(() => store.updatePoint(p.id, local as PointPatch));
@@ -508,7 +518,9 @@ export function createTodoService(deps: {
       if (share.state !== "active") throw new TodoInputError(READ_ONLY);
       if (title.trim() === "") throw new TodoInputError("title is required");
       const id = randomUUID();
-      forwardAll(top.id, [{ addSubtask: title, id }]);
+      const op = { addSubtask: title, id };
+      checkOps(top.id, [op]);
+      forwardAll(top.id, [op]);
       // What the owner will have: the point shows up once the edit is applied.
       const at = now().getTime();
       return {
@@ -549,7 +561,9 @@ export function createTodoService(deps: {
       return;
     }
     if (share.state !== "active") throw new TodoInputError(READ_ONLY);
-    forwardAll(top.id, [{ subtask: id, remove: true }]);
+    const op = { subtask: id, remove: true as const };
+    checkOps(top.id, [op]);
+    forwardAll(top.id, [op]);
   }
 
   function deleteList(id: string): void {

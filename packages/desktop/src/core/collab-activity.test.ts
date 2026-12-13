@@ -95,6 +95,20 @@ describe("activity service", () => {
     expect(h.svc.list({}).entries.map((e) => e.body)).toEqual(["", ""]);
   });
 
+  it("a line logged as read does not raise the unread count", () => {
+    h.svc.record({
+      kind: "task",
+      title: "@gaber updated a shared task",
+      body: "status",
+      read: true,
+    });
+    expect(h.svc.list({}).entries).toHaveLength(1);
+    expect(h.svc.list({}).entries[0]?.read).toBe(true);
+    expect(h.svc.unread()).toBe(0);
+    h.svc.record({ kind: "task", title: "@gaber updated a shared task", body: "assigned you" });
+    expect(h.svc.unread()).toBe(1);
+  });
+
   it("filters", () => {
     h.svc.record({ kind: "message", title: "a" });
     h.svc.record({ kind: "mention", title: "b" });

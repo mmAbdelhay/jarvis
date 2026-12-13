@@ -3536,7 +3536,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
             MESSAGES.taskAlert(kind, by, "", PRIMARY_LANGUAGE),
           );
         },
-        activity: ({ conv, root, by, text }) => {
+        activity: ({ conv, root, by, text, quiet }) => {
           try {
             activity.record({
               kind: "task",
@@ -3545,6 +3545,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
               conv,
               thread: root,
               login: by,
+              // Only assigned / done / owner news counts as unread.
+              ...(quiet ? { read: true } : {}),
             });
           } catch (error) {
             console.error(`[collab] activity log: ${errorMessage(error)}`);

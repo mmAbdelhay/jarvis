@@ -1383,6 +1383,9 @@ describe("collab-chat: shared task lines", () => {
       forConv: () => new Map(),
     };
     const root = await a.chat.send({ to: "bob", text: "plain" });
+    await flush(a, [b]);
+    // Past the 10 s per-contact throttle: only the task-line skip can keep it quiet.
+    clock.t += 11_000;
     const line = await a.chat.send({ conv: root.conv, text: LINE, thread: root.id });
     await flush(a, [b]);
     expect(seen).toEqual(["stored"]);
@@ -1405,6 +1408,8 @@ describe("collab-chat: shared task lines", () => {
       forConv: () => new Map(),
     };
     const root = await a.chat.send({ to: "bob", text: "plain" });
+    await flush(a, [b]);
+    clock.t += 11_000;
     const line = await a.chat.send({ conv: root.conv, text: LINE, thread: root.id });
     await flush(a, [b]);
     expect(calls).toEqual([line.id]);
@@ -1413,6 +1418,63 @@ describe("collab-chat: shared task lines", () => {
     expect(b.chat.messages({ conv: root.conv }).find((m) => m.id === line.id)?.taskLine).toEqual({
       quiet: false,
     });
+  });
+
+  it("control: a task line the service does not handle notifies like any message", async () => {
+    const { a, b } = await pair();
+    b.tasks = { onMessage: () => ({ handled: false, quiet: false }), forConv: () => new Map() };
+    const root = await a.chat.send({ to: "bob", text: "plain" });
+    await flush(a, [b]);
+    clock.t += 11_000;
+    await a.chat.send({ conv: root.conv, text: LINE, thread: root.id });
+    await flush(a, [b]);
+    expect(b.notified).toHaveLength(2);
+  });
+
+  it("a member's edit op on a task-marker message (or into one) is refused on arrival", async () => {
+    const { a, b } = await pair();
+    const op = async (from: Person, o: Record<string, unknown>) => {
+      const full = {
+        id: `op${String(++seq).padStart(20, "0")}`,
+        from: from.login,
+        at: clock.t,
+        ...o,
+      };
+      const sig = from.key.sign(
+        chatOpSigData(full as unknown as Parameters<typeof chatOpSigData>[0]),
+      );
+      return JSON.stringify({ t: "op", ...full, sig });
+    };
+    const marker = await a.chat.send({ to: "bob", text: LINE });
+    const plain = await a.chat.send({ conv: marker.conv, text: "plain" });
+    await flush(a, [b]);
+    clock.t += 1_000;
+    // alice (the author) edits with a modified client: the receiving bob must not apply it.
+    b.links
+      .get("alice")
+      ?.deliver(
+        "chat",
+        await op(a, { conv: marker.conv, op: "edit", target: marker.id, value: "x" }),
+      );
+    b.links
+      .get("alice")
+      ?.deliver(
+        "chat",
+        await op(a, { conv: marker.conv, op: "edit", target: plain.id, value: LINE }),
+      );
+    await settle();
+    expect(b.store.chatMessage(marker.conv, marker.id)?.text).toBe(LINE);
+    expect(b.store.chatMessage(marker.conv, plain.id)?.text).toBe("plain");
+    expect(b.store.chatMessage(marker.conv, marker.id)?.editedAt).toBeUndefined();
+    // Control: an ordinary edit from the same author still applies.
+    b.links
+      .get("alice")
+      ?.deliver(
+        "chat",
+        await op(a, { conv: marker.conv, op: "edit", target: plain.id, value: "ok" }),
+      );
+    await settle();
+    expect(b.store.chatMessage(marker.conv, plain.id)?.text).toBe("ok");
   });
 
   it("a task root carries its task view; an unhandled line keeps the normal notify", async () => {

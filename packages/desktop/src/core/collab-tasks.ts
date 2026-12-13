@@ -79,7 +79,16 @@ export type TasksDeps = {
   /** The readable first line, in the sender's language (messages.ts). */
   readable: (key: TaskLineKey, vars: Record<string, string>) => string;
   loud: (e: { kind: TaskLoud; conv: string; root: string; by: string; title: string }) => void;
-  activity: (e: { kind: "task"; conv: string; root: string; by: string; text: string }) => void;
+  /** A line for the Activity log. `quiet` ones are logged as already read (only the loud events
+   *  count as unread). */
+  activity: (e: {
+    kind: "task";
+    conv: string;
+    root: string;
+    by: string;
+    text: string;
+    quiet: boolean;
+  }) => void;
   /** Push chat:update {conv} + todos:changed. */
   changed: (conv: string) => void;
   /** Failures worth a line in the log (default console.warn). */
@@ -105,6 +114,9 @@ export type TasksService = {
    *  the owner lists it. False when the point is not an active mirror, the op is not valid, or the
    *  send failed. */
   forward(pointId: string, op: Omit<TaskOp, "opId">): Promise<boolean>;
+  /** Why `forward` would refuse this edit outright (not an active mirror, invalid, over a cap);
+   *  undefined when it would go through (or is a no-op). Pure: nothing is sent or written. */
+  checkForward(pointId: string, op: Omit<TaskOp, "opId">): string | undefined;
   /** The user deleted a mirror point: remember the task as left (before the delete, the share row
    *  goes with the point), then delete it. No message is sent. Throws for an active owner share. */
   leave(pointId: string): void;
@@ -629,8 +641,15 @@ export function createTasksService(deps: TasksDeps): TasksService {
     me: string,
     text: string,
   ): boolean => {
-    deps.activity({ kind: "task", conv: share.conv, root: share.root, by, text });
     const kind = loudFor(prev, next, me);
+    deps.activity({
+      kind: "task",
+      conv: share.conv,
+      root: share.root,
+      by,
+      text,
+      quiet: kind === undefined,
+    });
     if (kind === undefined) return false;
     deps.loud({ kind, conv: share.conv, root: share.root, by, title: next.title });
     return true;
@@ -697,6 +716,7 @@ export function createTasksService(deps: TasksDeps): TasksService {
           root: s.root,
           by: lc(t.from),
           text: m.readable,
+          quiet: true,
         });
       }
     });
@@ -837,6 +857,7 @@ export function createTasksService(deps: TasksDeps): TasksService {
     assign,
     ownerEdited,
     forward: mirror.forward,
+    checkForward: mirror.check,
     leave: mirror.leave,
     onMessage,
     forConv: (conv) =>

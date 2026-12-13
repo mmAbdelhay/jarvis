@@ -34,7 +34,7 @@ let svc: TasksService;
 let msgs: Msg[];
 let seq: number;
 let loud: { kind: string; by: string }[];
-let activity: { by: string; text: string }[];
+let activity: { by: string; text: string; quiet: boolean }[];
 let unreachable: Set<string>;
 let members: string[];
 let selfLogin: string;
@@ -96,7 +96,7 @@ function makeSvc(): TasksService {
     reachable: (l) => !unreachable.has(l),
     readable: (key, vars) => `${key} ${vars.title ?? ""}`.trim(),
     loud: (e) => loud.push({ kind: e.kind, by: e.by }),
-    activity: (e) => activity.push({ by: e.by, text: e.text }),
+    activity: (e) => activity.push({ by: e.by, text: e.text, quiet: e.quiet }),
     changed: () => {},
     now: () => Date.now(),
   });
@@ -556,10 +556,13 @@ describe("alerts and views", () => {
       deliver("bob", opMsg(op({ opId: "b", set: "status", to: "doing" })), root, taskId).res.quiet,
     ).toBe(true);
     expect(loud).toEqual([]);
+    // Every change is logged, the quiet ones as quiet (compose writes them as read).
+    expect(activity.map((a) => a.quiet)).toEqual([true, true]);
     // Done on my point.
     expect(
       deliver("bob", opMsg(op({ opId: "c", set: "status", to: "done" })), root, taskId).res.quiet,
     ).toBe(false);
+    expect(activity.at(-1)?.quiet).toBe(false);
     expect(loud).toEqual([{ kind: "done", by: "bob" }]);
     // Assigned to me by a member.
     store.putShare({
@@ -1049,6 +1052,20 @@ describe("mirror", () => {
     expect(store.pending(TID)).toHaveLength(0);
     expect(store.point(pointId)?.status).toBe("todo");
     expect(await svc.forward("missing", { set: "status", to: "done" })).toBe(false);
+  });
+
+  it("checkForward names what forward would refuse and touches nothing", () => {
+    const { pointId } = mirrorOf();
+    const n = msgs.length;
+    expect(svc.checkForward(pointId, { set: "title", to: "  " })).toMatch(/not valid/);
+    expect(svc.checkForward(pointId, { set: "title", to: "x".repeat(201) })).toMatch(/limit/);
+    expect(svc.checkForward(pointId, { set: "notes", to: "x".repeat(2001) })).toMatch(/limit/);
+    expect(svc.checkForward(pointId, { addSubtask: "", id: "zz" })).toBeDefined();
+    expect(svc.checkForward(pointId, { assign: "mallory" })).toMatch(/not valid/);
+    expect(svc.checkForward("missing", { set: "status", to: "done" })).toBeDefined();
+    expect(svc.checkForward(pointId, { set: "status", to: "doing" })).toBeUndefined();
+    expect(msgs).toHaveLength(n);
+    expect(store.pending(TID)).toHaveLength(0);
   });
 
   it("forward adds a sub-task optimistically with the op's id", async () => {

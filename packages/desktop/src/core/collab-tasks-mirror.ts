@@ -60,6 +60,7 @@ export type Mirror = {
   /** Any other trusted thread message for an active mirror. */
   onThread(s: PointShare, msg: TaskMessage, sender: string, me: string): Result;
   forward(pointId: string, op: Omit<TaskOp, "opId">): Promise<boolean>;
+  check(pointId: string, op: Omit<TaskOp, "opId">): string | undefined;
   leave(pointId: string): void;
 };
 
@@ -251,6 +252,21 @@ export function createMirror(ctx: MirrorCtx): Mirror {
     }
   };
 
+  const check: Mirror["check"] = (pointId, partial) => {
+    const s = store.share(pointId);
+    if (!s || ctx.selfLogin() === undefined) return "not a shared point";
+    if (s.role !== "mirror" || s.state !== "active" || store.hasLeft(s.taskId)) {
+      return "not an active shared point";
+    }
+    const op = { opId: "check", ...partial } as TaskOp;
+    const cur = ctx.buildSnap(s);
+    if (!cur) return "not a shared point";
+    if (ctx.invalidOp(s, op)) return "that change is not valid for a shared point";
+    const res = applyTaskOp(cur, op);
+    if ("dropped" in res && res.dropped === "caps") return "over the limit for a shared point";
+    return undefined;
+  };
+
   const leave: Mirror["leave"] = (pointId) => {
     const s = store.share(pointId);
     if (!s) throw new TodoInputError("not a shared point");
@@ -272,5 +288,5 @@ export function createMirror(ctx: MirrorCtx): Mirror {
     if (s.role === "mirror" && s.state === "active" && unanchored(s)) resync(s);
   }
 
-  return { onRoot, onSnapshot, onThread, forward, leave };
+  return { onRoot, onSnapshot, onThread, forward, check, leave };
 }
