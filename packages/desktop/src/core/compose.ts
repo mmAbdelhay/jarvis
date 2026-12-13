@@ -3127,8 +3127,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
           login: v.caller,
         });
       } else if (!rings && ringing.has(v.call)) {
-        ringing.delete(v.call);
+        // An ended call's own "ended" event follows this update and settles it (it decides
+        // between a missed call and one that was answered), so the entry stays until then.
         if (v.phase === "ended") return;
+        ringing.delete(v.call);
         notifyAlert({ kind: "call-end", title: "Jarvis", body: "", call: v.call });
       }
       return;
