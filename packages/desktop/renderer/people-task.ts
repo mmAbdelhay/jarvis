@@ -96,6 +96,8 @@ export function taskCard(
   else if (task.waiting === "them" && them !== undefined) {
     meta.append(el("span", "task-turn task-turn--them", ui("waitingOnLogin", them)));
   }
+  // Changes of mine the owner has not confirmed yet.
+  if (task.pending > 0) meta.append(el("span", "task-chip task-chip--wait", ui("waiting")));
   // A member who is not the assignee but cannot be reached still shows, so nobody wonders.
   for (const login of task.unreachable) {
     if (task.assignee !== undefined && lc(login) === lc(task.assignee)) continue;

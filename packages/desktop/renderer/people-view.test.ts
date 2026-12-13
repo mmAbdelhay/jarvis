@@ -3171,6 +3171,51 @@ describe("people view: shared tasks", () => {
     expect(api.todosUnshare).toHaveBeenCalledWith({ pointId: "pt1" });
   });
 
+  it("does not rebuild the thread header on a push that changes nothing", async () => {
+    const { root, api, handlers } = await open([root1()]);
+    root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+    await flush();
+    const select = root.querySelector(".pr-head-host select.task-select");
+    const calls = api.todosDetail.mock.calls.length;
+    const loads = api.chatMessages.mock.calls.length;
+    expect(calls).toBe(1);
+    handlers.chat?.({ conv: "d1" });
+    await flush();
+    handlers.chat?.({ conv: "d1" });
+    await flush();
+    // The pushes did re-read and redraw the thread.
+    expect(api.chatMessages.mock.calls.length).toBeGreaterThan(loads);
+    expect(api.todosDetail.mock.calls.length).toBe(calls);
+    expect(root.querySelector(".pr-head-host select.task-select")).toBe(select);
+  });
+
+  it("shows a waiting chip on the card and in the header while changes are pending", async () => {
+    const { root } = await open([root1({ pending: 2 })]);
+    expect(root.querySelector(".task-card .task-chip--wait")?.textContent).toBe("waiting");
+    root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+    await flush();
+    expect(root.querySelector(".pr-head-host .task-chip--wait")?.textContent).toBe("waiting");
+    const none = await open([root1({ pending: 0 })]);
+    expect(none.root.querySelector(".task-chip--wait")).toBeNull();
+  });
+
+  it("a mirror's header has no Make owner or Stop sharing, and a stopped one no controls", async () => {
+    const mirror = await open([root1({ role: "mirror", owner: "bob", assignee: "me" })]);
+    mirror.root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+    await flush();
+    const head = mirror.root.querySelector(".pr-head-host") as HTMLElement;
+    expect(head.textContent).not.toContain("Stop sharing");
+    expect(head.textContent).not.toContain("the owner");
+    expect(head.querySelector("select")).not.toBeNull();
+    document.body.innerHTML = '<div id="view-people"><div id="people-root"></div></div>';
+    const stopped = await open([root1({ state: "unshared" })]);
+    stopped.root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+    await flush();
+    const h2 = stopped.root.querySelector(".pr-head-host") as HTMLElement;
+    expect(h2.querySelector("select")).toBeNull();
+    expect(h2.querySelector("button")).toBeNull();
+  });
+
   it("hides the controls when the point is gone (a member who left)", async () => {
     const { root } = await open([root1({ pointId: undefined, role: "mirror" })]);
     root.querySelector<HTMLElement>(".chat-thread-sum")?.click();

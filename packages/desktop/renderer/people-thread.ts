@@ -287,7 +287,8 @@ export function createThread(ctx: Ctx): PeopleThread {
   let deferSide = false;
   let lastSideKey = "";
   let lastSideCount = 0;
-  let taskHeaderGen = 0;
+  /** What the thread panel's task header was last painted from (and what it read for it). */
+  let taskHead: { sig: string; pointId?: string; subs?: Point[]; members?: string[] } | undefined;
   const shown = (): boolean =>
     root.closest("[hidden]") === null && document.visibilityState !== "hidden";
   const focused = (): boolean => typeof document.hasFocus !== "function" || document.hasFocus();
@@ -1126,6 +1127,8 @@ export function createThread(ctx: Ctx): PeopleThread {
   const taskActions = (t: TaskView): TaskActions => {
     const id = t.pointId ?? "";
     const run = (p: Promise<unknown>): void => {
+      // The header is read again after my own write.
+      taskHead = undefined;
       p.then(
         () => ctx.loadThread(),
         (error) => ctx.fail(refusalOf(error).text),
@@ -1909,27 +1912,39 @@ export function createThread(ctx: Ctx): PeopleThread {
             ...extra,
           }),
         );
-      paint();
       const pointId = parentTask.pointId;
-      if (pointId !== undefined && parentTask.state === "active") {
-        const stamp = ++taskHeaderGen;
-        void Promise.all([
-          ctx.api.todosDetail(pointId),
-          ctx.api.todosShareTargets({ pointId }),
-        ]).then(
-          ([detail, targets]) => {
-            if (stamp !== taskHeaderGen || openThread !== parent.id) return;
-            const members = targets.convs
-              .find((c) => c.conv === parentTask.conv)
-              ?.members.filter((x) => x.reachable)
-              .map((x) => x.login);
-            paint({
-              subs: (detail?.children ?? []).filter((c) => c.parentId === pointId),
-              ...(members === undefined ? {} : { members }),
-            });
-          },
-          () => undefined,
-        );
+      // Painted again only when the task changed (or after my own write): a push that changes
+      // nothing here must not close an open select or reset an armed "Stop sharing".
+      const sig = JSON.stringify(parentTask);
+      const painted = prHost.firstElementChild?.classList.contains("task-card--head") === true;
+      if (taskHead?.sig !== sig || !painted) {
+        const keep = taskHead?.pointId === pointId ? taskHead : undefined;
+        const head: NonNullable<typeof taskHead> = {
+          sig,
+          ...(pointId === undefined ? {} : { pointId }),
+          ...(keep?.subs === undefined ? {} : { subs: keep.subs }),
+          ...(keep?.members === undefined ? {} : { members: keep.members }),
+        };
+        taskHead = head;
+        paint(head);
+        if (pointId !== undefined && parentTask.state === "active") {
+          void Promise.all([
+            ctx.api.todosDetail(pointId),
+            ctx.api.todosShareTargets({ pointId }),
+          ]).then(
+            ([detail, targets]) => {
+              if (taskHead !== head || openThread !== parent.id) return;
+              const members = targets.convs
+                .find((c) => c.conv === parentTask.conv)
+                ?.members.filter((x) => x.reachable)
+                .map((x) => x.login);
+              head.subs = (detail?.children ?? []).filter((c) => c.parentId === pointId);
+              if (members !== undefined) head.members = members;
+              paint(head);
+            },
+            () => undefined,
+          );
+        }
       }
     } else if (
       parentPr !== undefined &&
