@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { groupToday } from "./today.js";
 import type { Point } from "./types.js";
 
+process.env.TZ = "UTC";
 const NOW = new Date(2026, 11, 9, 12, 0);
 const DAY = 86_400_000;
 
@@ -19,8 +20,13 @@ function pt(id: string, over: Partial<Point> = {}): Point {
   };
 }
 
+// Pinned to UTC for the whole file: on Windows, deleting TZ does not undo a zone a test set, so
+// a test after the zone cases would see Auckland's day. Each test goes back to UTC explicitly.
 const TZ = process.env.TZ;
 afterEach(() => {
+  process.env.TZ = "UTC";
+});
+afterAll(() => {
   if (TZ === undefined) delete process.env.TZ;
   else process.env.TZ = TZ;
 });
