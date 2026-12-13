@@ -19,6 +19,8 @@ const PRERELEASE_VERSION_CODES: Readonly<Record<string, number>> = {
   "0.2.0-beta.5": 124,
   "0.2.0-beta.6": 125,
   "0.2.0-beta.7": 126,
+  // After 0.2.0 (200); 0.3.0 itself will be 300.
+  "0.3.0-beta.1": 201,
 };
 
 /** Build-time only: the desktop package is the release version's source of truth. */
