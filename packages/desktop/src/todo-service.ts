@@ -27,7 +27,7 @@ import {
   type TodoStore,
 } from "@jarvis/platform";
 import { randomUUID } from "node:crypto";
-import type { TasksService } from "./core/collab-tasks.js";
+import type { OwnerEdit, TasksService } from "./core/collab-tasks.js";
 
 export type TodoSnapshot = {
   // Open lists (the rail); their points are in `points`.
@@ -433,8 +433,6 @@ export function createTodoService(deps: {
     return { top, share: store.share(top.id) };
   };
 
-  /** Sends a mirror's edits to the owner one after the other; the point changes when the owner
-   *  (or the optimistic write) says so. */
   /** Refuses (TodoInputError) an edit the owner side would drop: blank, over a cap, invalid. */
   const checkOps = (rootId: string, ops: Omit<TaskOp, "opId">[]): void => {
     const t = needTasks();
@@ -444,6 +442,8 @@ export function createTodoService(deps: {
     }
   };
 
+  /** Sends a mirror's edits to the owner one after the other; the point changes when the owner
+   *  (or the optimistic write) says so. */
   const forwardAll = (rootId: string, ops: Omit<TaskOp, "opId">[]): void => {
     const t = needTasks();
     void (async () => {
@@ -454,6 +454,14 @@ export function createTodoService(deps: {
         }
       }
     })();
+  };
+
+  /** An owner of an active share cannot take an edit the mirrors could never receive (over a share
+   *  cap): refused before anything is written. */
+  const checkOwnerEdit = (top: Point, share: PointShare, edit: OwnerEdit): void => {
+    if (share.state !== "active" || Object.keys(edit).length === 0) return;
+    const why = tasks?.checkOwnerEdit(top.id, edit);
+    if (why !== undefined) throw new TodoInputError(why);
   };
 
   function mirrorUpdate(p: Point, top: Point, patch: PointPatch): Point {
@@ -497,6 +505,14 @@ export function createTodoService(deps: {
       if (share.state !== "active") throw new TodoInputError(READ_ONLY);
       return mirrorUpdate(p, top, patch);
     }
+    const edit: OwnerEdit = {};
+    if (p.id === top.id) {
+      if (typeof patch.title === "string") edit.title = patch.title;
+      if (patch.notes !== undefined) edit.notes = patch.notes;
+    } else if (typeof patch.title === "string") {
+      edit.subtask = { id: p.id, title: patch.title };
+    }
+    checkOwnerEdit(top, share, edit);
     const out = mutate(() => store.updatePoint(id, patch));
     tasks?.ownerEdited(top.id);
     return out;
@@ -538,6 +554,7 @@ export function createTodoService(deps: {
         tags: [],
       };
     }
+    checkOwnerEdit(top, share, { subtask: { title } });
     const out = mutate(() => store.addPoint({ ...input, title, tags: merged }));
     tasks?.ownerEdited(top.id);
     return out;

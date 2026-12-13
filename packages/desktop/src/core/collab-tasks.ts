@@ -46,6 +46,13 @@ export type TaskView = {
   role: "owner" | "mirror";
 };
 
+export type OwnerEdit = {
+  title?: string;
+  /** null or "" clears the notes. */
+  notes?: string | null;
+  subtask?: { id?: string; title: string };
+};
+
 export type TaskLineKey =
   | "shared"
   | "assigned"
@@ -110,6 +117,10 @@ export type TasksService = {
   assign(i: { pointId: string; assignee: string | null }): Promise<void>;
   /** Called by the todo service after a local mutation of an owned shared point (coalesced 1 s). */
   ownerEdited(pointId: string): void;
+  /** Why an owner's edit of a shared point must be refused: it would put the snapshot over a share
+   *  cap, which the mirrors could never receive. undefined when it fits (or the point is not an
+   *  active owner share). Pure: nothing is written. `subtask` without an id is a new one. */
+  checkOwnerEdit(pointId: string, edit: OwnerEdit): string | undefined;
   /** Mirror-side local edit: sent to the owner as an op and applied here at once, pending until
    *  the owner lists it. False when the point is not an active mirror, the op is not valid, or the
    *  send failed. */
@@ -388,8 +399,11 @@ export function createTasksService(deps: TasksDeps): TasksService {
         taken,
       );
     } catch (e) {
+      // Never wedge: later edits must diff against what the owner has now, or the over-cap field
+      // would ride along in every later set and fail the same way.
       log(`set for ${taskId} does not fit, dropped: ${String(e)}`);
       batch.delete(taskId);
+      posted.set(taskId, cur);
       return;
     }
     try {
@@ -573,6 +587,33 @@ export function createTasksService(deps: TasksDeps): TasksService {
     store.putShare(next === undefined ? rest : { ...rest, assignee: next });
     schedule(s.taskId);
     deps.changed(s.conv);
+  };
+
+  const checkOwnerEdit: TasksService["checkOwnerEdit"] = (pointId, edit) => {
+    const s = store.share(pointId);
+    if (s?.role !== "owner" || s.state !== "active") return undefined;
+    const snap = buildSnap(s);
+    if (!snap) return undefined;
+    const next: TaskSnapshot = { ...snap };
+    if (edit.title !== undefined) next.title = edit.title;
+    if (edit.notes !== undefined) {
+      if (edit.notes === null || edit.notes === "") delete next.notes;
+      else next.notes = edit.notes;
+    }
+    const sub = edit.subtask;
+    if (sub !== undefined) {
+      const known = sub.id !== undefined && snap.subtasks.some((t) => t.id === sub.id);
+      next.subtasks = known
+        ? snap.subtasks.map((t) => (t.id === sub.id ? { ...t, title: sub.title } : t))
+        : [...snap.subtasks, { id: "new", title: sub.title, status: "todo" }];
+    }
+    try {
+      checkTaskCaps(next);
+    } catch (e) {
+      if (e instanceof TaskCapError) return `over the limit for a shared point (${e.reason})`;
+      throw e;
+    }
+    return undefined;
   };
 
   const ownerEdited = (pointId: string): void => {
@@ -856,6 +897,7 @@ export function createTasksService(deps: TasksDeps): TasksService {
     unshare,
     assign,
     ownerEdited,
+    checkOwnerEdit,
     forward: mirror.forward,
     checkForward: mirror.check,
     leave: mirror.leave,

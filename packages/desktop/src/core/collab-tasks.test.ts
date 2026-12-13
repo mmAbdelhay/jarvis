@@ -1148,3 +1148,53 @@ describe("mirror", () => {
     expect(store.point(pointId)?.title).toBe("Fix login");
   });
 });
+
+describe("owner caps", () => {
+  it("checkOwnerEdit names each cap a shared owner's edit would pass, and writes nothing", async () => {
+    const { pointId } = await shared({}, ["a"]);
+    const sub = store.points().find((p) => p.parentId === pointId) as { id: string };
+    expect(svc.checkOwnerEdit(pointId, { title: "x".repeat(201) })).toMatch(/title/);
+    expect(svc.checkOwnerEdit(pointId, { notes: "x".repeat(2001) })).toMatch(/notes/);
+    expect(svc.checkOwnerEdit(pointId, { subtask: { title: "x".repeat(201) } })).toMatch(
+      /subTitle/,
+    );
+    expect(
+      svc.checkOwnerEdit(pointId, { subtask: { id: sub.id, title: "y".repeat(201) } }),
+    ).toMatch(/subTitle/);
+    expect(svc.checkOwnerEdit(pointId, { title: "ok", notes: "fine" })).toBeUndefined();
+    expect(svc.checkOwnerEdit(pointId, { notes: null })).toBeUndefined();
+    expect(msgs).toHaveLength(1);
+  });
+
+  it("refuses a 31st sub-task", async () => {
+    const pointId = mkPoint();
+    const listId = store.point(pointId)?.listId as string;
+    for (let i = 0; i < 30; i++) {
+      store.addPointWithId({ id: `sub-${i}`, listId, parentId: pointId, title: `s${i}` });
+    }
+    await svc.share({ pointId, conv: CONV, owner: "me" });
+    expect(svc.checkOwnerEdit(pointId, { subtask: { title: "one more" } })).toMatch(/subtasks/);
+  });
+
+  it("is quiet for a point that is not an active owner share", async () => {
+    const { pointId } = await shared();
+    const plain = store.addPoint({ listId: store.point(pointId)?.listId as string, title: "P" }).id;
+    expect(svc.checkOwnerEdit(plain, { title: "x".repeat(900) })).toBeUndefined();
+    await svc.unshare({ pointId });
+    expect(svc.checkOwnerEdit(pointId, { title: "x".repeat(900) })).toBeUndefined();
+  });
+
+  it("one over-cap change never wedges the task: a later valid edit still syncs", async () => {
+    const { pointId, taskId } = await shared();
+    // Bypasses the service guard on purpose: defence in depth for flushNow.
+    store.updatePoint(pointId, { notes: "n".repeat(2500) });
+    svc.ownerEdited(pointId);
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(logs.some((l) => /does not fit/.test(l))).toBe(true);
+    expect(store.shareByTask(taskId)?.v).toBe(1);
+    store.updatePoint(pointId, { title: "After" });
+    svc.ownerEdited(pointId);
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(lastSet()).toMatchObject({ v: 2, fields: { title: "After" } });
+  });
+});

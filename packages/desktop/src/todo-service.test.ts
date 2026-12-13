@@ -320,6 +320,7 @@ describe("shared points", () => {
       ownerEdited: vi.fn(),
       forward: vi.fn(async () => true),
       checkForward: vi.fn((): string | undefined => undefined),
+      checkOwnerEdit: vi.fn((): string | undefined => undefined),
       leave: vi.fn((pointId: string) => store.deletePoint(pointId)),
       onMessage: vi.fn(),
       forConv: vi.fn(),
@@ -487,6 +488,34 @@ describe("shared points", () => {
     svc.updatePoint(c.id, { status: "done" });
     expect(tasks.ownerEdited).toHaveBeenLastCalledWith(p.id);
     expect(tasks.forward).not.toHaveBeenCalled();
+  });
+
+  it("an owner's edit over a share cap is refused with a TodoInputError and writes nothing", () => {
+    const p = owned();
+    const c = store.addPoint({ listId: p.listId, parentId: p.id, title: "step" });
+    const why = "over the limit for a shared point (notes)";
+    tasks.checkOwnerEdit.mockReturnValue(why);
+    expect(() => svc.updatePoint(p.id, { notes: "n".repeat(2001) })).toThrow(why);
+    expect(tasks.checkOwnerEdit).toHaveBeenLastCalledWith(p.id, { notes: "n".repeat(2001) });
+    expect(() => svc.updatePoint(p.id, { title: "t".repeat(201) })).toThrow(why);
+    expect(tasks.checkOwnerEdit).toHaveBeenLastCalledWith(p.id, { title: "t".repeat(201) });
+    expect(() => svc.updatePoint(c.id, { title: "s".repeat(201) })).toThrow(why);
+    expect(tasks.checkOwnerEdit).toHaveBeenLastCalledWith(p.id, {
+      subtask: { id: c.id, title: "s".repeat(201) },
+    });
+    expect(() => svc.addPoint({ listId: p.listId, parentId: p.id, title: "new one" })).toThrow(why);
+    expect(tasks.checkOwnerEdit).toHaveBeenLastCalledWith(p.id, { subtask: { title: "new one" } });
+    expect(store.point(p.id)).toMatchObject({ title: "Mine" });
+    expect(store.point(p.id)?.notes).toBeFalsy();
+    expect(store.point(c.id)?.title).toBe("step");
+    expect(store.points(p.listId).filter((x) => x.parentId === p.id)).toHaveLength(1);
+    expect(tasks.ownerEdited).not.toHaveBeenCalled();
+  });
+
+  it("an edit that is not about a capped field is not checked against the caps", () => {
+    const p = owned();
+    svc.updatePoint(p.id, { status: "doing", priority: 1 });
+    expect(tasks.checkOwnerEdit).not.toHaveBeenCalled();
   });
 
   it("addPoint under an owned shared point applies locally and tells the owner side", () => {
