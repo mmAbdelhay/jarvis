@@ -41,6 +41,26 @@ export async function clearTodosCache(machineId: MachineId): Promise<void> {
   await offline.clear();
 }
 
+/**
+ * Replays one machine's queue whenever its client is `open`, whatever screen
+ * is showing: once now if already open, then on every transition to open.
+ * Only this machine's queue, only through this machine's client; never while
+ * locked (only "open" syncs). The cache runs one replay at a time.
+ */
+export function startTodosSync(client: RpcClient, machineId: MachineId | null): () => void {
+  if (machineId === null) return () => undefined;
+  const offline = sharedTodosOffline(machineId);
+  const run = async (): Promise<void> => {
+    await offline.ready();
+    if (client.state() !== "open" || offline.queue().length === 0) return;
+    await offline.replay((channel, args) => client.call(channel, args));
+  };
+  void run();
+  return client.onState((state) => {
+    if (state === "open") void run();
+  });
+}
+
 /** A store for one machine's client; no machine id (unpaired) means online-only. */
 export function createAppTodosStore(client: RpcClient, machineId: MachineId | null): TodosStore {
   return createTodosStore({

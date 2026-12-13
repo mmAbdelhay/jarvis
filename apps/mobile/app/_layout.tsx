@@ -40,6 +40,7 @@ import {
   unpairedHandlerFor,
 } from "@/lib/machine-sessions";
 import { machineStore, openMachineStore } from "@/lib/machine-store-instance";
+import { TodosSync } from "@/components/TodosSync";
 import { clearTodosCache } from "@/lib/todos-shared";
 import { createNativeNotificationsAdapter } from "@/lib/native-notifications";
 import { nativeTransport } from "@/lib/native-transport";
@@ -658,6 +659,7 @@ function ScopedTree(props: {
                   />
                 </Stack>
               </TopBanners>
+              <TodosSync client={client} machineId={scope.id} />
               {/* After `Stack`, on purpose: see ScopeRouteEffects. */}
               <ScopeRouteEffects
                 connectionStore={connectionStore}

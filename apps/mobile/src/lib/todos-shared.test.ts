@@ -23,6 +23,7 @@ import {
   hasCachedTodos,
   setSharedTodosOfflineForTests,
   sharedTodosOffline,
+  startTodosSync,
 } from "./todos-shared";
 import { parseTodoSnapshot } from "./todos-store";
 
@@ -138,5 +139,61 @@ describe("hasCachedTodos", () => {
     sharedTodosOffline("m-full").putSnapshot(parseTodoSnapshot(snap(["a1"]))!);
     expect(await hasCachedTodos("m-full")).toBe(true);
     expect(await hasCachedTodos("m-other")).toBe(false);
+  });
+});
+
+describe("todos background sync", () => {
+  function liveClient(initial: ClientState) {
+    let current = initial;
+    const handlers = new Set<(s: ClientState) => void>();
+    const calls: [string, unknown[]][] = [];
+    const fake = {
+      state: () => current,
+      onState: (h: (s: ClientState) => void) => {
+        handlers.add(h);
+        return () => handlers.delete(h);
+      },
+      call: async (c: string, a: unknown[]) => {
+        calls.push([c, a]);
+        return ok({ id: "real" });
+      },
+    } as unknown as RpcClient;
+    return {
+      fake,
+      calls,
+      set(next: ClientState) {
+        current = next;
+        for (const h of [...handlers]) h(next);
+      },
+    };
+  }
+
+  it("replays on open with no todos screen mounted", async () => {
+    const c = liveClient("closed");
+    await createAppTodosStore(c.fake, "A").quickAdd("Offline add");
+    const stop = startTodosSync(c.fake, "A");
+    await settle();
+    expect(c.calls).toEqual([]);
+    c.set("locked");
+    await settle();
+    expect(c.calls).toEqual([]);
+    c.set("open");
+    await settle();
+    expect(c.calls).toEqual([["todos:quickAdd", ["Offline add"]]]);
+    expect(sharedTodosOffline("A").queue()).toHaveLength(0);
+    stop();
+  });
+
+  it("replays at start when already open, and only its own machine's queue", async () => {
+    const closed = liveClient("closed");
+    await createAppTodosStore(closed.fake, "A").quickAdd("for A");
+    const b = liveClient("open");
+    startTodosSync(b.fake, "B");
+    await settle();
+    expect(b.calls).toEqual([]);
+    const a = liveClient("open");
+    startTodosSync(a.fake, "A");
+    await settle();
+    expect(a.calls).toEqual([["todos:quickAdd", ["for A"]]]);
   });
 });
