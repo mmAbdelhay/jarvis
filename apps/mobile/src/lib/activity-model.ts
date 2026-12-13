@@ -2,6 +2,8 @@
 // notified the owner, kept 30 days on the laptop (collab:activity). Everything here came from a
 // contact or the laptop: it is shown as text only.
 
+import { hideMarkerLines } from "./chat-markup";
+
 export type ActivityKind = "message" | "mention" | "thread" | "pr" | "call" | "request";
 
 export type ActivityEntry = {
@@ -57,7 +59,7 @@ export function parseActivityEntry(v: unknown): ActivityEntry | undefined {
     at: v["at"],
     kind: kind !== undefined && KINDS.has(kind) ? (kind as ActivityKind) : "message",
     title,
-    body: str(v["body"]) ?? "",
+    body: hideMarkerLines(str(v["body"]) ?? "").trim(),
     ...(conv === undefined || conv === "" ? {} : { conv }),
     ...(thread === undefined || thread === "" ? {} : { thread }),
     ...(login === undefined || login === "" ? {} : { login }),

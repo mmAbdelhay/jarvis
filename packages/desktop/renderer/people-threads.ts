@@ -5,6 +5,7 @@
 // Filters live in THREAD_FILTERS. "PR reviews" shows once a thread tracks a pull request; with it
 // chosen, "Waiting on me" / "Waiting on them" / "Done" narrow the list by whose turn it is.
 import type { ThreadView } from "../src/core/collab-chat.js";
+import { hideMarkerLines } from "./chat-markup.js";
 import { cleanText } from "./collab-text.js";
 import { isTracked, prPill } from "./people-pr.js";
 import { avatar, badge, bdi } from "./collab-ui.js";
@@ -88,7 +89,7 @@ export function createThreadsView(ctx: Ctx): PeopleThreads {
     const b = el("button", `thr-card${t.unread > 0 ? " is-unread" : ""}`);
     b.type = "button";
     b.dataset["root"] = t.root;
-    b.setAttribute("aria-label", `${T().threadsOpen}: ${cleanText(t.text, 80)}`);
+    b.setAttribute("aria-label", `${T().threadsOpen}: ${cleanText(hideMarkerLines(t.text), 80)}`);
     b.append(avatar(t.last?.from ?? t.from, { size: "md" }));
     const body = el("span", "thr-body");
     const top = el("span", "thr-top");
@@ -103,13 +104,13 @@ export function createThreadsView(ctx: Ctx): PeopleThreads {
     title.dir = "auto";
     title.textContent =
       (pr?.title !== undefined ? cleanText(pr.title, 160) : "") ||
-      cleanText(t.text, 160) ||
-      T().deleted;
+      cleanText(hideMarkerLines(t.text), 160) ||
+      (t.text.trim() === "" ? T().deleted : "");
     body.append(top, title);
     if (t.last !== undefined) {
       const last = el("span", "thr-last");
       last.dir = "auto";
-      last.append(bdi(who(t.last.from)), `: ${cleanText(t.last.text, 160)}`);
+      last.append(bdi(who(t.last.from)), `: ${cleanText(hideMarkerLines(t.last.text), 160)}`);
       body.append(last);
     }
     const foot = el("span", "thr-foot");

@@ -38,7 +38,7 @@ Gaber, toward `you`:
 | `say <text>`, `reply <text> [--root id]` | a message, or a reply in the latest thread |
 | `typing [--thread]`, `burst <n>`, `mention` | typing for about 5 s, n messages a second apart, an `@you` message |
 | `pr open <url>`, `pr request-changes\|fixed\|approve\|merged` | a PR thread tracked from his side, and a marker in the latest PR thread |
-| `call-miss`, `file <MB>`, `image` | ring for 8 s then hang up, send a generated file or PNG |
+| `call-miss`, `file <MB>`, `image` | ring for 8 s then hang up (the desktop shows its incoming-call toast about 1.5 s in; the phone rings only through its native notification, so turn Notifications on in the phone's Settings first), send a generated file or PNG |
 | `edit-last <text>`, `react <emoji>` | edit his last message, react to yours |
 | `auto on\|off` | auto-reply ("got it: ...", in the thread when you replied in one) after 2 s; on by default |
 | `rpc <channel> [json]` | a raw call to the `you` daemon, for scripting checks |

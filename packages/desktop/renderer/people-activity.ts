@@ -3,6 +3,7 @@
 // and "Mark all read". A click opens the message or thread and reads that line.
 // Everything in a line (names, previews) came from a contact: textContent only.
 import type { ActivityEntry, ActivityFilter } from "../src/core/collab-activity.js";
+import { hideMarkerLines } from "./chat-markup.js";
 import { cleanText } from "./collab-text.js";
 import { icon } from "./collab-icons.js";
 import { badge, relativeSeen } from "./collab-ui.js";
@@ -85,10 +86,11 @@ export function createActivity(ctx: Ctx): PeopleActivity {
     l1.dir = "auto";
     l1.textContent = cleanText(e.title, 160);
     text.append(l1);
-    if (e.body !== "") {
+    const preview = cleanText(hideMarkerLines(e.body), 200);
+    if (preview !== "") {
       const l2 = el("span", "act-l2");
       l2.dir = "auto";
-      l2.textContent = cleanText(e.body, 200);
+      l2.textContent = preview;
       text.append(l2);
     }
     row.append(badgeEl, text, el("span", "act-when", relativeSeen(e.at)));

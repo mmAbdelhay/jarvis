@@ -4,6 +4,8 @@ import {
   attachmentLine,
   type ChatOp,
   chatPreview,
+  hideMarkerLines,
+  isMarkersOnly,
   fileLabel,
   parseAttachmentLine,
   chatOpSigData,
@@ -216,5 +218,26 @@ describe("attachments and previews", () => {
     const long = chatPreview("x".repeat(200));
     expect([...long]).toHaveLength(80);
     expect(long.endsWith("…")).toBe(true);
+  });
+});
+
+describe("marker lines", () => {
+  it("hides every jarvis-<kind>:<value> line and keeps the rest", () => {
+    expect(hideMarkerLines("buy milk\njarvis-todo:abc123\nsoon")).toBe("buy milk\nsoon");
+    expect(hideMarkerLines("jarvis-todo:x\njarvis-pr-state:fixed")).toBe("");
+    // Not markers: spaces after the colon, capitals, a prefix in prose.
+    expect(hideMarkerLines("jarvis-todo: x")).toBe("jarvis-todo: x");
+    expect(hideMarkerLines("Jarvis-todo:x")).toBe("Jarvis-todo:x");
+    expect(hideMarkerLines("see jarvis-todo:x")).toBe("see jarvis-todo:x");
+    expect(isMarkersOnly("jarvis-todo:x")).toBe(true);
+    expect(isMarkersOnly("")).toBe(false);
+    expect(isMarkersOnly("hi\njarvis-todo:x")).toBe(false);
+  });
+  it("previews and notifications never show them; PR markers still read as their first line", () => {
+    expect(chatPreview("Shared a todo\njarvis-todo:abc")).toBe("Shared a todo");
+    expect(chatPreview("jarvis-todo:abc")).toBe("");
+    expect(chatPreview("🔀 Tracking PR review: acme/api#412\njarvis-pr:acme/api#412")).toBe(
+      "🔀 Tracking PR review: acme/api#412",
+    );
   });
 });

@@ -26,6 +26,8 @@ import {
   parseAttachmentLine,
   parseAgentReply,
   parseGifLine,
+  hideMarkerLines,
+  isMarkersOnly,
   parseMarkup,
   plainText,
   renderMarkup,
@@ -1440,7 +1442,9 @@ export function createThread(ctx: Ctx): PeopleThread {
     if (m.deleted) return el("div", `${bubbleClass(m)} chat-deleted`, T().deleted);
     if (editing?.id === m.id && editing.side === inThread) return editing.box;
     if (m.prMarker !== undefined) return prMarkerChip(m.prMarker.kind);
-    const att = parseAttachmentLine(m.text.trim());
+    // Marker lines (jarvis-<kind>:<value>) are never shown.
+    const visible = hideMarkerLines(m.text);
+    const att = parseAttachmentLine(visible.trim());
     if (att !== undefined) {
       const t = attachments.get(m.id);
       if (t !== undefined) return fileCard(t);
@@ -1455,11 +1459,11 @@ export function createThread(ctx: Ctx): PeopleThread {
       card.append(glyphEl, info);
       return card;
     }
-    const agentReply = parseAgentReply(m.text);
+    const agentReply = parseAgentReply(visible);
     if (agentReply !== undefined) return agentReplyCard(m, agentReply.msg, agentReply.reply);
-    const gif = parseGifLine(m.text.trim());
+    const gif = parseGifLine(visible.trim());
     if (gif !== undefined) return gifCard(gif);
-    const blocks = parseMarkup(m.text.trim());
+    const blocks = parseMarkup(visible.trim());
     if (blocks.length === 1 && blocks[0]?.t === "pre") {
       return snippetCard(cleanText(blocks[0].lang), cleanText(blocks[0].v));
     }
@@ -1467,7 +1471,7 @@ export function createThread(ctx: Ctx): PeopleThread {
     const body = el("div", `${bubbleClass(m)} chat-text`);
     body.dir = "auto";
     body.append(
-      renderMarkup(m.text, {
+      renderMarkup(visible, {
         ...(selfLogin() === undefined ? {} : { self: selfLogin() as string }),
         onLink: openLink,
         codeBlock: snippetCard,
@@ -1825,7 +1829,7 @@ export function createThread(ctx: Ctx): PeopleThread {
     linkAttachments();
     const names = s.selection?.kind === "group";
     list.append(messageRow(parent, { first: true, last: true, inThread: true, names }));
-    const replies = s.messages.filter((m) => m.thread === parent.id);
+    const replies = s.messages.filter((m) => m.thread === parent.id && !isMarkersOnly(m.text));
     if (replies.length > 0) {
       const sep = el("div", "chat-side-sep");
       sep.append(el("span", undefined, T().replies(replies.length)));
@@ -2222,6 +2226,8 @@ export function createThread(ctx: Ctx): PeopleThread {
     const visibleMsgs = s.messages.filter((m) => {
       // Replies live in their thread panel, unless their first message is not loaded.
       if (isReplyShown(m) && q === "") return false;
+      // A message that is only marker lines has nothing to show.
+      if (isMarkersOnly(m.text) && (m.replies ?? 0) === 0) return false;
       if (q !== "") return !m.deleted && plainText(m.text).toLowerCase().includes(q);
       return true;
     });

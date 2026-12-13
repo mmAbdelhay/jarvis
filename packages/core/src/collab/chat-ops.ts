@@ -214,12 +214,30 @@ export function fileLabel(name: string): string {
   return `📎 ${name}`;
 }
 
+/** Machine marker lines (`jarvis-<kind>:<value>`, e.g. the shared-todos marker) are for programs,
+ *  not readers: every such line is hidden wherever text is shown (bubbles, previews, notifications).
+ *  The same rule is copied in the laptop renderer and the phone (chat-markup.ts). */
+const MARKER_LINE_RE = /^jarvis-[a-z][a-z-]{0,30}:\S*$/;
+
+export function hideMarkerLines(text: string): string {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .filter((line) => !MARKER_LINE_RE.test(line))
+    .join("\n");
+}
+
+/** A message with text that is nothing but marker lines: it has nothing to show. */
+export function isMarkersOnly(text: string): boolean {
+  return text.trim() !== "" && hideMarkerLines(text).trim() === "";
+}
+
 export const PREVIEW_MAX = 80;
 
 /** A short, plain preview of a message for a notification: markup dropped, a GIF as "GIF", an
  *  attachment as its file label, at most PREVIEW_MAX characters. */
 export function chatPreview(text: string): string {
-  const t = stripPrMarker(text.trim());
+  const t = hideMarkerLines(stripPrMarker(text.trim())).trim();
   if (parseGifLine(t) !== undefined) return "GIF";
   const att = parseAttachmentLine(t);
   if (att !== undefined) return fileLabel(att.name);

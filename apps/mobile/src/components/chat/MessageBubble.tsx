@@ -9,6 +9,7 @@ import { memo, useMemo, useRef } from "react";
 import { Animated, Image, PanResponder, Pressable, StyleSheet, Text, View } from "react-native";
 import { agentChipText, parseAgentReply } from "@/lib/chat-agent";
 import { gifSize, parseGifLine } from "@/lib/chat-gif";
+import { hideMarkerLines } from "@/lib/chat-markup";
 import type { AttachmentView } from "@/lib/chat-model";
 import { threadSummary } from "@/lib/chat-model";
 import type { MediaCache } from "@/lib/chat-media";
@@ -91,8 +92,10 @@ function BubbleImpl(props: BubbleProps) {
     [rtl, x],
   );
 
-  const agentReply = m.deleted ? undefined : parseAgentReply(m.text);
-  const gif = m.deleted || agentReply !== undefined ? undefined : parseGifLine(m.text);
+  // Marker lines (jarvis-<kind>:<value>) are never shown.
+  const visible = hideMarkerLines(m.text);
+  const agentReply = m.deleted ? undefined : parseAgentReply(visible);
+  const gif = m.deleted || agentReply !== undefined ? undefined : parseGifLine(visible);
   const summary = props.inThread ? undefined : threadSummary(m, language);
   const name = m.mine ? t(language, "chat.message.mine") : `@${m.from}`;
   const label = t(language, "chat.message.a11y", { name, time: hhmm(m.at) });
@@ -150,7 +153,7 @@ function BubbleImpl(props: BubbleProps) {
       />
     );
   } else {
-    body = <MarkupText text={m.text} {...(props.self === undefined ? {} : { self: props.self })} />;
+    body = <MarkupText text={visible} {...(props.self === undefined ? {} : { self: props.self })} />;
   }
 
   const isAgent = agentReply !== undefined;

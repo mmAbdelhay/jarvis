@@ -254,9 +254,27 @@ const OL = /^\s{0,3}(\d{1,4})[.)]\s+(.*)$/;
 const QUOTE = /^>\s?(.*)$/;
 const FENCE_OPEN = /^```([^`\n]*)$/;
 
+/** Machine marker lines (`jarvis-<kind>:<value>`, e.g. the shared-todos marker) are for programs,
+ *  not readers: every such line is hidden wherever text is shown (bubbles, previews, notifications).
+ *  The same rule is copied in the laptop renderer and the phone (chat-markup.ts). */
+const MARKER_LINE_RE = /^jarvis-[a-z][a-z-]{0,30}:\S*$/;
+
+export function hideMarkerLines(text: string): string {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .filter((line) => !MARKER_LINE_RE.test(line))
+    .join("\n");
+}
+
+/** A message with text that is nothing but marker lines: it has nothing to show. */
+export function isMarkersOnly(text: string): boolean {
+  return text.trim() !== "" && hideMarkerLines(text).trim() === "";
+}
+
 export function parseMarkup(text: string): Block[] {
   const budget: Budget = { nodes: 0 };
-  const all = text.replace(/\r\n?/g, "\n");
+  const all = hideMarkerLines(text);
   // The safety net: past MARKUP_MAX_CHARS the rest is one plain-text paragraph.
   const head = all.length > MARKUP_MAX_CHARS ? all.slice(0, MARKUP_MAX_CHARS) : all;
   const tail = all.length > MARKUP_MAX_CHARS ? all.slice(MARKUP_MAX_CHARS) : "";

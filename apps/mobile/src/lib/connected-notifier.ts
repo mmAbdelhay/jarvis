@@ -11,6 +11,7 @@
 import { type CallView, parseCallEvent } from "./call-store";
 import { parseConversations, parseThreads } from "./chat-store";
 import { parseRequests } from "./collab-store";
+import { hideMarkerLines } from "./chat-markup";
 import type { Language } from "./i18n";
 import { t } from "./i18n";
 import type { RpcClient } from "./rpc-client";
@@ -92,7 +93,7 @@ export function messageBody(
   preview: string,
   previews: boolean,
 ): string {
-  const text = preview.replace(/\s+/g, " ").trim();
+  const text = hideMarkerLines(preview).replace(/\s+/g, " ").trim();
   if (!previews || text === "") return t(language, "notify.sentMessage", { login: from });
   const who = name !== undefined && name.trim() !== "" ? name.trim() : `@${from}`;
   return `${who}: ${text.length > 140 ? `${text.slice(0, 139)}…` : text}`;

@@ -127,4 +127,14 @@ describe("Activity bell and popover", () => {
     expect(h.act.popover.querySelector("img")).toBeNull();
     expect(h.act.popover.querySelector(".act-l2")?.textContent).toBe("<b>x</b>");
   });
+  it("hides marker lines from an Activity preview", async () => {
+    const h = harness([
+      entry("a", { body: "Shared a todo\njarvis-todo:x1" }),
+      entry("b", { body: "jarvis-todo:y" }),
+    ]);
+    h.act.button.click();
+    await flush();
+    const previews = [...h.act.popover.querySelectorAll(".act-l2")].map((n) => n.textContent);
+    expect(previews).toEqual(["Shared a todo"]);
+  });
 });

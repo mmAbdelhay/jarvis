@@ -23,6 +23,8 @@ const SAMPLES = [
   "mixed **bold _nested_ text** end",
   "",
   "x".repeat(9000),
+  "hello\njarvis-todo:abc123\nbye",
+  "jarvis-todo:only\njarvis-x-y:1",
 ];
 
 describe("chat-markup parity with the laptop", () => {
@@ -31,6 +33,13 @@ describe("chat-markup parity with the laptop", () => {
     for (const text of SAMPLES) {
       expect(phone.parseMarkup(text), text.slice(0, 40)).toEqual(desk.parseMarkup(text));
       expect(phone.plainText(text)).toBe(desk.plainText(text));
+    }
+  });
+  it("hides marker lines the same way", async () => {
+    const desk = await load("chat-markup");
+    for (const text of ["a\njarvis-todo:x\nb", "jarvis-todo:x", "jarvis-Bad:x", "plain"]) {
+      expect(phone.hideMarkerLines(text)).toBe(desk.hideMarkerLines(text));
+      expect(phone.isMarkersOnly(text)).toBe(desk.isMarkersOnly(text));
     }
   });
   it("agrees on links, gif lines, agent replies, attachments, formats and mentions", async () => {

@@ -5,6 +5,7 @@ import { setTimeFormat } from "./collab-ui";
 beforeAll(() => setTimeFormat("24h"));
 import type { ChatMessage } from "./chat-store";
 import { chatRows, directPeer, receiptLine } from "./chat-view";
+import { plainText } from "./chat-markup";
 
 const NOW = new Date(2026, 10, 30, 12, 0).getTime();
 const at = (h: number, m: number, dayOffset = 0) =>
@@ -117,5 +118,22 @@ describe("directPeer", () => {
     expect(directPeer({ to: "sara" }, undefined, "me")).toBe("sara");
     expect(directPeer({ conv: "g" }, { ...summary, kind: "group" }, "me")).toBeUndefined();
     expect(directPeer(undefined, undefined, "me")).toBeUndefined();
+  });
+});
+
+describe("marker lines", () => {
+  it("a message that is only marker lines has no row; one with text keeps its readable lines", () => {
+    const rows = chatRows(
+      [
+        msg("a", false, at(11, 0), { text: "jarvis-todo:x1" }),
+        msg("b", false, at(11, 1), { text: "Shared a todo\njarvis-todo:x1" }),
+      ],
+      2,
+      NOW,
+      "en",
+    );
+    const ids = rows.filter((r) => r.kind === "message").map((r) => r.key);
+    expect(ids).toEqual(["b"]);
+    expect(plainText("Shared a todo\njarvis-todo:x1")).toBe("Shared a todo");
   });
 });

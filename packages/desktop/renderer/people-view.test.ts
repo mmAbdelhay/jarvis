@@ -2718,6 +2718,19 @@ describe("people view: jump to latest and chat zoom", () => {
     expect(api.chatMarkThreadRead).toHaveBeenCalledTimes(2);
   });
 
+  it("marker lines are hidden in bubbles; a message of nothing else has no bubble", async () => {
+    const { root } = await open({
+      chatMessages: vi.fn(async () => [
+        msg("m1", { text: "Shared a todo\njarvis-todo:abc" }),
+        msg("m2", { text: "jarvis-todo:only", at: NOW + 1 }),
+      ]),
+    });
+    const text = root.querySelector(".people-main")?.textContent ?? "";
+    expect(text).toContain("Shared a todo");
+    expect(text).not.toContain("jarvis-todo");
+    expect(root.querySelectorAll(".chat-text")).toHaveLength(1);
+  });
+
   it("the zoom shortcuts act only inside People and step 100 -> 110 -> 100", async () => {
     const { root } = await open();
     const column = root.querySelector(".people-main") as HTMLElement;

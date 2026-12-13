@@ -9,6 +9,7 @@
 // and file name is a contact's untrusted text: it is cleaned here, once, at the parse boundary,
 // and rendered by <Text> only (never as markup or a link).
 
+import { hideMarkerLines } from "./chat-markup";
 import { type AppStateLike, clean } from "./collab-store";
 import type { MessageKey } from "./i18n";
 import type { RpcClient } from "./rpc-client";
@@ -306,7 +307,7 @@ export function parseConversations(v: unknown): ChatSummary[] | undefined {
       unread: c.unread,
       threadUnread: isCount(c.threadUnread) ? Math.min(c.threadUnread, c.unread) : 0,
       ...(isRecord(last) && isLogin(last.from) && isCount(last.at) && typeof last.text === "string"
-        ? { last: { from: last.from, at: last.at, text: clean(last.text, 120) } }
+        ? { last: { from: last.from, at: last.at, text: clean(hideMarkerLines(last.text), 120) } }
         : {}),
       unreachable,
       cantReach,
@@ -406,13 +407,13 @@ export function parseThreads(v: unknown): ThreadSummary[] | undefined {
       root: x.root,
       from: x.from,
       at: x.at,
-      text: clean(x.text, 120),
+      text: clean(hideMarkerLines(x.text), 120),
       mine: x.mine === true,
       replies: x.replies,
       unread: x.unread,
       lastReplyAt: x.lastReplyAt,
       ...(isRecord(last) && isLogin(last.from) && isCount(last.at) && typeof last.text === "string"
-        ? { last: { from: last.from, at: last.at, text: clean(last.text, 120) } }
+        ? { last: { from: last.from, at: last.at, text: clean(hideMarkerLines(last.text), 120) } }
         : {}),
       repliers: Array.isArray(x.repliers) ? x.repliers.filter(isLogin).slice(0, 8) : [],
       ...(parsePr(x.pr) === undefined ? {} : { pr: parsePr(x.pr) as PrInfo }),

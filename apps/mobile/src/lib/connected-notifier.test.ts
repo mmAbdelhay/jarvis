@@ -94,6 +94,17 @@ const view = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+describe("messageBody markers", () => {
+  it("never reads a marker line out; nothing left is the fixed line", () => {
+    expect(messageBody("en", "alice", "Alice", "Shared a todo\njarvis-todo:x1", true)).toBe(
+      "Alice: Shared a todo",
+    );
+    expect(messageBody("en", "alice", "Alice", "jarvis-todo:x1", true)).toBe(
+      messageBody("en", "alice", "Alice", "", true),
+    );
+  });
+});
+
 describe("messageBody", () => {
   it("is Name: preview, @login when the name is unknown, and the fixed line with previews off", () => {
     expect(messageBody("en", "alice", "Alice A.", "see you", true)).toBe("Alice A.: see you");

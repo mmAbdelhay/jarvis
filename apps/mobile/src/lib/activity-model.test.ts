@@ -18,6 +18,20 @@ const e = (over: Partial<ActivityEntry> = {}): ActivityEntry => ({
   ...over,
 });
 
+describe("marker lines in Activity previews", () => {
+  it("are hidden from the body", () => {
+    const v = parseActivityEntry({
+      id: "a",
+      at: 1,
+      kind: "message",
+      title: "t",
+      body: "hello\njarvis-todo:x1",
+      read: false,
+    });
+    expect(v?.body).toBe("hello");
+  });
+});
+
 describe("parseActivity", () => {
   it("reads the laptop's answer and skips malformed lines", () => {
     const v = parseActivity({
