@@ -1,0 +1,22 @@
+import { type ReactNode, useMemo } from "react";
+import { Platform, View } from "react-native";
+import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
+import { insetsBelowReserve, navBarReserve } from "@/lib/nav-bar-inset";
+import { theme } from "@/lib/theme";
+
+/** Keeps every screen above Android's navigation bar (see nav-bar-inset.ts). */
+export function NavBarInset(props: { children: ReactNode }) {
+  const insets = useSafeAreaInsets();
+  const reserve = navBarReserve(Platform.OS, insets.bottom);
+  const inner = useMemo(() => insetsBelowReserve(Platform.OS, insets), [insets]);
+  if (reserve === 0) return <>{props.children}</>;
+  return (
+    // The strip under the content takes the tab bar's colour, so the main
+    // tabs read as one bar and other screens get a plain system-bar strip.
+    <View style={{ flex: 1, paddingBottom: reserve, backgroundColor: theme.colors.surfaceDim }}>
+      <SafeAreaInsetsContext.Provider value={inner}>
+        {props.children}
+      </SafeAreaInsetsContext.Provider>
+    </View>
+  );
+}

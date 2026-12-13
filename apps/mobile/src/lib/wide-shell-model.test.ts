@@ -10,7 +10,16 @@ import {
   sidebarMode,
   waitingCountOf,
   wideNavItems,
+  showWideSidebar,
 } from "./wide-shell-model";
+
+describe("showWideSidebar", () => {
+  it("is hidden while offline todos are unlocked from the lock screen", () => {
+    expect(showWideSidebar({ wide: true, offlineTodosUnlocked: false })).toBe(true);
+    expect(showWideSidebar({ wide: true, offlineTodosUnlocked: true })).toBe(false);
+    expect(showWideSidebar({ wide: false, offlineTodosUnlocked: false })).toBe(false);
+  });
+});
 
 describe("wideNavItems", () => {
   it("lists the desktop order with routes", () => {

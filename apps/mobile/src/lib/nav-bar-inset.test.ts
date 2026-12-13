@@ -1,0 +1,29 @@
+import { describe, expect, it } from "vitest";
+import { insetsBelowReserve, navBarReserve } from "./nav-bar-inset";
+
+const insets = { top: 24, right: 0, bottom: 48, left: 0 };
+
+describe("navBarReserve", () => {
+  it("reserves the bottom inset on android only", () => {
+    expect(navBarReserve("android", 48)).toBe(48);
+    expect(navBarReserve("ios", 34)).toBe(0);
+    expect(navBarReserve("web", 20)).toBe(0);
+  });
+
+  it("never reserves a negative or non-finite height", () => {
+    expect(navBarReserve("android", -5)).toBe(0);
+    expect(navBarReserve("android", Number.NaN)).toBe(0);
+  });
+});
+
+describe("insetsBelowReserve", () => {
+  it("zeroes the bottom inset below an android reserve so screens do not pad twice", () => {
+    expect(insetsBelowReserve("android", insets)).toEqual({ ...insets, bottom: 0 });
+  });
+
+  it("keeps insets unchanged on ios and when there is no nav bar", () => {
+    expect(insetsBelowReserve("ios", insets)).toBe(insets);
+    const none = { ...insets, bottom: 0 };
+    expect(insetsBelowReserve("android", none)).toBe(none);
+  });
+});

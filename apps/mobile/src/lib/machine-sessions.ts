@@ -119,6 +119,9 @@ export function createMachineSessions(deps: {
   switchAbandoned(): void;
   log(line: string): void;
   quiesceMs?: number;
+  /** After a machine is removed: whatever the phone cached of that laptop
+   *  (its todos) goes too, so another laptop never shows it. Never throws. */
+  onForgotten?(id: MachineId): Promise<void> | void;
 }): MachineSessions {
   const { store } = deps;
   const quiesceMs = deps.quiesceMs ?? DEFAULT_QUIESCE_MS;
@@ -447,6 +450,11 @@ export function createMachineSessions(deps: {
         return { kind: "clearFailed" };
       }
       dropScope(id);
+      try {
+        await deps.onForgotten?.(id);
+      } catch {
+        deps.log("machines: clearing a forgotten machine's cache failed");
+      }
     } finally {
       setClearingPairing(id, false);
     }

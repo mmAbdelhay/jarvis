@@ -10,11 +10,24 @@ import type { ClientState } from "./rpc-client";
  *  session exists yet) and the entry redirect. */
 const NO_REDIRECT_PATHS = new Set(["/unlock", "/pair", "/"]);
 
+/** Exactly `/todos` or `/todos/<one segment>`: the only paths the offline todos
+ *  flag opens. Anything else (`/todos-evil`, `/todos/../x`, `/todos/a/b`) fails. */
+export function isOfflineTodosPath(pathname: string): boolean {
+  // The id's first character is never "." so "." and ".." segments fail.
+  return /^\/todos(\/[A-Za-z0-9_:%-][A-Za-z0-9_:.%-]*)?$/.test(pathname);
+}
+
 /** While an automatic resume/refresh is in flight (`auth.busy`) the app
  *  stays put: a reconnect that resumes on its own never flashes the unlock
  *  screen. */
-export function shouldShowUnlock(state: ClientState, auth: AuthView, pathname: string): boolean {
+export function shouldShowUnlock(
+  state: ClientState,
+  auth: AuthView,
+  pathname: string,
+  offlineTodosUnlocked = false,
+): boolean {
   if (NO_REDIRECT_PATHS.has(pathname) || auth.busy) return false;
+  if (offlineTodosUnlocked && state !== "open" && isOfflineTodosPath(pathname)) return false;
   return state === "locked" || auth.lockedLocally;
 }
 

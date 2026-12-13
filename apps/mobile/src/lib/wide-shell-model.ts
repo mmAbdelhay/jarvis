@@ -105,6 +105,12 @@ export function sidebarMode(input: {
   return input.compact || input.section === "workspace" ? "rail" : "full";
 }
 
+/** Offline todos opened from the lock screen show no sidebar: its nav, cached
+ *  counts and machine switcher would reach other screens and pre-lock data. */
+export function showWideSidebar(input: { wide: boolean; offlineTodosUnlocked: boolean }): boolean {
+  return input.wide && !input.offlineTodosUnlocked;
+}
+
 /** The number beside a nav item, only above zero: waiting sessions on Sessions, and on People
  *  what waits there (Inbox items plus unread chat messages, the phone tab bar's own badge). */
 export function navBadge(

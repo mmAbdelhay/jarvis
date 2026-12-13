@@ -23,6 +23,7 @@ import { theme } from "@/lib/theme";
 import type { TopBarView } from "@/lib/top-bar-store";
 import { topBarStoreFor } from "@/lib/top-bar-store";
 import { useLayoutClass } from "@/lib/use-layout-class";
+import { useOfflineTodosUnlocked } from "@/lib/use-offline-todos-unlocked";
 import { textDirection } from "@/lib/voice-screen";
 import { SIDEBAR_FULL_WIDTH, SIDEBAR_RAIL_WIDTH } from "@/lib/wide-breakpoints";
 import {
@@ -30,6 +31,7 @@ import {
   capacityRows,
   navBadge,
   sidebarCard,
+  showWideSidebar,
   sidebarMode,
   type WideNavItem,
   wideNavItems,
@@ -40,12 +42,13 @@ export function WideShell(props: { children: React.ReactNode }): React.JSX.Eleme
   const language = useLanguage();
   const insets = useSafeAreaInsets();
   const wide = layout.kind === "wide";
+  const offlineTodosUnlocked = useOfflineTodosUnlocked();
   return (
     // A row in the reading direction: the sidebar is at the start, so on
     // the right in Arabic. The tree is the same on a phone (no sidebar),
     // so crossing the breakpoint never remounts the screens underneath.
     <View style={[styles.root, wide && { direction: textDirection(language) }]}>
-      {wide && (
+      {showWideSidebar({ wide, offlineTodosUnlocked }) && (
         <Sidebar compact={layout.compact} topInset={insets.top} bottomInset={insets.bottom} />
       )}
       <View style={[styles.content, wide && { direction: "ltr" }]}>{props.children}</View>

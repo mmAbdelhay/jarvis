@@ -328,6 +328,7 @@ export function applyStaticChrome(): void {
     ["nav-people", MESSAGES.navPeople(PRIMARY_LANGUAGE)],
     ["nav-changes", MESSAGES.navChanges(PRIMARY_LANGUAGE)],
     ["nav-reviews", MESSAGES.navReviews(PRIMARY_LANGUAGE)],
+    ["nav-todos", MESSAGES.navTodos(PRIMARY_LANGUAGE)],
     ["nav-session", MESSAGES.navSession(PRIMARY_LANGUAGE)],
     ["nav-workspace", MESSAGES.navWorkspace(PRIMARY_LANGUAGE)],
     ["nav-settings", MESSAGES.navSettings(PRIMARY_LANGUAGE)],

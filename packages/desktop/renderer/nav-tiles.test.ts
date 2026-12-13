@@ -21,6 +21,7 @@ const TILES = [
   ["nav-people", "i-people"],
   ["nav-changes", "i-changes"],
   ["nav-reviews", "i-reviews"],
+  ["nav-todos", "i-todos"],
   ["nav-session", "i-session"],
   ["nav-workspace", "i-work"],
   ["nav-settings", "i-settings"],
@@ -61,7 +62,7 @@ const $ = (id: string): HTMLElement => {
 describe("the nav tiles (markup)", () => {
   beforeEach(loadBody);
 
-  it("lists the seven tiles in the design's order, each with the design's icon over a label", () => {
+  it("lists the eight tiles in the design's order, each with the design's icon over a label", () => {
     const nav = document.querySelector(".topbar .nav") as HTMLElement;
     const ids = [...nav.querySelectorAll(".nav-tile")].map((el) => el.id);
     expect(ids).toEqual(TILES.map(([id]) => id));

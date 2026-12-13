@@ -1,0 +1,18 @@
+<lint-module
+    format="1"
+    dir="/Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/call-native/android"
+    name=":call-native"
+    type="LIBRARY"
+    maven="expo.modules.callnative:call-native:1.0.0"
+    agpVersion="8.12.0"
+    buildFolder="build"
+    bootClassPath="/opt/homebrew/share/android-commandlinetools/platforms/android-36/android.jar:/opt/homebrew/share/android-commandlinetools/build-tools/35.0.0/core-lambda-stubs.jar"
+    javaSourceLevel="17"
+    compileTarget="android-36"
+    neverShrinking="true">
+  <lintOptions
+      absolutePaths="true"
+      checkReleaseBuilds="true"
+      explainIssues="true"/>
+  <variant name="release"/>
+</lint-module>

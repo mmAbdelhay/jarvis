@@ -1,0 +1,48 @@
+-- Merging decision tree log ---
+manifest
+ADDED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml:1:1-23:12
+INJECTED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml:1:1-23:12
+	package
+		INJECTED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml
+	xmlns:android
+		ADDED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml:1:11-69
+uses-permission#android.permission.FOREGROUND_SERVICE
+ADDED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml:9:3-75
+	android:name
+		ADDED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml:9:20-72
+uses-permission#android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING
+ADDED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml:10:3-92
+	android:name
+		ADDED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml:10:20-89
+uses-permission#android.permission.POST_NOTIFICATIONS
+ADDED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml:11:3-75
+	android:name
+		ADDED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml:11:20-72
+uses-permission#android.permission.USE_FULL_SCREEN_INTENT
+ADDED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml:12:3-79
+	android:name
+		ADDED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml:12:20-76
+application
+ADDED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml:14:3-22:17
+service#expo.modules.jarvisconnected.ConnectedService
+ADDED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml:15:5-18:57
+	android:exported
+		ADDED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml:17:7-31
+	android:foregroundServiceType
+		ADDED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml:18:7-54
+	android:name
+		ADDED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml:16:7-67
+receiver#expo.modules.jarvisconnected.CallActionReceiver
+ADDED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml:19:5-21:34
+	android:exported
+		ADDED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml:21:7-31
+	android:name
+		ADDED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml:20:7-69
+uses-sdk
+INJECTED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml reason: use-sdk injection requested
+INJECTED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml
+INJECTED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml
+	android:targetSdkVersion
+		INJECTED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml
+	android:minSdkVersion
+		INJECTED from /Users/muhammad.abdelhay/projects/jarvis/.claude/worktrees/chat-round/apps/mobile/modules/jarvis-connected/android/src/main/AndroidManifest.xml

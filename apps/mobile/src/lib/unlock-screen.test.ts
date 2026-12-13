@@ -37,6 +37,37 @@ describe("unlock-screen", () => {
     }
   });
 
+  describe("offline todos while locked", () => {
+    const LOCKED = { ...UNLOCKED, lockedLocally: true };
+
+    it("offline todos path allowed only with flag", () => {
+      expect(shouldShowUnlock("closed", LOCKED, "/todos")).toBe(true);
+      expect(shouldShowUnlock("closed", LOCKED, "/todos", true)).toBe(false);
+      expect(shouldShowUnlock("reconnecting", LOCKED, "/todos/abc", true)).toBe(false);
+      expect(shouldShowUnlock("locked", UNLOCKED, "/todos/abc", true)).toBe(false);
+    });
+
+    it("other paths still redirect with flag", () => {
+      for (const path of [
+        "/dashboard",
+        "/settings",
+        "/todos-evil",
+        "/todos/../settings",
+        "/todos/a/b",
+        "/todos/",
+        "/x/todos",
+        "/todos?x=1",
+      ]) {
+        expect(shouldShowUnlock("closed", LOCKED, path, true)).toBe(true);
+      }
+    });
+
+    it("flag ignored when state open", () => {
+      expect(shouldShowUnlock("open", LOCKED, "/dashboard", true)).toBe(true);
+      expect(shouldShowUnlock("open", LOCKED, "/todos", true)).toBe(true);
+    });
+  });
+
   it("maps each unlock outcome to its message (or none)", () => {
     expect(unlockMessageKey("unlocked")).toBeUndefined();
     expect(unlockMessageKey("no-stored-token")).toBeUndefined();

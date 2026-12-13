@@ -40,7 +40,10 @@ describe("design tokens", () => {
     // agent-chat.ts writes --ac-term-top on a pane (where its Term panel starts).
     // people-thread.ts writes --chat-side-w on the chat column (the thread panel's width; its
     // uses carry a 380px fallback).
+    // todos-view.ts writes --todos-detail-w on the Todos page (the detail
+    // panel's width; its use carries a 420px fallback).
     const setAtRuntime = new Set([
+      "--todos-detail-w",
       "--ac-mk",
       "--ac-term-top",
       "--chat-side-w",
