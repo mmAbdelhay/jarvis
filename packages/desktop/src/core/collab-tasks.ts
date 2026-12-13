@@ -26,6 +26,7 @@ import {
   taskWaiting,
 } from "@jarvis/core";
 import type { PointShare, TodoStore } from "@jarvis/platform";
+import { createMirror, RESYNC_GAP_MS } from "./collab-tasks-mirror.js";
 
 export type TaskView = {
   taskId: string;
@@ -100,8 +101,13 @@ export type TasksService = {
   assign(i: { pointId: string; assignee: string | null }): Promise<void>;
   /** Called by the todo service after a local mutation of an owned shared point (coalesced 1 s). */
   ownerEdited(pointId: string): void;
-  /** Mirror-side local edit: becomes an op (Task 5). Returns false when the point is not a mirror. */
+  /** Mirror-side local edit: sent to the owner as an op and applied here at once, pending until
+   *  the owner lists it. False when the point is not an active mirror, the op is not valid, or the
+   *  send failed. */
   forward(pointId: string, op: Omit<TaskOp, "opId">): Promise<boolean>;
+  /** The user deleted a mirror point: remember the task as left (before the delete, the share row
+   *  goes with the point), then delete it. No message is sent. Throws for an active owner share. */
+  leave(pointId: string): void;
   /** From the chat service for every accepted message. handled = a task line: skip normal notify. */
   onMessage(m: {
     conv: string;
@@ -135,7 +141,6 @@ export class TaskShareError extends Error {
 }
 
 const COALESCE_MS = 1000;
-const RESYNC_GAP_MS = 60_000;
 const RECENT_APPLIED = 50;
 const READABLE_MAX = 200;
 const SEND_ATTEMPTS = 3;
@@ -160,7 +165,7 @@ function diffFields(prev: TaskSnapshot, cur: TaskSnapshot): TaskFields | undefin
 }
 
 /** Which readable line describes a change, with its variables. */
-function describe(
+export function describe(
   prev: TaskSnapshot,
   cur: TaskSnapshot,
 ): { key: TaskLineKey; vars: Record<string, string> } {
@@ -567,6 +572,14 @@ export function createTasksService(deps: TasksDeps): TasksService {
 
   // ---- incoming ----------------------------------------------------------------------------
 
+  /** An op that must be dropped whatever the caps say: blank title, non-member assignee, a
+   *  sub-task id another point already uses. */
+  const invalidOp = (s: PointShare, op: TaskOp): boolean =>
+    ("assign" in op && op.assign !== null && !members(s.conv).includes(op.assign)) ||
+    ("addSubtask" in op && (store.point(op.id) !== undefined || blank(op.addSubtask))) ||
+    ("subtask" in op && op.title !== undefined && blank(op.title)) ||
+    ("set" in op && op.set === "title" && typeof op.to === "string" && blank(op.to));
+
   /** Applies a member's op to the owned point. Always records the id so its sender stops waiting. */
   const applyIncomingOp = (
     taskId: string,
@@ -578,12 +591,7 @@ export function createTasksService(deps: TasksDeps): TasksService {
     if (!s || !prev || !p) return undefined;
     let res = applyTaskOp(prev, op);
     if ("next" in res) {
-      const bad =
-        ("assign" in op && op.assign !== null && !members(s.conv).includes(op.assign)) ||
-        ("addSubtask" in op && (store.point(op.id) !== undefined || blank(op.addSubtask))) ||
-        ("subtask" in op && op.title !== undefined && blank(op.title)) ||
-        ("set" in op && op.set === "title" && typeof op.to === "string" && blank(op.to));
-      if (bad) res = { dropped: "caps" };
+      if (invalidOp(s, op)) res = { dropped: "caps" };
     }
     batch.set(taskId, [...(batch.get(taskId) ?? []), op.opId]);
     schedule(taskId);
@@ -698,6 +706,24 @@ export function createTasksService(deps: TasksDeps): TasksService {
     return alert(s, sender, before, { ...after, owner: me }, me, msg.readable);
   };
 
+  const mirror = createMirror({
+    store,
+    selfLogin,
+    members,
+    send: deps.send,
+    changed: deps.changed,
+    log,
+    now,
+    line,
+    describe,
+    buildSnap,
+    writable,
+    writeSnapshot,
+    invalidOp,
+    alert,
+    ownerCopied: (taskId, snap) => posted.set(taskId, snap),
+  });
+
   const onMessage: TasksService["onMessage"] = (m) => {
     try {
       return handle(m);
@@ -713,8 +739,11 @@ export function createTasksService(deps: TasksDeps): TasksService {
     if (!msg) return IGNORED;
     const me = selfLogin();
     const sender = lc(m.sender);
-    if (me === undefined || sender === me || m.thread === undefined) return IGNORED;
+    if (me === undefined || sender === me) return IGNORED;
     if (msg.taskId !== undefined && store.hasLeft(msg.taskId)) return IGNORED;
+    if (m.thread === undefined) {
+      return mirror.onRoot({ conv: m.conv, id: m.id, sender }, msg, me);
+    }
     const s = store.shares().find((x) => x.conv === m.conv && x.root === m.thread);
     if (!s || s.state === "left" || store.hasLeft(s.taskId)) return IGNORED;
     if (msg.taskId !== undefined && msg.taskId !== s.taskId) return IGNORED;
@@ -730,13 +759,16 @@ export function createTasksService(deps: TasksDeps): TasksService {
         return { handled: true, quiet: !loud };
       }
       if (s.role === "mirror") {
-        store.putShare({ ...s, owner: msg.owner });
+        const next = { ...s, owner: msg.owner };
+        store.putShare(next);
         deps.changed(m.conv);
+        if (msg.snap) return mirror.onSnapshot(next, msg, sender, me);
       }
       return IGNORED;
     }
 
-    if (s.role !== "owner" || s.state !== "active") return IGNORED;
+    if (s.state !== "active") return IGNORED;
+    if (s.role === "mirror") return mirror.onThread(s, msg, sender, me);
     if (msg.op) {
       const r = applyIncomingOp(s.taskId, msg.op);
       if (!r) return IGNORED;
@@ -804,7 +836,8 @@ export function createTasksService(deps: TasksDeps): TasksService {
     unshare,
     assign,
     ownerEdited,
-    forward: async () => false, // mirror side: Task 5
+    forward: mirror.forward,
+    leave: mirror.leave,
     onMessage,
     forConv: (conv) =>
       new Map(

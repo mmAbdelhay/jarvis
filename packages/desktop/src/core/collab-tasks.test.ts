@@ -141,6 +141,13 @@ function deliver(from: string, m: TaskMessage, thread: string | undefined, taskI
   };
 }
 
+/** A thread root in the chat log that the service never saw (the share row is made by hand). */
+function plantRoot(from: string, m: TaskMessage, _thread: undefined) {
+  const id = `m${++seq}`.padEnd(22, "x");
+  msgs.push({ id, from, at: seq, text: formatTaskMessage(m) });
+  return { id };
+}
+
 const op = (o: Record<string, unknown>): TaskOp => ({ opId: "op1", ...o }) as TaskOp;
 const opMsg = (o: TaskOp): TaskMessage => ({ readable: "bob changed it", op: o });
 const snapOf = (over: Partial<TaskSnapshot> = {}): TaskSnapshot => ({
@@ -410,7 +417,7 @@ describe("ownership", () => {
     const pointId = mkPoint("Fix login", ["a"]);
     const sub = store.points().find((p) => p.parentId === pointId) as { id: string };
     const taskId = newTaskId();
-    const root = deliver(
+    const root = plantRoot(
       "bob",
       { readable: "shared", taskId, owner: "bob", snap: snapOf({ v: 1, owner: "bob" }) },
       undefined,
@@ -476,7 +483,7 @@ describe("ownership", () => {
   it("is not loud for an owner marker naming someone else", async () => {
     const pointId = mkPoint();
     const taskId = newTaskId();
-    const root = deliver(
+    const root = plantRoot(
       "bob",
       { readable: "shared", taskId, owner: "bob", snap: snapOf({ v: 1, owner: "bob" }) },
       undefined,
@@ -656,7 +663,7 @@ describe("hostile and oversized input", () => {
     const pointId = mkPoint("Fix login", ["a"]);
     const other = store.addPoint({ listId: store.createList("Other").id, title: "unrelated" });
     const taskId = newTaskId();
-    const root = deliver(
+    const root = plantRoot(
       "bob",
       { readable: "shared", taskId, owner: "bob", snap: snapOf({ v: 1, owner: "bob" }) },
       undefined,
@@ -752,5 +759,347 @@ describe("hostile and oversized input", () => {
       .map((p) => p.snap?.v ?? p.set?.v);
     expect(vs).toEqual([2, 3]);
     expect(store.shareByTask(taskId)?.v).toBe(3);
+  });
+});
+
+describe("mirror", () => {
+  const TID = "T".repeat(22);
+  const rootSnap = (over: Partial<TaskSnapshot> = {}) =>
+    snapOf({
+      v: 1,
+      assignee: "bob",
+      subtasks: [
+        { id: "subA", title: "a", status: "todo" },
+        { id: "subB", title: "b", status: "done" },
+      ],
+      ...over,
+    });
+
+  /** I am bob; alice shared a task with me. */
+  function mirrorOf(over: Partial<TaskSnapshot> = {}) {
+    selfLogin = "bob";
+    const r = deliver(
+      "alice",
+      { readable: "alice shared", owner: "alice", snap: rootSnap(over) },
+      undefined,
+      TID,
+    );
+    const share = store.shareByTask(TID);
+    return { root: r.id, r, share, pointId: share?.pointId as string };
+  }
+  const setMsg = (v: number, fields: object, applied?: string[]) =>
+    ({
+      readable: "alice changed",
+      set: { v, fields, ...(applied ? { applied } : {}) },
+    }) as TaskMessage;
+  const resyncs = () => sentBySelf().filter((m) => parsed(m).resync !== undefined);
+
+  it("a root from a member creates one mirror in the Shared list with the owner's sub-task ids", () => {
+    const { r, share, pointId } = mirrorOf();
+    expect(r.res).toEqual({ handled: true, quiet: false }); // assigned to me: loud
+    expect(loud).toEqual([{ kind: "assigned", by: "alice" }]);
+    expect(share).toMatchObject({
+      role: "mirror",
+      owner: "alice",
+      state: "active",
+      v: 1,
+      assignee: "bob",
+    });
+    expect(store.point(pointId)?.listId).toBe(store.sharedList().id);
+    const subs = store.points().filter((p) => p.parentId === pointId);
+    expect(subs.map((p) => [p.id, p.title, p.status])).toEqual([
+      ["subA", "a", "todo"],
+      ["subB", "b", "done"],
+    ]);
+    expect(svc.list().map((v) => v.role)).toEqual(["mirror"]);
+  });
+
+  it("a re-delivered root creates no second mirror", () => {
+    const { root, pointId } = mirrorOf({ title: "Fix login" });
+    deliver(
+      "alice",
+      { readable: "again", owner: "alice", snap: rootSnap({ title: "Other" }) },
+      undefined,
+      TID,
+    );
+    expect(store.shares()).toHaveLength(1);
+    expect(store.point(pointId)?.title).toBe("Fix login");
+    expect(store.shareByTask(TID)?.root).toBe(root);
+  });
+
+  it("a root naming me the owner creates my owner copy", () => {
+    selfLogin = "bob";
+    deliver(
+      "alice",
+      { readable: "x", owner: "bob", snap: rootSnap({ owner: "bob", assignee: "bob" }) },
+      undefined,
+      TID,
+    );
+    expect(store.shareByTask(TID)).toMatchObject({ role: "owner", owner: "bob" });
+  });
+
+  it("ignores a root from a non-member, for a non-member owner, or when I am not a member", () => {
+    selfLogin = "bob";
+    deliver(
+      "mallory",
+      { readable: "x", owner: "mallory", snap: rootSnap({ owner: "mallory" }) },
+      undefined,
+      TID,
+    );
+    deliver(
+      "alice",
+      { readable: "x", owner: "mallory", snap: rootSnap({ owner: "mallory" }) },
+      undefined,
+      TID,
+    );
+    deliver(
+      "alice",
+      { readable: "x", owner: "carol", snap: rootSnap({ owner: "carol", assignee: undefined }) },
+      undefined,
+      TID,
+    );
+    members = ["alice", "carol"];
+    deliver(
+      "alice",
+      { readable: "x", owner: "alice", snap: rootSnap({ owner: "alice" }) },
+      undefined,
+      TID,
+    );
+    expect(store.shares()).toHaveLength(0);
+  });
+
+  it("a root with colliding sub-task ids creates nothing", () => {
+    mkPoint("x");
+    const taken = store.points()[0]?.id as string;
+    selfLogin = "bob";
+    deliver(
+      "alice",
+      {
+        readable: "x",
+        owner: "alice",
+        snap: rootSnap({ subtasks: [{ id: taken, title: "a", status: "todo" }] }),
+      },
+      undefined,
+      TID,
+    );
+    expect(store.shares()).toHaveLength(0);
+    expect(store.points().filter((p) => p.listId === store.sharedList().id)).toHaveLength(0);
+  });
+
+  it("a lower or equal v is ignored", () => {
+    const { root, pointId } = mirrorOf();
+    deliver("alice", { readable: "x", snap: rootSnap({ v: 1, title: "Same v" }) }, root, TID);
+    expect(store.point(pointId)?.title).toBe("Fix login");
+    deliver("alice", { readable: "x", snap: rootSnap({ v: 3, title: "Three" }) }, root, TID);
+    expect(store.point(pointId)?.title).toBe("Three");
+    deliver("alice", { readable: "x", snap: rootSnap({ v: 2, title: "Two" }) }, root, TID);
+    deliver("alice", setMsg(3, { title: "Dup" }), root, TID);
+    expect(store.point(pointId)?.title).toBe("Three");
+    expect(store.shareByTask(TID)?.v).toBe(3);
+  });
+
+  it("applies the next set and a snapshot, only from the owner", () => {
+    const { root, pointId } = mirrorOf();
+    deliver("carol", setMsg(2, { title: "Hacked" }), root, TID);
+    expect(store.point(pointId)?.title).toBe("Fix login");
+    deliver("alice", setMsg(2, { title: "New", status: "doing", due: "2030-01-01" }), root, TID);
+    expect(store.point(pointId)).toMatchObject({ title: "New", status: "doing" });
+    expect(store.shareByTask(TID)?.v).toBe(2);
+    deliver(
+      "alice",
+      {
+        readable: "x",
+        snap: rootSnap({ v: 5, subtasks: [{ id: "subC", title: "c", status: "todo" }] }),
+      },
+      root,
+      TID,
+    );
+    expect(
+      store
+        .points()
+        .filter((p) => p.parentId === pointId)
+        .map((p) => p.id),
+    ).toEqual(["subC"]);
+  });
+
+  it("a set with a gap posts one resync per minute", async () => {
+    const { root } = mirrorOf();
+    deliver("alice", setMsg(4, { title: "Gap" }), root, TID);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resyncs()).toHaveLength(1);
+    expect(parsed(resyncs()[0] as Msg)).toMatchObject({ taskId: TID, resync: 1 });
+    expect(resyncs()[0]?.thread).toBe(root);
+    deliver("alice", setMsg(5, { title: "Gap2" }), root, TID);
+    expect(resyncs()).toHaveLength(1);
+    vi.setSystemTime(Date.now() + 61_000);
+    deliver("alice", setMsg(6, { title: "Gap3" }), root, TID);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resyncs()).toHaveLength(2);
+  });
+
+  it("an invalid snapshot is ignored and asks for a resync", async () => {
+    const { root, pointId } = mirrorOf();
+    mkPoint("other");
+    const taken = store.points().find((p) => p.title === "other")?.id as string;
+    deliver(
+      "alice",
+      {
+        readable: "x",
+        snap: rootSnap({ v: 2, subtasks: [{ id: taken, title: "c", status: "todo" }] }),
+      },
+      root,
+      TID,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.shareByTask(TID)?.v).toBe(1);
+    expect(
+      store
+        .points()
+        .filter((p) => p.parentId === pointId)
+        .map((p) => p.id),
+    ).toEqual(["subA", "subB"]);
+    expect(resyncs()).toHaveLength(1);
+    // blank-title set result
+    vi.setSystemTime(Date.now() + 61_000);
+    deliver("alice", setMsg(2, { title: "  " }), root, TID);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resyncs()).toHaveLength(2);
+    expect(store.point(pointId)?.title).toBe("Fix login");
+  });
+
+  it("forward stores a pending op, shows pending 1, and a set listing its id clears it", async () => {
+    const { root, pointId } = mirrorOf();
+    const ok = await svc.forward(pointId, { set: "status", to: "doing" });
+    expect(ok).toBe(true);
+    const sent = sentBySelf().at(-1) as Msg;
+    expect(sent.thread).toBe(root);
+    const o = parsed(sent).op as TaskOp;
+    expect(parsed(sent).taskId).toBe(TID);
+    expect(sent.text.split("\n")[0]).toMatch(/^\S/);
+    expect(store.point(pointId)?.status).toBe("doing");
+    expect(store.pending(TID).map((p) => p.opId)).toEqual([o.opId]);
+    expect(svc.list()[0]?.pending).toBe(1);
+    deliver("alice", setMsg(2, { status: "doing" }, [o.opId]), root, TID);
+    expect(store.pending(TID)).toHaveLength(0);
+    expect(svc.list()[0]?.pending).toBe(0);
+    expect(store.point(pointId)?.status).toBe("doing");
+  });
+
+  it("the owner's set wins over an unconfirmed edit", async () => {
+    const { root, pointId } = mirrorOf();
+    await svc.forward(pointId, { set: "status", to: "doing" });
+    const o = parsed(sentBySelf().at(-1) as Msg).op as TaskOp;
+    deliver("alice", setMsg(2, {}, [o.opId]), root, TID);
+    expect(store.point(pointId)?.status).toBe("todo");
+  });
+
+  it("a dropped line naming the op clears pending", async () => {
+    const { root, pointId } = mirrorOf();
+    await svc.forward(pointId, { subtask: "subA", status: "done" });
+    const o = parsed(sentBySelf().at(-1) as Msg).op as TaskOp;
+    deliver(
+      "alice",
+      { readable: "dropped x", set: { v: 2, fields: {}, applied: [o.opId] } },
+      root,
+      TID,
+    );
+    expect(store.pending(TID)).toHaveLength(0);
+    expect(store.point("subA")?.status).toBe("todo");
+  });
+
+  it("forward refuses invalid ops, non-mirrors and offline sends, leaving no trace", async () => {
+    const { pointId } = mirrorOf();
+    const n = msgs.length;
+    expect(await svc.forward(pointId, { set: "title", to: "  " })).toBe(false);
+    expect(await svc.forward(pointId, { addSubtask: " ", id: "zz" })).toBe(false);
+    expect(await svc.forward(pointId, { assign: "mallory" })).toBe(false);
+    expect(await svc.forward(pointId, { set: "status", to: "todo" })).toBe(false);
+    expect(await svc.forward(pointId, { subtask: "nope", status: "done" })).toBe(false);
+    failSends = 1;
+    expect(await svc.forward(pointId, { set: "status", to: "done" })).toBe(false);
+    expect(msgs).toHaveLength(n);
+    expect(store.pending(TID)).toHaveLength(0);
+    expect(store.point(pointId)?.status).toBe("todo");
+    expect(await svc.forward("missing", { set: "status", to: "done" })).toBe(false);
+  });
+
+  it("forward adds a sub-task optimistically with the op's id", async () => {
+    const { pointId } = mirrorOf();
+    expect(await svc.forward(pointId, { addSubtask: "c", id: "subC" })).toBe(true);
+    expect(store.point("subC")).toMatchObject({ title: "c", parentId: pointId });
+  });
+
+  it("an owner marker naming a third party updates the owner and applies its snapshot", () => {
+    const { root, pointId } = mirrorOf();
+    deliver(
+      "alice",
+      { readable: "x", owner: "carol", snap: rootSnap({ v: 2, owner: "carol", title: "Handed" }) },
+      root,
+      TID,
+    );
+    expect(store.shareByTask(TID)).toMatchObject({ owner: "carol", v: 2, role: "mirror" });
+    expect(store.point(pointId)?.title).toBe("Handed");
+    // carol is now the only valid sender
+    deliver("alice", setMsg(3, { title: "Old owner" }), root, TID);
+    expect(store.point(pointId)?.title).toBe("Handed");
+    deliver("carol", setMsg(3, { title: "Carol" }), root, TID);
+    expect(store.point(pointId)?.title).toBe("Carol");
+  });
+
+  it("an owner marker naming me turns my mirror into the owner copy", () => {
+    const { root, pointId } = mirrorOf();
+    deliver(
+      "alice",
+      { readable: "x", owner: "bob", snap: rootSnap({ v: 2, owner: "bob", title: "Mine" }) },
+      root,
+      TID,
+    );
+    expect(store.shareByTask(TID)).toMatchObject({ role: "owner", owner: "bob", v: 2 });
+    expect(store.point(pointId)?.title).toBe("Mine");
+  });
+
+  it("an unshared marker from the owner archives the mirror and clears pending", async () => {
+    const { root, pointId } = mirrorOf();
+    await svc.forward(pointId, { set: "status", to: "doing" });
+    deliver("carol", { readable: "x", unshared: true }, root, TID);
+    expect(store.shareByTask(TID)?.state).toBe("active");
+    deliver("alice", { readable: "alice stopped sharing", unshared: true }, root, TID);
+    expect(store.shareByTask(TID)?.state).toBe("unshared");
+    expect(store.pending(TID)).toHaveLength(0);
+    expect(svc.list()[0]).toMatchObject({ state: "unshared", waiting: "none" });
+    expect(await svc.forward(pointId, { set: "status", to: "done" })).toBe(false);
+    deliver("alice", setMsg(2, { title: "late" }), root, TID);
+    expect(store.point(pointId)?.title).toBe("Fix login");
+  });
+
+  it("after leave, a new snapshot or root does not recreate the point", async () => {
+    const { root, pointId } = mirrorOf();
+    const n = msgs.length;
+    svc.leave(pointId);
+    expect(store.point(pointId)).toBeUndefined();
+    expect(store.hasLeft(TID)).toBe(true);
+    expect(store.shares()).toHaveLength(0);
+    deliver("alice", { readable: "x", snap: rootSnap({ v: 9 }) }, root, TID);
+    deliver("alice", { readable: "x", owner: "alice", snap: rootSnap({ v: 9 }) }, undefined, TID);
+    expect(store.shares()).toHaveLength(0);
+    expect(store.points().filter((p) => p.listId === store.sharedList().id)).toHaveLength(0);
+    expect(msgs.slice(n).every((m) => m.from === "alice")).toBe(true);
+  });
+
+  it("leave refuses an active owner share", async () => {
+    selfLogin = "alice";
+    const { pointId } = await shared();
+    expect(() => svc.leave(pointId)).toThrow();
+    expect(store.point(pointId)).toBeDefined();
+  });
+
+  it("my own messages never alert or change a mirror", () => {
+    const { root, pointId } = mirrorOf();
+    loud.length = 0;
+    activity.length = 0;
+    deliver("bob", setMsg(2, { title: "mine" }), root, TID);
+    expect(loud).toEqual([]);
+    expect(activity).toEqual([]);
+    expect(store.point(pointId)?.title).toBe("Fix login");
   });
 });
