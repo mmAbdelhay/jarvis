@@ -8,6 +8,7 @@ import {
   checkTaskCaps,
   formatTaskMessage,
   newTaskId,
+  TodoInputError,
   type TaskMessage,
   type TaskOp,
   type TaskSnapshot,
@@ -73,6 +74,9 @@ export function createMirror(ctx: MirrorCtx): Mirror {
     return known !== undefined && known.v === s.v ? known : ctx.buildSnap(s);
   };
 
+  const unanchored = (s: PointShare): boolean =>
+    !auth.has(s.taskId) && store.pending(s.taskId).length > 0;
+
   const clearPending = (taskId: string, ids: string[] | undefined): void => {
     if (ids === undefined || ids.length === 0) return;
     store.clearPending(taskId, ids);
@@ -130,18 +134,22 @@ export function createMirror(ctx: MirrorCtx): Mirror {
     if (msg.snap) return onSnapshot(s, msg, sender, me);
     if (msg.unshared) {
       const cur = ctx.buildSnap(s);
-      store.putShare({ ...s, state: "unshared" });
+      const archived: PointShare = { ...s, state: "unshared" };
+      store.putShare(archived);
       clearPending(
         s.taskId,
         store.pending(s.taskId).map((p) => p.opId),
       );
       auth.delete(s.taskId);
       ctx.changed(s.conv);
-      if (cur) ctx.alert(s, sender, cur, cur, me, msg.readable);
+      if (cur) ctx.alert(archived, sender, cur, cur, me, msg.readable);
       return IGNORED;
     }
     if (msg.set) {
       if (msg.set.v <= s.v) return IGNORED;
+      // After a restart `auth` is gone while my unconfirmed edits are still in the point: a set
+      // would confirm them. Only a full snapshot can say what the owner's copy is.
+      if (unanchored(s)) return resync(s);
       const from = base(s);
       if (!from) return IGNORED;
       const next = applyTaskSet(from, msg.set);
@@ -245,20 +253,24 @@ export function createMirror(ctx: MirrorCtx): Mirror {
 
   const leave: Mirror["leave"] = (pointId) => {
     const s = store.share(pointId);
-    if (s?.role === "owner" && s.state === "active") throw new Error("stop sharing first");
-    if (s) {
-      // Before the delete: the share row (and with it the task id) goes with the point.
-      store.markLeft(s.taskId);
-      clearPending(
-        s.taskId,
-        store.pending(s.taskId).map((p) => p.opId),
-      );
-      auth.delete(s.taskId);
-      lastResync.delete(s.taskId);
-    }
+    if (!s) throw new TodoInputError("not a shared point");
+    if (s.role === "owner" && s.state === "active") throw new Error("stop sharing first");
+    // Before the delete: the share row (and with it the task id) goes with the point.
+    store.markLeft(s.taskId);
+    clearPending(
+      s.taskId,
+      store.pending(s.taskId).map((p) => p.opId),
+    );
+    auth.delete(s.taskId);
+    lastResync.delete(s.taskId);
     store.deletePoint(pointId);
-    if (s) ctx.changed(s.conv);
+    ctx.changed(s.conv);
   };
+
+  // After a restart: mirrors with unconfirmed edits ask the owner for a full snapshot.
+  for (const s of store.shares()) {
+    if (s.role === "mirror" && s.state === "active" && unanchored(s)) resync(s);
+  }
 
   return { onRoot, onSnapshot, onThread, forward, leave };
 }

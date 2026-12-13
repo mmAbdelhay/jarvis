@@ -993,6 +993,34 @@ describe("mirror", () => {
     expect(store.point(pointId)?.status).toBe("todo");
   });
 
+  it("after a restart a dropped set does not confirm an unconfirmed edit; the snapshot decides", async () => {
+    const { root, pointId } = mirrorOf();
+    await svc.forward(pointId, { set: "status", to: "doing" });
+    const o = parsed(sentBySelf().at(-1) as Msg).op as TaskOp;
+    svc.dispose();
+    svc = makeSvc();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resyncs()).toHaveLength(1);
+    deliver(
+      "alice",
+      { readable: "dropped x", set: { v: 2, fields: {}, applied: [o.opId] } },
+      root,
+      TID,
+    );
+    expect(store.pending(TID)).toHaveLength(1);
+    expect(store.point(pointId)?.status).toBe("doing");
+    deliver("alice", { readable: "x", snap: rootSnap({ v: 3, applied: [o.opId] }) }, root, TID);
+    expect(store.point(pointId)?.status).toBe("todo");
+    expect(store.pending(TID)).toHaveLength(0);
+    expect(store.shareByTask(TID)?.v).toBe(3);
+  });
+
+  it("leave refuses a point that is not shared and deletes nothing", () => {
+    const pointId = mkPoint("private");
+    expect(() => svc.leave(pointId)).toThrow("not a shared point");
+    expect(store.point(pointId)).toBeDefined();
+  });
+
   it("a dropped line naming the op clears pending", async () => {
     const { root, pointId } = mirrorOf();
     await svc.forward(pointId, { subtask: "subA", status: "done" });
