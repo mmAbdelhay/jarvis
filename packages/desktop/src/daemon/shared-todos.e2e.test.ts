@@ -25,7 +25,13 @@ afterEach(runCleanups);
 
 type Status = { state: string; rendezvous?: string };
 type Contact = { login: string; state: string };
-type Message = { id: string; from: string; text: string; thread?: string };
+type Message = {
+  id: string;
+  from: string;
+  text: string;
+  thread?: string;
+  taskLine?: { quiet: boolean };
+};
 type Activity = { id: string; kind: string; title: string; body: string; read: boolean };
 type TaskView = { root: string; role: string; state: string; title: string };
 
@@ -66,6 +72,12 @@ describe.skipIf(WINDOWS)("shared todos, two daemons over a real rendezvous and W
       const subs = point ? snap.points.filter((p) => p.parentId === point.id) : [];
       return { snap, point, subs, share: point ? snap.shares[point.id] : undefined };
     };
+
+    // What the chat list shows for the conversation (quiet task lines are never the preview).
+    const previewOf = async (login: string, conv: string): Promise<string | undefined> =>
+      (await call<{ id: string; last?: { text: string } }[]>(login, "chat:list")).find(
+        (c) => c.id === conv,
+      )?.last?.text;
 
     // Sign in and become contacts.
     for (const login of Object.keys(NAMES)) await call(login, "collab:signIn");
@@ -118,6 +130,7 @@ describe.skipIf(WINDOWS)("shared todos, two daemons over a real rendezvous and W
       owner: "me",
     });
     expect(shared.taskId).toBeTruthy();
+    const previewAfterShare = await previewOf("alice", conv);
 
     // 2. Bob's snapshot gets a mirror of it, sub-tasks included.
     const arrived = await until(
@@ -168,13 +181,33 @@ describe.skipIf(WINDOWS)("shared todos, two daemons over a real rendezvous and W
     expect(drained.share?.pending).toBe(0);
     expect(drained.point?.status).toBe("doing");
 
-    // Alice (owner) only ever sees quiet echoes of Bob's edits: logged, never unread.
+    // Alice (owner) only sees quiet echoes of Bob's edits: logged, never unread, and never the
+    // chat-list preview. Poll until both of his edits are logged, then confirm the state holds.
     const aliceLines = await until(
       () => taskLines("alice"),
+      (l) => l.length >= 2,
+      WAIT,
+    );
+    expect(aliceLines.length).toBeGreaterThanOrEqual(2);
+    for (let i = 0; i < 4; i++) {
+      expect((await taskLines("alice")).filter((l) => !l.read)).toHaveLength(0);
+      expect(await previewOf("alice", conv)).toBe(previewAfterShare);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+
+    // 4. The loud rule: Bob marks the point done, and Alice gets exactly one unread line for it.
+    await call2("bob", "todos:updatePoint", bobPoint.id, { status: "done" });
+    const loud = await until(
+      async () => (await taskLines("alice")).filter((l) => !l.read),
       (l) => l.length > 0,
       WAIT,
     );
-    expect(aliceLines.every((l) => l.read)).toBe(true);
+    expect(loud).toHaveLength(1);
+    expect(loud[0]?.body).toContain(TITLE);
+    expect(loud[0]?.body.toLowerCase()).toContain("done");
+    expect((await pointOf("alice", TITLE)).point?.status).toBe("done");
+    // The loud line is a normal message, so it is the new preview.
+    expect(await previewOf("alice", conv)).not.toBe(previewAfterShare);
 
     // 5. Alice hands the point to Bob: he owns it, she mirrors it.
     await call("alice", "todos:makeOwner", { pointId: top.id, login: "bob" });
@@ -185,8 +218,14 @@ describe.skipIf(WINDOWS)("shared todos, two daemons over a real rendezvous and W
     );
     expect(swapped[0]).toMatchObject({ role: "owner", owner: "bob", state: "active" });
     expect(swapped[1]).toMatchObject({ role: "mirror", owner: "bob", state: "active" });
-    // Becoming the owner is a loud line for Bob; the earlier one was read when he answered in the thread.
-    expect((await taskLines("bob")).filter((l) => !l.read)).toHaveLength(1);
+    // Becoming the owner is a loud line for Bob; the earlier one was read when he answered in the
+    // thread. Wait for the line itself: the role flips just before it is written.
+    const bobUnread = await until(
+      async () => (await taskLines("bob")).filter((l) => !l.read),
+      (l) => l.length > 0,
+      WAIT,
+    );
+    expect(bobUnread).toHaveLength(1);
 
     // 6. Bob, the owner now, unshares it; Alice's mirror ends as unshared.
     await call("bob", "todos:unshare", { pointId: bobPoint.id });
@@ -206,12 +245,22 @@ describe.skipIf(WINDOWS)("shared todos, two daemons over a real rendezvous and W
       WAIT,
     );
     expect(thread.length).toBeGreaterThanOrEqual(4);
+    // chat:messages hands a client that ignores `task` only each message's readable first line
+    // (markers are cut by the product), flagged by `taskLine` so it is known to be a task message:
+    // every reply is one, the quiet echoes and the loud lines alike, and each previews as its text.
+    const replies = thread.filter((m) => m.thread !== undefined);
+    expect(replies.length).toBeGreaterThanOrEqual(4);
+    expect(replies.every((m) => m.taskLine !== undefined)).toBe(true);
+    expect(replies.some((m) => m.taskLine?.quiet === true)).toBe(true);
+    expect(replies.some((m) => m.taskLine?.quiet === false)).toBe(true);
     for (const m of thread) {
-      const first = m.text.split("\n")[0] as string;
-      expect(first).not.toBe("");
-      expect(first.startsWith("jarvis-task")).toBe(false);
-      expect(chatPreview(m.text)).toBe(first);
+      expect(m.text).not.toBe("");
+      expect(m.text).not.toContain("\n");
+      expect(m.text).not.toContain("jarvis-task");
+      expect(chatPreview(m.text)).toBe(m.text);
     }
+    // A marker-only reply (a status op from the mirror) reads as its line too.
+    expect(thread.some((m) => m.from === "bob" && m.text.includes("doing"))).toBe(true);
     // The task shows in the Tasks view of both ends.
     const views = await call<TaskView[]>("alice", "chat:taskThreads", {});
     expect(views.find((v) => v.root === shared.root)).toMatchObject({

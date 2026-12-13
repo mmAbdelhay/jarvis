@@ -2089,6 +2089,31 @@ describe("collab-peer: chat outbox", () => {
     expect(b.store.outbox()).toEqual([]);
   });
 
+  it("a message queued just as an outbox pass ends is sent at once, not after the back-off", async () => {
+    const net = new Net();
+    const a = await withChat(net, "alice");
+    const b = await withChat(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+    // Two sends a few microtasks apart, for every gap width: the second must not wait for the
+    // 60 s retry (the clock never moves here) when it lands as the first pass is finishing.
+    const texts: string[] = [];
+    let conv = "";
+    for (let gap = 0; gap < 90; gap++) {
+      const first = a.chat.send({ to: "bob", text: `m${gap}` });
+      for (let i = 0; i < gap * 3; i++) await Promise.resolve();
+      const second = a.chat.send({ to: "bob", text: `n${gap}` });
+      conv = (await first).conv;
+      await second;
+      texts.push(`m${gap}`, `n${gap}`);
+    }
+    await vi.waitFor(() =>
+      expect(b.chat.messages({ conv, limit: 500 }).map((m) => m.text)).toEqual(texts),
+    );
+  });
+
   it("drops queued chat for someone who is no longer an active contact", async () => {
     const net = new Net();
     const a = await withChat(net, "alice");
