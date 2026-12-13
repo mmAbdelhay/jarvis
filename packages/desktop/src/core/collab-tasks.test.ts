@@ -12,7 +12,7 @@ import {
 } from "@jarvis/core";
 import { createTodoStore, type TodoStore } from "@jarvis/platform";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createTasksService, type TasksService } from "./collab-tasks.js";
+import { createTasksService, type TasksService, whenTasksUnavailable } from "./collab-tasks.js";
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -1196,5 +1196,24 @@ describe("owner caps", () => {
     svc.ownerEdited(pointId);
     await vi.advanceTimersByTimeAsync(1100);
     expect(lastSet()).toMatchObject({ v: 2, fields: { title: "After" } });
+  });
+});
+
+describe("without a tasks service", () => {
+  it("a task line is handled and quiet, other text is not ours", () => {
+    const line = formatTaskMessage({
+      readable: "bob did it",
+      taskId: newTaskId(),
+      set: { v: 2, fields: { status: "done" } },
+    });
+    expect(whenTasksUnavailable(line)).toEqual({ handled: true, quiet: true });
+    expect(whenTasksUnavailable("hello\njarvis-task-set:!!!")).toEqual({
+      handled: true,
+      quiet: true,
+    });
+    expect(whenTasksUnavailable("jarvis-tasks.ts is broken")).toEqual({
+      handled: false,
+      quiet: false,
+    });
   });
 });

@@ -85,6 +85,16 @@ describe("task markers", () => {
     expect(isTaskText("hi")).toBe(false);
   });
 
+  it("isTaskText needs a whole marker line after the first, not a word that starts like one", () => {
+    expect(isTaskText("jarvis-tasks.ts is broken")).toBe(false);
+    expect(isTaskText("look\njarvis-tasks.ts is broken")).toBe(false);
+    expect(isTaskText("look\njarvis-task-share branch is merged")).toBe(false);
+    expect(isTaskText("look\njarvis-task: not a marker")).toBe(false);
+    expect(isTaskText("jarvis-task:abc")).toBe(false); // the first line is the readable one
+    expect(isTaskText("hi\r\njarvis-task-future:xyz")).toBe(true);
+    expect(isTaskText("hi\njarvis-task-set:abc\nextra words")).toBe(true);
+  });
+
   it("rejects a readable line that is itself a marker or too long", () => {
     expect(
       parseTaskMessage(`jarvis-task-state:unshared\njarvis-task-state:unshared`),

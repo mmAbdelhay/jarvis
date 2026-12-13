@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTodoStore } from "@jarvis/platform";
-import type { Session } from "@jarvis/core";
+import { formatTaskMessage, type Session } from "@jarvis/core";
 import type { TasksService } from "./core/collab-tasks.js";
 import {
   createTodoService,
@@ -337,7 +337,18 @@ describe("shared points", () => {
       thread: () => [
         { id: "r", from: "alice", at: 1, text: "Shared\njarvis-task:x" },
         { id: "m1", from: "bob", at: 2, text: "looks good" },
-        { id: "m2", from: "bob", at: 3, text: "Bob set it\njarvis-task-set:y", quiet: true },
+        {
+          id: "m2",
+          from: "bob",
+          at: 3,
+          text: formatTaskMessage({
+            readable: "Bob set it",
+            taskId: "T".repeat(22),
+            set: { v: 2, fields: { status: "doing" } },
+          }),
+          quiet: true,
+        },
+        { id: "m5", from: "bob", at: 5, text: "see\njarvis-tasks.ts is broken" },
         { id: "m3", from: "bob", at: 4, text: "gone", deleted: true },
       ],
       message: (_c, id) => messages[id],
@@ -609,6 +620,7 @@ describe("shared points", () => {
     expect(d.thread?.map((m) => [m.id, m.text, m.quiet])).toEqual([
       ["m1", "looks good", false],
       ["m2", "Bob set it", true],
+      ["m5", "see\njarvis-tasks.ts is broken", false],
     ]);
     // A point that is not shared keeps its own comments.
     const q = store.addPoint({ listId: listNamed("jarvis").id, title: "plain" });
@@ -618,6 +630,12 @@ describe("shared points", () => {
 
   it("fromMessage makes a point from the readable text and remembers the source", () => {
     messages.m1 = { text: `${"x".repeat(250)}\njarvis-task-set:abc` };
+    messages.m5 = { text: "jarvis-tasks.ts is broken\njarvis-pr-state:fixed\nsee jarvis-notes" };
+    expect(svc.fromMessage("c1", "m5").title).toBe("jarvis-tasks.ts is broken see jarvis-notes");
+    messages.m6 = { text: "😀".repeat(250) };
+    const emoji = svc.fromMessage("c1", "m6").title;
+    expect([...emoji]).toHaveLength(200);
+    expect(emoji).toBe("😀".repeat(200));
     const p = svc.fromMessage("c1", "m1");
     expect(p.title).toBe("x".repeat(200));
     expect(p.listId).toBe(svc.snapshot().lists.find((l) => l.kind === "project")!.id);

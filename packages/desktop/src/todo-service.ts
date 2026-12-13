@@ -6,9 +6,10 @@ import {
   dueState,
   extractTags,
   groupToday,
-  isTaskText,
+  hideMarkerLines,
   normalizeTags,
   parseQuickAdd,
+  parseTaskMessage,
   removeSpans,
   TodoInputError,
   type Comment,
@@ -362,7 +363,7 @@ export function createTodoService(deps: {
                 from: m.from,
                 at: m.at,
                 // A marker line shows as its readable first line.
-                text: isTaskText(m.text) ? (m.text.split("\n")[0] ?? "") : m.text,
+                text: parseTaskMessage(m.text) ? (m.text.split("\n")[0] ?? "") : m.text,
                 quiet: m.quiet === true,
               }),
             )
@@ -610,13 +611,7 @@ export function createTodoService(deps: {
     const m = sharing?.message(conv, messageId);
     if (!m || m.deleted === true) throw new TodoInputError("no such message");
     // Marker lines are not words: the readable line stays.
-    const title = m.text
-      .split("\n")
-      .filter((l) => !l.startsWith("jarvis-"))
-      .join(" ")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 200);
+    const title = [...hideMarkerLines(m.text).replace(/\s+/g, " ").trim()].slice(0, 200).join("");
     if (title === "") throw new TodoInputError("nothing to add");
     const open = store.lists().filter((l) => !l.archived && l.kind !== "shared");
     const list =

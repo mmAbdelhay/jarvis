@@ -26,6 +26,7 @@ import {
   normalizeLogin,
   type PrManualState,
   parsePrMarker,
+  parseTaskMessage,
   UNSAFE_NAME_CHARS,
   validateGroup,
   validateIncomingMessage,
@@ -623,6 +624,10 @@ export function createChatService(deps: ChatDeps): ChatService {
       return r.handled;
     } catch (e) {
       log(`collab chat: task hook failed: ${e instanceof Error ? e.message : "error"}`);
+      // A task line is sync noise even when the service broke: never a notification.
+      try {
+        store.setChatQuiet(m.conv, m.id, true);
+      } catch {}
       return true;
     }
   }
@@ -1247,7 +1252,8 @@ export function createChatService(deps: ChatDeps): ChatService {
           r.thread !== undefined && held(r.thread) ? (threadReads[r.thread] ?? 0) : readSeq;
         const pr = r.thread !== undefined || r.deleted ? undefined : prOf?.(r.id, r.text);
         const marker = r.thread === undefined || r.deleted ? undefined : parsePrMarker(r.text);
-        const isTask = r.deleted !== true && isTaskText(r.text);
+        // Only a message that really parses is a task line; prose that looks like one stays whole.
+        const isTask = r.deleted !== true && parseTaskMessage(r.text) !== undefined;
         const task = isTask && r.thread === undefined ? taskOf?.get(r.id) : undefined;
         return {
           id: r.id,

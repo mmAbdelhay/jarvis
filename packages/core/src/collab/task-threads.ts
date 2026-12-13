@@ -411,9 +411,14 @@ function checkOpCaps(op: TaskOp): void {
   }
 }
 
-/** Cheap check: does any line start with `jarvis-task`? */
+/** Cheap check: is any line after the first a whole `jarvis-task*:value` marker line? Prose that
+ *  merely starts with "jarvis-task" (a file name, a branch) is not one. */
 export function isTaskText(text: string): boolean {
-  return text.split("\n").some((l) => l.startsWith("jarvis-task"));
+  return text
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .slice(1)
+    .some((l) => TASK_LINE_RE.test(l));
 }
 
 function decodePayload(b64: string): unknown {

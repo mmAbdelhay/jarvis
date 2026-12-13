@@ -57,7 +57,7 @@ import { type CallEvent, createCollabCalls } from "./collab-calls.js";
 import { createStatusService, type StatusService } from "./collab-status.js";
 import { type ChatService, createChatService } from "./collab-chat.js";
 import { createPrsService, type PrsService } from "./collab-prs.js";
-import { createTasksService, type TasksService } from "./collab-tasks.js";
+import { createTasksService, type TasksService, whenTasksUnavailable } from "./collab-tasks.js";
 import { createFilesService, type FilesService } from "./collab-files.js";
 import { createGiphy, validGiphyKey } from "./giphy.js";
 import { type ChatNotifyKind, chatNotification } from "./chat-notify.js";
@@ -3495,7 +3495,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // Shared todos (collab-tasks.ts), created below with the chat service.
     tasks: {
       forConv: (conv) => peopleTasks?.forConv(conv) ?? new Map(),
-      onMessage: (m) => peopleTasks?.onMessage(m) ?? { handled: false, quiet: false },
+      onMessage: (m) => peopleTasks?.onMessage(m) ?? whenTasksUnavailable(m.text),
     },
     log: (line) => console.error(`[collab] ${line}`),
   });

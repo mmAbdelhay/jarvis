@@ -13,6 +13,7 @@ import {
   chatOpSigData,
   chatPreview,
   chatThreadSigData,
+  formatTaskMessage,
   type PrGhPort,
   prStateLine,
   prTrackLine,
@@ -1361,7 +1362,12 @@ describe("collab-chat: PR review threads", () => {
 });
 
 describe("collab-chat: shared task lines", () => {
-  const LINE = "@alice set the task to doing\njarvis-task-set:abc";
+  const TID = "T".repeat(22);
+  const LINE = formatTaskMessage({
+    readable: "@alice set the task to doing",
+    taskId: TID,
+    set: { v: 2, fields: { status: "doing" } },
+  });
 
   const pair = async () => {
     const a = await person("alice");
@@ -1479,7 +1485,10 @@ describe("collab-chat: shared task lines", () => {
 
   it("a task root carries its task view; an unhandled line keeps the normal notify", async () => {
     const { a, b } = await pair();
-    const root = await a.chat.send({ to: "bob", text: "Shared: Ship it\njarvis-task:abc" });
+    const root = await a.chat.send({
+      to: "bob",
+      text: formatTaskMessage({ readable: "Shared: Ship it", taskId: TID }),
+    });
     b.tasks = {
       onMessage: () => ({ handled: false, quiet: false }),
       forConv: () => new Map([[root.id, { taskId: "t1", title: "Ship it" } as never]]),
@@ -1490,6 +1499,44 @@ describe("collab-chat: shared task lines", () => {
       text: "Shared: Ship it",
       task: { taskId: "t1" },
     });
+  });
+
+  it("prose that merely starts with jarvis-task is an ordinary, loud, editable message shown whole", async () => {
+    const { a, b } = await pair();
+    let hooked = 0;
+    b.tasks = {
+      onMessage: () => {
+        hooked++;
+        return { handled: true, quiet: true };
+      },
+      forConv: () => new Map(),
+    };
+    const text = "have a look\njarvis-tasks.ts is broken\nand jarvis-task-share branch is merged";
+    const sent = await a.chat.send({ to: "bob", text });
+    await flush(a, [b]);
+    expect(hooked).toBe(0);
+    expect(b.notified).toHaveLength(1);
+    expect(b.store.chatMessage(sent.conv, sent.id)?.quiet).toBeUndefined();
+    const view = b.chat.messages({ conv: sent.conv }).find((m) => m.id === sent.id);
+    expect(view?.text).toBe(text);
+    expect(view?.taskLine).toBeUndefined();
+    await a.chat.edit({ conv: sent.conv, id: sent.id, text: "fixed it" });
+  });
+
+  it("a marker-shaped line that does not parse stays quiet and is not cut to its first line", async () => {
+    const { a, b } = await pair();
+    b.tasks = {
+      onMessage: () => ({ handled: true, quiet: true }),
+      forConv: () => new Map(),
+    };
+    const text = "hello\njarvis-task-set:!!!";
+    const root = await a.chat.send({ to: "bob", text: "plain" });
+    const sent = await a.chat.send({ conv: root.conv, text, thread: root.id });
+    await flush(a, [b]);
+    expect(b.store.chatMessage(sent.conv, sent.id)?.quiet).toBe(true);
+    const view = b.chat.messages({ conv: sent.conv }).find((m) => m.id === sent.id);
+    expect(view?.taskLine).toBeUndefined();
+    expect(view?.text).toBe(text);
   });
 
   it("a throwing tasks hook never blocks the message", async () => {
@@ -1504,6 +1551,9 @@ describe("collab-chat: shared task lines", () => {
     await flush(a, [b]);
     expect(b.store.chatMessage(root.conv, root.id)).toBeDefined();
     expect(b.logs.some((l) => l.includes("task hook failed"))).toBe(true);
+    // The line is sync noise even though the service broke: stored quiet, no notification.
+    expect(b.store.chatMessage(root.conv, root.id)?.quiet).toBe(true);
+    expect(b.notified).toHaveLength(0);
   });
 
   it("an edit op on a task-marker message is refused", async () => {

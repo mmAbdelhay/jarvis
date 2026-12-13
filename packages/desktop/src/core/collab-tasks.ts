@@ -170,6 +170,11 @@ const SEND_ATTEMPTS = 3;
 const blank = (t: string): boolean => t.trim() === "";
 const IGNORED = { handled: true, quiet: true } as const;
 
+/** What chat gets when there is no tasks service (todos.db did not open): a task line is still
+ *  quiet, never a notification for a teammate's sync noise; any other text is not ours. */
+export const whenTasksUnavailable = (text: string): { handled: boolean; quiet: boolean } =>
+  isTaskText(text) ? IGNORED : { handled: false, quiet: false };
+
 const lc = (s: string): string => s.toLowerCase();
 const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
