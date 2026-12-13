@@ -67,7 +67,8 @@ function parseList(value: unknown): TodoList | undefined {
   const raw = record(value);
   if (raw === undefined) return undefined;
   const { id, name, kind, project, archived, order, createdAt } = raw;
-  if (!str(id) || !str(name) || (kind !== "project" && kind !== "custom")) return undefined;
+  if (!str(id) || !str(name) || (kind !== "project" && kind !== "custom" && kind !== "shared"))
+    return undefined;
   if (typeof archived !== "boolean" || typeof order !== "number" || !time(createdAt)) {
     return undefined;
   }

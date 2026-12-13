@@ -22,7 +22,7 @@ import {
   type TodoList,
 } from "@jarvis/core";
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 // A sub-task chain is capped at this many levels on insert (root = 1). The
 // UI shows fewer; the data is allowed to be deeper than what is drawn.
@@ -48,6 +48,22 @@ export type NewPoint = {
   tags?: string[];
 };
 
+/** The sharing state of one point; the desktop sharing service owns the meaning. */
+export type PointShare = {
+  pointId: string;
+  taskId: string;
+  conv: string;
+  root: string;
+  owner: string;
+  assignee?: string;
+  v: number;
+  role: "owner" | "mirror";
+  state: "active" | "unshared" | "left";
+  lastSnapAt?: number;
+};
+
+export type PendingOp = { taskId: string; opId: string; op: string; at: number };
+
 export type TodoStore = {
   lists(): TodoList[];
   /** Returns true when a list was added, archived or restored. */
@@ -68,6 +84,23 @@ export type TodoStore = {
   link(l: Omit<SessionLink, "linkedAt">): SessionLink;
   unlink(pointId: string, sessionId: string): void;
   pointsForSession(sessionId: string): Point[];
+  /** The one list holding shared points; created on first use. */
+  sharedList(): TodoList;
+  /** Insert or replace by pointId; throws when another point already has the taskId. */
+  putShare(s: PointShare): void;
+  share(pointId: string): PointShare | undefined;
+  shareByTask(taskId: string): PointShare | undefined;
+  shares(): PointShare[];
+  addPending(taskId: string, opId: string, op: string, at: number): void;
+  clearPending(taskId: string, opIds: string[]): void;
+  pending(taskId?: string): PendingOp[];
+  /** Records a task the user deleted, so its markers are ignored. */
+  markLeft(taskId: string): void;
+  hasLeft(taskId: string): boolean;
+  setSource(pointId: string, src: { conv: string; messageId: string }): void;
+  source(pointId: string): { conv: string; messageId: string } | undefined;
+  /** Like addPoint, but the point keeps the given id (mirror sub-tasks). */
+  addPointWithId(p: NewPoint & { id: string }): Point;
   close(): void;
 };
 
@@ -119,12 +152,26 @@ function toList(r: ListRow): TodoList {
   return {
     id: r.id,
     name: r.name,
-    kind: r.kind === "project" ? "project" : "custom",
+    kind: r.kind === "project" ? "project" : r.kind === "shared" ? "shared" : "custom",
     ...(r.project !== null ? { project: r.project } : {}),
     owner: "me",
     archived: r.archived === 1,
     order: r.position,
     createdAt: r.createdAt,
+  };
+}
+
+type ShareRow = Omit<PointShare, "assignee" | "lastSnapAt"> & {
+  assignee: string | null;
+  lastSnapAt: number | null;
+};
+
+function toShare(r: ShareRow): PointShare {
+  const { assignee, lastSnapAt, ...rest } = r;
+  return {
+    ...rest,
+    ...(assignee !== null ? { assignee } : {}),
+    ...(lastSnapAt !== null ? { lastSnapAt } : {}),
   };
 }
 
@@ -282,6 +329,46 @@ export function createTodoStore(
       id,
     ).map((r) => r.id);
 
+  const insertPoint = (input: NewPoint, id: string): Point => {
+    const title = validateTitle(input.title);
+    const notes = input.notes === undefined ? "" : validateNotes(input.notes);
+    const priority = input.priority ?? 2;
+    if (!isPriority(priority)) throw new TodoInputError("priority must be 1, 2 or 3");
+    if (input.due !== undefined && !isDue(input.due)) throw new TodoInputError("invalid due");
+    const tags = input.tags === undefined ? [] : normalizeTags(input.tags);
+    return inTransaction(() => {
+      listRow(input.listId);
+      if (input.parentId !== undefined) {
+        const parent = pointRow(input.parentId);
+        if (parent.listId !== input.listId) {
+          throw new TodoInputError("sub-task must be in its parent's list");
+        }
+        if (depthOf(parent.id) >= MAX_DEPTH) {
+          throw new TodoInputError(`sub-tasks nest at most ${MAX_DEPTH} levels`);
+        }
+      }
+      if (get("SELECT 1 FROM points WHERE id = ?", id)) {
+        throw new TodoInputError(`point already exists: ${id}`);
+      }
+      const t = now();
+      run(
+        `INSERT INTO points (id, listId, parentId, title, notes, priority, status, due, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?, 'todo', ?, ?, ?)`,
+        id,
+        input.listId,
+        input.parentId ?? null,
+        title,
+        notes === "" ? null : notes,
+        priority,
+        input.due ?? null,
+        t,
+        t,
+      );
+      writeTags(id, tags);
+      return loadPoint(id);
+    });
+  };
+
   return {
     lists() {
       return all<ListRow>("SELECT * FROM lists ORDER BY position, createdAt, rowid").map(toList);
@@ -338,13 +425,15 @@ export function createTodoStore(
 
     renameList(id, name) {
       const clean = validateListName(name);
-      listRow(id);
+      if (listRow(id).kind === "shared")
+        throw new TodoInputError("the shared list cannot be renamed");
       run("UPDATE lists SET name = ? WHERE id = ?", clean, id);
       return toList(listRow(id));
     },
 
     deleteList(id) {
       const row = listRow(id);
+      if (row.kind === "shared") throw new TodoInputError("the shared list cannot be deleted");
       if (row.kind !== "custom") throw new TodoInputError("project lists cannot be deleted");
       run("DELETE FROM lists WHERE id = ?", id);
     },
@@ -366,41 +455,11 @@ export function createTodoStore(
     },
 
     addPoint(input) {
-      const title = validateTitle(input.title);
-      const notes = input.notes === undefined ? "" : validateNotes(input.notes);
-      const priority = input.priority ?? 2;
-      if (!isPriority(priority)) throw new TodoInputError("priority must be 1, 2 or 3");
-      if (input.due !== undefined && !isDue(input.due)) throw new TodoInputError("invalid due");
-      const tags = input.tags === undefined ? [] : normalizeTags(input.tags);
-      return inTransaction(() => {
-        listRow(input.listId);
-        if (input.parentId !== undefined) {
-          const parent = pointRow(input.parentId);
-          if (parent.listId !== input.listId) {
-            throw new TodoInputError("sub-task must be in its parent's list");
-          }
-          if (depthOf(parent.id) >= MAX_DEPTH) {
-            throw new TodoInputError(`sub-tasks nest at most ${MAX_DEPTH} levels`);
-          }
-        }
-        const id = newId();
-        const t = now();
-        run(
-          `INSERT INTO points (id, listId, parentId, title, notes, priority, status, due, createdAt, updatedAt)
-           VALUES (?, ?, ?, ?, ?, ?, 'todo', ?, ?, ?)`,
-          id,
-          input.listId,
-          input.parentId ?? null,
-          title,
-          notes === "" ? null : notes,
-          priority,
-          input.due ?? null,
-          t,
-          t,
-        );
-        writeTags(id, tags);
-        return loadPoint(id);
-      });
+      return insertPoint(input, newId());
+    },
+
+    addPointWithId(input) {
+      return insertPoint(input, input.id);
     },
 
     updatePoint(id, patch) {
@@ -542,6 +601,107 @@ export function createTodoStore(
       ).map((r) => toPoint(r, tagsOf(r.id)));
     },
 
+    sharedList() {
+      return inTransaction(() => {
+        const existing = get<ListRow>("SELECT * FROM lists WHERE kind = 'shared'");
+        if (existing) return toList(existing);
+        const id = newId();
+        run(
+          "INSERT INTO lists (id, name, kind, project, archived, position, createdAt) VALUES (?, 'Shared', 'shared', NULL, 0, ?, ?)",
+          id,
+          nextPosition(),
+          now(),
+        );
+        return toList(listRow(id));
+      });
+    },
+
+    putShare(sh) {
+      const other = get<{ pointId: string }>(
+        "SELECT pointId FROM point_shares WHERE taskId = ? AND pointId != ?",
+        sh.taskId,
+        sh.pointId,
+      );
+      if (other) throw new TodoInputError(`task ${sh.taskId} is already shared by another point`);
+      run(
+        `INSERT OR REPLACE INTO point_shares
+           (pointId, taskId, conv, root, owner, assignee, v, role, state, lastSnapAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        sh.pointId,
+        sh.taskId,
+        sh.conv,
+        sh.root,
+        sh.owner,
+        sh.assignee ?? null,
+        sh.v,
+        sh.role,
+        sh.state,
+        sh.lastSnapAt ?? null,
+      );
+    },
+
+    share(pointId) {
+      const row = get<ShareRow>("SELECT * FROM point_shares WHERE pointId = ?", pointId);
+      return row ? toShare(row) : undefined;
+    },
+
+    shareByTask(taskId) {
+      const row = get<ShareRow>("SELECT * FROM point_shares WHERE taskId = ?", taskId);
+      return row ? toShare(row) : undefined;
+    },
+
+    shares() {
+      return all<ShareRow>("SELECT * FROM point_shares ORDER BY rowid").map(toShare);
+    },
+
+    addPending(taskId, opId, op, at) {
+      run(
+        "INSERT OR REPLACE INTO share_pending (taskId, opId, op, at) VALUES (?, ?, ?, ?)",
+        taskId,
+        opId,
+        op,
+        at,
+      );
+    },
+
+    clearPending(taskId, opIds) {
+      inTransaction(() => {
+        for (const opId of opIds) {
+          run("DELETE FROM share_pending WHERE taskId = ? AND opId = ?", taskId, opId);
+        }
+      });
+    },
+
+    pending(taskId) {
+      return taskId === undefined
+        ? all<PendingOp>("SELECT * FROM share_pending ORDER BY at, rowid")
+        : all<PendingOp>("SELECT * FROM share_pending WHERE taskId = ? ORDER BY at, rowid", taskId);
+    },
+
+    markLeft(taskId) {
+      run("INSERT OR IGNORE INTO share_left (taskId) VALUES (?)", taskId);
+    },
+
+    hasLeft(taskId) {
+      return get("SELECT 1 FROM share_left WHERE taskId = ?", taskId) !== undefined;
+    },
+
+    setSource(pointId, src) {
+      run(
+        "INSERT OR REPLACE INTO point_sources (pointId, conv, messageId) VALUES (?, ?, ?)",
+        pointId,
+        src.conv,
+        src.messageId,
+      );
+    },
+
+    source(pointId) {
+      return get<{ conv: string; messageId: string }>(
+        "SELECT conv, messageId FROM point_sources WHERE pointId = ?",
+        pointId,
+      );
+    },
+
     close() {
       // node:sqlite throws on a second close; a store closed twice is not
       // worth a crash.
@@ -619,6 +779,39 @@ function createSchemaV2(db: DatabaseSync): void {
   `);
 }
 
+// v3: sharing (per-point share state, queued ops, tasks left, source message).
+function createSchemaV3(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS point_shares (
+      pointId TEXT PRIMARY KEY REFERENCES points(id) ON DELETE CASCADE,
+      taskId TEXT UNIQUE NOT NULL,
+      conv TEXT NOT NULL,
+      root TEXT NOT NULL,
+      owner TEXT NOT NULL,
+      assignee TEXT,
+      v INTEGER NOT NULL,
+      role TEXT NOT NULL CHECK(role IN ('owner','mirror')),
+      state TEXT NOT NULL CHECK(state IN ('active','unshared','left')),
+      lastSnapAt INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS share_pending (
+      taskId TEXT NOT NULL,
+      opId TEXT NOT NULL,
+      op TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      PRIMARY KEY (taskId, opId)
+    );
+    CREATE TABLE IF NOT EXISTS share_left (
+      taskId TEXT PRIMARY KEY
+    );
+    CREATE TABLE IF NOT EXISTS point_sources (
+      pointId TEXT PRIMARY KEY REFERENCES points(id) ON DELETE CASCADE,
+      conv TEXT NOT NULL,
+      messageId TEXT NOT NULL
+    );
+  `);
+}
+
 function migrate(db: DatabaseSync): void {
   const row = db.prepare("PRAGMA user_version").get() as { user_version: number } | undefined;
   const version = row?.user_version ?? 0;
@@ -629,6 +822,7 @@ function migrate(db: DatabaseSync): void {
   try {
     if (version < 1) createSchemaV1(db);
     if (version < 2) createSchemaV2(db);
+    if (version < 3) createSchemaV3(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (error) {

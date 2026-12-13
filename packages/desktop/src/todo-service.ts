@@ -224,7 +224,8 @@ export function createTodoService(deps: {
   }
 
   function quickAdd(text: string, listId?: string): Point {
-    const open = store.lists().filter((l) => !l.archived);
+    // The shared list only gets points through sharing, never a quick add.
+    const open = store.lists().filter((l) => !l.archived && l.kind !== "shared");
     // Archived lists are never matched: a #word naming one stays in the title.
     const projectOf = (word: string) =>
       open.find((l) => l.kind === "project" && l.project?.toLowerCase() === word.toLowerCase());

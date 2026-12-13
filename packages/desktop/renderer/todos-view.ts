@@ -413,7 +413,10 @@ export function initTodos(deps: {
       ["project", MESSAGES.todosProjects(L)],
       ["custom", MESSAGES.todosLists(L)],
     ] as const) {
-      const lists = snap.lists.filter((l) => l.kind === kind);
+      // The shared list renders with the custom lists until it gets its own rail.
+      const lists = snap.lists.filter(
+        (l) => l.kind === kind || (kind === "custom" && l.kind === "shared"),
+      );
       if (lists.length === 0) continue;
       rail.append(el("div", "todos-lbl", heading));
       for (const list of lists) {

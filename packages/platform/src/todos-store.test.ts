@@ -240,7 +240,7 @@ describe("todo store", () => {
     const version = (db.prepare("PRAGMA user_version").get() as { user_version: number })
       .user_version;
     db.close();
-    expect(version).toBe(2);
+    expect(version).toBe(3);
   });
 });
 
@@ -281,7 +281,7 @@ describe("todo store tags", () => {
     const version = (raw.prepare("PRAGMA user_version").get() as { user_version: number })
       .user_version;
     raw.close();
-    expect(version).toBe(2);
+    expect(version).toBe(3);
   });
 
   it("drops a list's tags when the list is deleted", () => {
@@ -331,5 +331,145 @@ describe("todo store tags", () => {
     expect(count("point_tags")).toBe(2);
     s.deletePoint(p.id);
     expect(count("point_tags")).toBe(0);
+  });
+});
+
+function userVersion(): number {
+  const raw = new DatabaseSync(dbPath);
+  try {
+    return (raw.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
+  } finally {
+    raw.close();
+  }
+}
+
+const share = (pointId: string, taskId: string) => ({
+  pointId,
+  taskId,
+  conv: "c1",
+  root: "r1",
+  owner: "alice",
+  v: 1,
+  role: "owner" as const,
+  state: "active" as const,
+});
+
+describe("todo store shares", () => {
+  it("upgrades a v2 database in place, keeping points and tags", () => {
+    const db = new DatabaseSync(dbPath);
+    // The v2 shape, as shipped (frozen copies of createSchemaV1 and createSchemaV2).
+    db.exec(`
+      CREATE TABLE lists (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, project TEXT,
+        archived INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL, createdAt INTEGER NOT NULL);
+      CREATE TABLE points (id TEXT PRIMARY KEY,
+        listId TEXT NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+        parentId TEXT REFERENCES points(id) ON DELETE CASCADE, title TEXT NOT NULL, notes TEXT,
+        priority INTEGER NOT NULL DEFAULT 2, status TEXT NOT NULL DEFAULT 'todo', due TEXT,
+        remindAt INTEGER, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, doneAt INTEGER,
+        agentAccount TEXT, ticket TEXT);
+      CREATE TABLE comments (id TEXT PRIMARY KEY,
+        pointId TEXT NOT NULL REFERENCES points(id) ON DELETE CASCADE, author TEXT NOT NULL,
+        text TEXT NOT NULL, at INTEGER NOT NULL, editedAt INTEGER);
+      CREATE TABLE session_links (pointId TEXT NOT NULL REFERENCES points(id) ON DELETE CASCADE,
+        sessionId TEXT NOT NULL, agentId TEXT NOT NULL, vendor TEXT, linkedAt INTEGER NOT NULL,
+        PRIMARY KEY (pointId, sessionId));
+      CREATE TABLE point_tags (pointId TEXT NOT NULL REFERENCES points(id) ON DELETE CASCADE,
+        tag TEXT NOT NULL, PRIMARY KEY (pointId, tag));
+      INSERT INTO lists VALUES ('l1', 'Inbox', 'custom', NULL, 0, 0, 1);
+      INSERT INTO points (id, listId, title, createdAt, updatedAt) VALUES ('p1', 'l1', 'Old', 1, 1);
+      INSERT INTO point_tags VALUES ('p1', 'api');
+      PRAGMA user_version = 2;
+    `);
+    db.close();
+    const s = openStore();
+    expect(s.point("p1")).toMatchObject({ title: "Old", tags: ["api"] });
+    for (const t of ["point_shares", "share_pending", "share_left", "point_sources"]) {
+      expect(count(t)).toBe(0);
+    }
+    s.close();
+    expect(userVersion()).toBe(3);
+  });
+
+  it("leaves a newer database alone", () => {
+    const db = new DatabaseSync(dbPath);
+    db.exec("PRAGMA user_version = 9");
+    db.close();
+    openStore().close();
+    expect(userVersion()).toBe(9);
+  });
+
+  it("sharedList is created once and refuses rename and delete", () => {
+    const s = openStore();
+    const a = s.sharedList();
+    expect(a).toMatchObject({ kind: "shared", name: "Shared", archived: false });
+    expect(s.sharedList().id).toBe(a.id);
+    expect(s.lists().filter((l) => l.kind === "shared")).toHaveLength(1);
+    expect(() => s.renameList(a.id, "Mine")).toThrow(/shared list/);
+    expect(() => s.deleteList(a.id)).toThrow(/cannot be deleted/);
+    s.close();
+    expect(openStore().sharedList().id).toBe(a.id);
+  });
+
+  it("putShare refuses a taskId already used by another point", () => {
+    const s = openStore();
+    const l = s.createList("Inbox");
+    const p1 = s.addPoint({ listId: l.id, title: "a" });
+    const p2 = s.addPoint({ listId: l.id, title: "b" });
+    s.putShare(share(p1.id, "t1"));
+    s.putShare({ ...share(p1.id, "t1"), v: 2, assignee: "bob", lastSnapAt: 5 });
+    expect(s.share(p1.id)).toMatchObject({ v: 2, assignee: "bob", lastSnapAt: 5 });
+    expect(s.shareByTask("t1")?.pointId).toBe(p1.id);
+    expect(s.share(p2.id)).toBeUndefined();
+    expect(() => s.putShare(share(p2.id, "t1"))).toThrow(/t1/);
+    expect(s.shares()).toHaveLength(1);
+    expect(s.shares()[0]?.pointId).toBe(p1.id);
+  });
+
+  it("deleting a point removes its share and source rows", () => {
+    const s = openStore();
+    const l = s.createList("Inbox");
+    const p = s.addPoint({ listId: l.id, title: "a" });
+    s.putShare(share(p.id, "t1"));
+    s.setSource(p.id, { conv: "c1", messageId: "m1" });
+    expect(s.source(p.id)).toEqual({ conv: "c1", messageId: "m1" });
+    s.setSource(p.id, { conv: "c1", messageId: "m2" });
+    expect(s.source(p.id)?.messageId).toBe("m2");
+    expect(count("point_shares")).toBe(1);
+    s.deletePoint(p.id);
+    expect(count("point_shares")).toBe(0);
+    expect(count("point_sources")).toBe(0);
+  });
+
+  it("pending survives reopen and clearPending removes only the given ops", () => {
+    const s = openStore();
+    s.addPending("t1", "o1", "x", 1);
+    s.addPending("t1", "o2", "y", 2);
+    s.addPending("t2", "o1", "z", 3);
+    s.markLeft("t9");
+    s.close();
+    const again = openStore();
+    expect(again.pending()).toHaveLength(3);
+    expect(again.pending("t1").map((p) => p.opId)).toEqual(["o1", "o2"]);
+    again.clearPending("t1", ["o1"]);
+    expect(again.pending("t1")).toEqual([{ taskId: "t1", opId: "o2", op: "y", at: 2 }]);
+    expect(again.pending("t2")).toHaveLength(1);
+    again.clearPending("t1", []);
+    expect(again.pending("t1")).toHaveLength(1);
+    expect(again.hasLeft("t9")).toBe(true);
+    expect(again.hasLeft("t1")).toBe(false);
+  });
+
+  it("addPointWithId refuses an id that exists and follows addPoint's rules", () => {
+    const s = openStore();
+    const l = s.createList("Inbox");
+    const p = s.addPointWithId({ id: "fixed", listId: l.id, title: " a ", tags: ["Api"] });
+    expect(p).toMatchObject({ id: "fixed", title: "a", tags: ["api"] });
+    const child = s.addPointWithId({ id: "kid", listId: l.id, parentId: "fixed", title: "b" });
+    expect(child.parentId).toBe("fixed");
+    expect(() => s.addPointWithId({ id: "fixed", listId: l.id, title: "again" })).toThrow(
+      /already exists/,
+    );
+    expect(() => s.addPointWithId({ id: "x", listId: l.id, title: "  " })).toThrow();
+    expect(s.point("x")).toBeUndefined();
   });
 });

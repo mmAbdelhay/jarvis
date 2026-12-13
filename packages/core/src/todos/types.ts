@@ -6,7 +6,7 @@ export type PointStatus = "todo" | "doing" | "blocked" | "done";
 export type TodoList = {
   id: string;
   name: string;
-  kind: "project" | "custom";
+  kind: "project" | "custom" | "shared";
   project?: string;
   // Always the local user for now; widens to a login when lists are shared.
   owner: "me";
