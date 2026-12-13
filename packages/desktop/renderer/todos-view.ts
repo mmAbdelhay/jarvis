@@ -1,11 +1,6 @@
 import type { Comment, Point, PointStatus, Priority, Session, TodoList } from "@jarvis/core";
 import type { RendererApi } from "../src/ipc.js";
-import {
-  MESSAGES,
-  PRIMARY_LANGUAGE,
-  type TaskRefusalReason,
-  type TaskUiKey,
-} from "../src/messages.js";
+import { MESSAGES, PRIMARY_LANGUAGE, type TaskUiKey } from "../src/messages.js";
 import { searchPoints } from "../src/todo-search.js";
 import type {
   LinkedSession,
@@ -16,6 +11,7 @@ import type {
   TodoSnapshot,
 } from "../src/todo-service.js";
 import { formatAgo } from "./format.js";
+import { refusalOf } from "./task-refusal.js";
 
 // The Todos page: a rail of lists on the left, the grouped points in the
 // middle, the selected point on the right. Titles, notes and comments are
@@ -217,41 +213,8 @@ function dotKind(state: LinkedSession["state"]): "running" | "ended" | "missing"
 /** At most this many sessions in the picker, newest first within each group. */
 const PICKER_LIMIT = 40;
 
-/** The refusal codes the share channels throw (MESSAGES.taskShareRefusal words each). */
-const REFUSAL_CODES: readonly TaskRefusalReason[] = [
-  "conv",
-  "assignee",
-  "unreachable",
-  "shared",
-  "subtask",
-  "deep",
-  "notShared",
-  "notOwner",
-  "self",
-  "tooLarge",
-  "title",
-  "notes",
-  "subtasks",
-  "subTitle",
-  "tags",
-];
 /** Refusals that only the point itself can fix: the dialog's Share stays off until it is reopened. */
 const CAP_CODES: readonly string[] = ["tooLarge", "title", "notes", "subtasks", "subTitle", "tags"];
-
-/**
- * A share channel's refusal. The error text is "<channel>: <code>" (or
- * "<channel>: <free text>"); IPC may prefix it, so only what follows the last
- * ": " counts. A known code gets its worded reason, anything else is shown as is.
- */
-function refusalOf(error: unknown): { code?: string; text: string } {
-  const message = error instanceof Error ? error.message : String(error);
-  const at = message.lastIndexOf(": ");
-  const tail = (at === -1 ? message : message.slice(at + 2)).trim();
-  const code = REFUSAL_CODES.find((c) => c === tail);
-  return code === undefined
-    ? { text: tail }
-    : { code, text: MESSAGES.taskShareRefusal(code, PRIMARY_LANGUAGE) };
-}
 
 export function initTodos(deps: {
   api: TodosApi;
@@ -479,13 +442,12 @@ export function initTodos(deps: {
       : found;
   }
 
-  /** My own login, known once any point of mine is shared (the owner of my shares). */
+  /** My own signed-in login, from the snapshot (lower-case). */
   function selfLogin(): string | undefined {
-    for (const share of Object.values(snap?.shares ?? {})) {
-      if (share.role === "owner") return share.owner;
-    }
-    return undefined;
+    return snap?.self?.toLowerCase();
   }
+  const isMe = (login: string | undefined): boolean =>
+    login !== undefined && login.toLowerCase() === selfLogin();
 
   /** The sharing state of a point, or of the shared point it is a sub-task of. */
   function shareFor(point: Point): ShareInfo | undefined {
@@ -1381,11 +1343,7 @@ export function initTodos(deps: {
       const item = el("div", "todos-comment");
       const head = el("div", "todos-comment-head");
       head.append(
-        el(
-          "span",
-          "todos-comment-author",
-          line.from === selfLogin() ? taskUi("you") : `@${line.from}`,
-        ),
+        el("span", "todos-comment-author", isMe(line.from) ? taskUi("you") : `@${line.from}`),
         el("span", "todos-comment-at mono", formatAgo(line.at, now().getTime(), L)),
       );
       item.append(head, el("div", "todos-comment-text", line.text));
@@ -1443,7 +1401,7 @@ export function initTodos(deps: {
     text.textContent =
       share.assignee === undefined
         ? taskUi("nobody")
-        : share.assignee === selfLogin()
+        : isMe(share.assignee)
           ? `@${share.assignee} (${taskUi("you")})`
           : `@${share.assignee}`;
     if (!editable) return;

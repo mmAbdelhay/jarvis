@@ -70,6 +70,14 @@ function build(over: Record<string, unknown> = {}) {
     chatMarkThreadRead: vi.fn(async () => undefined),
     chatMarkThreadsRead: vi.fn(async () => undefined),
     chatPrThreads: vi.fn(async () => []),
+    chatTaskThreads: vi.fn(async () => []),
+    todosDetail: vi.fn(async () => undefined),
+    todosUpdatePoint: vi.fn(async () => ({})),
+    todosAssign: vi.fn(async () => ({ ok: true })),
+    todosMakeOwner: vi.fn(async () => ({ ok: true })),
+    todosUnshare: vi.fn(async () => ({ ok: true })),
+    todosFromMessage: vi.fn(async () => ({ id: "pt1" })),
+    todosShareTargets: vi.fn(async () => ({ convs: [] })),
     collabActivity: vi.fn(async () => ({ entries: [], unread: 0, extra: 0 })),
     collabActivityRead: vi.fn(async () => ({ unread: 0 })),
     onCollabActivity: vi.fn(),
@@ -157,11 +165,12 @@ function build(over: Record<string, unknown> = {}) {
     onOpenInbox: vi.fn(),
     onOpenRoom: vi.fn(),
     onOpenCollabSettings: vi.fn(),
+    onOpenTodos: vi.fn(),
     startCall: vi.fn(async () => undefined),
   };
   const root = document.getElementById("people-root") as HTMLElement;
-  mountPeopleView(root, api as unknown as PeopleApi, opts);
-  return { api, opts, root, handlers };
+  const view = mountPeopleView(root, api as unknown as PeopleApi, opts);
+  return { api, opts, root, handlers, view };
 }
 
 const rowFor = (root: HTMLElement, text: string): HTMLElement => {
@@ -3023,5 +3032,237 @@ describe("people view: PR reviews in the Threads view", () => {
     expect((root.querySelector('.thr-card[data-root="c"]') as HTMLElement).textContent).toContain(
       "Done",
     );
+  });
+});
+
+describe("people view: shared tasks", () => {
+  const TASK = {
+    taskId: "t1",
+    pointId: "pt1",
+    conv: "d1",
+    root: "m1",
+    title: "Fix login redirect",
+    status: "doing" as const,
+    owner: "me",
+    assignee: "bob",
+    subtasks: { done: 2, total: 5 },
+    due: "2026-12-18",
+    waiting: "them" as const,
+    pending: 0,
+    state: "active" as const,
+    unreachable: [] as string[],
+    role: "owner" as const,
+  };
+  const open = async (list: unknown[], over: Record<string, unknown> = {}) => {
+    const built = build({
+      chatList: vi.fn(async () => [conv("d1", ["me", "bob"])]),
+      chatMessages: vi.fn(async () => list),
+      ...over,
+    });
+    await flush();
+    rowFor(built.root, "Bob Test").click();
+    await flush();
+    return built;
+  };
+  const root1 = (over: Record<string, unknown> = {}) =>
+    msg("m1", {
+      mine: true,
+      from: "me",
+      text: "@me shared a task: Fix login redirect\njarvis-task:t1",
+      task: { ...TASK, ...over },
+      replies: 1,
+      lastReplyAt: NOW,
+      repliers: ["bob"],
+    });
+
+  it("task root renders title, status pill, assignee and sub-task bar", async () => {
+    const { root } = await open([root1()]);
+    const card = root.querySelector(".task-card") as HTMLElement;
+    expect(card.querySelector(".task-title")?.textContent).toBe("Fix login redirect");
+    expect(card.querySelector(".task-st--doing")?.textContent).toBe("Doing");
+    expect(card.querySelector(".task-who")?.textContent).toContain("@bob");
+    expect(card.querySelector(".task-prog")?.textContent).toContain("2/5");
+    expect(card.textContent).toContain("Waiting on @bob");
+    expect(card.textContent).toContain("from you");
+    // The readable marker line is replaced by the card.
+    expect(root.textContent).not.toContain("shared a task: Fix login");
+  });
+
+  it("shows can't reach for a member that cannot be reached", async () => {
+    const { root } = await open([root1({ unreachable: ["bob"] })]);
+    expect(root.querySelector(".task-cant")?.textContent).toBe("can't reach");
+    expect(root.querySelector(".task-warn")?.textContent).toContain("@bob");
+  });
+
+  it("quiet task line renders dim and has no Edit", async () => {
+    const { root } = await open([
+      root1(),
+      msg("m2", {
+        mine: true,
+        from: "me",
+        thread: "m1",
+        text: "You set it to doing\njarvis-task-set:x",
+        taskLine: { quiet: true },
+      }),
+      msg("m3", {
+        thread: "m1",
+        text: "Bob assigned this to you\njarvis-task-set:y",
+        taskLine: { quiet: false },
+      }),
+    ]);
+    // The thread's replies show in its panel.
+    root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+    await flush();
+    const quiet = root.querySelector('.task-line[data-id="m2"]') as HTMLElement;
+    expect(quiet.textContent).toContain("You set it to doing");
+    expect(quiet.classList.contains("is-loud")).toBe(false);
+    expect(quiet.textContent).not.toContain("jarvis-task");
+    expect((root.querySelector('.task-line[data-id="m3"]') as HTMLElement).classList).toContain(
+      "is-loud",
+    );
+    expect(root.querySelectorAll(".task-line .chat-hover").length).toBe(0);
+    // Neither the task root (mine) nor its lines offer Edit.
+    expect(root.querySelector('button[aria-label="Edit"]')).toBeNull();
+  });
+
+  it("the thread header writes through the todos channels with the point id", async () => {
+    const { root, api } = await open([root1()], {
+      todosDetail: vi.fn(async () => ({
+        point: { id: "pt1" },
+        children: [
+          { id: "s1", parentId: "pt1", title: "Write tests", status: "todo" },
+          { id: "s2", parentId: "pt1", title: "Ship", status: "done" },
+        ],
+        comments: [],
+        sessions: [],
+      })),
+      todosShareTargets: vi.fn(async () => ({
+        convs: [
+          {
+            conv: "d1",
+            title: "Bob",
+            members: [
+              { login: "me", reachable: true },
+              { login: "bob", reachable: true },
+            ],
+          },
+        ],
+      })),
+    });
+    root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+    await flush();
+    const head = root.querySelector(".pr-head-host .task-card") as HTMLElement;
+    const status = head.querySelector("select.task-select") as HTMLSelectElement;
+    status.value = "blocked";
+    status.dispatchEvent(new Event("change"));
+    expect(api.todosUpdatePoint).toHaveBeenCalledWith("pt1", { status: "blocked" });
+    const boxes = head.querySelectorAll<HTMLInputElement>(".task-sub input");
+    expect(boxes.length).toBe(2);
+    boxes[0]!.checked = true;
+    boxes[0]!.dispatchEvent(new Event("change"));
+    expect(api.todosUpdatePoint).toHaveBeenCalledWith("s1", { status: "done" });
+    (head.querySelector("select.task-assign") as HTMLSelectElement).value = "bob";
+    head.querySelector("select.task-assign")?.dispatchEvent(new Event("change"));
+    expect(api.todosAssign).toHaveBeenCalledWith({ pointId: "pt1", assignee: "bob" });
+    byLabel(head, "Make @bob the owner").click();
+    expect(api.todosMakeOwner).toHaveBeenCalledWith({ pointId: "pt1", login: "bob" });
+    byLabel(head, "Stop sharing").click();
+    byLabel(head, "Stop sharing").click();
+    expect(api.todosUnshare).toHaveBeenCalledWith({ pointId: "pt1" });
+  });
+
+  it("hides the controls when the point is gone (a member who left)", async () => {
+    const { root } = await open([root1({ pointId: undefined, role: "mirror" })]);
+    root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+    await flush();
+    const head = root.querySelector(".pr-head-host .task-card") as HTMLElement;
+    expect(head.querySelector("select")).toBeNull();
+    expect(head.querySelector("button")).toBeNull();
+  });
+
+  it("Add to Todos calls todos:fromMessage with conv and id, and the toast opens it", async () => {
+    const { root, api, opts } = await open([msg("m1", { text: "please look at this" })]);
+    byLabel(root, "More").click();
+    byLabel(root, "Add to Todos").click();
+    await flush();
+    expect(api.todosFromMessage).toHaveBeenCalledWith({ conv: "d1", messageId: "m1" });
+    const toast = root.querySelector(".chat-toast") as HTMLElement;
+    expect(toast.hidden).toBe(false);
+    expect(toast.textContent).toContain("Added to Todos");
+    byLabel(toast, "Open").click();
+    expect(opts.onOpenTodos).toHaveBeenCalledWith("pt1");
+  });
+
+  it("shows a refusal from Add to Todos in the error slot", async () => {
+    const { root } = await open([msg("m1")], {
+      todosFromMessage: vi.fn(async () => {
+        throw new Error("todos:fromMessage: conv");
+      }),
+    });
+    byLabel(root, "More").click();
+    byLabel(root, "Add to Todos").click();
+    await flush();
+    expect(root.textContent).toContain("You are not in that conversation.");
+  });
+
+  it("Tasks chip counts Waiting on me / them / Done", async () => {
+    const t = (id: string, over: Record<string, unknown>) => ({
+      ...TASK,
+      taskId: id,
+      root: id,
+      title: `Task ${id}`,
+      ...over,
+    });
+    const built = build({
+      chatTaskThreads: vi.fn(async () => [
+        t("a", { waiting: "me" }),
+        t("b", { waiting: "them" }),
+        t("c", { waiting: "them" }),
+        t("d", { waiting: "none", status: "done" }),
+      ]),
+    });
+    await flush();
+    built.root.querySelector<HTMLElement>("[data-threads]")?.click();
+    await flush();
+    const chip = (id: string) =>
+      built.root.querySelector<HTMLElement>(`.thr-chip[data-filter="${id}"]`) as HTMLElement;
+    expect(chip("tasks").textContent).toContain("4");
+    chip("tasks").click();
+    expect(chip("task-me").textContent).toContain("1");
+    expect(chip("task-them").textContent).toContain("2");
+    expect(chip("task-done").textContent).toContain("1");
+    const rows = () =>
+      [...built.root.querySelectorAll<HTMLElement>(".thr-card--task")].map(
+        (c) => c.dataset["root"],
+      );
+    expect(rows()).toEqual(["a", "b", "c", "d"]);
+    chip("task-them").click();
+    expect(rows()).toEqual(["b", "c"]);
+    chip("task-done").click();
+    expect(rows()).toEqual(["d"]);
+  });
+
+  it("hides the Tasks chip when there are no shared tasks", async () => {
+    const built = build();
+    await flush();
+    built.root.querySelector<HTMLElement>("[data-threads]")?.click();
+    await flush();
+    expect(built.root.querySelector('.thr-chip[data-filter="tasks"]')).toBeNull();
+  });
+
+  it("openMessage selects the conversation and flashes the message", async () => {
+    const scroll = vi.fn();
+    (HTMLElement.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = scroll;
+    const built = build({
+      chatList: vi.fn(async () => [conv("d1", ["me", "bob"])]),
+      chatMessages: vi.fn(async () => [msg("m1"), msg("m2", { text: "the one" })]),
+    });
+    await flush();
+    built.view.openMessage("d1", "m2");
+    await flush();
+    const row = built.root.querySelector('[data-id="m2"]') as HTMLElement;
+    expect(row.classList.contains("is-flash")).toBe(true);
+    expect(scroll).toHaveBeenCalled();
+    expect(built.root.querySelector('[data-id="m1"]')?.classList.contains("is-flash")).toBe(false);
   });
 });

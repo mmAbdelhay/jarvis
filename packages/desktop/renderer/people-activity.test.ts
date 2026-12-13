@@ -68,6 +68,17 @@ describe("Activity bell and popover", () => {
     expect(h.api.collabActivity).toHaveBeenLastCalledWith({ filter: "unread", limit: 50 });
   });
 
+  it("has a Tasks filter that asks the laptop for task lines", async () => {
+    const h = harness([entry("a", { kind: "task", title: "@bob updated a shared task" })]);
+    h.act.button.click();
+    await flush();
+    const chip = h.act.popover.querySelector('[data-filter="task"]') as HTMLButtonElement;
+    expect(chip.textContent).toBe("Tasks");
+    chip.click();
+    await flush();
+    expect(h.api.collabActivity).toHaveBeenLastCalledWith({ filter: "task", limit: 50 });
+  });
+
   it("Show more pages with the last line's id until a short page", async () => {
     const page = (from: number, n: number) =>
       Array.from({ length: n }, (_, i) => entry(`e${from + i}`));

@@ -600,6 +600,9 @@ function wireNav(): void {
             showView("workspace");
           },
           onOpenCollabSettings: openCollabSettings,
+          // A task card's "Open in Todos" and the Add to Todos toast: the Todos view on the point.
+          onOpenTodos: (pointId) =>
+            window.dispatchEvent(new CustomEvent("jarvis:open-todos", { detail: pointId })),
         });
       } catch (error) {
         console.error(`people view did not initialise: ${String(error)}`);
@@ -664,7 +667,16 @@ function wireNav(): void {
   // counts today's work before the page is opened, then on every push.
   let todos: TodosView | undefined;
   try {
-    todos = initTodos({ api: window.jarvis, openSession });
+    todos = initTodos({
+      api: window.jarvis,
+      openSession,
+      // "From chat": the People view on that conversation, flashing the message.
+      openMessage: (conv, messageId) => {
+        releaseVoice();
+        showView("people");
+        people?.openMessage(conv, messageId);
+      },
+    });
     void todos.refresh();
   } catch {
     // The Todos page's own markup is absent in this harness.

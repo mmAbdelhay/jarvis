@@ -45,6 +45,14 @@ export type PeopleApi = Pick<
   | "collabActivityRead"
   | "onCollabActivity"
   | "chatPrThreads"
+  | "chatTaskThreads"
+  | "todosDetail"
+  | "todosUpdatePoint"
+  | "todosAssign"
+  | "todosMakeOwner"
+  | "todosUnshare"
+  | "todosFromMessage"
+  | "todosShareTargets"
   | "chatPrTrack"
   | "chatPrSetState"
   | "chatCreateGroup"
@@ -107,6 +115,8 @@ export type PeopleOpts = {
   onOpenRoom?(project: string): void;
   /** Sign in with no GitHub app to sign in with: opens Settings → Collaboration instead. */
   onOpenCollabSettings?(): void;
+  /** A task card's "Open in Todos" and the "Add to Todos" toast: the Todos page on that point. */
+  onOpenTodos?(pointId: string): void;
 };
 
 export type Selection = { kind: "direct"; login: string } | { kind: "group"; conv: string };
@@ -144,6 +154,8 @@ export type PeopleState = {
   threadsOpen: boolean;
   /** A thread to open as soon as its conversation has loaded (Threads list, notification). */
   pendingThread?: { conv: string; root: string };
+  /** A message to scroll to and flash once its conversation has loaded (the Todos "From chat" link). */
+  pendingMessage?: { conv: string; id: string };
   /** Read-only shares: what I give, what I receive, which viewers are open, and their text. */
   shares: WorkShare[];
   viewing: WorkViewing[];
@@ -194,6 +206,8 @@ export type Ctx = {
   select(next: Selection): void;
   /** Opens a conversation with one of its threads' panels showing. */
   openThread(conv: string, root: string): void;
+  /** Opens a conversation and flashes one of its messages. */
+  openMessage(conv: string, id: string): void;
   /** The Threads view in the middle column. */
   showThreads(): void;
   /** A conversation, thread or person from a notification or an Activity line. */

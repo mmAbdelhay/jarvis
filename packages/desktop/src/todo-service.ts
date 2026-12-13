@@ -45,6 +45,8 @@ export type TodoSnapshot = {
   shares: Record<string, ShareInfo>;
   // The chat message a point was made from, by point id.
   sources: Record<string, { conv: string; messageId: string }>;
+  // My signed-in GitHub login, once sharing is wired (the renderer has no other way to know it).
+  self?: string;
   // Set when todos.db could not be opened: everything above is empty.
   unavailable?: boolean;
   reason?: string;
@@ -329,6 +331,7 @@ export function createTodoService(deps: {
       tags,
       shares,
       sources,
+      ...(sharing?.self() === undefined ? {} : { self: sharing.self() }),
     };
   }
 

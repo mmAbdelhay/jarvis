@@ -10,7 +10,7 @@ import type { CollabAlert } from "../collab-alert-types.js";
 
 export type ActivityKind = "message" | "mention" | "thread" | "pr" | "task" | "call" | "request";
 
-export type ActivityFilter = "all" | "unread" | "mention" | "thread" | "pr" | "call";
+export type ActivityFilter = "all" | "unread" | "mention" | "thread" | "pr" | "task" | "call";
 
 export type ActivityEntry = {
   id: string;

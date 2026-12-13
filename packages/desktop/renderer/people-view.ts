@@ -50,6 +50,8 @@ export function mountPeopleView(
   openDirect(login: string, draft?: string): void;
   /** A notification was clicked: that conversation, or that person's 1:1, and a thread's panel. */
   open(target: { conv?: string; login?: string; thread?: string }): void;
+  /** That conversation, scrolled to the message and flashing it (the Todos "From chat" link). */
+  openMessage(conv: string, messageId: string): void;
   /** The conversation shown now, when the view is in sight. */
   viewing(): string | undefined;
   /** The thread whose panel is open in that conversation, when it is in sight. */
@@ -127,6 +129,10 @@ export function mountPeopleView(
         ctx.select({ kind: "direct", login: lc(other) });
       }
     },
+    openMessage(conv, id) {
+      s.pendingMessage = { conv, id };
+      ctx.open({ conv });
+    },
     showThreads() {
       s.threadsOpen = true;
       if (s.tab === "calls") s.tab = "chats";
@@ -170,6 +176,11 @@ export function mountPeopleView(
         if (pending?.conv === summary.id) {
           delete s.pendingThread;
           thread.openThread(pending.root);
+        }
+        const want2 = s.pendingMessage;
+        if (want2?.conv === summary.id) {
+          delete s.pendingMessage;
+          thread.jump(want2.id);
         }
       }
     },
@@ -513,6 +524,7 @@ export function mountPeopleView(
       if (draft !== undefined) thread.setDraft(draft);
     },
     open: openTarget,
+    openMessage: (conv, id) => ctx.openMessage(conv, id),
     viewing: viewingNow,
     viewingThread: viewingThreadNow,
   };

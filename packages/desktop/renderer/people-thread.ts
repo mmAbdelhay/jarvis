@@ -7,10 +7,11 @@
 // nodes with textContent only; names and logins are cleaned and isolated in <bdi>; GIFs and clips
 // arrive as data/blob URLs the core fetched or read, never as remote URLs in the page.
 import { hostPlatform } from "./keys.js";
-import type { Contact, Grant } from "@jarvis/core";
+import type { Contact, Grant, Point } from "@jarvis/core";
 import type { ChatMessageView, ScheduledView } from "../src/core/collab-chat.js";
+import type { TaskView } from "../src/core/collab-tasks.js";
 import type { TransferView } from "../src/core/collab-files.js";
-import { PRIMARY_LANGUAGE } from "../src/messages.js";
+import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import {
   type ClipKind,
   type ClipTarget,
@@ -34,6 +35,8 @@ import {
 } from "./chat-markup.js";
 import { REASONS, cleanText, formatSize } from "./collab-text.js";
 import { type PrActions, isTracked, prHeader, prMarkerChip, prOffer, prPill } from "./people-pr.js";
+import { type TaskActions, taskCard, taskHeader, taskLineRow } from "./people-task.js";
+import { refusalOf } from "./task-refusal.js";
 import { icon } from "./collab-icons.js";
 import { avatar, bdi } from "./collab-ui.js";
 import { contactDisplay, contactLine, renderOooBanner } from "./status-ui.js";
@@ -116,6 +119,8 @@ export type PeopleThread = {
   openThreadId(): string | undefined;
   /** Opens a thread's panel; its first message must be in the loaded messages. */
   openThread(root: string): void;
+  /** Scrolls to a message and flashes it (a thread reply opens its thread's panel). */
+  jump(id: string): void;
   /** The Activity log changed (a PR turn found by polling): an open thread reads its lines again. */
   activityChanged(): void;
   /** Chat zoom, a step up (1), down (-1) or back to 100% (0): ⌘+ ⌘− ⌘0 inside People. */
@@ -282,6 +287,7 @@ export function createThread(ctx: Ctx): PeopleThread {
   let deferSide = false;
   let lastSideKey = "";
   let lastSideCount = 0;
+  let taskHeaderGen = 0;
   const shown = (): boolean =>
     root.closest("[hidden]") === null && document.visibilityState !== "hidden";
   const focused = (): boolean => typeof document.hasFocus !== "function" || document.hasFocus();
@@ -1076,6 +1082,66 @@ export function createThread(ctx: Ctx): PeopleThread {
     editComposer.input.setSelectionRange(m.text.length, m.text.length);
   };
 
+  const taskUi = (key: Parameters<typeof MESSAGES.taskUi>[0], login = ""): string =>
+    MESSAGES.taskUi(key, PRIMARY_LANGUAGE, login);
+  const toastBox = el("div", "chat-toast");
+  toastBox.setAttribute("role", "status");
+  toastBox.hidden = true;
+  root.append(toastBox);
+  let toastTimer: ReturnType<typeof setTimeout> | undefined;
+  /** A short notice at the foot of the chat, with one optional action. */
+  const toast = (text: string, action?: { label: string; run: () => void }): void => {
+    clearTimeout(toastTimer);
+    toastBox.replaceChildren(el("span", undefined, text));
+    if (action !== undefined) {
+      const b = el("button", "chat-toast-act", action.label);
+      b.type = "button";
+      b.addEventListener("click", () => {
+        toastBox.hidden = true;
+        action.run();
+      });
+      toastBox.append(b);
+    }
+    toastBox.hidden = false;
+    toastTimer = setTimeout(() => {
+      toastBox.hidden = true;
+    }, 6000);
+  };
+  /** "Add to Todos": a private point made from this message, with a toast that opens it. */
+  const addToTodos = (m: ChatMessageView): void => {
+    const conv = convId();
+    if (conv === undefined) return;
+    ctx.api.todosFromMessage({ conv, messageId: m.id }).then(
+      (point) =>
+        toast(taskUi("addedToTodos"), {
+          label: taskUi("open"),
+          run: () => ctx.opts.onOpenTodos?.(point.id),
+        }),
+      (error) => ctx.fail(refusalOf(error).text),
+    );
+  };
+
+  /** What the task card's controls do for the task `t` (its writes go through the Todos
+   *  channels; the chat is read again after, which is when the card shows the change). */
+  const taskActions = (t: TaskView): TaskActions => {
+    const id = t.pointId ?? "";
+    const run = (p: Promise<unknown>): void => {
+      p.then(
+        () => ctx.loadThread(),
+        (error) => ctx.fail(refusalOf(error).text),
+      );
+    };
+    return {
+      openInTodos: (pointId) => ctx.opts.onOpenTodos?.(pointId),
+      setStatus: (status) => run(ctx.api.todosUpdatePoint(id, { status })),
+      setSubDone: (sub, done) =>
+        run(ctx.api.todosUpdatePoint(sub, { status: done ? "done" : "todo" })),
+      assign: (assignee) => run(ctx.api.todosAssign({ pointId: id, assignee })),
+      makeOwner: (login) => run(ctx.api.todosMakeOwner({ pointId: id, login })),
+      unshare: () => run(ctx.api.todosUnshare({ pointId: id })),
+    };
+  };
+
   const moreMenu = (m: ChatMessageView, anchor: HTMLElement): void => {
     const conv = convId();
     if (conv === undefined) return;
@@ -1117,6 +1183,14 @@ export function createThread(ctx: Ctx): PeopleThread {
         item(T().prTrack, () => {
           closeFloat();
           prActions(m).track(true);
+        }),
+      );
+    }
+    if (!m.deleted) {
+      items.push(
+        item(taskUi("addToTodos"), () => {
+          closeFloat();
+          addToTodos(m);
         }),
       );
     }
@@ -1166,7 +1240,8 @@ export function createThread(ctx: Ctx): PeopleThread {
     };
     b(T().react, "☺", (me) => reactPicker(m, me));
     if (!inThread) b(T().replyThread, ICONS.thread(), () => openThreadPanel(m.id));
-    if (m.mine && m.prMarker === undefined) b(T().edit, ICONS.edit(), () => startEdit(m, inThread));
+    if (m.mine && m.prMarker === undefined && m.task === undefined && m.taskLine === undefined)
+      b(T().edit, ICONS.edit(), () => startEdit(m, inThread));
     b(m.pinned ? T().unpin : T().pin, ICONS.pin(), () => {
       const conv = convId();
       if (conv !== undefined) act(ctx.api.chatPin({ conv, id: m.id, on: !m.pinned }));
@@ -1612,6 +1687,13 @@ export function createThread(ctx: Ctx): PeopleThread {
   };
 
   const messageRow = (m: ChatMessageView, o: RowOpts): HTMLElement => {
+    // A routine task change is one dim line (no bubble, no actions); one that concerns me stands out.
+    if (m.taskLine !== undefined && !m.deleted) {
+      const line = taskLineRow(cleanText(hideMarkerLines(m.text), 300), m.taskLine.quiet, m.at);
+      line.dataset["id"] = m.id;
+      if (flash === m.id) line.classList.add("is-flash");
+      return line;
+    }
     const { row, col } = rowShell(m.mine, m.from, o);
     row.dataset["id"] = m.id;
     if (flash === m.id) row.classList.add("is-flash");
@@ -1619,7 +1701,17 @@ export function createThread(ctx: Ctx): PeopleThread {
       row.classList.add("chat-msg--reply");
       col.append(el("div", "chat-reply-note", T().inThread));
     }
-    col.append(content(m, o.inThread));
+    // A shared task's first message is its card (the thread panel shows the card as the header).
+    if (m.task !== undefined && !m.deleted && !o.inThread) {
+      const task = m.task;
+      col.append(
+        taskCard(task, {
+          self: selfLogin(),
+          open: () =>
+            task.pointId === undefined ? undefined : ctx.opts.onOpenTodos?.(task.pointId),
+        }),
+      );
+    } else col.append(content(m, o.inThread));
     // A PR review thread: its status under the first message, an offer to track under a link.
     if (m.pr !== undefined && !m.deleted && !o.inThread) {
       if (isTracked(m.pr)) col.append(prPill(m.pr));
@@ -1806,7 +1898,43 @@ export function createThread(ctx: Ctx): PeopleThread {
     );
     const prHost = sidePr;
     const parentPr = parent.pr;
-    if (parentPr !== undefined && (parentPr.mode === "tracking" || parentPr.mode === "offered")) {
+    const parentTask = parent.deleted ? undefined : parent.task;
+    if (parentTask !== undefined) {
+      prHost.hidden = false;
+      const paint = (extra: { subs?: Point[]; members?: string[] } = {}): void =>
+        prHost.replaceChildren(
+          taskHeader(parentTask, {
+            self: selfLogin(),
+            actions: taskActions(parentTask),
+            ...extra,
+          }),
+        );
+      paint();
+      const pointId = parentTask.pointId;
+      if (pointId !== undefined && parentTask.state === "active") {
+        const stamp = ++taskHeaderGen;
+        void Promise.all([
+          ctx.api.todosDetail(pointId),
+          ctx.api.todosShareTargets({ pointId }),
+        ]).then(
+          ([detail, targets]) => {
+            if (stamp !== taskHeaderGen || openThread !== parent.id) return;
+            const members = targets.convs
+              .find((c) => c.conv === parentTask.conv)
+              ?.members.filter((x) => x.reachable)
+              .map((x) => x.login);
+            paint({
+              subs: (detail?.children ?? []).filter((c) => c.parentId === pointId),
+              ...(members === undefined ? {} : { members }),
+            });
+          },
+          () => undefined,
+        );
+      }
+    } else if (
+      parentPr !== undefined &&
+      (parentPr.mode === "tracking" || parentPr.mode === "offered")
+    ) {
       prHost.hidden = false;
       prHost.replaceChildren(
         prHeader(parentPr, {
@@ -2617,6 +2745,7 @@ export function createThread(ctx: Ctx): PeopleThread {
     isAtBottom: () => (shown() ? isAtBottom(thread) : stick),
     scrollToLatest,
     openThreadId: () => openThread,
+    jump: (id) => jumpTo(id),
     activityChanged() {
       markedActivity = "";
       markOpenThreadRead();

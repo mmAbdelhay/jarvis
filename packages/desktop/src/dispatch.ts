@@ -2371,9 +2371,11 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       const filter = o["filter"];
       if (
         filter !== undefined &&
-        !(["all", "unread", "mention", "thread", "pr", "call"] as unknown[]).includes(filter)
+        !(["all", "unread", "mention", "thread", "pr", "task", "call"] as unknown[]).includes(
+          filter,
+        )
       ) {
-        throw new Error("filter must be all, unread, mention, thread, pr or call");
+        throw new Error("filter must be all, unread, mention, thread, pr, task or call");
       }
       const limit = o["limit"];
       if (

@@ -3,6 +3,7 @@
 // and "Mark all read". A click opens the message or thread and reads that line.
 // Everything in a line (names, previews) came from a contact: textContent only.
 import type { ActivityEntry, ActivityFilter } from "../src/core/collab-activity.js";
+import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { hideMarkerLines } from "./chat-markup.js";
 import { cleanText } from "./collab-text.js";
 import { icon } from "./collab-icons.js";
@@ -18,6 +19,7 @@ export const ACTIVITY_CHIPS: Chip[] = [
   { id: "mention", label: () => T().activityMentions },
   { id: "thread", label: () => T().activityThreads },
   { id: "pr", label: () => T().activityPrs },
+  { id: "task", label: () => MESSAGES.taskUi("tasks", PRIMARY_LANGUAGE) },
   { id: "call", label: () => T().activityCalls },
 ];
 

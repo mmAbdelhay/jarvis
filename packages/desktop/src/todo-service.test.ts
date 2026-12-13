@@ -347,6 +347,12 @@ describe("shared points", () => {
     svc.attachTasks(sharing);
   });
 
+  it("the snapshot carries my signed-in login, and none when signed out", () => {
+    expect(svc.snapshot().self).toBe("alice");
+    me = undefined;
+    expect(svc.snapshot().self).toBeUndefined();
+  });
+
   const owned = (over: Partial<Parameters<typeof store.putShare>[0]> = {}) => {
     const p = store.addPoint({ listId: listNamed("jarvis").id, title: "Mine" });
     store.putShare({

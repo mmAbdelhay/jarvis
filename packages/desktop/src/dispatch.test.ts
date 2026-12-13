@@ -2230,6 +2230,8 @@ describe("dispatch table: collab", () => {
       });
       await call(table, "collab:activity", { filter: "pr", limit: 5 });
       expect(activity.list).toHaveBeenLastCalledWith({ filter: "pr", limit: 5 });
+      await call(table, "collab:activity", { filter: "task" });
+      expect(activity.list).toHaveBeenLastCalledWith({ filter: "task" });
       await expect(call(table, "collab:activity", { filter: "x" })).rejects.toThrow();
       await expect(call(table, "collab:activity", { limit: 0 })).rejects.toThrow();
       await call(table, "collab:activityRead", { id: "a1" });

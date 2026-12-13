@@ -1947,13 +1947,16 @@ describe("shared points", () => {
 
   it("shows (you) on my own assignment and in the thread", async () => {
     const mine = point({ id: "mir", title: "Mirror" });
-    const snap = sharedSnap(
-      {
-        own: share({ owner: "me1" }),
-        mir: share({ role: "mirror", owner: "sara", assignee: "me1" }),
-      },
-      [OWNED, mine],
-    );
+    const snap = {
+      ...sharedSnap(
+        {
+          own: share({ owner: "me1" }),
+          mir: share({ role: "mirror", owner: "sara", assignee: "me1" }),
+        },
+        [OWNED, mine],
+      ),
+      self: "Me1",
+    };
     const detail = detailOf(mine, {
       thread: [{ id: "m", from: "me1", at: 1, text: "on it", quiet: false }],
     });
