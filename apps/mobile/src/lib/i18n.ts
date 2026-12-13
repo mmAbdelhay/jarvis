@@ -2455,6 +2455,16 @@ export const STRINGS = {
   "todos.commentPlaceholder": { en: "Write a comment…", ar: "اكتب تعليقًا…" },
   "todos.commentLabel": { en: "Comment", ar: "تعليق" },
   "todos.send": { en: "Send", ar: "إرسال" },
+  "todos.offline": {
+    en: "Offline — changes will sync when your laptop is back",
+    ar: "غير متصل — ستتم مزامنة التغييرات عند عودة حاسوبك",
+  },
+  "todos.pending": { en: "Waiting", ar: "بالانتظار" },
+  "todos.waiting": { en: "Waiting to sync", ar: "بانتظار المزامنة" },
+  "todos.syncDropped": {
+    en: "{n} change(s) could not be synced and were dropped. Tap to dismiss",
+    ar: "تعذّرت مزامنة {n} من التغييرات وتم تجاهلها. اضغط للإغلاق",
+  },
   "claude.chat": { en: "Chat", ar: "محادثة" },
   "claude.term": { en: "Term", ar: "الطرفية" },
   "claude.viewToggle": { en: "Chat or terminal", ar: "المحادثة أو الطرفية" },

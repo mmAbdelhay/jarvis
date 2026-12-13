@@ -15,7 +15,16 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScreenHeader } from "@/components/ScreenHeader";
 import { SegmentTabs } from "@/components/SegmentTabs";
-import { checkLabel, dueChipTone, priorityTone, TodoCheck, TodoChip } from "@/components/TodoParts";
+import {
+  checkLabel,
+  dueChipTone,
+  OfflineLine,
+  PendingRow,
+  priorityTone,
+  SyncDroppedLine,
+  TodoCheck,
+  TodoChip,
+} from "@/components/TodoParts";
 import { useWidePanelTitle, WidePanel } from "@/components/WidePanel";
 import { WideShell } from "@/components/WideShell";
 import { t } from "@/lib/i18n";
@@ -23,7 +32,8 @@ import { keyboardAvoidingBehavior, keyboardBottomPadding } from "@/lib/keyboard-
 import { useLanguage } from "@/lib/language-context";
 import { useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
-import { createTodosStore, type PointDetailView, type TodosState } from "@/lib/todos-store";
+import { createAppTodosStore } from "@/lib/todos-shared";
+import type { PointDetailView, TodosState } from "@/lib/todos-store";
 import {
   canAddSubtask,
   commentTime,
@@ -49,7 +59,7 @@ export default function TodoPointRoute() {
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
   const wide = useLayoutClass().kind === "wide";
-  const store = useMemo(() => createTodosStore({ client }), [client]);
+  const store = useMemo(() => createAppTodosStore(client), [client]);
   const [state, setState] = useState<TodosState>({ ...store.state });
   const [subtask, setSubtask] = useState("");
   const [comment, setComment] = useState("");
@@ -114,6 +124,8 @@ export default function TodoPointRoute() {
     if (ok) setComment((current) => (current.trim() === sent ? "" : current));
   };
   const now = new Date();
+  const pendingChildren = (state.pending?.points ?? []).filter((p) => p.parentId === id);
+  const pendingComments = (state.pending?.comments ?? []).filter((c) => c.pointId === id);
   const progress = subtaskProgress(detail?.children ?? []);
   const due = point === undefined ? undefined : dueView(point.due, now, language);
   const crumb = point === undefined ? "" : listName(state.snapshot, point.listId);
@@ -172,6 +184,14 @@ export default function TodoPointRoute() {
               </View>
             )}
             {loading && <ActivityIndicator color={theme.colors.accent} />}
+            {state.offline === true && <OfflineLine language={language} />}
+            {state.notice !== undefined && (
+              <SyncDroppedLine
+                language={language}
+                count={state.notice.count}
+                onDismiss={store.clearNotice}
+              />
+            )}
             {point !== undefined && detail !== undefined && (
               <>
                 {crumb !== "" && <Text style={styles.crumb}>{crumb}</Text>}
@@ -256,6 +276,16 @@ export default function TodoPointRoute() {
                       </Pressable>
                     </View>
                   ))}
+                  {pendingChildren.map((child) => (
+                    <PendingRow
+                      key={child.id}
+                      language={language}
+                      title={child.title}
+                      done={child.status === "done"}
+                      size={20}
+                      onCheck={() => void store.setDone(child.id, child.status !== "done")}
+                    />
+                  ))}
                   {showSubtaskInput && (
                     <TextInput
                       value={subtask}
@@ -289,13 +319,21 @@ export default function TodoPointRoute() {
                   <Text style={styles.label}>
                     {t(language, "todos.thread").toUpperCase()} · {detail.comments.length}
                   </Text>
-                  {detail.comments.length === 0 && (
+                  {detail.comments.length === 0 && pendingComments.length === 0 && (
                     <Text style={styles.empty}>{t(language, "todos.noComments")}</Text>
                   )}
                   {detail.comments.map((c) => (
                     <View key={c.id} style={styles.comment}>
                       <Text style={styles.meta}>
                         {c.author} · {commentTime(c.at, now, language)}
+                      </Text>
+                      <Text style={styles.body}>{c.text}</Text>
+                    </View>
+                  ))}
+                  {pendingComments.map((c) => (
+                    <View key={c.opId} style={styles.comment}>
+                      <Text style={styles.meta}>
+                        me · {t(language, "todos.pending")}
                       </Text>
                       <Text style={styles.body}>{c.text}</Text>
                     </View>

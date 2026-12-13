@@ -89,6 +89,48 @@ export function TodoChips(props: { language: Language; row: RowModel; showProgre
   );
 }
 
+/** The one line shown while the phone is offline. */
+export function OfflineLine(props: { language: Language }) {
+  return <Text style={styles.offline}>{t(props.language, "todos.offline")}</Text>;
+}
+
+/** After a sync that dropped changes; tapping dismisses it. */
+export function SyncDroppedLine(props: { language: Language; count: number; onDismiss(): void }) {
+  return (
+    <Pressable accessibilityRole="button" onPress={props.onDismiss}>
+      <Text style={styles.dropped}>
+        {t(props.language, "todos.syncDropped", { n: props.count })}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** A change waiting in the queue: a check, the title and a small pending chip. */
+export function PendingRow(props: {
+  language: Language;
+  title: string;
+  done: boolean;
+  size?: number;
+  onCheck(): void;
+}) {
+  return (
+    <View style={styles.pendingRow}>
+      <TodoCheck
+        done={props.done}
+        size={props.size}
+        label={checkLabel(props.language, props.done, props.title)}
+        onPress={props.onCheck}
+      />
+      <View style={styles.rowBody}>
+        <Text style={[styles.title, props.done && styles.titleDone]}>{props.title}</Text>
+        <View style={styles.chips}>
+          <TodoChip label={t(props.language, "todos.pending")} tone="muted" />
+        </View>
+      </View>
+    </View>
+  );
+}
+
 /**
  * One point: check, a ▸/▾ toggle when it has sub-tasks, priority, title, tag
  * chips, progress and due. Sub-tasks show inline while expanded.
@@ -159,6 +201,26 @@ export function TodoRow(props: {
 }
 
 const styles = StyleSheet.create({
+  offline: {
+    ...theme.type.meta,
+    color: theme.colors.warning,
+    writingDirection: "auto",
+    textAlign: "auto",
+  },
+  dropped: {
+    ...theme.type.meta,
+    color: theme.colors.danger,
+    writingDirection: "auto",
+    textAlign: "auto",
+  },
+  pendingRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+    padding: 12,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.surface,
+  },
   chip: {
     paddingHorizontal: 8,
     paddingVertical: 2,

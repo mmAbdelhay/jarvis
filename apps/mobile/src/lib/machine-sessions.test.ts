@@ -922,6 +922,14 @@ describe("forget", () => {
     });
   });
 
+  it("clears the todos cache when a machine is forgotten", async () => {
+    const onForgotten = vi.fn();
+    const h = machinesHarness({ ids: [A_ID, B_ID], onForgotten });
+    await h.start();
+    await h.sessions.forget(A_ID, "unpair");
+    expect(onForgotten).toHaveBeenCalledTimes(1);
+  });
+
   it("unpair with one other: stays on the other with no notice", async () => {
     const h = machinesHarness({ ids: [A_ID, B_ID] });
     await h.start();

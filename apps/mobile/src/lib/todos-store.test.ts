@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { RpcResult } from "./rpc-client";
+import type { ClientState, RpcResult } from "./rpc-client";
+import { createTodosOffline, type CacheFile } from "./todos-offline";
 import { createTodosStore } from "./todos-store";
 
 function ok(value: unknown): RpcResult {
@@ -12,7 +13,18 @@ function remote(text: string): RpcResult {
 
 function fakeClient(handler: (channel: string, args: unknown[]) => RpcResult | Promise<RpcResult>) {
   const pushes = new Map<string, (payload: unknown) => void>();
+  const stateHandlers = new Set<(state: ClientState, detail: object) => void>();
+  let current: ClientState = "open";
   return {
+    state: (): ClientState => current,
+    onState: vi.fn((h: (state: ClientState, detail: object) => void) => {
+      stateHandlers.add(h);
+      return () => stateHandlers.delete(h);
+    }),
+    setState(next: ClientState) {
+      current = next;
+      for (const h of [...stateHandlers]) h(next, {});
+    },
     call: vi.fn(async (channel: string, args: unknown[]) => handler(channel, args)),
     onPush: vi.fn((channel: string, h: (payload: unknown) => void) => {
       pushes.set(channel, h);
@@ -302,5 +314,109 @@ describe("todos store", () => {
     store.clearError();
     expect(store.state.error).toBeUndefined();
     expect(cb).toHaveBeenCalledTimes(1);
+  });
+});
+
+function memoryFile(initial?: string): CacheFile & { text: string | undefined } {
+  const file = {
+    text: initial,
+    async read() {
+      return file.text;
+    },
+    async write(text: string) {
+      file.text = text;
+    },
+  };
+  return file;
+}
+
+const flushAsync = async () => {
+  for (let i = 0; i < 30; i++) await Promise.resolve();
+};
+
+describe("todos store offline", () => {
+  it("queues instead of calling while not open", async () => {
+    const client = fakeClient(() => ok(snapshot));
+    client.setState("closed");
+    const offline = createTodosOffline(memoryFile());
+    const store = createTodosStore({ client, offline });
+    expect(await store.quickAdd("Buy milk")).toBe(true);
+    expect(client.call).not.toHaveBeenCalled();
+    expect(offline.queue()).toHaveLength(1);
+    expect(store.state.pending?.points[0]).toMatchObject({ title: "Buy milk" });
+  });
+
+  it("serves cached snapshot when offline", async () => {
+    const file = memoryFile();
+    const online = fakeClient((channel) =>
+      channel === "todos:detail" ? ok(detail("a")) : ok(snapshot),
+    );
+    const offlineA = createTodosOffline(file);
+    const first = createTodosStore({ client: online, offline: offlineA });
+    await first.load();
+    await first.openPoint("a");
+    await offlineA.flush();
+    const client = fakeClient(() => ok(snapshot));
+    client.setState("closed");
+    const store = createTodosStore({ client, offline: createTodosOffline(file) });
+    await store.load();
+    await store.openPoint("a");
+    expect(store.state.snapshot).toEqual(first.state.snapshot);
+    expect(store.state.detail?.point.id).toBe("a");
+    expect(store.state.offline).toBe(true);
+    expect(store.state.error).toBeUndefined();
+    expect(client.call).not.toHaveBeenCalled();
+  });
+
+  it("keeps loadFailed with no cache and for a never cached detail", async () => {
+    const client = fakeClient(() => ok(snapshot));
+    client.setState("closed");
+    const store = createTodosStore({ client, offline: createTodosOffline(memoryFile()) });
+    await store.load();
+    expect(store.state.error?.code).toBe("loadFailed");
+    await store.openPoint("zzz");
+    expect(store.state.detail).toBeUndefined();
+    expect(store.state.error?.code).toBe("loadFailed");
+  });
+
+  it("keeps today's inline error when a live call fails and queues nothing", async () => {
+    const client = fakeClient((channel) =>
+      channel === "todos:snapshot"
+        ? ok(snapshot)
+        : ({ ok: false, error: { kind: "timeout" } } as RpcResult),
+    );
+    const offline = createTodosOffline(memoryFile());
+    const store = createTodosStore({ client, offline });
+    expect(await store.quickAdd("x")).toBe(false);
+    expect(store.state.error?.code).toBe("addFailed");
+    expect(offline.queue()).toHaveLength(0);
+  });
+
+  it("replays on the transition to open and reloads", async () => {
+    const client = fakeClient((channel) =>
+      channel === "todos:quickAdd" ? ok({ id: "real" }) : ok(snapshot),
+    );
+    client.setState("closed");
+    const offline = createTodosOffline(memoryFile());
+    const store = createTodosStore({ client, offline });
+    store.subscribe(() => undefined);
+    await store.quickAdd("Buy milk");
+    client.call.mockClear();
+    client.setState("open");
+    await flushAsync();
+    expect(client.call.mock.calls.map((c) => c[0])).toEqual(["todos:quickAdd", "todos:snapshot"]);
+    expect(offline.queue()).toHaveLength(0);
+    expect(store.state.offline).toBe(false);
+  });
+
+  it("applies a status change to the cached view while offline", async () => {
+    const client = fakeClient(() => ok(snapshot));
+    const offline = createTodosOffline(memoryFile());
+    const store = createTodosStore({ client, offline });
+    await store.load();
+    client.setState("closed");
+    await store.setDone("a", true);
+    expect(store.state.snapshot?.points.find((p) => p.id === "a")?.status).toBe("done");
+    expect(store.state.snapshot?.today.today[0]?.status).toBe("done");
   });
 });

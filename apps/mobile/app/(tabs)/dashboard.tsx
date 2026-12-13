@@ -38,7 +38,8 @@ import { loadProjectChoices } from "@/lib/new-session";
 import { loadScreenMachine } from "@/lib/machine-store-instance";
 import { createReviewsStore, type ReviewListItem, reviewRoute } from "@/lib/reviews-store";
 import { useConnectionStore, useMachineId, useRpcClient } from "@/lib/rpc-context";
-import { createTodosStore, type TodosState } from "@/lib/todos-store";
+import { createAppTodosStore } from "@/lib/todos-shared";
+import type { TodosState } from "@/lib/todos-store";
 import { useReconnectReload } from "@/lib/use-reconnect-reload";
 import { usePhoneUpdateSelect } from "@/lib/phone-update-context";
 import type { PhoneUpdateView } from "@/lib/phone-update-types";
@@ -78,7 +79,7 @@ export default function DashboardScreen() {
   const reviewsStore = useMemo(() => createReviewsStore({ client }), [client]);
   const [reviews, setReviews] = useState<ReviewListItem[] | undefined>(undefined);
   // TODOS next to REVIEWS: the laptop's Today points, live via todos:changed.
-  const todosStore = useMemo(() => createTodosStore({ client }), [client]);
+  const todosStore = useMemo(() => createAppTodosStore(client), [client]);
   const [todos, setTodos] = useState<TodosState>({});
   useReconnectReload(() => void todosStore.load());
   // Keep awake: the laptop's stay-awake switch, live via awake:changed.
@@ -260,6 +261,7 @@ export default function DashboardScreen() {
       snapshot={todos.snapshot}
       now={new Date(now)}
       failed={todos.error?.code === "updateFailed"}
+      offline={todos.offline === true}
       onOpen={(id) => router.push({ pathname: "/todos/[id]", params: { id } })}
       onCheck={(id) => void todosStore.setDone(id, true)}
       onAll={() => router.push("/todos")}

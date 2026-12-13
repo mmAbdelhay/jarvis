@@ -1,5 +1,5 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { checkLabel, TodoCheck, TodoChips } from "@/components/TodoParts";
+import { checkLabel, OfflineLine, TodoCheck, TodoChips } from "@/components/TodoParts";
 import { type Language, t } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
 import type { TodoSnapshotView } from "@/lib/todos-store";
@@ -15,6 +15,7 @@ export function TodosSection(props: {
   snapshot: TodoSnapshotView | undefined;
   now: Date;
   failed?: boolean;
+  offline?: boolean;
   onOpen(id: string): void;
   onCheck(id: string): void;
   onAll(): void;
@@ -36,6 +37,7 @@ export function TodosSection(props: {
           <Text style={styles.link}>{t(language, "todos.all")}</Text>
         </Pressable>
       </View>
+      {props.offline === true && <OfflineLine language={language} />}
       {points.length === 0 && (
         <Text style={styles.empty}>{t(language, "todos.dashboardEmpty")}</Text>
       )}

@@ -15,14 +15,15 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon } from "@/components/Icon";
 import { ScreenHeader } from "@/components/ScreenHeader";
 import { Sheet } from "@/components/Sheet";
-import { TodoRow } from "@/components/TodoParts";
+import { OfflineLine, PendingRow, SyncDroppedLine, TodoRow } from "@/components/TodoParts";
 import { WidePanel } from "@/components/WidePanel";
 import { WideShell } from "@/components/WideShell";
 import { t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
-import { createTodosStore, type TodosState } from "@/lib/todos-store";
+import { createAppTodosStore } from "@/lib/todos-shared";
+import type { TodosState } from "@/lib/todos-store";
 import {
   childrenByParent,
   listItems,
@@ -52,7 +53,7 @@ export default function TodosRoute() {
   const client = useRpcClient();
   const insets = useSafeAreaInsets();
   const wide = useLayoutClass().kind === "wide";
-  const store = useMemo(() => createTodosStore({ client }), [client]);
+  const store = useMemo(() => createAppTodosStore(client), [client]);
   const [state, setState] = useState<TodosState>({ ...store.state });
   const [refreshing, setRefreshing] = useState(false);
   const [listId, setListId] = useState<string | undefined>(undefined);
@@ -131,9 +132,34 @@ export default function TodosRoute() {
   const refreshControl = (
     <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.colors.accent} />
   );
+  const waiting = (state.pending?.points ?? []).filter((p) => p.parentId === undefined);
   const header =
     snapshot === undefined || unavailable ? null : (
       <View style={styles.header}>
+        {state.offline === true && <OfflineLine language={language} />}
+        {state.notice !== undefined && (
+          <SyncDroppedLine
+            language={language}
+            count={state.notice.count}
+            onDismiss={store.clearNotice}
+          />
+        )}
+        {waiting.length > 0 && (
+          <View style={styles.waiting}>
+            <Text style={styles.label}>
+              {t(language, "todos.waiting").toUpperCase()} · {waiting.length}
+            </Text>
+            {waiting.map((p) => (
+              <PendingRow
+                key={p.id}
+                language={language}
+                title={p.title}
+                done={p.status === "done"}
+                onCheck={() => void store.setDone(p.id, p.status !== "done")}
+              />
+            ))}
+          </View>
+        )}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -306,6 +332,7 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: theme.spacing.gutter, paddingTop: theme.spacing.sm },
   header: { gap: theme.spacing.sm, paddingBottom: theme.spacing.sm },
   gap: { height: theme.spacing.sm },
+  waiting: { gap: theme.spacing.sm },
   error: { ...theme.type.body, color: theme.colors.danger },
   empty: { ...theme.type.body, color: theme.colors.textMuted },
   retry: {

@@ -184,7 +184,12 @@ export function tokenReply(fill: string, expiresAt: number) {
 export type MachinesHarness = ReturnType<typeof machinesHarness>;
 
 export function machinesHarness(
-  options: { ids?: MachineId[]; active?: MachineId; singleSlot?: boolean } = {},
+  options: {
+    ids?: MachineId[];
+    active?: MachineId;
+    singleSlot?: boolean;
+    onForgotten?: () => void;
+  } = {},
 ) {
   const { secure, refresh, prefs } = seedPhone(options.ids, options.active);
   const transport = createFakeTransport();
@@ -283,6 +288,7 @@ export function machinesHarness(
     switchAbandoned: () => {
       events.push("abandoned");
     },
+    ...(options.onForgotten !== undefined ? { onForgotten: options.onForgotten } : {}),
     log,
   });
   const published: MachineScope[] = [];

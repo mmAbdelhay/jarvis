@@ -6,6 +6,7 @@
 // key on the wire is left behind.
 import type { Comment, Point, PointStatus, SessionLink, TodoList } from "@jarvis/core";
 import type { RpcClient, RpcResult } from "./rpc-client";
+import type { NewOp, PendingView, SyncNotice, TodosOffline } from "./todos-offline";
 
 type Raw = Record<string, unknown>;
 
@@ -209,6 +210,13 @@ export type TodosState = {
   snapshot?: TodoSnapshotView;
   detail?: PointDetailView;
   error?: TodosError;
+  /** Set only with an offline cache: the connection is not open, so the data
+   *  shown is the last the phone saw and changes wait in the queue. */
+  offline?: boolean;
+  /** Queued changes (points and comments waiting to sync). */
+  pending?: PendingView;
+  /** The last sync's drops (changes the laptop refused). */
+  notice?: SyncNotice;
 };
 
 export type TodosStore = {
@@ -222,11 +230,14 @@ export type TodosStore = {
   setStatus(id: string, status: PointStatus): Promise<boolean>;
   comment(pointId: string, text: string): Promise<boolean>;
   clearError(): void;
+  clearNotice(): void;
   subscribe(cb: () => void): () => void;
 };
 
 export type TodosStoreDeps = {
-  client: Pick<RpcClient, "call" | "onPush" | "subscribe" | "unsubscribe">;
+  client: Pick<RpcClient, "call" | "onPush" | "subscribe" | "unsubscribe" | "onState" | "state">;
+  /** Shared cache + queue (todos-shared.ts); without it the store is online-only. */
+  offline?: TodosOffline;
 };
 
 function rpcError(result: RpcResult, code: TodosErrorCode): TodosError {
@@ -250,6 +261,51 @@ export function createTodosStore(deps: TodosStoreDeps): TodosStore {
   let openId: string | undefined;
   let detailSequence = 0;
   let loadSequence = 0;
+  let stopState: (() => void) | undefined;
+  let stopCache: (() => void) | undefined;
+  const cache = deps.offline;
+  // "Offline" is whenever the connection is not `open`; the client's own
+  // state() is read live, so there is no stale copy to keep in step.
+  const isOpen = (): boolean => deps.client.state() === "open";
+
+  function refreshOffline(): void {
+    if (cache === undefined) return;
+    state.offline = !isOpen();
+    state.pending = cache.pending();
+    state.notice = cache.notice();
+  }
+
+  // Serve what the phone last saw; true when there was a snapshot to show.
+  function serveCachedSnapshot(): boolean {
+    const cached = cache?.snapshot();
+    refreshOffline();
+    if (cached === undefined) return false;
+    state.snapshot = cached;
+    if (state.error?.code === "loadFailed" || state.error?.code === "updateFailed") {
+      state.error = undefined;
+    }
+    return true;
+  }
+
+  function serveCachedDetail(id: string): boolean {
+    const cached = cache?.detail(id);
+    refreshOffline();
+    if (cached === undefined) return false;
+    state.detail = cached;
+    if (state.error?.code === "loadFailed" || state.error?.code === "notFound") {
+      state.error = undefined;
+    }
+    return true;
+  }
+
+  async function syncNow(): Promise<void> {
+    if (cache === undefined) return;
+    await cache.ready();
+    if (!isOpen() || cache.queue().length === 0) return;
+    await cache.replay((channel, args) => deps.client.call(channel, args));
+    refreshOffline();
+    await Promise.all([load(), openId !== undefined ? openPoint(openId) : Promise.resolve()]);
+  }
 
   function emit(): void {
     for (const listener of [...listeners]) listener();
@@ -257,13 +313,26 @@ export function createTodosStore(deps: TodosStoreDeps): TodosStore {
 
   async function load(): Promise<void> {
     const sequence = ++loadSequence;
+    if (cache !== undefined) {
+      await cache.ready();
+      if (sequence !== loadSequence) return;
+      if (!isOpen()) {
+        if (!serveCachedSnapshot()) setLoadError({ code: "loadFailed" });
+        emit();
+        return;
+      }
+    }
     const result = await deps.client.call("todos:snapshot", []);
     if (sequence !== loadSequence) return;
     const parsed = result.ok ? parseTodoSnapshot(result.value) : undefined;
-    if (!result.ok) setLoadError(rpcError(result, "loadFailed"));
+    if (!result.ok && result.error.kind !== "remote" && serveCachedSnapshot()) {
+      // The connection dropped mid-load: the cache is the answer.
+    } else if (!result.ok) setLoadError(rpcError(result, "loadFailed"));
     else if (parsed === undefined) setLoadError({ code: "loadFailed" });
     else {
       state.snapshot = parsed;
+      cache?.putSnapshot(parsed);
+      refreshOffline();
       if (state.error?.code === "loadFailed" || state.error?.code === "updateFailed") {
         state.error = undefined;
       }
@@ -287,16 +356,30 @@ export function createTodosStore(deps: TodosStoreDeps): TodosStore {
     }
     openId = id;
     const sequence = ++detailSequence;
+    if (cache !== undefined) {
+      await cache.ready();
+      if (sequence !== detailSequence) return;
+      if (!isOpen()) {
+        // Never cached: today's error line.
+        if (!serveCachedDetail(id)) setLoadError({ code: "loadFailed" });
+        emit();
+        return;
+      }
+    }
     const result = await deps.client.call("todos:detail", [id]);
     if (sequence !== detailSequence) return;
     const parsed = result.ok ? parsePointDetail(result.value) : undefined;
     const detail = parsed?.point.id === id ? parsed : undefined;
-    if (!result.ok) setLoadError(rpcError(result, "loadFailed"));
+    if (!result.ok && result.error.kind !== "remote" && serveCachedDetail(id)) {
+      // The connection dropped mid-load: the cache is the answer.
+    } else if (!result.ok) setLoadError(rpcError(result, "loadFailed"));
     else if (detail === undefined) {
       state.detail = undefined;
       state.error = { code: "notFound" };
     } else {
       state.detail = detail;
+      cache?.putDetail(detail);
+      refreshOffline();
       if (state.error?.code === "loadFailed" || state.error?.code === "notFound") {
         state.error = undefined;
       }
@@ -312,7 +395,12 @@ export function createTodosStore(deps: TodosStoreDeps): TodosStore {
     emit();
   }
 
-  async function mutate(channel: string, args: unknown[], code: TodosErrorCode): Promise<boolean> {
+  async function mutate(
+    channel: string,
+    args: unknown[],
+    code: TodosErrorCode,
+    queued?: NewOp,
+  ): Promise<boolean> {
     if (
       state.error !== undefined &&
       state.error.code !== "loadFailed" &&
@@ -320,6 +408,24 @@ export function createTodosStore(deps: TodosStoreDeps): TodosStore {
     ) {
       state.error = undefined;
       emit();
+    }
+    // Not open: the change waits in the queue, the laptop is not called. A live
+    // call that fails is not queued (it may have reached the laptop).
+    if (cache !== undefined && queued !== undefined) {
+      await cache.ready();
+      if (!isOpen()) {
+        await cache.enqueue(queued);
+        if (queued.kind === "setStatus") {
+          cache.applyStatus(queued.id, queued.status);
+          const snapshot = cache.snapshot();
+          if (snapshot !== undefined) state.snapshot = snapshot;
+          const detail = openId === undefined ? undefined : cache.detail(openId);
+          if (detail !== undefined) state.detail = detail;
+        }
+        refreshOffline();
+        emit();
+        return true;
+      }
     }
     const result = await deps.client.call(channel, args);
     const refused = result.ok ? refusal(result.value) : undefined;
@@ -337,17 +443,30 @@ export function createTodosStore(deps: TodosStoreDeps): TodosStore {
     const trimmed = text.trim();
     if (trimmed.length === 0) return false;
     const args = listId === undefined ? [trimmed] : [trimmed, listId];
-    return mutate("todos:quickAdd", args, "addFailed");
+    return mutate("todos:quickAdd", args, "addFailed", {
+      kind: "quickAdd",
+      text: trimmed,
+      ...(listId === undefined ? {} : { listId }),
+    });
   }
 
   async function addSubtask(parentId: string, listId: string, title: string): Promise<boolean> {
     const trimmed = title.trim();
     if (trimmed.length === 0) return false;
-    return mutate("todos:addPoint", [{ listId, parentId, title: trimmed }], "addFailed");
+    return mutate("todos:addPoint", [{ listId, parentId, title: trimmed }], "addFailed", {
+      kind: "addSubtask",
+      parentId,
+      listId,
+      title: trimmed,
+    });
   }
 
   async function setStatus(id: string, status: PointStatus): Promise<boolean> {
-    return mutate("todos:updatePoint", [id, { status }], "updateFailed");
+    return mutate("todos:updatePoint", [id, { status }], "updateFailed", {
+      kind: "setStatus",
+      id,
+      status,
+    });
   }
 
   async function setDone(id: string, done: boolean): Promise<boolean> {
@@ -357,12 +476,23 @@ export function createTodosStore(deps: TodosStoreDeps): TodosStore {
   async function comment(pointId: string, text: string): Promise<boolean> {
     const trimmed = text.trim();
     if (trimmed.length === 0) return false;
-    return mutate("todos:addComment", [pointId, trimmed], "commentFailed");
+    return mutate("todos:addComment", [pointId, trimmed], "commentFailed", {
+      kind: "comment",
+      pointId,
+      text: trimmed,
+    });
   }
 
   function clearError(): void {
     if (state.error === undefined) return;
     state.error = undefined;
+    emit();
+  }
+
+  function clearNotice(): void {
+    if (cache === undefined || cache.notice() === undefined) return;
+    cache.clearNotice();
+    refreshOffline();
     emit();
   }
 
@@ -374,6 +504,17 @@ export function createTodosStore(deps: TodosStoreDeps): TodosStore {
         if (openId !== undefined) void openPoint(openId);
       });
       deps.client.subscribe(PUSH);
+      if (cache !== undefined) {
+        stopState = deps.client.onState((next) => {
+          refreshOffline();
+          emit();
+          if (next === "open") void syncNow();
+        });
+        stopCache = cache.onChange(() => {
+          refreshOffline();
+          emit();
+        });
+      }
     }
     return () => {
       listeners.delete(cb);
@@ -381,9 +522,15 @@ export function createTodosStore(deps: TodosStoreDeps): TodosStore {
         stopPush?.();
         stopPush = undefined;
         deps.client.unsubscribe(PUSH);
+        stopState?.();
+        stopState = undefined;
+        stopCache?.();
+        stopCache = undefined;
       }
     };
   }
+
+  if (cache !== undefined) void syncNow();
 
   return {
     state,
@@ -396,6 +543,7 @@ export function createTodosStore(deps: TodosStoreDeps): TodosStore {
     setStatus,
     comment,
     clearError,
+    clearNotice,
     subscribe,
   };
 }
