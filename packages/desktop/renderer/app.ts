@@ -312,22 +312,22 @@ export function setPresenceThinking(value: boolean): void {
 }
 
 window.jarvis.onMetrics((metrics) => renderMetrics(metrics));
+// Which live sessions are sitting at a prompt. Polled, not pushed: a
+// session never enters a "waiting" state of its own (notify.ts infers it
+// from a quiet spell), and reading a 2 KB tail per live session every few
+// seconds is cheaper than a push channel for it. Only while the Dashboard
+// could be looking. Started once, not per sessions push (each push used to add another poller).
+setInterval(() => {
+  if (typeof document === "undefined" || document.visibilityState !== "visible") return;
+  const live = latestSessions
+    .filter((session) => LIVE_STATES.has(session.state))
+    .map((session) => session.id);
+  void refreshPrompts(live, () => renderSessions(latestSessions));
+}, 2500);
 window.jarvis.onSessions((sessions) => {
   const previous = latestSessions;
   if (sessions.length !== previous.length) refreshUsage();
 
-  // Which live sessions are sitting at a prompt. Polled, not pushed: a
-  // session never enters a "waiting" state of its own (notify.ts infers it
-  // from a quiet spell), and reading a 2 KB tail per live session every few
-  // seconds is cheaper than a push channel for it. Only while the Dashboard
-  // could be looking.
-  setInterval(() => {
-    if (document.visibilityState !== "visible") return;
-    const live = latestSessions
-      .filter((session) => LIVE_STATES.has(session.state))
-      .map((session) => session.id);
-    void refreshPrompts(live, () => renderSessions(latestSessions));
-  }, 2500);
   latestSessions = sessions;
   office?.setSessions(sessions);
   renderSessions(latestSessions);

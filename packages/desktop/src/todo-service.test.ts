@@ -6,6 +6,9 @@ import { createTodoStore } from "@jarvis/platform";
 import type { Session } from "@jarvis/core";
 import { createTodoService, openTodoService, type TodoService } from "./todo-service.js";
 
+// Each test opens a fresh sqlite file; on the Windows runner that can pass 5 s.
+vi.setConfig({ testTimeout: 30_000 });
+
 const NOW = new Date(2026, 11, 9, 10, 0, 0);
 
 let dir: string;
