@@ -5,7 +5,7 @@ import { type Contact, type ContactState, normalizeLogin, type Role } from "@jar
 
 // Bumped whenever a table shape changes; each bump adds a migration branch
 // in migrate() instead of dropping tables.
-const SCHEMA_VERSION = 18;
+const SCHEMA_VERSION = 19;
 
 export type IssuedInvite = {
   nonce: string;
@@ -150,6 +150,8 @@ export type ChatMessageRow = {
   editedAt?: number;
   /** v13: the author deleted it; `text` is then "". */
   deleted?: true;
+  /** v19: a task timeline line: never unread, never a conversation's last-message preview. */
+  quiet?: true;
 };
 /** v16: one thread: where it is, how many (live) replies it has and when the last one came. */
 export type ThreadRootRow = {
@@ -160,7 +162,9 @@ export type ThreadRootRow = {
   lastSeq: number;
 };
 /** A message to store: the store hands out its `seq`. */
-export type NewChatMessage = Omit<ChatMessageRow, "seq" | "editedAt" | "deleted">;
+export type NewChatMessage = Omit<ChatMessageRow, "seq" | "editedAt" | "deleted" | "quiet"> & {
+  quiet?: boolean;
+};
 
 /** One person's reaction to a message (v13). Last writer wins by `at`; `active` false is a
  *  removed reaction, kept so an older "add" arriving late cannot bring it back. */
@@ -339,6 +343,10 @@ export type CollabStore = {
   chatMessage(conv: string, id: string): ChatMessageRow | undefined;
   /** The newest `limit` messages of `conv`, oldest first (by at, then id). */
   chatMessages(conv: string, limit: number): ChatMessageRow[];
+  /** v19: the newest message of `conv` that is not quiet (the chat list preview). */
+  lastChatMessage(conv: string): ChatMessageRow | undefined;
+  /** v19: marks a stored message quiet or loud (the decision can come after the insert). */
+  setChatQuiet(conv: string, id: string, quiet: boolean): void;
   /** Main-feed messages from others received after the read mark (v16: not thread replies,
    *  which have their own marks; a reply whose first message is gone counts as main feed). */
   unreadCount(conv: string, self: string): number;
@@ -494,20 +502,22 @@ type TransferDbRow = Omit<TransferRow, "path" | "error" | "direction" | "state">
   error: string | null;
 };
 
-type MessageDbRow = Omit<ChatMessageRow, "thread" | "editedAt" | "deleted"> & {
+type MessageDbRow = Omit<ChatMessageRow, "thread" | "editedAt" | "deleted" | "quiet"> & {
   thread?: string | null;
   editedAt?: number | null;
   deleted?: number;
+  quiet?: number;
 };
 
 /** A message row with its v13 columns only when they say something (old rows compare equal). */
 function toChatMessage(r: MessageDbRow): ChatMessageRow {
-  const { thread, editedAt, deleted, ...rest } = r;
+  const { thread, editedAt, deleted, quiet, ...rest } = r;
   return {
     ...rest,
     ...(thread === null || thread === undefined ? {} : { thread }),
     ...(editedAt === null || editedAt === undefined ? {} : { editedAt }),
     ...(deleted === 1 ? { deleted: true as const } : {}),
+    ...(quiet === 1 ? { quiet: true as const } : {}),
   };
 }
 
@@ -542,6 +552,8 @@ const LATE_COLUMNS: readonly [table: string, column: string, ddl: string][] = [
   ["messages", "thread", "thread TEXT"],
   ["messages", "editedAt", "editedAt INTEGER"],
   ["messages", "deleted", "deleted INTEGER NOT NULL DEFAULT 0"],
+  // v19: task timeline lines that neither count as unread nor show as a preview.
+  ["messages", "quiet", "quiet INTEGER NOT NULL DEFAULT 0"],
   // v14 (Calls page): talk time and screen sharing in the call history.
   ["call_history", "answeredAt", "answeredAt INTEGER"],
   ["call_history", "screen", "screen INTEGER NOT NULL DEFAULT 0"],
@@ -980,6 +992,8 @@ function migrate(db: DatabaseSync): void {
     if (version < 17) db.exec(PRS_V17_DDL);
     // v18: the Activity log. A new table only.
     if (version < 18) db.exec(ACTIVITY_V18_DDL);
+    // v19: messages.quiet (repairColumns adds the column).
+    if (version < 19) repairColumns(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (error) {
@@ -1404,9 +1418,20 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
             seq: number;
           };
           db.prepare(
-            `INSERT INTO messages (conv, id, sender, at, text, sig, receivedAt, seq, thread)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          ).run(m.conv, m.id, m.sender, m.at, m.text, m.sig, m.receivedAt, seq, m.thread ?? null);
+            `INSERT INTO messages (conv, id, sender, at, text, sig, receivedAt, seq, thread, quiet)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(
+            m.conv,
+            m.id,
+            m.sender,
+            m.at,
+            m.text,
+            m.sig,
+            m.receivedAt,
+            seq,
+            m.thread ?? null,
+            m.quiet === true ? 1 : 0,
+          );
           // Replies that arrived before their first message counted under the main mark; now
           // they are a thread, which starts at the mark they were read under (not at 0).
           db.prepare(
@@ -1449,6 +1474,21 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
         | MessageDbRow
         | undefined;
       return r ? toChatMessage(r) : undefined;
+    },
+    lastChatMessage(conv) {
+      const r = db
+        .prepare(
+          "SELECT * FROM messages WHERE conv = ? AND quiet = 0 ORDER BY at DESC, id DESC LIMIT 1",
+        )
+        .get(conv) as MessageDbRow | undefined;
+      return r ? toChatMessage(r) : undefined;
+    },
+    setChatQuiet(conv, id, quiet) {
+      db.prepare("UPDATE messages SET quiet = ? WHERE conv = ? AND id = ?").run(
+        quiet ? 1 : 0,
+        conv,
+        id,
+      );
     },
     chatMessages(conv, limit) {
       const rows = db
@@ -1669,7 +1709,7 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
         .prepare(
           `SELECT COUNT(*) AS n FROM messages m JOIN conversations c ON c.id = m.conv
            WHERE m.conv = ? AND m.sender != ? AND m.seq > c.readSeq AND m.deleted = 0
-           AND ${MAIN_FEED}`,
+           AND m.quiet = 0 AND ${MAIN_FEED}`,
         )
         .get(conv, self) as { n: number };
       return Number(r.n);
@@ -1678,7 +1718,8 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       const rows = db
         .prepare(
           `SELECT m.* FROM messages m JOIN conversations c ON c.id = m.conv
-           WHERE m.conv = ? AND m.sender != ? AND m.seq > c.readSeq AND ${MAIN_FEED}
+           WHERE m.conv = ? AND m.sender != ? AND m.seq > c.readSeq AND m.quiet = 0
+           AND ${MAIN_FEED}
            ORDER BY m.seq ASC`,
         )
         .all(conv, self) as MessageDbRow[];
@@ -1689,7 +1730,7 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
         .prepare(
           `SELECT m.* FROM messages m
            LEFT JOIN thread_reads t ON t.conv = m.conv AND t.root = m.thread
-           WHERE m.conv = ? AND m.sender != ? AND m.deleted = 0 AND m.thread IS NOT NULL
+           WHERE m.conv = ? AND m.sender != ? AND m.deleted = 0 AND m.quiet = 0 AND m.thread IS NOT NULL
            AND m.seq > COALESCE(t.readSeq, 0)
            AND EXISTS (SELECT 1 FROM messages r WHERE r.conv = m.conv AND r.id = m.thread)
            ORDER BY m.seq ASC`,
