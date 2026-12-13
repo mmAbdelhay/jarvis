@@ -14,6 +14,7 @@ import { homedir, networkInterfaces, userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startNodeRendezvous } from "@jarvis/rendezvous/node";
+import { makeTask } from "./sim-task.mjs";
 
 const DESKTOP = fileURLToPath(new URL("../../", import.meta.url));
 const SUPPORT = await import(
@@ -238,6 +239,7 @@ export async function serve({ fresh = false, auto = true } = {}) {
   if (!(await daemonUp(GABER_HOME, 30_000))) throw new Error("gaber's daemon did not start");
   const gaber = await client(GABER_HOME);
   const g = (channel, arg) => gaber.invoke(channel, arg === undefined ? [] : [arg]);
+  const gTask = (channel, ...args) => gaber.invoke(channel, args);
   const statusOf = (c) => c.invoke("collab:status", []);
   if ((await statusOf(gaber)).state !== "signed-in") await gaber.invoke("collab:signIn", []);
   await until(
@@ -310,7 +312,7 @@ export async function serve({ fresh = false, auto = true } = {}) {
       for (const m of await messagesOf(conv)) {
         if (m.from !== YOU || seen.has(m.id)) continue;
         seen.add(m.id);
-        if (m.deleted || m.prMarker || !m.text.trim()) continue;
+        if (m.deleted || m.prMarker || m.taskLine !== undefined || !m.text.trim()) continue;
         const text = m.text.length > 200 ? `${m.text.slice(0, 200)}...` : m.text;
         setTimeout(() => {
           send(`got it: ${text}`, m.thread).catch((e) => console.error(`auto reply: ${e.message}`));
@@ -364,6 +366,7 @@ export async function serve({ fresh = false, auto = true } = {}) {
     merged: "merged",
   };
 
+  const runTask = makeTask({ g: gTask, needConv, you: YOU, gaber: GABER, sleep });
   const commands = {
     async status() {
       const you = await Promise.race([
@@ -492,6 +495,10 @@ export async function serve({ fresh = false, auto = true } = {}) {
       if (root.pr.mode !== "tracking") await g("chat:prTrack", { conv, root: root.id, on: true });
       await g("chat:prSetState", { conv, root: root.id, state: state2 });
       return { root: root.id, state: state2 };
+    },
+    /** Sim Gaber works on shared todos: `task share|status|sub|assign|owner|unshare|flood`. */
+    async task(args) {
+      return runTask(args);
     },
     async "call-miss"() {
       const started = await g("call:start", { logins: [YOU], kind: "audio" });

@@ -100,6 +100,8 @@ try {
       "usage: pnpm sim start [--fresh] [--no-auto] | stop | status | desktop | connect | pair | approve-pair\n" +
         "  say <text> | reply <text> [--root id] | typing [--thread] | burst <n> | mention\n" +
         "  pr open <url> | pr request-changes|fixed|approve|merged | call-miss | file <MB> | image\n" +
+        '  task share "<title>" [--assign you|gaber] [--owner gaber|you] [--subs n] | task status todo|doing|blocked|done\n' +
+        "  task sub <n> done | task assign you|gaber|none | task owner you|gaber | task unshare | task flood <n>\n" +
         "  edit-last <text> | react <emoji> | auto on|off\n  rpc <channel> [json]   (a raw call to the you daemon)",
     );
   } else if (cmd === "start") await start();

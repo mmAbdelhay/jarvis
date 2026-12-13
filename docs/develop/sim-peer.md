@@ -39,8 +39,12 @@ Gaber, toward `you`:
 | `typing [--thread]`, `burst <n>`, `mention` | typing for about 5 s, n messages a second apart, an `@you` message |
 | `pr open <url>`, `pr request-changes\|fixed\|approve\|merged` | a PR thread tracked from his side, and a marker in the latest PR thread |
 | `call-miss`, `file <MB>`, `image` | ring for 8 s then hang up (the desktop shows its incoming-call toast about 1.5 s in; the phone rings only through its native notification, so turn Notifications on in the phone's Settings first), send a generated file or PNG |
+| `task share "<title>" [--assign you\|gaber] [--owner gaber\|you] [--subs n]` | make a point on Gaber's side (with n sub-tasks) in his "Sim tasks" list and share it into the chat. `--owner you` hands ownership to you and needs `--assign you` (the default then) |
+| `task status todo\|doing\|blocked\|done`, `task sub <n> done` | change the newest active shared task, or tick its nth sub-task. `done` is a loud event for the owner |
+| `task assign you\|gaber\|none`, `task owner you\|gaber`, `task unshare` | assign it, hand over ownership, stop sharing (owner only; a refusal is printed) |
+| `task flood <n>` | n quiet notes edits, 1.2 s apart: the chat should show quiet lines and no unread count |
 | `edit-last <text>`, `react <emoji>` | edit his last message, react to yours |
-| `auto on\|off` | auto-reply ("got it: ...", in the thread when you replied in one) after 2 s; on by default |
+| `auto on\|off` | auto-reply ("got it: ...", in the thread when you replied in one) after 2 s, except to task lines; on by default |
 | `rpc <channel> [json]` | a raw call to the `you` daemon, for scripting checks |
 
 `pnpm -s sim pair` (silent) prints only the link, ready for

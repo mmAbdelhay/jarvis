@@ -441,6 +441,36 @@ comment and send parity with the desktop panel, never a reduced view of it.
 |---|---|
 | `plans:list`, `plans:read`, `plans:writeBlock`, `plans:comments`, `plans:addComment`, `plans:updateComment`, `plans:deleteComment`, `plans:send` | remote — the same content parity this table gives sessions/git/bookmarks; each path is re-checked against `PlanFiles.isAllowed` in the handler regardless of origin, so this only decides whether a phone may call the channel at all |
 | `plans:openLink` | desktop-only — runs Electron's `shell.openExternal` on the laptop; a paired phone opens a plan's links with its own OS |
+## Shared todos
+
+A todo point shared into a chat is one thread, and it adds no wire frame or op
+kind. It travels as ordinary signed chat messages: a readable first line (what an
+older peer shows) followed by `jarvis-task*` marker lines, the same technique as PR
+review threads. The markers are `jarvis-task:<taskId>` (the thread root's id),
+`jarvis-task-owner:<login>`, `jarvis-task-snap:` (a full snapshot, owner only),
+`jarvis-task-set:` (a small owner update with the next `v`), `jarvis-task-op:` (a
+member's one change), `jarvis-task-state:unshared` and `jarvis-task-resync:<v>`.
+The generic hide rule for `jarvis-<name>:` lines keeps them out of bubbles and
+previews. The format, caps and rules are pure code in
+`packages/core/src/collab/task-threads.ts`; `src/core/collab-tasks.ts` holds the
+state and `src/todo-service.ts` the point side.
+
+**The owner rule.** Each task has one owner, the latest accepted
+`jarvis-task-owner` marker. Only a snapshot from the current owner counts, and a
+mirror takes it only when its `v` is higher. A member's change is an op: the
+owner's laptop applies it, bumps `v` and answers with a set or snapshot (coalesced
+for about a second), and a snapshot lists the op ids it applied so the sender's
+"waiting" clears exactly. Markers are accepted only from members of the
+conversation and only in the thread whose root has the matching task id. Sizes are
+checked before decoding.
+
+**Quiet lines.** Only `loudFor` events (assigned to me, done on a point I own,
+made owner) are unread, notify and push. Every other task message is a quiet line:
+logged in Activity as already read, shown in the thread, and skipped for the
+conversation's last-message preview. `chat:messages` marks such a message with
+`taskLine: { quiet }` so a client that ignores tasks still shows its first line.
+The two-daemon check is `src/daemon/shared-todos.e2e.test.ts`.
+
 ## Phone and wide layouts
 
 The same `apps/mobile` code serves a phone, a tablet and a desktop browser

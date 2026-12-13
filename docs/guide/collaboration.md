@@ -491,6 +491,84 @@ fetches it from GIPHY the same way, so GIPHY sees their IP address too. Your
 messages themselves never go through GIPHY. With no key, nothing is searched,
 but GIFs other people send still show.
 
+## Shared todos
+
+A point from your **Todos** can be shared with a contact. The point then has a
+chat thread, and the other person sees it in their own Todos and can work on it.
+Both of you see the same status, sub-tasks and assignee, on the laptop and on the
+phone.
+
+### Share a point
+
+1. Open the point in **Todos** and choose **Share with…**.
+2. Pick the conversation (a 1:1 or a group).
+3. Optionally pick an **assignee**: one member of that conversation.
+4. Choose who **owns** it: you (the default) or the assignee.
+
+Sharing posts a task card as a thread in the conversation. The point stays in your
+list; the other people get a copy in their **Shared** list, marked "from @owner".
+A point you are assigned to also shows in **Today**. In **People**, the **Threads**
+view has a **Tasks** chip with **Waiting on me** and **Waiting on them**, next to
+PR reviews. A task waits on its assignee while it is to do or doing, and on the
+owner when it is blocked or has no assignee.
+
+Any message can become a point too: choose **Add to Todos** in its menu (on the
+phone, in the long-press sheet). The point links back to the message and stays
+private until you share it.
+
+### Owner and assignee
+
+Every shared point has one **owner**. The owner's laptop holds the real copy and
+its version wins. Everyone else works on a mirror: when a member changes the
+status, a title, a sub-task or the assignee, the change goes to the owner, who
+applies it and sends the result back. A change you made shows as "waiting" until
+the owner's laptop has confirmed it. If the owner is offline, it waits and is
+sent when they are back.
+
+Owner and assignee are separate. A point can be owned by you and assigned to a
+colleague, or owned and assigned to the same person. **Make @x the owner** hands the point
+over: their copy becomes the real one and yours becomes a mirror. **Stop sharing**
+ends it; mirrors become read-only and move to Archived.
+
+### Who gets alerted
+
+Only three events count as unread, show a notification and push to the phone
+(they follow Do Not Disturb and Busy as chat does):
+
+- a point is **assigned to you**;
+- a point you own is **marked done**;
+- you are **made the owner**.
+
+Everything else is a quiet line in the thread and in Activity: no unread count, no
+notification, and it never replaces the conversation's last-message preview. That
+covers status changes other than done, sub-tasks, edits to the title, notes,
+priority or due date, someone else being assigned, stopping to share and the
+echo of your own changes.
+
+### Limits
+
+- **Sharing needs the other person reachable.** The assignee and a new owner must
+  be an active contact who can be reached. A member who later cannot be reached
+  shows as "can't reach" on the card.
+- **Sub-tasks go one level deep.** A shared point carries only its direct
+  sub-tasks. You cannot add a sub-task to a sub-task of a shared point. If the
+  point already has deeper levels, Jarvis asks before sharing; those levels stay
+  private to your copy and are not sent.
+- **Size.** The title is at most 200 characters, the notes 2000, and a point has at
+  most 30 sub-tasks (each title up to 200 characters). A point over the limits is
+  not shared, and an edit that would push a shared point over is refused. Nothing
+  is cut off silently.
+- **Only the owner can hand over ownership** and stop sharing. Members can change
+  the status, sub-tasks and assignee through the owner.
+- **Leaving a shared point is desktop-only.** Deleting a mirror on the desktop
+  leaves the share: you stop receiving it and the owner is not affected. The phone
+  cannot leave a share.
+- An owner has to stop sharing a point before deleting it.
+
+Someone on an older Jarvis sees each task message as one readable line (for
+example "✅ Gaber marked 'Fix login' done"), never raw markers, and cannot work on
+the point.
+
 ## Rooms
 
 A contact whose role on a project is `agent-chat` or higher can join that
