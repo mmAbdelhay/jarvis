@@ -79,6 +79,22 @@ describe("activity service", () => {
     expect(JSON.stringify(h.store.activity(10))).not.toContain("vault");
   });
 
+  it("task kind entries render with preview setting", () => {
+    h.svc.record({
+      kind: "task",
+      title: "@gaber updated a shared task",
+      body: "Gaber set Ship it",
+    });
+    expect(h.svc.list({}).entries[0]).toMatchObject({ kind: "task", body: "Gaber set Ship it" });
+    h.state.previews = false;
+    h.svc.record({ kind: "task", title: "@gaber updated a shared task", body: "secret title" });
+    expect(h.svc.list({}).entries[0]).toMatchObject({ kind: "task", body: "" });
+    expect(JSON.stringify(h.store.activity(10))).not.toContain("secret");
+    h.state.previews = true;
+    h.svc.purgePreviews();
+    expect(h.svc.list({}).entries.map((e) => e.body)).toEqual(["", ""]);
+  });
+
   it("filters", () => {
     h.svc.record({ kind: "message", title: "a" });
     h.svc.record({ kind: "mention", title: "b" });

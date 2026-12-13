@@ -4,7 +4,14 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTodoStore } from "@jarvis/platform";
 import type { Session } from "@jarvis/core";
-import { createTodoService, openTodoService, type TodoService } from "./todo-service.js";
+import type { TasksService } from "./core/collab-tasks.js";
+import {
+  createTodoService,
+  createUnavailableTodoService,
+  openTodoService,
+  type TodoService,
+  type TodoSharing,
+} from "./todo-service.js";
 
 // Each test opens a fresh sqlite file; on the Windows runner that can pass 5 s.
 vi.setConfig({ testTimeout: 30_000 });
@@ -14,12 +21,14 @@ const NOW = new Date(2026, 11, 9, 10, 0, 0);
 let dir: string;
 let sessions: Session[];
 let svc: TodoService;
+let store: ReturnType<typeof createTodoStore>;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "todo-service-"));
   sessions = [];
+  store = createTodoStore(join(dir, "todos.db"));
   svc = createTodoService({
-    store: createTodoStore(join(dir, "todos.db")),
+    store,
     sessions: () => sessions,
     now: () => NOW,
   });
@@ -289,5 +298,346 @@ describe("openTodoService", () => {
     expect(() => opened?.updatePoint("x", { title: "y" })).toThrow(/todos unavailable/);
     expect(() => opened?.ensureProjectLists(["a"])).not.toThrow();
     opened?.dispose();
+  });
+});
+
+describe("shared points", () => {
+  const TODAY = "2026-12-09";
+  let tasks: { [K in keyof TasksService]: ReturnType<typeof vi.fn> };
+  let sentReplies: { conv: string; root: string; text: string }[];
+  let messages: Record<string, { text: string; deleted?: boolean }>;
+  let me: string | undefined;
+
+  beforeEach(() => {
+    me = "alice";
+    sentReplies = [];
+    messages = {};
+    tasks = {
+      share: vi.fn(async () => ({ taskId: "t", root: "r" })),
+      makeOwner: vi.fn(async () => undefined),
+      unshare: vi.fn(async () => undefined),
+      assign: vi.fn(async () => undefined),
+      ownerEdited: vi.fn(),
+      forward: vi.fn(async () => true),
+      leave: vi.fn((pointId: string) => store.deletePoint(pointId)),
+      onMessage: vi.fn(),
+      forConv: vi.fn(),
+      list: vi.fn(),
+      dispose: vi.fn(),
+    };
+    const sharing: TodoSharing = {
+      create: () => tasks as unknown as TasksService,
+      self: () => me,
+      conversations: () => [
+        { id: "c1", members: ["alice", "bob", "carol"], unreachable: ["carol"] },
+        { id: "c2", title: "Team", members: ["alice", "dave"], unreachable: [] },
+      ],
+      thread: () => [
+        { id: "r", from: "alice", at: 1, text: "Shared\njarvis-task:x" },
+        { id: "m1", from: "bob", at: 2, text: "looks good" },
+        { id: "m2", from: "bob", at: 3, text: "Bob set it\njarvis-task-set:y", quiet: true },
+        { id: "m3", from: "bob", at: 4, text: "gone", deleted: true },
+      ],
+      message: (_c, id) => messages[id],
+      reply: async (i) => {
+        sentReplies.push(i);
+      },
+    };
+    svc.attachTasks(sharing);
+  });
+
+  const owned = (over: Partial<Parameters<typeof store.putShare>[0]> = {}) => {
+    const p = store.addPoint({ listId: listNamed("jarvis").id, title: "Mine" });
+    store.putShare({
+      pointId: p.id,
+      taskId: "t-own",
+      conv: "c1",
+      root: "r",
+      owner: "alice",
+      v: 1,
+      role: "owner",
+      state: "active",
+      ...over,
+    });
+    return p;
+  };
+  const mirror = (over: Partial<Parameters<typeof store.putShare>[0]> = {}, due?: string) => {
+    const p = store.addPoint({
+      listId: store.sharedList().id,
+      title: "Theirs",
+      ...(due ? { due } : {}),
+    });
+    store.putShare({
+      pointId: p.id,
+      taskId: "t-mir",
+      conv: "c1",
+      root: "r2",
+      owner: "bob",
+      v: 1,
+      role: "mirror",
+      state: "active",
+      ...over,
+    });
+    return p;
+  };
+
+  it("Today shows a shared point only when assigned to me", () => {
+    const p = mirror({}, TODAY);
+    expect(svc.snapshot().today.today.map((x) => x.id)).not.toContain(p.id);
+    expect(svc.snapshot().counts.openToday).toBe(0);
+    store.putShare({ ...store.share(p.id)!, assignee: "alice" });
+    expect(svc.snapshot().today.today.map((x) => x.id)).toContain(p.id);
+    expect(svc.snapshot().counts.openToday).toBe(1);
+    store.putShare({ ...store.share(p.id)!, assignee: "bob" });
+    expect(svc.snapshot().counts.openToday).toBe(0);
+  });
+
+  it("Upcoming leaves out a shared point not assigned to me", () => {
+    const p = mirror({}, "2026-12-20");
+    expect(svc.snapshot().upcoming).toEqual([]);
+    store.putShare({ ...store.share(p.id)!, assignee: "alice" });
+    expect(svc.snapshot().upcoming.map((x) => x.id)).toEqual([p.id]);
+  });
+
+  it("the snapshot lists shares (with pending) and sources", () => {
+    const p = mirror({ assignee: "alice" });
+    store.addPending("t-mir", "op1", "{}", 1);
+    store.setSource(p.id, { conv: "c1", messageId: "m9" });
+    const snap = svc.snapshot();
+    expect(snap.shares[p.id]).toEqual({
+      taskId: "t-mir",
+      role: "mirror",
+      owner: "bob",
+      assignee: "alice",
+      state: "active",
+      pending: 1,
+      conv: "c1",
+      root: "r2",
+    });
+    expect(snap.sources[p.id]).toEqual({ conv: "c1", messageId: "m9" });
+  });
+
+  it("updatePoint on a mirror forwards an op", async () => {
+    const p = mirror();
+    svc.updatePoint(p.id, { status: "done", due: undefined, title: "New" });
+    await vi.waitFor(() => expect(tasks.forward).toHaveBeenCalledTimes(3));
+    expect(tasks.forward.mock.calls.map((c) => c[1])).toEqual([
+      { set: "status", to: "done" },
+      { set: "due", to: null },
+      { set: "title", to: "New" },
+    ]);
+    expect(tasks.forward.mock.calls.every((c) => c[0] === p.id)).toBe(true);
+    // Nothing was written here: the owner's answer does that.
+    expect(store.point(p.id)?.title).toBe("Theirs");
+  });
+
+  it("updatePoint on a mirror's sub-task forwards one sub-task op; tags and moves are refused", async () => {
+    const p = mirror();
+    const c = store.addPoint({ listId: p.listId, parentId: p.id, title: "step" });
+    svc.updatePoint(c.id, { status: "done" });
+    await vi.waitFor(() => expect(tasks.forward).toHaveBeenCalledTimes(1));
+    expect(tasks.forward).toHaveBeenCalledWith(p.id, { subtask: c.id, status: "done" });
+    expect(() => svc.updatePoint(p.id, { tags: ["x"] })).toThrow(/tags/);
+    expect(() => svc.updatePoint(p.id, { listId: listNamed("jarvis").id })).toThrow(/list/);
+  });
+
+  it("a read-only (unshared) mirror refuses edits", () => {
+    const p = mirror({ state: "unshared" });
+    expect(() => svc.updatePoint(p.id, { title: "x" })).toThrow(/read-only/);
+    expect(tasks.forward).not.toHaveBeenCalled();
+  });
+
+  it("updatePoint on an owned shared point applies locally, then tells the owner side", () => {
+    const p = owned();
+    const c = store.addPoint({ listId: p.listId, parentId: p.id, title: "step" });
+    svc.updatePoint(p.id, { title: "Renamed" });
+    expect(store.point(p.id)?.title).toBe("Renamed");
+    expect(tasks.ownerEdited).toHaveBeenLastCalledWith(p.id);
+    svc.updatePoint(c.id, { status: "done" });
+    expect(tasks.ownerEdited).toHaveBeenLastCalledWith(p.id);
+    expect(tasks.forward).not.toHaveBeenCalled();
+  });
+
+  it("addPoint under an owned shared point applies locally and tells the owner side", () => {
+    const p = owned();
+    const c = svc.addPoint({ listId: p.listId, parentId: p.id, title: "step +tag" });
+    expect(store.point(c.id)?.title).toBe("step");
+    expect(tasks.ownerEdited).toHaveBeenCalledWith(p.id);
+  });
+
+  it("addPoint under a mirror forwards an addSubtask with the id it returns", async () => {
+    const p = mirror();
+    const c = svc.addPoint({ listId: p.listId, parentId: p.id, title: "step" });
+    await vi.waitFor(() => expect(tasks.forward).toHaveBeenCalledTimes(1));
+    expect(tasks.forward).toHaveBeenCalledWith(p.id, { addSubtask: "step", id: c.id });
+    expect(c).toMatchObject({ parentId: p.id, title: "step", status: "todo" });
+    expect(store.point(c.id)).toBeUndefined();
+  });
+
+  it("sub-task under a shared sub-task is refused", () => {
+    for (const make of [owned, mirror]) {
+      const p = make();
+      const c = store.addPoint({ listId: p.listId, parentId: p.id, title: "step" });
+      expect(() => svc.addPoint({ listId: p.listId, parentId: c.id, title: "deeper" })).toThrow(
+        "shared points have one level of sub-tasks",
+      );
+    }
+    // Unshared, it is an ordinary point again.
+    const q = owned({ taskId: "t-2", state: "unshared" });
+    const d = store.addPoint({ listId: q.listId, parentId: q.id, title: "step" });
+    expect(svc.addPoint({ listId: q.listId, parentId: d.id, title: "deeper" }).parentId).toBe(d.id);
+  });
+
+  it("deletePoint on an owned active share is refused", () => {
+    const p = owned();
+    expect(() => svc.deletePoint(p.id)).toThrow("stop sharing first");
+    expect(store.point(p.id)).toBeDefined();
+    // Once unshared it is deletable.
+    store.putShare({ ...store.share(p.id)!, state: "unshared" });
+    svc.deletePoint(p.id);
+    expect(store.point(p.id)).toBeUndefined();
+  });
+
+  it("deleteList refuses a list holding an active owner share", () => {
+    const list = svc.createList("Work");
+    const p = store.addPoint({ listId: list.id, title: "Mine" });
+    store.putShare({
+      pointId: p.id,
+      taskId: "t-own",
+      conv: "c1",
+      root: "r",
+      owner: "alice",
+      v: 1,
+      role: "owner",
+      state: "active",
+    });
+    expect(() => svc.deleteList(list.id)).toThrow("stop sharing first");
+    store.putShare({ ...store.share(p.id)!, state: "unshared" });
+    svc.deleteList(list.id);
+    expect(store.lists().some((l) => l.id === list.id)).toBe(false);
+  });
+
+  it("deleting a sub-task of an owned share tells the owner side about the parent", () => {
+    const p = owned();
+    const c = store.addPoint({ listId: p.listId, parentId: p.id, title: "step" });
+    svc.deletePoint(c.id);
+    expect(store.point(c.id)).toBeUndefined();
+    expect(tasks.ownerEdited).toHaveBeenCalledWith(p.id);
+    expect(tasks.ownerEdited).not.toHaveBeenCalledWith(c.id);
+  });
+
+  it("deleting a mirror leaves the task; deleting its sub-task forwards a removal", async () => {
+    const p = mirror();
+    const c = store.addPoint({ listId: p.listId, parentId: p.id, title: "step" });
+    svc.deletePoint(c.id);
+    await vi.waitFor(() => expect(tasks.forward).toHaveBeenCalledTimes(1));
+    expect(tasks.forward).toHaveBeenCalledWith(p.id, { subtask: c.id, remove: true });
+    expect(store.point(c.id)).toBeDefined();
+    svc.deletePoint(p.id);
+    expect(tasks.leave).toHaveBeenCalledWith(p.id);
+    expect(store.point(p.id)).toBeUndefined();
+  });
+
+  it("a comment on a shared point is a thread reply; the private ones stay private", async () => {
+    const p = owned();
+    const before = store.addComment(p.id, "me", "private note");
+    const out = await svc.addComment(p.id, "me", "hello team");
+    expect(out).toEqual({ ok: true });
+    expect(sentReplies).toEqual([{ conv: "c1", root: "r", text: "hello team" }]);
+    const d = svc.detail(p.id)!;
+    expect(d.comments).toEqual([before]);
+    expect(d.thread?.map((m) => [m.id, m.text, m.quiet])).toEqual([
+      ["m1", "looks good", false],
+      ["m2", "Bob set it", true],
+    ]);
+    // A point that is not shared keeps its own comments.
+    const q = store.addPoint({ listId: listNamed("jarvis").id, title: "plain" });
+    expect(svc.addComment(q.id, "me", "n")).toMatchObject({ text: "n" });
+    expect(svc.detail(q.id)?.thread).toBeUndefined();
+  });
+
+  it("fromMessage makes a point from the readable text and remembers the source", () => {
+    messages.m1 = { text: `${"x".repeat(250)}\njarvis-task-set:abc` };
+    const p = svc.fromMessage("c1", "m1");
+    expect(p.title).toBe("x".repeat(200));
+    expect(p.listId).toBe(svc.snapshot().lists.find((l) => l.kind === "project")!.id);
+    expect(store.source(p.id)).toEqual({ conv: "c1", messageId: "m1" });
+    messages.m2 = { text: "Hello\nthere" };
+    expect(svc.fromMessage("c1", "m2", listNamed("other").id)).toMatchObject({
+      title: "Hello there",
+      listId: listNamed("other").id,
+    });
+    messages.m3 = { text: "gone", deleted: true };
+    expect(() => svc.fromMessage("c1", "m3")).toThrow(/no such message/);
+    expect(() => svc.fromMessage("c1", "nope")).toThrow(/no such message/);
+    messages.m4 = { text: "jarvis-task:abc" };
+    expect(() => svc.fromMessage("c1", "m4")).toThrow(/nothing to add/);
+  });
+
+  it("shareTargets lists conversations with who can be reached", () => {
+    const p = owned();
+    expect(svc.shareTargets(p.id)).toEqual({
+      convs: [
+        {
+          conv: "c1",
+          title: "@bob, @carol",
+          members: [
+            { login: "bob", reachable: true },
+            { login: "carol", reachable: false },
+          ],
+        },
+        { conv: "c2", title: "Team", members: [{ login: "dave", reachable: true }] },
+      ],
+    });
+  });
+
+  it("share, makeOwner, unshare and assign pass through; a mirror's assign is an op", async () => {
+    const p = store.addPoint({ listId: listNamed("jarvis").id, title: "x" });
+    await expect(svc.share({ pointId: p.id, conv: "c1", owner: "me" })).resolves.toEqual({
+      taskId: "t",
+      root: "r",
+    });
+    await svc.makeOwner({ pointId: p.id, login: "bob" });
+    await svc.unshare({ pointId: p.id });
+    await svc.assign({ pointId: p.id, assignee: "bob" });
+    expect(tasks.makeOwner).toHaveBeenCalledWith({ pointId: p.id, login: "bob" });
+    expect(tasks.unshare).toHaveBeenCalledWith({ pointId: p.id });
+    expect(tasks.assign).toHaveBeenCalledWith({ pointId: p.id, assignee: "bob" });
+    const m = mirror();
+    await svc.assign({ pointId: m.id, assignee: "Alice" });
+    expect(tasks.forward).toHaveBeenCalledWith(m.id, { assign: "alice" });
+  });
+
+  it("tells listeners after a share", async () => {
+    const seen = vi.fn();
+    svc.onChanged(seen);
+    await svc.unshare({ pointId: "x" });
+    expect(seen).toHaveBeenCalledTimes(1);
+  });
+
+  it("without sharing attached, the new methods refuse", async () => {
+    const bare = createTodoService({
+      store: createTodoStore(join(dir, "bare.db")),
+      sessions: () => [],
+    });
+    await expect(bare.share({ pointId: "x", conv: "c", owner: "me" })).rejects.toThrow(
+      /not available/,
+    );
+    expect(() => bare.fromMessage("c", "m")).toThrow(/no such message/);
+    bare.dispose();
+  });
+});
+
+describe("the unavailable service", () => {
+  it("throws for every new method", () => {
+    const u = createUnavailableTodoService("broken");
+    expect(u.attachTasks({} as TodoSharing)).toBeUndefined();
+    expect(u.snapshot()).toMatchObject({ shares: {}, sources: {}, unavailable: true });
+    expect(() => u.share({ pointId: "x", conv: "c", owner: "me" })).toThrow(/todos unavailable/);
+    expect(() => u.assign({ pointId: "x", assignee: null })).toThrow(/todos unavailable/);
+    expect(() => u.makeOwner({ pointId: "x", login: "b" })).toThrow(/todos unavailable/);
+    expect(() => u.unshare({ pointId: "x" })).toThrow(/todos unavailable/);
+    expect(() => u.fromMessage("c", "m")).toThrow(/todos unavailable/);
+    expect(() => u.shareTargets("x")).toThrow(/todos unavailable/);
   });
 });

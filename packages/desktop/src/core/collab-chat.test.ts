@@ -29,6 +29,7 @@ import {
   directConvId,
 } from "./collab-chat.js";
 import { createPrsService, type PrsService } from "./collab-prs.js";
+import type { TasksService } from "./collab-tasks.js";
 
 // ---- in-memory links: a pair of PeerLink ends per two people -----------------
 
@@ -90,6 +91,7 @@ type Person = {
   infos: { name?: string; preview: string; conv?: string; thread?: string }[];
   missed: { from: string; at: number; kind: string }[];
   prs?: PrsService;
+  tasks?: Pick<TasksService, "onMessage" | "forConv">;
   turns: string[];
   activityReads: unknown[];
 };
@@ -143,6 +145,10 @@ async function person(login: string, gh?: PrGhPort): Promise<Person> {
       forConv: (c) => p.prs?.forConv(c) ?? (() => undefined),
       onMessage: (m) => p.prs?.onMessage(m) ?? false,
       changed: (conv, id) => p.prs?.changed(conv, id),
+    },
+    tasks: {
+      forConv: (c) => p.tasks?.forConv(c) ?? new Map(),
+      onMessage: (m) => p.tasks?.onMessage(m) ?? { handled: false, quiet: false },
     },
     outbox: {
       enqueue: (toMbox, kind, payload) => p.outbox.push({ id: ++seq, toMbox, kind, payload }),
@@ -1351,5 +1357,106 @@ describe("collab-chat: PR review threads", () => {
     expect(texts[1]).toContain("Tracking PR review: acme/api#412");
     // It was delivered and acked: nothing stays queued for a retry.
     expect(a.outbox).toEqual([]);
+  });
+});
+
+describe("collab-chat: shared task lines", () => {
+  const LINE = "@alice set the task to doing\njarvis-task-set:abc";
+
+  const pair = async () => {
+    const a = await person("alice");
+    const b = await person("bob");
+    befriend(a, b);
+    linkPair(a, b);
+    return { a, b };
+  };
+
+  it("a quiet task line is stored quiet and not notified", async () => {
+    const { a, b } = await pair();
+    const seen: string[] = [];
+    b.tasks = {
+      // Stored first: the ownership replay re-reads the thread.
+      onMessage: (m) => {
+        seen.push(b.store.chatMessage(m.conv, m.id) === undefined ? "missing" : "stored");
+        return { handled: true, quiet: true };
+      },
+      forConv: () => new Map(),
+    };
+    const root = await a.chat.send({ to: "bob", text: "plain" });
+    const line = await a.chat.send({ conv: root.conv, text: LINE, thread: root.id });
+    await flush(a, [b]);
+    expect(seen).toEqual(["stored"]);
+    expect(b.store.chatMessage(root.conv, line.id)?.quiet).toBe(true);
+    expect(b.notified).toHaveLength(1); // the plain root only
+    const view = b.chat.messages({ conv: root.conv }).find((m) => m.id === line.id);
+    expect(view).toMatchObject({ taskLine: { quiet: true }, text: "@alice set the task to doing" });
+    // A quiet line is never the conversation's preview.
+    expect(b.chat.list()[0]?.last?.text).toBe("plain");
+  });
+
+  it("a loud one notifies once, through the tasks service and not the message path", async () => {
+    const { a, b } = await pair();
+    const calls: string[] = [];
+    b.tasks = {
+      onMessage: (m) => {
+        calls.push(m.id);
+        return { handled: true, quiet: false };
+      },
+      forConv: () => new Map(),
+    };
+    const root = await a.chat.send({ to: "bob", text: "plain" });
+    const line = await a.chat.send({ conv: root.conv, text: LINE, thread: root.id });
+    await flush(a, [b]);
+    expect(calls).toEqual([line.id]);
+    expect(b.store.chatMessage(root.conv, line.id)?.quiet).toBeUndefined();
+    expect(b.notified).toHaveLength(1); // only the plain root
+    expect(b.chat.messages({ conv: root.conv }).find((m) => m.id === line.id)?.taskLine).toEqual({
+      quiet: false,
+    });
+  });
+
+  it("a task root carries its task view; an unhandled line keeps the normal notify", async () => {
+    const { a, b } = await pair();
+    const root = await a.chat.send({ to: "bob", text: "Shared: Ship it\njarvis-task:abc" });
+    b.tasks = {
+      onMessage: () => ({ handled: false, quiet: false }),
+      forConv: () => new Map([[root.id, { taskId: "t1", title: "Ship it" } as never]]),
+    };
+    await flush(a, [b]);
+    expect(b.notified).toHaveLength(1);
+    expect(b.chat.messages({ conv: root.conv })[0]).toMatchObject({
+      text: "Shared: Ship it",
+      task: { taskId: "t1" },
+    });
+  });
+
+  it("a throwing tasks hook never blocks the message", async () => {
+    const { a, b } = await pair();
+    b.tasks = {
+      onMessage: () => {
+        throw new Error("boom");
+      },
+      forConv: () => new Map(),
+    };
+    const root = await a.chat.send({ to: "bob", text: LINE });
+    await flush(a, [b]);
+    expect(b.store.chatMessage(root.conv, root.id)).toBeDefined();
+    expect(b.logs.some((l) => l.includes("task hook failed"))).toBe(true);
+  });
+
+  it("an edit op on a task-marker message is refused", async () => {
+    const { a, b } = await pair();
+    const root = await a.chat.send({ to: "bob", text: "plain" });
+    const line = await a.chat.send({ conv: root.conv, text: LINE, thread: root.id });
+    await expect(a.chat.edit({ conv: root.conv, id: line.id, text: "now plain" })).rejects.toThrow(
+      /cannot be edited/,
+    );
+    // Nor can a plain message become one.
+    await expect(a.chat.edit({ conv: root.conv, id: root.id, text: LINE })).rejects.toThrow(
+      /cannot be edited/,
+    );
+    await flush(a, [b]);
+    expect(a.store.chatMessage(root.conv, line.id)?.text).toBe(LINE);
+    expect(b.store.chatMessage(root.conv, line.id)?.text).toBe(LINE);
   });
 });

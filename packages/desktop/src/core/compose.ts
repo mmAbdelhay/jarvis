@@ -57,6 +57,7 @@ import { type CallEvent, createCollabCalls } from "./collab-calls.js";
 import { createStatusService, type StatusService } from "./collab-status.js";
 import { type ChatService, createChatService } from "./collab-chat.js";
 import { createPrsService, type PrsService } from "./collab-prs.js";
+import { createTasksService, type TasksService } from "./collab-tasks.js";
 import { createFilesService, type FilesService } from "./collab-files.js";
 import { createGiphy, validGiphyKey } from "./giphy.js";
 import { type ChatNotifyKind, chatNotification } from "./chat-notify.js";
@@ -3207,6 +3208,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // announced before that have no chat yet, and none are announced before collab.start().
   let peopleChat: ChatService | undefined;
   let peoplePrs: PrsService | undefined;
+  let peopleTasks: TasksService | undefined;
   let peopleFiles: FilesService | undefined;
   // The embedded relay on the Tailscale address. It runs only while collab.network is
   // "tailscale"; it is bound before collab.refreshNetwork() is called (once per start,
@@ -3490,7 +3492,86 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       onMessage: (m) => peoplePrs?.onMessage(m) ?? false,
       changed: (conv, id) => peoplePrs?.changed(conv, id),
     },
+    // Shared todos (collab-tasks.ts), created below with the chat service.
+    tasks: {
+      forConv: (conv) => peopleTasks?.forConv(conv) ?? new Map(),
+      onMessage: (m) => peopleTasks?.onMessage(m) ?? { handled: false, quiet: false },
+    },
     log: (line) => console.error(`[collab] ${line}`),
+  });
+  // Shared todos: the todo store opened first, so the service is built on it now that chat exists.
+  const tasksChat = peopleChat;
+  const taskThread = (conv: string, root: string) =>
+    collabStore.chatThread(conv, root).map((r) => ({
+      id: r.id,
+      from: r.sender,
+      at: r.at,
+      text: r.text,
+      ...(r.quiet === true ? { quiet: true } : {}),
+      ...(r.deleted === true ? { deleted: true } : {}),
+    }));
+  peopleTasks = todos.attachTasks({
+    create: (store) =>
+      createTasksService({
+        store,
+        self: () => collab.selfLogin(),
+        send: ({ conv, text, thread }) => tasksChat.send({ conv, text, thread }),
+        thread: (conv, root) => taskThread(conv, root),
+        conversation: (conv) => collabStore.conversation(conv),
+        reachable: (login) => collabStore.contact(login)?.state === "active",
+        readable: (key, vars) => MESSAGES.taskLine(key, vars, PRIMARY_LANGUAGE),
+        // "Do not disturb" and Busy decide whether it shows (alertPolicy); the Activity line is
+        // written by `activity` below, so the alert does not log it a second time.
+        loud: ({ kind, conv, root, by, title }) => {
+          const previews = config.collab?.messagePreviews !== false;
+          notifyAlert(
+            {
+              kind: "message",
+              title: "Jarvis",
+              body: MESSAGES.taskAlert(kind, by, previews ? title : "", PRIMARY_LANGUAGE),
+              conv,
+              thread: root,
+              login: by,
+            },
+            MESSAGES.taskAlert(kind, by, "", PRIMARY_LANGUAGE),
+          );
+        },
+        activity: ({ conv, root, by, text }) => {
+          try {
+            activity.record({
+              kind: "task",
+              title: MESSAGES.taskActivityTitle(by, PRIMARY_LANGUAGE),
+              body: text,
+              conv,
+              thread: root,
+              login: by,
+            });
+          } catch (error) {
+            console.error(`[collab] activity log: ${errorMessage(error)}`);
+          }
+        },
+        changed: (conv) => {
+          broadcast.send("chat:update", { conv });
+          broadcast.send("todos:changed", null);
+        },
+        log: (line) => console.error(`[collab] ${line}`),
+      }),
+    self: () => collab.selfLogin(),
+    conversations: () =>
+      tasksChat.list().map((c) => ({
+        id: c.id,
+        ...(c.title === undefined ? {} : { title: c.title }),
+        members: c.members,
+        unreachable: c.unreachable,
+      })),
+    thread: (conv, root) => taskThread(conv, root),
+    message: (conv, id) => {
+      const m = collabStore.chatMessage(conv, id);
+      return m === undefined
+        ? undefined
+        : { text: m.text, ...(m.deleted ? { deleted: true } : {}) };
+    },
+    reply: ({ conv, root, text }) => tasksChat.send({ conv, text, thread: root }),
   });
   // PR review threads: tracked PRs are polled through the local `gh` (never the real GitHub in
   // tests); a turn that becomes mine is a notification that opens the thread.

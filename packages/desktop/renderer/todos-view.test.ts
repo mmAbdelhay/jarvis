@@ -72,6 +72,8 @@ function snapshot(
     upcoming: [],
     counts: { openToday: today.today.length, overdue: today.overdue.length },
     tags: [],
+    shares: {},
+    sources: {},
   };
 }
 

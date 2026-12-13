@@ -1,5 +1,5 @@
 // The Activity log: a record of everything that notified the user (messages, mentions, thread
-// replies, PR turn changes, missed calls, requests), kept 30 days and at most 2000 lines in the
+// replies, PR turn changes, shared-task news, missed calls, requests), kept 30 days and at most 2000 lines in the
 // collab store. A line is written when the alert is raised, whether or not it was shown (Do not
 // disturb hides the popup, not the log). The body is what the alert said, so it already obeys
 // "Show message previews in notifications": with previews off, no preview reaches the disk.
@@ -8,7 +8,7 @@ import { randomBytes } from "node:crypto";
 import type { ActivityRow, CollabStore } from "@jarvis/platform";
 import type { CollabAlert } from "../collab-alert-types.js";
 
-export type ActivityKind = "message" | "mention" | "thread" | "pr" | "call" | "request";
+export type ActivityKind = "message" | "mention" | "thread" | "pr" | "task" | "call" | "request";
 
 export type ActivityFilter = "all" | "unread" | "mention" | "thread" | "pr" | "call";
 
@@ -40,7 +40,7 @@ export const ACTIVITY_RETENTION_MS = 30 * 86_400_000;
 const LIST_DEFAULT = 100;
 
 /** Kinds whose body quotes a message or a PR title: dropped when previews are off. */
-const PREVIEW_KINDS_LIST = ["message", "mention", "thread", "pr", "request"] as const;
+const PREVIEW_KINDS_LIST = ["message", "mention", "thread", "pr", "task", "request"] as const;
 const PREVIEW_KINDS: ReadonlySet<string> = new Set(PREVIEW_KINDS_LIST);
 
 /** What an alert adds to the log. Calls ringing, their end and "is online" are live signals, not

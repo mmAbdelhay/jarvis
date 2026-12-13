@@ -6,6 +6,7 @@ import {
   dueState,
   extractTags,
   groupToday,
+  isTaskText,
   normalizeTags,
   parseQuickAdd,
   removeSpans,
@@ -14,10 +15,19 @@ import {
   type Point,
   type Session,
   type SessionLink,
+  type TaskOp,
   type TodayGroups,
   type TodoList,
 } from "@jarvis/core";
-import { createTodoStore, type NewPoint, type PointPatch, type TodoStore } from "@jarvis/platform";
+import {
+  createTodoStore,
+  type NewPoint,
+  type PointPatch,
+  type PointShare,
+  type TodoStore,
+} from "@jarvis/platform";
+import { randomUUID } from "node:crypto";
+import type { TasksService } from "./core/collab-tasks.js";
 
 export type TodoSnapshot = {
   // Open lists (the rail); their points are in `points`.
@@ -31,10 +41,29 @@ export type TodoSnapshot = {
   counts: { openToday: number; overdue: number };
   // Open points and sub-tasks in open lists per tag: most used first, then by name.
   tags: { tag: string; count: number }[];
+  // The sharing state of every shared point, by point id.
+  shares: Record<string, ShareInfo>;
+  // The chat message a point was made from, by point id.
+  sources: Record<string, { conv: string; messageId: string }>;
   // Set when todos.db could not be opened: everything above is empty.
   unavailable?: boolean;
   reason?: string;
 };
+
+export type ShareInfo = {
+  taskId: string;
+  role: PointShare["role"];
+  owner: string;
+  assignee?: string;
+  state: PointShare["state"];
+  /** Edits of mine the owner has not confirmed yet. */
+  pending: number;
+  conv: string;
+  root: string;
+};
+
+/** One reply of a shared point's chat thread (the point's comments are these). */
+export type ThreadLine = { id: string; from: string; at: number; text: string; quiet: boolean };
 
 export type LinkedSession = SessionLink & {
   state: Session["state"] | "missing";
@@ -47,6 +76,29 @@ export type PointDetail = {
   children: Point[];
   comments: Comment[];
   sessions: LinkedSession[];
+  /** The chat thread of a shared point, oldest first. The private `comments` stay private. */
+  thread?: ThreadLine[];
+};
+
+/** What the chat side gives the Todos service so sharing can work; set from compose once the
+ *  chat service exists (the todo store opens first). */
+export type TodoSharing = {
+  /** Builds the shared-tasks service on the todo store. */
+  create(store: TodoStore): TasksService;
+  self(): string | undefined;
+  conversations(): { id: string; title?: string; members: string[]; unreachable: string[] }[];
+  /** The messages of one thread, root first. */
+  thread(
+    conv: string,
+    root: string,
+  ): { id: string; from: string; at: number; text: string; quiet?: boolean; deleted?: boolean }[];
+  message(conv: string, id: string): { text: string; deleted?: boolean } | undefined;
+  /** A reply in a shared point's thread. */
+  reply(i: { conv: string; root: string; text: string }): Promise<unknown>;
+};
+
+export type ShareTargets = {
+  convs: { conv: string; title: string; members: { login: string; reachable: boolean }[] }[];
 };
 
 export type TodoService = {
@@ -61,12 +113,30 @@ export type TodoService = {
   addPoint(input: NewPoint): Point;
   updatePoint(id: string, patch: PointPatch): Point;
   deletePoint(id: string): void;
-  addComment(pointId: string, author: string, text: string): Comment;
+  /** On a shared point the comment is a reply in its chat thread (`{ ok: true }` once sent). */
+  addComment(pointId: string, author: string, text: string): Comment | Promise<{ ok: true }>;
   editComment(id: string, text: string): Comment;
   deleteComment(id: string): void;
   link(l: Omit<SessionLink, "linkedAt">): SessionLink;
   unlink(pointId: string, sessionId: string): void;
   pointsForSession(sessionId: string): Point[];
+  /** Wires sharing in (compose, once chat exists). Returns the shared-tasks service, or
+   *  undefined when todos are unavailable. */
+  attachTasks(sharing: TodoSharing): TasksService | undefined;
+  share(i: {
+    pointId: string;
+    conv: string;
+    assignee?: string;
+    owner: "me" | "assignee";
+    confirmDeep?: boolean;
+  }): Promise<{ taskId: string; root: string }>;
+  assign(i: { pointId: string; assignee: string | null }): Promise<void>;
+  makeOwner(i: { pointId: string; login: string }): Promise<void>;
+  unshare(i: { pointId: string }): Promise<void>;
+  /** A new point from a chat message (title: its readable text, 200 chars), remembering the source. */
+  fromMessage(conv: string, messageId: string, listId?: string): Point;
+  /** The conversations a point could be shared in, with who can be reached. */
+  shareTargets(pointId: string): ShareTargets;
   onChanged(cb: () => void): () => void;
   dispose(): void;
 };
@@ -90,6 +160,8 @@ export function createUnavailableTodoService(reason: string): TodoService {
       upcoming: [],
       counts: { openToday: 0, overdue: 0 },
       tags: [],
+      shares: {},
+      sources: {},
       unavailable: true,
       reason,
     }),
@@ -108,6 +180,13 @@ export function createUnavailableTodoService(reason: string): TodoService {
     link: refuse,
     unlink: refuse,
     pointsForSession: () => [],
+    attachTasks: () => undefined,
+    share: refuse,
+    assign: refuse,
+    makeOwner: refuse,
+    unshare: refuse,
+    fromMessage: refuse,
+    shareTargets: refuse,
     onChanged: () => () => undefined,
     dispose: () => undefined,
   };
@@ -172,12 +251,42 @@ export function createTodoService(deps: {
     return result;
   }
 
+  let sharing: TodoSharing | undefined;
+  let tasks: TasksService | undefined;
+
+  const needTasks = (): TasksService => {
+    if (tasks === undefined) throw new TodoInputError("shared todos are not available");
+    return tasks;
+  };
+
+  /** The top-level point a point belongs to (a sub-task's root; a root is itself). */
+  function rootOf(p: Point): Point {
+    let cur = p;
+    for (let i = 0; i < 16 && cur.parentId !== undefined; i++) {
+      const up = store.point(cur.parentId);
+      if (!up) break;
+      cur = up;
+    }
+    return cur;
+  }
+
   function snapshot(): TodoSnapshot {
     const at = now();
     const points = store.points();
     const all = store.lists();
-    const today = groupToday(points, at);
-    const upcoming = points
+    // Points of the Shared list are not mine to plan with, unless the task is assigned to me.
+    const sharedIds = new Set(all.filter((l) => l.kind === "shared").map((l) => l.id));
+    const me = sharing?.self()?.toLowerCase();
+    const shareRows = store.shares();
+    const byPoint = new Map(shareRows.map((x) => [x.pointId, x]));
+    const planned = (p: Point): boolean => {
+      if (!sharedIds.has(p.listId)) return true;
+      const a = byPoint.get(p.parentId ?? p.id)?.assignee;
+      return me !== undefined && a === me;
+    };
+    const mine = points.filter(planned);
+    const today = groupToday(mine, at);
+    const upcoming = mine
       .filter((p) => !p.parentId && p.status !== "done" && dueState(p.due, at) === "upcoming")
       .sort((a, b) => dueMs(a.due ?? "") - dueMs(b.due ?? "") || a.createdAt - b.createdAt);
     const openListIds = new Set(all.filter((l) => !l.archived).map((l) => l.id));
@@ -189,6 +298,27 @@ export function createTodoService(deps: {
     const tags = [...tagCounts]
       .map(([tag, count]) => ({ tag, count }))
       .sort((a, b) => b.count - a.count || (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
+    const pendingBy = new Map<string, number>();
+    for (const o of store.pending()) pendingBy.set(o.taskId, (pendingBy.get(o.taskId) ?? 0) + 1);
+    const shares: Record<string, ShareInfo> = {};
+    for (const x of shareRows) {
+      if (x.state === "left") continue;
+      shares[x.pointId] = {
+        taskId: x.taskId,
+        role: x.role,
+        owner: x.owner,
+        ...(x.assignee !== undefined ? { assignee: x.assignee } : {}),
+        state: x.state,
+        pending: pendingBy.get(x.taskId) ?? 0,
+        conv: x.conv,
+        root: x.root,
+      };
+    }
+    const sources: TodoSnapshot["sources"] = {};
+    for (const p of points) {
+      const src = store.source(p.id);
+      if (src) sources[p.id] = src;
+    }
     return {
       lists: all.filter((l) => !l.archived),
       archivedLists: all.filter((l) => l.archived),
@@ -197,6 +327,8 @@ export function createTodoService(deps: {
       upcoming,
       counts: { openToday: today.today.length, overdue: today.overdue.length },
       tags,
+      shares,
+      sources,
     };
   }
 
@@ -215,11 +347,30 @@ export function createTodoService(deps: {
         ...(s.project !== null ? { project: s.project } : {}),
       };
     });
+    const share = store.share(pointId);
+    const thread =
+      share && share.state !== "left" && sharing
+        ? sharing
+            .thread(share.conv, share.root)
+            .filter((m) => m.deleted !== true && m.id !== share.root)
+            .map(
+              (m): ThreadLine => ({
+                id: m.id,
+                from: m.from,
+                at: m.at,
+                // A marker line shows as its readable first line.
+                text: isTaskText(m.text) ? (m.text.split("\n")[0] ?? "") : m.text,
+                quiet: m.quiet === true,
+              }),
+            )
+        : undefined;
     return {
       point,
       children: store.points(point.listId).filter((p) => p.parentId === pointId),
+      // The private comments, made before sharing: never sent anywhere.
       comments: store.comments(pointId),
       sessions,
+      ...(thread ? { thread } : {}),
     };
   }
 
@@ -271,6 +422,216 @@ export function createTodoService(deps: {
     );
   }
 
+  const READ_ONLY = "this shared point is read-only";
+
+  /** The root's share when a point belongs to a shared one. */
+  const shareFor = (p: Point): { top: Point; share: PointShare | undefined } => {
+    const top = rootOf(p);
+    return { top, share: store.share(top.id) };
+  };
+
+  /** Sends a mirror's edits to the owner one after the other; the point changes when the owner
+   *  (or the optimistic write) says so. */
+  const forwardAll = (rootId: string, ops: Omit<TaskOp, "opId">[]): void => {
+    const t = needTasks();
+    void (async () => {
+      for (const op of ops) {
+        if (!(await t.forward(rootId, op))) {
+          console.error(`todos: an edit of shared point ${rootId} was not sent`);
+          return;
+        }
+      }
+    })();
+  };
+
+  function mirrorUpdate(p: Point, top: Point, patch: PointPatch): Point {
+    const isRoot = p.id === top.id;
+    const ops: Omit<TaskOp, "opId">[] = [];
+    const local: Record<string, unknown> = {};
+    const sub: { status?: Point["status"]; title?: string } = {};
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === undefined && k !== "due" && k !== "notes") continue;
+      if (k === "listId") throw new TodoInputError("a shared point cannot move to another list");
+      if (isRoot && k === "tags")
+        throw new TodoInputError("the owner sets the tags of a shared point");
+      if (isRoot && (k === "title" || k === "status" || k === "priority")) {
+        ops.push({ set: k, to: v as string | number });
+      } else if (isRoot && k === "notes") {
+        ops.push({ set: "notes", to: typeof v === "string" && v !== "" ? v : null });
+      } else if (isRoot && k === "due") {
+        ops.push({ set: "due", to: typeof v === "string" ? v : null });
+      } else if (!isRoot && k === "title") sub.title = v as string;
+      else if (!isRoot && k === "status") sub.status = v as Point["status"];
+      else local[k] = v;
+    }
+    if (sub.title !== undefined || sub.status !== undefined) {
+      ops.push({ subtask: p.id, ...sub });
+    }
+    let out = p;
+    if (Object.keys(local).length > 0) {
+      out = mutate(() => store.updatePoint(p.id, local as PointPatch));
+    }
+    if (ops.length > 0) forwardAll(top.id, ops);
+    return out;
+  }
+
+  function updatePoint(id: string, patch: PointPatch): Point {
+    const p = store.point(id);
+    const { top, share } = p ? shareFor(p) : { top: undefined, share: undefined };
+    if (!p || !top || !share || share.state === "left")
+      return mutate(() => store.updatePoint(id, patch));
+    if (share.role === "mirror") {
+      if (share.state !== "active") throw new TodoInputError(READ_ONLY);
+      return mirrorUpdate(p, top, patch);
+    }
+    const out = mutate(() => store.updatePoint(id, patch));
+    tasks?.ownerEdited(top.id);
+    return out;
+  }
+
+  function addPoint(input: NewPoint): Point {
+    // A sub-task's title may carry +tags (the renderer sends the raw line);
+    // nothing else in it is read. A point without a parent, such as one a
+    // session creates, keeps its title literal.
+    if (input.parentId === undefined) return mutate(() => store.addPoint(input));
+    const { title, tags } = extractTags(input.title);
+    const merged = normalizeTags([...(input.tags ?? []), ...tags]);
+    const parent = store.point(input.parentId);
+    const { top, share } = parent ? shareFor(parent) : { top: undefined, share: undefined };
+    if (!parent || !top || !share || share.state === "left") {
+      return mutate(() => store.addPoint({ ...input, title, tags: merged }));
+    }
+    if (share.state === "active" && parent.id !== top.id) {
+      throw new TodoInputError("shared points have one level of sub-tasks");
+    }
+    if (share.role === "mirror") {
+      if (share.state !== "active") throw new TodoInputError(READ_ONLY);
+      if (title.trim() === "") throw new TodoInputError("title is required");
+      const id = randomUUID();
+      forwardAll(top.id, [{ addSubtask: title, id }]);
+      // What the owner will have: the point shows up once the edit is applied.
+      const at = now().getTime();
+      return {
+        id,
+        listId: parent.listId,
+        parentId: parent.id,
+        title,
+        priority: 2,
+        status: "todo",
+        createdAt: at,
+        updatedAt: at,
+        tags: [],
+      };
+    }
+    const out = mutate(() => store.addPoint({ ...input, title, tags: merged }));
+    tasks?.ownerEdited(top.id);
+    return out;
+  }
+
+  function deletePoint(id: string): void {
+    const p = store.point(id);
+    const { top, share } = p ? shareFor(p) : { top: undefined, share: undefined };
+    if (!p || !top || !share || share.state === "left") {
+      mutate(() => store.deletePoint(id));
+      return;
+    }
+    const topLevel = p.id === top.id;
+    if (share.role === "owner") {
+      if (share.state === "active" && topLevel) throw new TodoInputError("stop sharing first");
+      mutate(() => store.deletePoint(id));
+      // The sub-task is gone: the parent is what changed.
+      if (!topLevel) tasks?.ownerEdited(top.id);
+      return;
+    }
+    if (topLevel) {
+      // Leaving a mirror: remembered as left before the delete.
+      mutate(() => needTasks().leave(id));
+      return;
+    }
+    if (share.state !== "active") throw new TodoInputError(READ_ONLY);
+    forwardAll(top.id, [{ subtask: id, remove: true }]);
+  }
+
+  function deleteList(id: string): void {
+    const owned = store
+      .points(id)
+      .some((p) => store.share(p.id)?.role === "owner" && store.share(p.id)?.state === "active");
+    if (owned) throw new TodoInputError("stop sharing first");
+    mutate(() => store.deleteList(id));
+  }
+
+  function addComment(pointId: string, author: string, text: string) {
+    const share = store.share(pointId);
+    if (share && share.state !== "left") {
+      if (!sharing) throw new TodoInputError("shared todos are not available");
+      if (share.state !== "active") throw new TodoInputError(READ_ONLY);
+      return sharing
+        .reply({ conv: share.conv, root: share.root, text })
+        .then(() => ({ ok: true as const }));
+    }
+    return mutate(() => store.addComment(pointId, author, text));
+  }
+
+  function fromMessage(conv: string, messageId: string, listId?: string): Point {
+    const m = sharing?.message(conv, messageId);
+    if (!m || m.deleted === true) throw new TodoInputError("no such message");
+    // Marker lines are not words: the readable line stays.
+    const title = m.text
+      .split("\n")
+      .filter((l) => !l.startsWith("jarvis-"))
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 200);
+    if (title === "") throw new TodoInputError("nothing to add");
+    const open = store.lists().filter((l) => !l.archived && l.kind !== "shared");
+    const list =
+      listId !== undefined
+        ? open.find((l) => l.id === listId)
+        : (open.find((l) => l.kind === "project") ?? open[0]);
+    if (!list) throw new TodoInputError("no list to add to");
+    const target = list;
+    return mutate(() => {
+      const point = store.addPoint({ listId: target.id, title });
+      store.setSource(point.id, { conv, messageId });
+      return point;
+    });
+  }
+
+  function shareTargets(pointId: string): ShareTargets {
+    const me = sharing?.self()?.toLowerCase();
+    if (!store.point(pointId)) throw new TodoInputError("no such point");
+    return {
+      convs: (sharing?.conversations() ?? []).map((c) => ({
+        conv: c.id,
+        title:
+          c.title ??
+          c.members
+            .filter((m) => m !== me)
+            .map((m) => `@${m}`)
+            .join(", "),
+        members: c.members
+          .filter((m) => m !== me)
+          .map((login) => ({ login, reachable: !c.unreachable.includes(login) })),
+      })),
+    };
+  }
+
+  /** A mirror's assignee change goes to the owner as an op; the owner's goes through the service. */
+  async function assign(i: { pointId: string; assignee: string | null }): Promise<void> {
+    const t = needTasks();
+    const s = store.share(i.pointId);
+    if (s?.role === "mirror" && s.state === "active") {
+      const ok = await t.forward(i.pointId, {
+        assign: i.assignee === null ? null : i.assignee.toLowerCase(),
+      });
+      if (!ok) throw new TodoInputError("could not send the change");
+      return;
+    }
+    await t.assign(i);
+    changed();
+  }
+
   return {
     snapshot,
     detail,
@@ -280,30 +641,45 @@ export function createTodoService(deps: {
     },
     createList: (name) => mutate(() => store.createList(name)),
     renameList: (id, name) => mutate(() => store.renameList(id, name)),
-    deleteList: (id) => mutate(() => store.deleteList(id)),
-    addPoint(input) {
-      // A sub-task's title may carry +tags (the renderer sends the raw line);
-      // nothing else in it is read. A point without a parent, such as one a
-      // session creates, keeps its title literal.
-      if (input.parentId === undefined) return mutate(() => store.addPoint(input));
-      const { title, tags } = extractTags(input.title);
-      const merged = normalizeTags([...(input.tags ?? []), ...tags]);
-      return mutate(() => store.addPoint({ ...input, title, tags: merged }));
-    },
-    updatePoint: (id, patch) => mutate(() => store.updatePoint(id, patch)),
-    deletePoint: (id) => mutate(() => store.deletePoint(id)),
-    addComment: (pointId, author, text) => mutate(() => store.addComment(pointId, author, text)),
+    deleteList,
+    addPoint,
+    updatePoint,
+    deletePoint,
+    addComment,
     editComment: (id, text) => mutate(() => store.editComment(id, text)),
     deleteComment: (id) => mutate(() => store.deleteComment(id)),
     link: (l) => mutate(() => store.link(l)),
     unlink: (pointId, sessionId) => mutate(() => store.unlink(pointId, sessionId)),
     pointsForSession: (sessionId) => store.pointsForSession(sessionId),
+    attachTasks(i) {
+      sharing = i;
+      tasks?.dispose();
+      tasks = i.create(store);
+      return tasks;
+    },
+    share: async (i) => {
+      const out = await needTasks().share(i);
+      changed();
+      return out;
+    },
+    assign,
+    makeOwner: async (i) => {
+      await needTasks().makeOwner(i);
+      changed();
+    },
+    unshare: async (i) => {
+      await needTasks().unshare(i);
+      changed();
+    },
+    fromMessage,
+    shareTargets,
     onChanged(cb) {
       listeners.add(cb);
       return () => listeners.delete(cb);
     },
     dispose() {
       listeners.clear();
+      tasks?.dispose();
       store.close();
     },
   };

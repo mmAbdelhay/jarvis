@@ -32,6 +32,8 @@ import type { AuthChannel, PushKind } from "@jarvis/wire";
 import type { RemoteWebState } from "./remote-web.js";
 import type { RunningCounts, UpdateError } from "./updater.js";
 import type { AwakeStatus } from "./keep-awake.js";
+import type { TaskLoud } from "@jarvis/core";
+import type { TaskLineKey } from "./core/collab-tasks.js";
 
 export const PRIMARY_LANGUAGE = "en";
 
@@ -58,6 +60,58 @@ function splitOnNamePlaceholder(template: string): { before: string; after: stri
     after: template.slice(index + NAME_PLACEHOLDER.length),
   };
 }
+
+type Bi = { ar: string; en: string };
+
+const TASK_UI = {
+  shared: { en: "Shared", ar: "مشتركة" },
+  fromLogin: { en: "from @{login}", ar: "من @{login}" },
+  withLogin: { en: "with @{login}", ar: "مع @{login}" },
+  waiting: { en: "waiting", ar: "بالانتظار" },
+  cantReach: { en: "can't reach", ar: "لا يمكن الوصول" },
+  shareWith: { en: "Share with…", ar: "شارك مع…" },
+  makeOwner: { en: "Make owner", ar: "اجعله المالك" },
+  stopSharing: { en: "Stop sharing", ar: "أوقف المشاركة" },
+  addToTodos: { en: "Add to Todos", ar: "أضف إلى المهام" },
+  fromChat: { en: "From chat", ar: "من المحادثة" },
+  privateNotes: { en: "Private notes", ar: "ملاحظات خاصة" },
+  tasks: { en: "Tasks", ar: "المهام" },
+  waitingOnMe: { en: "Waiting on me", ar: "بانتظاري" },
+  waitingOnThem: { en: "Waiting on them", ar: "بانتظارهم" },
+  done: { en: "Done", ar: "منجزة" },
+} satisfies Record<string, Bi>;
+export type TaskUiKey = keyof typeof TASK_UI;
+
+const TASK_REFUSALS = {
+  conv: { en: "You are not in that conversation.", ar: "لست في هذه المحادثة." },
+  assignee: { en: "That person is not in the conversation.", ar: "هذا الشخص ليس في المحادثة." },
+  unreachable: {
+    en: "Jarvis cannot reach that person.",
+    ar: "لا يستطيع جارفيس الوصول إلى هذا الشخص.",
+  },
+  shared: { en: "This point is already shared.", ar: "هذه المهمة مشتركة بالفعل." },
+  subtask: {
+    en: "A sub-task cannot be shared on its own.",
+    ar: "لا يمكن مشاركة مهمة فرعية وحدها.",
+  },
+  deep: {
+    en: "Only one level of sub-tasks is shared. Deeper ones stay private.",
+    ar: "يُشارَك مستوى واحد من المهام الفرعية. الأعمق يبقى خاصًا.",
+  },
+  notShared: { en: "This point is not shared.", ar: "هذه المهمة غير مشتركة." },
+  notOwner: { en: "Only the owner can do that.", ar: "المالك وحده يستطيع ذلك." },
+  self: { en: "Sign in to share.", ar: "سجّل الدخول للمشاركة." },
+  tooLarge: { en: "This point is too large to share.", ar: "هذه المهمة أكبر من أن تُشارَك." },
+  title: { en: "The title is too long to share.", ar: "العنوان أطول من أن يُشارَك." },
+  notes: { en: "The notes are too long to share.", ar: "الملاحظات أطول من أن تُشارَك." },
+  subtasks: { en: "Too many sub-tasks to share.", ar: "المهام الفرعية أكثر من أن تُشارَك." },
+  subTitle: {
+    en: "A sub-task title is too long to share.",
+    ar: "عنوان مهمة فرعية أطول من أن يُشارَك.",
+  },
+  tags: { en: "Too many tags to share.", ar: "الوسوم أكثر من أن تُشارَك." },
+} satisfies Record<string, Bi>;
+export type TaskRefusalReason = keyof typeof TASK_REFUSALS;
 
 export const MESSAGES = {
   planPanelLabel: (language: "ar" | "en"): string =>
@@ -5613,6 +5667,93 @@ export const MESSAGES = {
     const label = labels[reason];
     return label === undefined ? reason : label[language];
   },
+  /** The readable first line of a shared-task marker message (collab-tasks.ts), in the sender's
+   *  language. Never starts with "jarvis-". Variables: who, title, status, assignee, owner, old, sub. */
+  taskLine: (key: TaskLineKey, vars: Record<string, string>, language: "ar" | "en"): string => {
+    const ar = language === "ar";
+    const who = vars.who ? `@${vars.who}` : ar ? "أحدهم" : "Someone";
+    const title = vars.title ?? "";
+    const sub = vars.sub ?? "";
+    const states: Record<string, { ar: string; en: string }> = {
+      todo: { en: "to do", ar: "للتنفيذ" },
+      doing: { en: "doing", ar: "قيد التنفيذ" },
+      blocked: { en: "blocked", ar: "معلّقة" },
+      done: { en: "done", ar: "منجزة" },
+    };
+    const status = states[vars.status ?? ""]?.[language] ?? vars.status ?? "";
+    switch (key) {
+      case "shared":
+        return ar
+          ? `${who} شارك مهمة: ${title}${vars.assignee ? ` · لـ @${vars.assignee}` : ""}`
+          : `${who} shared a task: ${title}${vars.assignee ? ` · for @${vars.assignee}` : ""}`;
+      case "assigned":
+        return ar
+          ? `${who} أسند «${title}» إلى @${vars.assignee ?? ""}`
+          : `${who} assigned "${title}" to @${vars.assignee ?? ""}`;
+      case "unassigned":
+        return ar ? `${who} ألغى إسناد «${title}»` : `${who} unassigned "${title}"`;
+      case "status":
+        return ar ? `${who} جعل «${title}» ${status}` : `${who} set "${title}" to ${status}`;
+      case "done":
+        return ar ? `${who} أنجز «${title}»` : `${who} marked "${title}" done`;
+      case "title":
+        return ar
+          ? `${who} غيّر اسم «${vars.old ?? ""}» إلى «${title}»`
+          : `${who} renamed "${vars.old ?? ""}" to "${title}"`;
+      case "subAdded":
+        return ar ? `${who} أضاف مهمة فرعية «${sub}»` : `${who} added sub-task "${sub}"`;
+      case "subDone":
+        return ar ? `${who} أنجز المهمة الفرعية «${sub}»` : `${who} finished sub-task "${sub}"`;
+      case "subRemoved":
+        return ar ? `${who} حذف المهمة الفرعية «${sub}»` : `${who} removed sub-task "${sub}"`;
+      case "owner":
+        return ar
+          ? `${who} جعل @${vars.owner ?? ""} مالك «${title}»`
+          : `${who} made @${vars.owner ?? ""} the owner of "${title}"`;
+      case "unshared":
+        return ar ? `${who} أوقف مشاركة «${title}»` : `${who} stopped sharing "${title}"`;
+      case "dropped":
+        return ar
+          ? `تغيير على «${title}» لم يعد ينطبق`
+          : `A change to "${title}" no longer applied`;
+      case "resync":
+        return ar
+          ? `${who} طلب آخر حالة لـ «${title}»`
+          : `${who} asked for the latest state of "${title}"`;
+      case "edited":
+        return ar ? `${who} عدّل «${title}»` : `${who} edited "${title}"`;
+    }
+  },
+  /** The alert for a shared task that needs me (assigned to me, done, handed to me). An empty
+   *  `title` (message previews off) says "a task" instead of quoting it. */
+  taskAlert: (kind: TaskLoud, by: string, title: string, language: "ar" | "en"): string => {
+    const who = `@${by}`;
+    const ar = language === "ar";
+    const what = title === "" ? (ar ? "مهمة" : "a task") : ar ? `«${title}»` : `"${title}"`;
+    if (ar) {
+      return kind === "assigned"
+        ? `${who} أسند إليك ${what}`
+        : kind === "done"
+          ? `${who} أنجز ${what}`
+          : `${who} جعلك مالك ${what}`;
+    }
+    return kind === "assigned"
+      ? `${who} assigned you ${what}`
+      : kind === "done"
+        ? `${who} marked ${what} done`
+        : `${who} made you the owner of ${what}`;
+  },
+  /** The Activity line's title for news on a shared task (its readable line is the body). */
+  taskActivityTitle: (by: string, language: "ar" | "en"): string =>
+    language === "ar" ? `@${by} حدّث مهمة مشتركة` : `@${by} updated a shared task`,
+  /** Short UI strings for shared todos (the Todos view, the Tasks view, the thread card). */
+  taskUi: (key: TaskUiKey, language: "ar" | "en", login = ""): string => {
+    const t = TASK_UI[key];
+    return t[language].replace("{login}", login);
+  },
+  /** Why a share was refused (TaskShareError / TaskCapError reason). */
+  taskShareRefusal: (reason: TaskRefusalReason, language: "ar" | "en"): string =>
+    TASK_REFUSALS[reason][language],
   // The only `registered: false` text the laptop ever sends (PushRegisterResult,
   // @jarvis/wire's push.ts) — the phone builds every other registration line
   // (laptop off, pending, denied…) from its own i18n table plus the boolean

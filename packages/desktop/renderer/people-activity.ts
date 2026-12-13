@@ -24,6 +24,7 @@ export const ACTIVITY_CHIPS: Chip[] = [
 /** The glyph and tone of a line's kind badge. */
 export const ACTIVITY_KIND: Record<ActivityEntry["kind"], { glyph: string; tone: string }> = {
   pr: { glyph: "↻", tone: "accent" },
+  task: { glyph: "☑", tone: "accent" },
   mention: { glyph: "@", tone: "accent" },
   thread: { glyph: "💬", tone: "plain" },
   message: { glyph: "💬", tone: "plain" },

@@ -18,6 +18,7 @@ import {
   chatOpSigData,
   chatThreadSigData,
   isReactionEmoji,
+  isTaskText,
   MAX_CLOCK_SKEW_MS,
   MAX_GROUP_MEMBERS,
   MAX_TEXT_BYTES,
@@ -42,6 +43,7 @@ import {
   verifySsh,
 } from "@jarvis/platform";
 import type { PrListFilter, PrView } from "./collab-prs.js";
+import type { TaskView, TasksService } from "./collab-tasks.js";
 import type { ChatOutboxKind } from "./collab-peer.js";
 
 export type { ChatOutboxKind };
@@ -112,6 +114,11 @@ export type ChatMessageView = {
   pr?: PrView;
   /** A reply that is a PR marker (shown as a chip; `text` is its readable line). */
   prMarker?: { kind: "track" | PrManualState };
+  /** A thread's first message that is a shared task: its state (title, status, who, waiting). */
+  task?: TaskView;
+  /** A reply that is a shared-task marker (`text` is its readable line). Quiet ones are the
+   *  routine syncs a client may fold away. */
+  taskLine?: { quiet: boolean };
 };
 
 /** One thread I am in (I started it, replied in it, or was mentioned in it), for the Threads
@@ -200,6 +207,9 @@ export type ChatDeps = {
     /** A message was edited or deleted: a marker may have gone, so the state is derived again. */
     changed(conv: string, id: string, by?: string): void;
   };
+  /** Shared todos (collab-tasks.ts): a hook that sees every stored message (ours and members')
+   *  and the task view of each thread root. Late-bound by compose. */
+  tasks?: Pick<TasksService, "onMessage" | "forConv">;
   /** The contact's verified device key (collab-peer: stored, re-checked on GitHub when stale).
    *  Defaults to the stored key. */
   contactKey?(contact: Contact): Promise<string | undefined>;
@@ -545,7 +555,17 @@ export function createChatService(deps: ChatDeps): ChatService {
     // A repeat too: our earlier receipt may have been lost, and it keeps the sender retrying.
     sendLive(link, { t: "rcpt", conv: m.conv, id: m.id, kind: "delivered", at: deps.now() });
     if (!fresh) return;
+    const taskLine = taskHook({
+      conv: m.conv,
+      id: m.id,
+      sender: m.from,
+      at: m.at,
+      text: m.text,
+      ...(thread === undefined ? {} : { thread }),
+    });
     deps.push({ conv: m.conv });
+    // A task line is announced by the tasks service (deps.loud), when it needs me.
+    if (taskLine) return;
     const turnAlert = deps.prs?.onMessage({
       conv: m.conv,
       id: m.id,
@@ -585,6 +605,28 @@ export function createChatService(deps: ChatDeps): ChatService {
     }
   }
 
+  /** Shared todos see a stored message: a task line is quiet (marked in the store) unless the
+   *  service says it needs me. Never throws; true when the message was a task line (the normal
+   *  notify path is skipped). Stored first: the ownership replay re-reads the thread. */
+  function taskHook(m: {
+    conv: string;
+    id: string;
+    sender: string;
+    at: number;
+    text: string;
+    thread?: string;
+  }): boolean {
+    if (deps.tasks === undefined || !isTaskText(m.text)) return false;
+    try {
+      const r = deps.tasks.onMessage(m);
+      if (r.quiet) store.setChatQuiet(m.conv, m.id, true);
+      return r.handled;
+    } catch (e) {
+      log(`collab chat: task hook failed: ${e instanceof Error ? e.message : "error"}`);
+      return true;
+    }
+  }
+
   /** A new reaction past REACTIONS_PER_PERSON_MAX on one message, by one person. */
   function overReactionCap(o: ChatOp): boolean {
     if (o.op !== "react") return false;
@@ -606,6 +648,10 @@ export function createChatService(deps: ChatDeps): ChatService {
           at: o.at,
         });
       case "edit":
+        // A task marker is state, not text: it never changes by an edit (nor becomes one).
+        if (isTaskText(o.value) || isTaskText(store.chatMessage(o.conv, o.target)?.text ?? "")) {
+          return false;
+        }
         return store.editChatMessage(o.conv, o.target, o.value, o.at);
       case "delete":
         return store.deleteChatMessage(o.conv, o.target, o.at);
@@ -899,6 +945,9 @@ export function createChatService(deps: ChatDeps): ChatService {
     const m = store.chatMessage(conv.id, target);
     if (!m) throw new Error("No such message");
     if (m.deleted && op !== "delete") throw new Error("That message was deleted");
+    if (op === "edit" && (isTaskText(m.text) || isTaskText(value))) {
+      throw new Error("A shared task's message cannot be edited");
+    }
     if ((op === "edit" || op === "delete") && m.sender !== self) {
       throw new Error("Only the author can do that");
     }
@@ -1055,6 +1104,14 @@ export function createChatService(deps: ChatDeps): ChatService {
       ...(thread === undefined ? {} : { thread, tsig }),
     };
     fanOut(conv, self, "chat:msg", JSON.stringify(frame));
+    taskHook({
+      conv: conv.id,
+      id,
+      sender: self,
+      at,
+      text,
+      ...(thread === undefined ? {} : { thread }),
+    });
     deps.push({ conv: conv.id });
     deps.prs?.onMessage({
       conv: conv.id,
@@ -1102,7 +1159,8 @@ export function createChatService(deps: ChatDeps): ChatService {
       const self = selfLogin();
       if (!self) return [];
       return store.conversations().map((c) => {
-        const [last] = store.chatMessages(c.id, 1);
+        // Quiet task syncs are not the preview.
+        const last = store.lastChatMessage(c.id);
         let threadUnread = 0;
         for (const n of threadUnreadOf(c, self).values()) threadUnread += n;
         return {
@@ -1169,6 +1227,7 @@ export function createChatService(deps: ChatDeps): ChatService {
       }
       const pinned = new Set(store.pins(conv).map((p) => p.id));
       const prOf = deps.prs?.forConv(conv);
+      const taskOf = deps.tasks?.forConv(conv);
       const threads = new Map<string, { n: number; last: number; who: string[] }>();
       for (const r of rows) {
         if (r.thread === undefined) continue;
@@ -1188,16 +1247,20 @@ export function createChatService(deps: ChatDeps): ChatService {
           r.thread !== undefined && held(r.thread) ? (threadReads[r.thread] ?? 0) : readSeq;
         const pr = r.thread !== undefined || r.deleted ? undefined : prOf?.(r.id, r.text);
         const marker = r.thread === undefined || r.deleted ? undefined : parsePrMarker(r.text);
+        const isTask = r.deleted !== true && isTaskText(r.text);
+        const task = isTask && r.thread === undefined ? taskOf?.get(r.id) : undefined;
         return {
           id: r.id,
           from: r.sender,
           at: r.at,
           text: r.deleted
             ? ""
-            : marker === undefined
+            : marker === undefined && !isTask
               ? r.text
               : (r.text.trim().split("\n")[0] as string),
           mine,
+          ...(task === undefined ? {} : { task }),
+          ...(isTask && r.thread !== undefined ? { taskLine: { quiet: r.quiet === true } } : {}),
           ...(pr === undefined ? {} : { pr }),
           ...(marker === undefined
             ? {}
