@@ -2397,6 +2397,7 @@ export const STRINGS = {
   "todos.section.results": { en: "Results", ar: "النتائج" },
   "todos.empty": { en: "Nothing here.", ar: "لا شيء هنا." },
   "todos.dashboardEmpty": { en: "Nothing due today.", ar: "لا شيء مستحق اليوم." },
+  "todos.openOffline": { en: "Open offline todos", ar: "فتح المهام دون اتصال" },
   "todos.unavailable": {
     en: "Todos are not available on this computer.",
     ar: "المهام غير متاحة على هذا الحاسوب.",

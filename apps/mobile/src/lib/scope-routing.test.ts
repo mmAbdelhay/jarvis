@@ -408,6 +408,13 @@ describe("createScopeRouting", () => {
     expect(routing.shouldPushUnlock(input)).toBe(true);
   });
 
+  it("the offline todos flag keeps /todos free of the unlock push, nothing else", () => {
+    const routing = createScopeRouting();
+    const locked = { ...input, state: "closed" as const, auth: { ...UNLOCKED, lockedLocally: true } };
+    expect(routing.shouldPushUnlock({ ...locked, pathname: "/todos", offlineTodosUnlocked: true })).toBe(false);
+    expect(routing.shouldPushUnlock({ ...locked, pathname: "/settings", offlineTodosUnlocked: true })).toBe(true);
+  });
+
   it("the tree of a machine being left raises no unlock screen", () => {
     const routing = createScopeRouting();
     expect(routing.shouldPushUnlock({ ...input, switching: true })).toBe(false);

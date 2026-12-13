@@ -18,6 +18,14 @@ export function sharedTodosOffline(machineId: MachineId): TodosOffline {
   return offline;
 }
 
+/** True when this machine has a cached todos snapshot (the lock screen offers
+ *  offline todos only then). */
+export async function hasCachedTodos(machineId: MachineId): Promise<boolean> {
+  const offline = sharedTodosOffline(machineId);
+  await offline.ready();
+  return offline.snapshot() !== undefined;
+}
+
 export function setSharedTodosOfflineForTests(
   machineId: MachineId,
   offline: TodosOffline | undefined,

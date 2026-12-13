@@ -17,7 +17,14 @@ vi.mock("./todos-cache-file", () => ({
   }),
 }));
 
-import { clearTodosCache, createAppTodosStore, setSharedTodosOfflineForTests, sharedTodosOffline } from "./todos-shared";
+import {
+  clearTodosCache,
+  createAppTodosStore,
+  hasCachedTodos,
+  setSharedTodosOfflineForTests,
+  sharedTodosOffline,
+} from "./todos-shared";
+import { parseTodoSnapshot } from "./todos-store";
 
 const ok = (value: unknown): RpcResult => ({ ok: true, value });
 const point = (id: string, status = "todo") => ({
@@ -122,5 +129,14 @@ describe("todos per machine", () => {
     await one.setDone("a1", true);
     expect(two.state.snapshot?.points[0]?.status).toBe("done");
     expect(two.state.snapshot?.today.today[0]?.status).toBe("done");
+  });
+});
+
+describe("hasCachedTodos", () => {
+  it("is true only when that machine cache holds a snapshot", async () => {
+    expect(await hasCachedTodos("m-empty")).toBe(false);
+    sharedTodosOffline("m-full").putSnapshot(parseTodoSnapshot(snap(["a1"]))!);
+    expect(await hasCachedTodos("m-full")).toBe(true);
+    expect(await hasCachedTodos("m-other")).toBe(false);
   });
 });

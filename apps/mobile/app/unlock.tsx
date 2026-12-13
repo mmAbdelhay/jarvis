@@ -5,7 +5,7 @@
 // connection is open again. The decisions live in unlock-screen.ts and
 // auth-session.ts; this file is layout and wiring.
 import { useIsFocused, useRouter } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   BackHandler,
@@ -21,10 +21,18 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { UnlockOutcome } from "@/lib/auth-session";
 import { MachineSwitcherButton } from "@/components/MachineSwitcher";
 import { AuthCard, useAuthCardContentTop, useAuthCardRootStyle } from "@/components/WidePanel";
+import { createDeviceAuth } from "@/lib/device-auth";
 import { t } from "@/lib/i18n";
 import type { MessageKey } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
-import { useAuthSession, useConnectionStore, useReconnect } from "@/lib/rpc-context";
+import { offlineTodosUnlock, offlineTodosUnlockAllowed } from "@/lib/offline-todos-unlock";
+import {
+  useAuthSession,
+  useConnectionStore,
+  useMachineId,
+  useReconnect,
+} from "@/lib/rpc-context";
+import { hasCachedTodos } from "@/lib/todos-shared";
 import { connectionStateKey } from "@/lib/settings-store";
 import { theme } from "@/lib/theme";
 import {
@@ -111,6 +119,63 @@ function UnlockScreen() {
     finish(outcome);
   }
 
+  // Offline todos: with no connection and a cache for this machine, the same
+  // device-owner check as the stored token opens /todos from the lock screen.
+  // The flag is in memory only (offline-todos-unlock.ts); the laptop's own
+  // lock is untouched.
+  const machineId = useMachineId();
+  const deviceAuth = useMemo(
+    () => createDeviceAuth(() => t(language, "auth.biometricPrompt")),
+    [language],
+  );
+  const [hasCache, setHasCache] = useState(false);
+  const [deviceCheckAvailable, setDeviceCheckAvailable] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    setHasCache(false);
+    if (machineId !== null) {
+      void hasCachedTodos(machineId).then((has) => {
+        if (!cancelled) setHasCache(has);
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [machineId]);
+  useEffect(() => {
+    let cancelled = false;
+    void deviceAuth
+      .hasPasscode()
+      .then((has) => {
+        if (!cancelled) setDeviceCheckAvailable(has);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [deviceAuth]);
+  const offlineTodosOffered = offlineTodosUnlockAllowed({
+    state: connectionView.state,
+    hasCache,
+    deviceCheckAvailable,
+  });
+
+  async function openOfflineTodos(): Promise<void> {
+    if (working) return;
+    setWorking(true);
+    setMessage(undefined);
+    let passed = false;
+    try {
+      passed = await deviceAuth.authenticate();
+    } catch {
+      passed = false;
+    }
+    setWorking(false);
+    if (!passed) return;
+    offlineTodosUnlock.unlock();
+    router.push("/todos");
+  }
+
   const causeKey = lockCauseKey(authView.lockCause);
   const canSubmit = locked && !working && password !== "";
 
@@ -168,6 +233,17 @@ function UnlockScreen() {
             onPress={() => void tryBiometric()}
           >
             <Text style={styles.secondaryText}>{t(language, "auth.useBiometric")}</Text>
+          </TouchableOpacity>
+        )}
+
+        {offlineTodosOffered && (
+          <TouchableOpacity
+            style={styles.secondary}
+            accessibilityRole="button"
+            disabled={working}
+            onPress={() => void openOfflineTodos()}
+          >
+            <Text style={styles.secondaryText}>{t(language, "todos.openOffline")}</Text>
           </TouchableOpacity>
         )}
 

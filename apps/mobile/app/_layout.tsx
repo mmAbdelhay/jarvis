@@ -51,6 +51,7 @@ import { DEFAULT_IDLE_LOCK_MINUTES, loadPrefs, loadWelcomeSeen } from "@/lib/pre
 import { PushProvider } from "@/lib/push-context";
 import { coldStartMachine } from "@/lib/push-context-support";
 import { createDeviceAuth } from "@/lib/device-auth";
+import { offlineTodosUnlock } from "@/lib/offline-todos-unlock";
 import { refreshLock } from "@/lib/refresh-lock";
 import { refreshStore } from "@/lib/refresh-store";
 import { takeRevokedSignal } from "@/lib/revoked-signal";
@@ -718,16 +719,40 @@ function ScopeRouteEffects(props: {
   }, [authSession]);
   useEffect(() => {
     routing.connectionChanged(connectionState);
+    offlineTodosUnlock.connectionChanged(connectionState);
   }, [routing, connectionState]);
+  // The lock-screen "Open offline todos" flag (memory only): cleared once the
+  // client is open, when the app leaves the foreground, and with this tree.
+  const [offlineTodosUnlocked, setOfflineTodosUnlocked] = useState(offlineTodosUnlock.get());
+  useEffect(() => offlineTodosUnlock.subscribe(setOfflineTodosUnlocked), []);
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (next) =>
+      offlineTodosUnlock.appStateChanged(next),
+    );
+    return () => {
+      subscription.remove();
+      offlineTodosUnlock.clear();
+    };
+  }, []);
   useEffect(() => {
     const push = routing.shouldPushUnlock({
       state: connectionState,
       auth: authView,
       pathname,
       switching: switchingRef.current,
+      offlineTodosUnlocked,
     });
     if (push) gate.navigate(() => router.push("/unlock"));
-  }, [routing, connectionState, authView, pathname, router, switchingRef, gate]);
+  }, [
+    routing,
+    connectionState,
+    authView,
+    pathname,
+    router,
+    switchingRef,
+    gate,
+    offlineTodosUnlocked,
+  ]);
 
   // Once at launch on whatever route loaded (D3: a browser reload on
   // /unlock, /voice or /settings never connected), and again whenever the
