@@ -4,9 +4,9 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Icon } from "@/components/Icon";
 import { isRtl, type Language, t } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
-import type { DueTone, RowModel } from "@/lib/todos-view";
+import type { DueTone, RowBadge, RowModel } from "@/lib/todos-view";
 
-export type TodoChipTone = "accent" | "warning" | "danger" | "success" | "muted";
+export type TodoChipTone = "accent" | "warning" | "danger" | "success" | "muted" | "violet";
 
 const CHIP_PALETTE: Record<TodoChipTone, { ground: string; text: string }> = {
   accent: { ground: theme.colors.accentSoft, text: theme.colors.accentText },
@@ -14,6 +14,7 @@ const CHIP_PALETTE: Record<TodoChipTone, { ground: string; text: string }> = {
   danger: { ground: theme.colors.dangerSurface, text: theme.colors.dangerText },
   success: { ground: theme.colors.successSurface, text: theme.colors.success },
   muted: { ground: theme.colors.surfaceAlt, text: theme.colors.textMuted },
+  violet: { ground: theme.colors.accentSoft, text: theme.colors.violet },
 };
 
 const PRIORITY_TONE: Record<1 | 2 | 3, TodoChipTone> = { 1: "danger", 2: "warning", 3: "muted" };
@@ -26,6 +27,20 @@ const DUE_TONE: Record<DueTone, TodoChipTone> = {
 /** The check button's accessibility name, with the point's title. */
 export function checkLabel(language: Language, done: boolean, title: string): string {
   return t(language, done ? "todos.uncheckNamed" : "todos.checkNamed", { title });
+}
+
+/** Violet marks "from @owner", blue "with @assignee", amber waiting, grey a stopped share. */
+export function badgeTone(kind: RowBadge["kind"]): TodoChipTone {
+  switch (kind) {
+    case "from":
+      return "violet";
+    case "waiting":
+      return "warning";
+    case "stopped":
+      return "muted";
+    default:
+      return "accent";
+  }
 }
 
 export function priorityTone(priority: 1 | 2 | 3): TodoChipTone {
@@ -77,6 +92,9 @@ export function TodoChips(props: { language: Language; row: RowModel; showProgre
   const { row } = props;
   return (
     <View style={styles.chips}>
+      {row.badges.map((badge) => (
+        <TodoChip key={badge.kind} label={badge.label} tone={badgeTone(badge.kind)} />
+      ))}
       <TodoChip label={row.priorityLabel} tone={priorityTone(row.priority)} />
       {row.tags.map((tag) => (
         <TodoChip key={tag} label={tag} tone="accent" />

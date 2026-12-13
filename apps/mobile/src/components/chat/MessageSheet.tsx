@@ -18,6 +18,7 @@ const ROW: Record<
   pin: { icon: "pin", key: "chat.sheet.pin" },
   unpin: { icon: "pin", key: "chat.sheet.unpin" },
   copy: { icon: "copy", key: "chat.sheet.copy" },
+  addTodo: { icon: "check", key: "task.addToTodos" },
   edit: { icon: "pencil", key: "chat.sheet.edit" },
   delete: { icon: "trash", key: "chat.sheet.delete" },
 };

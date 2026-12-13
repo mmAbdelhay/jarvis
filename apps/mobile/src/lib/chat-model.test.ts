@@ -136,13 +136,21 @@ describe("long-press actions", () => {
   });
 
   it("offers edit and delete on my own messages only", () => {
-    expect(messageActions(msg("a"), opts)).toEqual(["react", "thread", "askAgent", "pin", "copy"]);
+    expect(messageActions(msg("a"), opts)).toEqual([
+      "react",
+      "thread",
+      "askAgent",
+      "pin",
+      "copy",
+      "addTodo",
+    ]);
     expect(messageActions(msg("a", { mine: true }), opts)).toEqual([
       "react",
       "thread",
       "askAgent",
       "pin",
       "copy",
+      "addTodo",
       "edit",
       "delete",
     ]);
@@ -159,8 +167,21 @@ describe("long-press actions", () => {
       "askAgent",
       "unpin",
       "copy",
+      "addTodo",
     ]);
     expect(messageActions(msg("a", { deleted: true }), opts)).toEqual([]);
+  });
+  it("messageActions includes addTodo, and not for deleted messages", () => {
+    expect(messageActions(msg("a"), opts)).toContain("addTodo");
+    expect(messageActions(msg("a", { att: { name: "x", sha256: SHA } }), opts)).toContain(
+      "addTodo",
+    );
+    expect(messageActions(msg("a", { deleted: true }), opts)).not.toContain("addTodo");
+  });
+  it("task lines are not editable", () => {
+    expect(isEditable(msg("a", { mine: true, taskLine: { quiet: true } }))).toBe(false);
+    expect(isEditable(msg("a", { mine: true, taskLine: { quiet: false } }))).toBe(false);
+    expect(isEditable(msg("a", { mine: true }))).toBe(true);
   });
   it("a file has no text to copy, and a GIF or agent reply cannot be edited", () => {
     expect(messageActions(msg("a", { att: { name: "x", sha256: SHA } }), opts)).not.toContain(

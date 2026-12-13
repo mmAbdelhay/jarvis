@@ -13,6 +13,7 @@ import { hideMarkerLines } from "./chat-markup";
 import { type AppStateLike, clean } from "./collab-store";
 import type { MessageKey } from "./i18n";
 import type { RpcClient } from "./rpc-client";
+import { parseTaskView, parseTaskViews, type TaskView } from "./task-share-model";
 
 export type ChatSummary = {
   id: string;
@@ -57,6 +58,11 @@ export type ChatMessage = {
   /** A file announcement ("📎 name [att:<sha256>]"): the file's name and hash, to find its
    *  transfer. `text` then reads "📎 name". */
   att?: { name: string; sha256: string };
+  /** A thread's first message that is a shared task: its state (title, status, who, waiting). */
+  task?: TaskView;
+  /** A reply that is a shared-task marker (`text` is its readable line); quiet ones are the
+   *  routine syncs. */
+  taskLine?: { quiet: boolean };
 };
 
 /** One thread I am in (started, replied in, or mentioned in), for the Threads list. */
@@ -156,6 +162,8 @@ export type ChatState = {
   conversations: ChatSummary[];
   /** Threads I am in, newest activity first (the Threads list; empty on older laptops). */
   threads: ThreadSummary[];
+  /** The shared tasks I am in, for the Threads list's Tasks chip (empty on older laptops). */
+  tasks: TaskView[];
   /** The open conversation, or a 1:1 draft to someone with none yet (`to`). */
   open?: { conv: string } | { to: string };
   messages: ChatMessage[];
@@ -461,6 +469,12 @@ export function parseMessages(v: unknown): ChatMessage[] | undefined {
         (typeof m.prMarker.kind === "string" && PR_STATES.has(m.prMarker.kind)))
         ? { prMarker: m.prMarker.kind as PrManualState | "track" }
         : {}),
+      ...(m.deleted === true || parseTaskView(m.task) === undefined
+        ? {}
+        : { task: parseTaskView(m.task) as TaskView }),
+      ...(isRecord(m.taskLine) && m.deleted !== true
+        ? { taskLine: { quiet: m.taskLine.quiet === true } }
+        : {}),
       ...(att !== null && m.deleted !== true
         ? { att: { name: clean(att[1] as string, 200), sha256: att[2] as string } }
         : {}),
@@ -569,6 +583,7 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
     typing: [],
     threadTyping: {},
     threads: [],
+    tasks: [],
     statuses: {},
     scheduled: [],
   };
@@ -685,6 +700,11 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
     // An older laptop has no such channel: the list stays empty.
     const threads = result.ok ? parseThreads(result.value) : undefined;
     if (threads !== undefined) setState({ threads });
+    // The shared tasks ride along; without them the Tasks chip simply stays away.
+    const taskResult = await call("chat:taskThreads", [{ limit: 200 }]);
+    if (!attached || gen !== generation) return;
+    const tasks = taskResult.ok ? parseTaskViews(taskResult.value) : undefined;
+    if (tasks !== undefined) setState({ tasks });
   }
 
   async function markThreadRead(conv: string, root: string): Promise<void> {
@@ -839,6 +859,7 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
         typing: [],
         threadTyping: {},
         threads: [],
+        tasks: [],
       });
     },
     refresh() {

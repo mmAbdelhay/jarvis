@@ -18,6 +18,8 @@ import {
   pointIdFromParam,
   rowModel,
   sessionLine,
+  shareBadges,
+  sharedItems,
   subtaskProgress,
   todosSubtitle,
 } from "./todos-view";
@@ -53,6 +55,8 @@ function snapshot(over: Partial<TodoSnapshotView> = {}): TodoSnapshotView {
     upcoming: [],
     counts: { openToday: 0, overdue: 0 },
     tags: [],
+    shares: {},
+    sources: {},
     ...over,
   };
 }
@@ -258,5 +262,61 @@ describe("detail helpers", () => {
         state: "running",
       }),
     ).toBe("claude · 7f3a…c21 · running");
+  });
+});
+
+const sh = (over: Record<string, unknown> = {}) => ({
+  taskId: "t",
+  role: "owner" as const,
+  owner: "me",
+  state: "active" as const,
+  pending: 0,
+  conv: "c",
+  root: "r",
+  ...over,
+});
+
+describe("Shared pill lists shared points", () => {
+  const snap = snapshot({
+    points: [
+      point("a", { title: "Fix login" }),
+      point("b", { status: "done" }),
+      point("c", { title: "Draft report" }),
+      point("d"),
+      point("sub", { parentId: "a" }),
+    ],
+    shares: {
+      a: sh({ assignee: "gaber" }),
+      b: sh({ role: "mirror", owner: "gaber" }),
+      c: sh({ role: "mirror", owner: "gaber", state: "unshared" }),
+      sub: sh(),
+    },
+  });
+  it("groups open, done and stopped with labels, skipping sub-tasks and private points", () => {
+    const { items } = sharedItems(snap, { tags: [], text: "" });
+    expect(
+      items.map((i) =>
+        i.kind === "group" ? `#${i.group}:${i.count}` : i.kind === "row" ? i.id : "?",
+      ),
+    ).toEqual(["#open:1", "a", "#done:1", "b", "#stopped:1", "c"]);
+  });
+  it("is narrowed by a search", () => {
+    const { items } = sharedItems(snap, { tags: [], text: "login" });
+    expect(
+      items.filter((i) => i.kind === "row").map((i) => (i.kind === "row" ? i.id : "")),
+    ).toEqual(["a"]);
+  });
+  it("badges a row from or with, and nothing for a private point or an ended owner share", () => {
+    expect(shareBadges(sh({ assignee: "gaber" }), "en")).toEqual([
+      { kind: "with", label: "with @gaber" },
+    ]);
+    expect(shareBadges(sh({ role: "mirror", owner: "gaber", pending: 1 }), "en")).toEqual([
+      { kind: "waiting", label: "waiting" },
+      { kind: "from", label: "from @gaber" },
+    ]);
+    expect(shareBadges(sh({ state: "unshared" }), "en")).toEqual([]);
+    expect(shareBadges(undefined, "en")).toEqual([]);
+    const row = rowModel(point("a"), [], new Date(), "en", sh({ assignee: "gaber" }));
+    expect(row.badges).toHaveLength(1);
   });
 });

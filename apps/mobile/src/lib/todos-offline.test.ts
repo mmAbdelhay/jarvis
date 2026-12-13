@@ -179,3 +179,49 @@ describe("todos offline cache file", () => {
     expect(offline.detail("a")?.point.status).toBe("done");
   });
 });
+
+describe("shared points offline", () => {
+  it("the cache keeps shares across a restart", async () => {
+    const file = memoryFile();
+    const offline = createTodosOffline(file);
+    await offline.ready();
+    offline.putSnapshot(
+      parseTodoSnapshot({
+        ...rawSnapshot,
+        shares: {
+          a: {
+            taskId: "t",
+            role: "mirror",
+            owner: "gaber",
+            state: "active",
+            pending: 0,
+            conv: "c",
+            root: "r",
+          },
+        },
+        sources: { a: { conv: "c", messageId: "m" } },
+        self: "me",
+      })!,
+    );
+    await offline.flush();
+    const again = createTodosOffline(file);
+    await again.ready();
+    expect(again.snapshot()?.shares.a?.owner).toBe("gaber");
+    expect(again.snapshot()?.sources.a?.messageId).toBe("m");
+    expect(again.snapshot()?.self).toBe("me");
+  });
+
+  it("offline setStatus on a shared point is queued and replays through todos:updatePoint", async () => {
+    const offline = createTodosOffline(memoryFile(), { newId: sequential(), now: () => 100 });
+    await offline.ready();
+    await offline.enqueue({ kind: "setStatus", id: "a", status: "doing" });
+    await offline.enqueue({ kind: "comment", pointId: "a", text: "on it" });
+    const call = vi.fn(async (_channel: string, _args: unknown[]) => ok({ ok: true }));
+    await offline.replay(call);
+    expect(call.mock.calls).toEqual([
+      ["todos:updatePoint", ["a", { status: "doing" }]],
+      ["todos:addComment", ["a", "on it"]],
+    ]);
+    expect(offline.queue()).toHaveLength(0);
+  });
+});

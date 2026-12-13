@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ThreadSummary } from "./chat-store";
-import { filterCount, threadRows, threadsUnread, visibleFilters } from "./threads-model";
+import { hasTasks, taskFilterCount, type TaskView } from "./task-share-model";
+import { filterCount, taskRows, threadRows, threadsUnread, visibleFilters } from "./threads-model";
 
 const th = (over: Partial<ThreadSummary>): ThreadSummary => ({
   conv: "c1",
@@ -91,5 +92,50 @@ describe("PR review filters", () => {
     expect(filterCount(threads, "pr")).toBe(3);
     expect(filterCount(threads, "me")).toBe(1);
     expect(filterCount(threads, "them")).toBe(1);
+  });
+});
+
+describe("Tasks chip filters and counts", () => {
+  const task = (over: Partial<TaskView>): TaskView => ({
+    taskId: "t",
+    conv: "c1",
+    root: "r",
+    title: "Fix login",
+    status: "todo",
+    owner: "bob",
+    subtasks: { done: 0, total: 0 },
+    waiting: "none",
+    pending: 0,
+    state: "active",
+    unreachable: [],
+    role: "mirror",
+    ...over,
+  });
+  const tasks = [
+    task({ taskId: "1", waiting: "me" }),
+    task({ taskId: "2", conv: "g1", title: "Rotate keys", waiting: "them" }),
+    task({ taskId: "3", status: "done" }),
+  ];
+  it("counts every task and each narrowing; the chip shows only with tasks", () => {
+    expect(hasTasks([])).toBe(false);
+    expect(hasTasks(tasks)).toBe(true);
+    expect(taskFilterCount(tasks, "tasks")).toBe(3);
+    expect(taskFilterCount(tasks, "task-me")).toBe(1);
+    expect(taskFilterCount(tasks, "task-them")).toBe(1);
+    expect(taskFilterCount(tasks, "task-done")).toBe(1);
+  });
+  it("names where each lives and searches title, place and people", () => {
+    const rows = taskRows({ tasks, conversations: convs, self: "me", filter: "tasks" });
+    expect(rows.map((r) => r.convName)).toEqual(["@bob", "Pairing", "@bob"]);
+    expect(
+      taskRows({ tasks, conversations: convs, self: "me", filter: "tasks", query: "rotate" }).map(
+        (r) => r.task.taskId,
+      ),
+    ).toEqual(["2"]);
+    expect(
+      taskRows({ tasks, conversations: convs, self: "me", filter: "task-done" }).map(
+        (r) => r.task.taskId,
+      ),
+    ).toEqual(["3"]);
   });
 });

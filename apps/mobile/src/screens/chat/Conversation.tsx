@@ -68,6 +68,9 @@ import {
 import { type ChatRow, chatRows, directPeer } from "@/lib/chat-view";
 import { isOnline } from "@/lib/collab-ui";
 import { selection } from "@/lib/haptics";
+import { useMachineId } from "@/lib/rpc-context";
+import { failureText } from "@/lib/task-share-model";
+import { createAppTodosStore } from "@/lib/todos-shared";
 import { dialogs } from "@/lib/dialog";
 import type { PickedFile } from "@/lib/document-picker";
 import { t } from "@/lib/i18n";
@@ -86,7 +89,7 @@ import type { useChatStores } from "./use-chat-stores";
 type Stores = ReturnType<typeof useChatStores>;
 
 export function Conversation(
-  props: Stores & { thread?: string; fromRoute: boolean; wide: boolean },
+  props: Stores & { thread?: string; fromRoute: boolean; wide: boolean; at?: string },
 ) {
   const { store, collab, work, view, collabView, workView, client } = props;
   const language = useLanguage();
@@ -120,6 +123,9 @@ export function Conversation(
   const [gap, setGap] = useState({ offset: 0, viewport: 0 });
   const seenAtLeave = useRef<ReadonlySet<string>>(new Set());
   const [toast, setToast] = useState<string | undefined>();
+  const [toastOpen, setToastOpen] = useState<(() => void) | undefined>();
+  const machineId = useMachineId();
+  const todos = useMemo(() => createAppTodosStore(client, machineId), [client, machineId]);
 
   useEffect(() => {
     const off = chatLocal.subscribe(setLocal);
@@ -289,6 +295,31 @@ export function Conversation(
       () => scroll.current?.scrollToIndex({ index, viewPosition: 0.5, animated: !reduce }),
       80,
     );
+  };
+
+  // Opened from a todo's "From chat" link: scroll to that message once it is loaded.
+  const jumpedAt = useRef<string | undefined>(undefined);
+  const latestJump = useRef(jumpTo);
+  latestJump.current = jumpTo;
+  useEffect(() => {
+    const at = props.at;
+    if (at === undefined || jumpedAt.current === at || props.thread !== undefined) return;
+    if (!view.messages.some((m) => m.id === at)) return;
+    jumpedAt.current = at;
+    // After the list has laid its rows out.
+    const timer = setTimeout(() => latestJump.current(at), 300);
+    return () => clearTimeout(timer);
+  }, [props.at, props.thread, view.messages]);
+
+  // A toast with an Open link (a message just became a todo).
+  const sayWithOpen = (text: string, open: () => void) => {
+    setToast(text);
+    setToastOpen(() => open);
+    AccessibilityInfo.announceForAccessibility(text);
+    setTimeout(() => {
+      setToast((x) => (x === text ? undefined : x));
+      setToastOpen(undefined);
+    }, 4500);
   };
 
   const say = (text: string, clipboard = false) => {
@@ -466,6 +497,18 @@ export function Conversation(
       case "trackPr":
         void store.prTrack(m.id, true);
         return;
+      case "addTodo":
+        if (conv === undefined) return;
+        void todos.fromMessage(conv, m.id).then((r) => {
+          if (!r.ok) {
+            setNote(failureText(r, language));
+            return;
+          }
+          sayWithOpen(t(language, "task.addedToTodos"), () =>
+            router.push({ pathname: "/todos/[id]", params: { id: r.point.id } }),
+          );
+        });
+        return;
       case "pin":
       case "unpin":
         void store.pin(m.id, a === "pin");
@@ -638,6 +681,7 @@ export function Conversation(
           onAccept={(x) => void store.accept(x)}
           onDecline={(x) => void store.decline(x)}
           onTrackPr={(root, on) => void store.prTrack(root, on)}
+          onOpenTask={(id) => router.push({ pathname: "/todos/[id]", params: { id } })}
         />
       </View>
     );
@@ -860,8 +904,19 @@ export function Conversation(
               </Pressable>
             )}
             {toast !== undefined && (
-              <View style={styles.toast} accessibilityLiveRegion="polite" pointerEvents="none">
+              <View
+                style={styles.toast}
+                accessibilityLiveRegion="polite"
+                pointerEvents={toastOpen === undefined ? "none" : "auto"}
+              >
                 <Text style={styles.toastText}>{toast}</Text>
+                {toastOpen !== undefined && (
+                  <Pressable accessibilityRole="button" onPress={toastOpen} hitSlop={12}>
+                    <Text style={[styles.toastText, styles.toastLink]}>
+                      {t(language, "task.open")}
+                    </Text>
+                  </Pressable>
+                )}
               </View>
             )}
           </View>
@@ -1059,6 +1114,9 @@ const styles = StyleSheet.create({
     // Above the newest message's controls and the "new messages" pill, never over them.
     bottom: 64,
     alignSelf: "center",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 18,
@@ -1067,6 +1125,7 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.border,
   },
   toastText: { color: theme.colors.text, fontFamily: theme.font.semibold, fontSize: 13 },
+  toastLink: { color: theme.colors.accentText },
   composerWrap: { backgroundColor: theme.colors.surfaceDim },
   feed: { paddingHorizontal: 12, paddingVertical: 10 },
   threadHeader: {

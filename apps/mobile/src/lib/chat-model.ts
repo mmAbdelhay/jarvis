@@ -82,6 +82,7 @@ export type MessageAction =
   | "pin"
   | "unpin"
   | "copy"
+  | "addTodo"
   | "edit"
   | "delete";
 
@@ -101,6 +102,8 @@ export function messageActions(
   }
   out.push(m.pinned ? "unpin" : "pin");
   if (m.att === undefined) out.push("copy");
+  // Every message that still exists can become a todo (the laptop refuses what has no text).
+  out.push("addTodo");
   if (m.mine) {
     if (opts.editable) out.push("edit");
     out.push("delete");
@@ -108,13 +111,15 @@ export function messageActions(
   return out;
 }
 
-/** A message the author may edit: plain text of their own (no file, GIF or agent line). */
+/** A message the author may edit: plain text of their own (no file, GIF, agent line or shared-task card or line). */
 export function isEditable(m: ChatMessage): boolean {
   return (
     m.mine &&
     !m.deleted &&
     m.att === undefined &&
     m.prMarker === undefined &&
+    m.taskLine === undefined &&
+    m.task === undefined &&
     !/^\[GIF \d/.test(m.text) &&
     !m.text.startsWith("[Agent reply ")
   );

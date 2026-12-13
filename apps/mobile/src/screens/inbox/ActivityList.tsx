@@ -10,6 +10,7 @@ import { theme } from "@/lib/theme";
 
 const GLYPH: Record<ActivityEntry["kind"], { glyph: string; tone: "accent" | "plain" | "bad" }> = {
   pr: { glyph: "↻", tone: "accent" },
+  task: { glyph: "☑", tone: "accent" },
   mention: { glyph: "@", tone: "accent" },
   thread: { glyph: "💬", tone: "plain" },
   message: { glyph: "💬", tone: "plain" },

@@ -3,6 +3,14 @@
 // only render what these return.
 import type { Point, PointStatus } from "@jarvis/core";
 import { type Language, t } from "./i18n";
+import {
+  chipLabel,
+  type ShareChip,
+  type ShareInfo,
+  shareChips,
+  shareOf,
+  sharedGroups,
+} from "./task-share-model";
 import { searchPoints } from "./todo-search";
 import type { LinkedSessionView, TodoSnapshotView } from "./todos-store";
 
@@ -87,9 +95,36 @@ export function becameOpen(previous: string | undefined, next: string): boolean 
   return next === "open" && previous !== "open";
 }
 
+export type SharedGroupKey = "open" | "done" | "stopped";
+
 export type ListItem =
   | { kind: "label"; key: string; section: TodoSectionKey; count: number }
+  | { kind: "group"; key: string; group: SharedGroupKey; count: number }
   | { kind: "row"; key: string; id: string };
+
+/**
+ * The Shared pill's list: top-level shared points, open ones first, then done, then the ones
+ * whose sharing stopped. A search narrows it the way it narrows a list.
+ */
+export function sharedItems(
+  snapshot: TodoSnapshotView,
+  search: ParsedSearch,
+): { items: ListItem[]; expand: Set<string> } {
+  const searching = search.text !== "" || search.tags.length > 0;
+  const { matched, expand } = searching
+    ? searchPoints(snapshot.points, search)
+    : { matched: new Set<string>(), expand: new Set<string>() };
+  const keep = (p: Point) => !searching || matched.has(p.id) || expand.has(p.id);
+  const groups = sharedGroups(snapshot.points, snapshot.shares);
+  const items: ListItem[] = [];
+  for (const group of ["open", "done", "stopped"] as const) {
+    const points = groups[group].filter(keep);
+    if (points.length === 0) continue;
+    items.push({ kind: "group", key: `group:${group}`, group, count: points.length });
+    for (const p of points) items.push({ kind: "row", key: `${group}:${p.id}`, id: p.id });
+  }
+  return { items, expand: searching ? expand : new Set<string>() };
+}
 
 /** The Today screen as one flat, virtualisable list: section labels and rows. */
 export function listItems(
@@ -252,6 +287,9 @@ export function dueView(
   return { label: `${at.getDate()} ${month}`, tone };
 }
 
+/** A share badge on a row: its words and which colour family it draws in. */
+export type RowBadge = { kind: ShareChip["kind"]; label: string };
+
 export type RowModel = {
   id: string;
   title: string;
@@ -263,6 +301,8 @@ export type RowModel = {
   progress?: SubtaskProgress;
   due?: DueView;
   hasChildren: boolean;
+  /** "from @owner" / "with @assignee" / waiting / stopped; none for a private point. */
+  badges: RowBadge[];
 };
 
 export function rowModel(
@@ -270,6 +310,7 @@ export function rowModel(
   children: readonly Point[],
   now: Date,
   language: Language,
+  share?: ShareInfo,
 ): RowModel {
   const progress = subtaskProgress(children);
   const due = dueView(point.due, now, language);
@@ -282,9 +323,18 @@ export function rowModel(
     done: point.status === "done",
     status: point.status,
     hasChildren: children.length > 0,
+    badges: shareBadges(share, language),
     ...(progress ? { progress } : {}),
     ...(due ? { due } : {}),
   };
+}
+
+/** The badges of a point's row; an owner's ended share is a plain point again. */
+export function shareBadges(share: ShareInfo | undefined, language: Language): RowBadge[] {
+  const live = share === undefined ? undefined : shareOf({ x: share }, "x");
+  return live === undefined
+    ? []
+    : shareChips(live).map((chip) => ({ kind: chip.kind, label: chipLabel(chip, language) }));
 }
 
 // ---- detail ------------------------------------------------------------------

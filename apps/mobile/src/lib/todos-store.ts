@@ -6,6 +6,16 @@
 // key on the wire is left behind.
 import type { Comment, Point, PointStatus, SessionLink, TodoList } from "@jarvis/core";
 import type { RpcClient, RpcResult } from "./rpc-client";
+import {
+  parseShares,
+  parseShareTargets,
+  parseSources,
+  parseThreadLines,
+  type ShareInfo,
+  type ShareTargets,
+  type SourceRef,
+  type ThreadLine,
+} from "./task-share-model";
 import type { NewOp, PendingView, SyncNotice, TodosOffline } from "./todos-offline";
 
 type Raw = Record<string, unknown>;
@@ -26,6 +36,12 @@ export type TodoSnapshotView = {
   upcoming: Point[];
   counts: { openToday: number; overdue: number };
   tags: { tag: string; count: number }[];
+  /** The sharing state of every shared point, by point id (empty on an older laptop). */
+  shares: Record<string, ShareInfo>;
+  /** The chat message a point was made from, by point id. */
+  sources: Record<string, SourceRef>;
+  /** My own signed-in login, once sharing is wired on the laptop. */
+  self?: string;
   unavailable?: boolean;
   reason?: string;
 };
@@ -41,6 +57,8 @@ export type PointDetailView = {
   children: Point[];
   comments: Comment[];
   sessions: LinkedSessionView[];
+  /** The chat thread of a shared point, oldest first (the point's comments are these). */
+  thread?: ThreadLine[];
 };
 
 function record(value: unknown): Raw | undefined {
@@ -151,6 +169,9 @@ export function parseTodoSnapshot(value: unknown): TodoSnapshotView | undefined 
       overdue: count(counts.overdue) ? counts.overdue : 0,
     },
     tags,
+    shares: parseShares(raw.shares),
+    sources: parseSources(raw.sources),
+    ...(str(raw.self) && raw.self !== "" ? { self: raw.self } : {}),
     ...(raw.unavailable === true ? { unavailable: true } : {}),
     ...(str(raw.reason) ? { reason: raw.reason } : {}),
   };
@@ -189,11 +210,13 @@ export function parsePointDetail(value: unknown): PointDetailView | undefined {
   if (raw === undefined) return undefined;
   const point = parsePoint(raw.point);
   if (point === undefined) return undefined;
+  const thread = parseThreadLines(raw.thread);
   return {
     point,
     children: parseMany(raw.children, parsePoint),
     comments: parseMany(raw.comments, parseComment),
     sessions: parseMany(raw.sessions, parseLinkedSession),
+    ...(thread === undefined ? {} : { thread }),
   };
 }
 
@@ -220,6 +243,23 @@ export type TodosState = {
   notice?: SyncNotice;
 };
 
+/**
+ * What a sharing call came to. Sharing is online-only: with the laptop away nothing is sent
+ * (`offline`); a laptop's refusal carries its text ("<channel>: <code>", read by refusalOf).
+ */
+export type ShareFailure = { ok: false; reason: "offline" | "refused"; text?: string };
+export type ShareResult<T = undefined> =
+  | ({ ok: true } & (T extends undefined ? object : T))
+  | ShareFailure;
+
+export type ShareInput = {
+  pointId: string;
+  conv: string;
+  assignee?: string;
+  owner: "me" | "assignee";
+  confirmDeep?: boolean;
+};
+
 export type TodosStore = {
   state: TodosState;
   load(): Promise<void>;
@@ -230,6 +270,18 @@ export type TodosStore = {
   setDone(id: string, done: boolean): Promise<boolean>;
   setStatus(id: string, status: PointStatus): Promise<boolean>;
   comment(pointId: string, text: string): Promise<boolean>;
+  /** Shares a point into a conversation (online only). */
+  share(input: ShareInput): Promise<ShareResult<{ taskId: string; root: string }>>;
+  assign(pointId: string, assignee: string | null): Promise<ShareResult>;
+  makeOwner(pointId: string, login: string): Promise<ShareResult>;
+  unshare(pointId: string): Promise<ShareResult>;
+  /** Makes a point from a chat message ("Add to Todos"). */
+  fromMessage(
+    conv: string,
+    messageId: string,
+    listId?: string,
+  ): Promise<ShareResult<{ point: Point }>>;
+  shareTargets(pointId: string): Promise<ShareResult<{ targets: ShareTargets }>>;
   clearError(): void;
   clearNotice(): void;
   subscribe(cb: () => void): () => void;
@@ -484,6 +536,75 @@ export function createTodosStore(deps: TodosStoreDeps): TodosStore {
     });
   }
 
+  // Sharing calls: online only, never queued. The laptop's own words come back as text.
+  async function sharing(
+    channel: string,
+    input: Record<string, unknown>,
+  ): Promise<{ ok: true; value: unknown } | ShareFailure> {
+    if (!isOpen()) return { ok: false, reason: "offline" };
+    const result = await deps.client.call(channel, [input]);
+    if (!result.ok) {
+      return result.error.kind === "remote"
+        ? { ok: false, reason: "refused", text: result.error.text }
+        : { ok: false, reason: "offline" };
+    }
+    const refused = refusal(result.value);
+    if (refused !== undefined) return { ok: false, reason: "refused", text: refused };
+    return { ok: true, value: result.value };
+  }
+
+  async function reloadAfterSharing(): Promise<void> {
+    await Promise.all([load(), openId !== undefined ? openPoint(openId) : Promise.resolve()]);
+  }
+
+  async function share(input: ShareInput): Promise<ShareResult<{ taskId: string; root: string }>> {
+    const done = await sharing("todos:share", input);
+    if (!done.ok) return done;
+    const value = record(done.value);
+    if (value === undefined || !str(value.taskId) || !str(value.root)) {
+      return { ok: false, reason: "refused" };
+    }
+    await reloadAfterSharing();
+    return { ok: true, taskId: value.taskId, root: value.root };
+  }
+
+  async function plain(channel: string, input: Record<string, unknown>): Promise<ShareResult> {
+    const done = await sharing(channel, input);
+    if (!done.ok) return done;
+    await reloadAfterSharing();
+    return { ok: true };
+  }
+
+  const assign = (pointId: string, assignee: string | null) =>
+    plain("todos:assign", { pointId, assignee });
+  const makeOwner = (pointId: string, login: string) =>
+    plain("todos:makeOwner", { pointId, login });
+  const unshare = (pointId: string) => plain("todos:unshare", { pointId });
+
+  async function fromMessage(
+    conv: string,
+    messageId: string,
+    listId?: string,
+  ): Promise<ShareResult<{ point: Point }>> {
+    const done = await sharing("todos:fromMessage", {
+      conv,
+      messageId,
+      ...(listId === undefined ? {} : { listId }),
+    });
+    if (!done.ok) return done;
+    const point = parsePoint(done.value);
+    if (point === undefined) return { ok: false, reason: "refused" };
+    void load();
+    return { ok: true, point };
+  }
+
+  async function shareTargets(pointId: string): Promise<ShareResult<{ targets: ShareTargets }>> {
+    const done = await sharing("todos:shareTargets", { pointId });
+    if (!done.ok) return done;
+    const targets = parseShareTargets(done.value);
+    return targets === undefined ? { ok: false, reason: "refused" } : { ok: true, targets };
+  }
+
   function clearError(): void {
     if (state.error === undefined) return;
     state.error = undefined;
@@ -548,6 +669,12 @@ export function createTodosStore(deps: TodosStoreDeps): TodosStore {
     setDone,
     setStatus,
     comment,
+    share,
+    assign,
+    makeOwner,
+    unshare,
+    fromMessage,
+    shareTargets,
     clearError,
     clearNotice,
     subscribe,

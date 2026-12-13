@@ -47,7 +47,12 @@ function ChatScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const wide = useLayoutClass().kind === "wide";
-  const params = useLocalSearchParams<{ to?: string; conv?: string; draft?: string }>();
+  const params = useLocalSearchParams<{
+    to?: string;
+    conv?: string;
+    draft?: string;
+    at?: string;
+  }>();
   const stores = useChatStores();
   const { store, collab, view } = stores;
   const [refreshing, setRefreshing] = useState(false);
@@ -66,8 +71,17 @@ function ChatScreen() {
     else if (toParam !== undefined) store.startDirect(toParam);
   }, [store, view.phase, toParam, convParam, fromRoute]);
 
-  if (view.open !== undefined)
-    return <Conversation {...stores} fromRoute={fromRoute} wide={wide} />;
+  if (view.open !== undefined) {
+    const at = param(params.at);
+    return (
+      <Conversation
+        {...stores}
+        fromRoute={fromRoute}
+        wide={wide}
+        {...(at === undefined ? {} : { at })}
+      />
+    );
+  }
 
   const refresh = () => {
     setRefreshing(true);

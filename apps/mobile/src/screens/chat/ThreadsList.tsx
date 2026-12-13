@@ -5,14 +5,25 @@ import { useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Avatar } from "@/components/Avatar";
 import type { ChatSummary, ThreadSummary } from "@/lib/chat-store";
+import { TaskCard } from "@/components/chat/TaskCard";
 import { compactWhen } from "@/lib/collab-ui";
 import { type Language, t } from "@/lib/i18n";
+import {
+  hasTasks,
+  isTaskFilter,
+  TASK_NARROW,
+  type TaskFilter,
+  type TaskView,
+  taskFilterCount,
+  taskFilterLabel,
+} from "@/lib/task-share-model";
 import { theme } from "@/lib/theme";
 import {
   filterCount,
   isPrFilter,
   PR_NARROW,
   type ThreadFilter,
+  taskRows,
   threadRows,
   visibleFilters,
 } from "@/lib/threads-model";
@@ -23,19 +34,34 @@ export function ThreadsList(props: {
   language: Language;
   now: number;
   threads: readonly ThreadSummary[];
+  /** The shared tasks (the Tasks chip shows once there is one). */
+  tasks: readonly TaskView[];
   conversations: readonly ChatSummary[];
   self?: string;
   query: string;
   onOpen(conv: string, root: string): void;
+  /** Opens a shared task's point in Todos. */
+  onOpenTask(pointId: string): void;
   onMarkAll(): void;
 }): React.JSX.Element {
   const { language } = props;
-  const [filter, setFilter] = useState<ThreadFilter>("all");
+  const [chosen, setFilter] = useState<ThreadFilter | TaskFilter>("all");
+  // Without tasks (they all went away) a chosen Tasks filter falls back to every thread.
+  const filter = isTaskFilter(chosen) && !hasTasks(props.tasks) ? "all" : chosen;
+  const tasksShown = isTaskFilter(filter);
+  const threadFilter: ThreadFilter = isTaskFilter(filter) ? "all" : filter;
   const rows = threadRows({
     threads: props.threads,
     conversations: props.conversations,
     ...(props.self === undefined ? {} : { self: props.self }),
-    filter,
+    filter: threadFilter,
+    query: props.query,
+  });
+  const cards = taskRows({
+    tasks: props.tasks,
+    conversations: props.conversations,
+    ...(props.self === undefined ? {} : { self: props.self }),
+    filter: isTaskFilter(filter) ? filter : "tasks",
     query: props.query,
   });
   const anyUnread = props.threads.some((x) => x.unread > 0);
@@ -47,7 +73,9 @@ export function ThreadsList(props: {
             key={f}
             style={[
               styles.chip,
-              (filter === f || (f === "pr" && isPrFilter(filter))) && styles.chipOn,
+              !tasksShown &&
+                (filter === f || (f === "pr" && isPrFilter(threadFilter))) &&
+                styles.chipOn,
             ]}
             accessibilityRole="button"
             accessibilityState={{ selected: filter === f }}
@@ -59,6 +87,18 @@ export function ThreadsList(props: {
             </Text>
           </TouchableOpacity>
         ))}
+        {hasTasks(props.tasks) && (
+          <TouchableOpacity
+            style={[styles.chip, tasksShown && styles.chipOn]}
+            accessibilityRole="button"
+            accessibilityState={{ selected: tasksShown }}
+            onPress={() => setFilter("tasks")}
+          >
+            <Text style={styles.chipText}>
+              {`${taskFilterLabel("tasks", language)} ${taskFilterCount(props.tasks, "tasks")}`}
+            </Text>
+          </TouchableOpacity>
+        )}
         <View style={styles.spacer} />
         {anyUnread && (
           <TouchableOpacity accessibilityRole="button" onPress={props.onMarkAll}>
@@ -66,7 +106,7 @@ export function ThreadsList(props: {
           </TouchableOpacity>
         )}
       </View>
-      {isPrFilter(filter) && (
+      {isPrFilter(threadFilter) && (
         <View style={styles.bar}>
           {PR_NARROW.map((f) => (
             <TouchableOpacity
@@ -84,11 +124,47 @@ export function ThreadsList(props: {
           ))}
         </View>
       )}
-      {rows.length === 0 && (
+      {tasksShown && (
+        <View style={styles.bar}>
+          {TASK_NARROW.map((f) => (
+            <TouchableOpacity
+              key={f}
+              style={[styles.chip, filter === f && styles.chipOn]}
+              accessibilityRole="button"
+              accessibilityState={{ selected: filter === f }}
+              // The chosen narrowing again goes back to every task.
+              onPress={() => setFilter(filter === f ? "tasks" : f)}
+            >
+              <Text style={styles.chipText}>
+                {`${taskFilterLabel(f, language)} ${taskFilterCount(props.tasks, f)}`}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
+      {tasksShown && cards.length === 0 && (
+        <Text style={styles.note}>{t(language, "task.noTasks")}</Text>
+      )}
+      {tasksShown &&
+        cards.map(({ task, convName }) => (
+          <TouchableOpacity
+            key={task.taskId}
+            style={styles.taskRow}
+            accessibilityRole="button"
+            accessibilityLabel={`${t(language, "threads.in", { name: convName })}. ${task.title}`}
+            onPress={() => props.onOpen(task.conv, task.root)}
+          >
+            <Text style={styles.where} numberOfLines={1}>
+              {t(language, "threads.in", { name: convName })}
+            </Text>
+            <TaskCard task={task} language={language} self={props.self} onOpen={props.onOpenTask} />
+          </TouchableOpacity>
+        ))}
+      {!tasksShown && rows.length === 0 && (
         <Text style={styles.note}>
           {t(
             language,
-            isPrFilter(filter)
+            isPrFilter(threadFilter)
               ? "threads.noPr"
               : filter === "unread"
                 ? "threads.noUnread"
@@ -96,7 +172,7 @@ export function ThreadsList(props: {
           )}
         </Text>
       )}
-      {rows.map((r) => {
+      {(tasksShown ? [] : rows).map((r) => {
         const replies =
           r.replies === 1
             ? t(language, "threads.replies1")
@@ -170,6 +246,7 @@ const styles = StyleSheet.create({
   chipOn: { backgroundColor: theme.colors.selected, borderColor: theme.colors.selected },
   chipText: { color: theme.colors.text, fontFamily: theme.font.semibold, fontSize: 13 },
   markAll: { color: theme.colors.accentText, fontFamily: theme.font.bold, fontSize: 13 },
+  taskRow: { gap: 6, paddingVertical: 10, paddingHorizontal: 16 },
   note: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 13, padding: 16 },
   row: {
     flexDirection: "row",

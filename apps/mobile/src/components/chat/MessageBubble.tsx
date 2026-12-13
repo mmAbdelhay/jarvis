@@ -24,6 +24,7 @@ import { Icon } from "../Icon";
 import { AttachmentCard } from "./AttachmentCard";
 import { MarkupText } from "./MarkupText";
 import { PrLine, PrMarkerChip, PrOffer } from "./PrBadges";
+import { TaskCard, TaskLine } from "./TaskCard";
 import { isTrackedPr } from "@/lib/pr-model";
 
 export type BubbleProps = {
@@ -52,6 +53,8 @@ export type BubbleProps = {
   onDecline(xfer: string): void;
   /** Tracks (or stops tracking) the PR thread whose first message this is. */
   onTrackPr(root: string, on: boolean): void;
+  /** Opens a shared task's point in Todos. */
+  onOpenTask?(pointId: string): void;
 };
 
 const SWIPE_TRIGGER = 56;
@@ -100,6 +103,20 @@ function BubbleImpl(props: BubbleProps) {
   const name = m.mine ? t(language, "chat.message.mine") : `@${m.from}`;
   const label = t(language, "chat.message.a11y", { name, time: hhmm(m.at) });
 
+  // A routine change of a shared task is one dim line, not a bubble.
+  if (m.taskLine !== undefined && !m.deleted) {
+    return (
+      <TaskLine
+        text={visible}
+        quiet={m.taskLine.quiet}
+        onLongPress={() => {
+          haptic();
+          props.onLongPress(m);
+        }}
+      />
+    );
+  }
+
   let body: React.ReactNode;
   if (m.deleted) {
     body = (
@@ -109,6 +126,15 @@ function BubbleImpl(props: BubbleProps) {
     );
   } else if (m.prMarker !== undefined) {
     body = <PrMarkerChip kind={m.prMarker} language={language} />;
+  } else if (m.task !== undefined) {
+    body = (
+      <TaskCard
+        task={m.task}
+        language={language}
+        self={props.self}
+        {...(props.onOpenTask === undefined ? {} : { onOpen: props.onOpenTask })}
+      />
+    );
   } else if (props.attachment !== undefined) {
     body = (
       <AttachmentCard

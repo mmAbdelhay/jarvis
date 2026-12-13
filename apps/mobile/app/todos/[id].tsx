@@ -16,6 +16,15 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScreenHeader } from "@/components/ScreenHeader";
 import { SegmentTabs } from "@/components/SegmentTabs";
 import {
+  MemberSheet,
+  OwnerRows,
+  ShareButtons,
+  ShareSheet,
+  SourceRow,
+  ThreadLines,
+} from "@/components/TodoShare";
+import {
+  badgeTone,
   checkLabel,
   dueChipTone,
   OfflineLine,
@@ -31,6 +40,23 @@ import { t } from "@/lib/i18n";
 import { keyboardAvoidingBehavior, keyboardBottomPadding } from "@/lib/keyboard-offset";
 import { useLanguage } from "@/lib/language-context";
 import { useMachineId, useRpcClient } from "@/lib/rpc-context";
+import {
+  assignOptions,
+  controlsFor,
+  failureText,
+  isReadOnly,
+  isSharedSub,
+  ownerOptions,
+  pickConversation,
+  refusalOf,
+  type ShareDraft,
+  type ShareTargets,
+  shareArgs,
+  shareFor,
+  shareOf,
+  shareOutcome,
+  withAssignee,
+} from "@/lib/task-share-model";
 import { theme } from "@/lib/theme";
 import { createAppTodosStore } from "@/lib/todos-shared";
 import type { PointDetailView, TodosState } from "@/lib/todos-store";
@@ -42,6 +68,7 @@ import {
   pointIdFromParam,
   STATUS_ORDER,
   sessionLine,
+  shareBadges,
   subtaskProgress,
 } from "@/lib/todos-view";
 import { useKeyboardHeight } from "@/lib/use-keyboard-height";
@@ -66,6 +93,15 @@ export default function TodoPointRoute() {
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState<"subtask" | "comment" | undefined>(undefined);
   const [refreshing, setRefreshing] = useState(false);
+  const [sheet, setSheet] = useState<"share" | "assign" | "owner" | undefined>(undefined);
+  const [targets, setTargets] = useState<ShareTargets | undefined>(undefined);
+  const [draft, setDraft] = useState<ShareDraft>({ conv: "", assignee: "", owner: "me" });
+  const [deep, setDeep] = useState(false);
+  const [shareError, setShareError] = useState<string | undefined>(undefined);
+  const [locked, setLocked] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [confirmingStop, setConfirmingStop] = useState(false);
+  const [notice, setNotice] = useState<string | undefined>(undefined);
   const lastDetail = useRef<PointDetailView | undefined>(undefined);
   const reload = useCallback(() => {
     void store.load();
@@ -124,16 +160,96 @@ export default function TodoPointRoute() {
     setBusy(undefined);
     if (ok) setComment((current) => (current.trim() === sent ? "" : current));
   };
+  const snapshot = state.snapshot;
+  const shares = snapshot?.shares ?? {};
+  const self = snapshot?.self;
+  const share = point === undefined ? undefined : shareOf(shares, point.id);
+  const controls = point === undefined ? undefined : controlsFor(point, share);
+  // A sub-task of a stopped mirror is read-only too.
+  const readOnly =
+    point === undefined ? false : isReadOnly(shareFor(shares, snapshot?.points ?? [], point));
+  const source = point === undefined ? undefined : snapshot?.sources[point.id];
+  const loadTargets = async (): Promise<ShareTargets | undefined> => {
+    if (point === undefined) return undefined;
+    setNotice(undefined);
+    const result = await store.shareTargets(point.id);
+    if (!result.ok) {
+      setNotice(failureText(result, language));
+      return undefined;
+    }
+    setTargets(result.targets);
+    return result.targets;
+  };
+  const openShare = async () => {
+    const loaded = await loadTargets();
+    if (loaded === undefined) return;
+    const first = loaded.convs[0];
+    setDraft(
+      first === undefined
+        ? { conv: "", assignee: "", owner: "me" }
+        : pickConversation(loaded, first.conv),
+    );
+    setDeep(false);
+    setShareError(undefined);
+    setLocked(false);
+    setSheet("share");
+  };
+  const pickConv = (conv: string) => {
+    if (targets === undefined) return;
+    setDraft(pickConversation(targets, conv));
+    setDeep(false);
+    setShareError(undefined);
+    setLocked(false);
+  };
+  const submitShare = async () => {
+    if (point === undefined || sharing || locked || draft.conv === "") return;
+    setSharing(true);
+    const result = await store.share({ ...shareArgs(point.id, draft, deep) });
+    setSharing(false);
+    if (result.ok) {
+      setSheet(undefined);
+      setNotice(undefined);
+      return;
+    }
+    if (result.reason === "offline") {
+      setShareError(failureText(result, language));
+      return;
+    }
+    const outcome = shareOutcome(refusalOf(result.text ?? "", language), deep);
+    if (outcome.kind === "confirmDeep") {
+      setDeep(true);
+      setShareError(undefined);
+    } else {
+      setShareError(outcome.text === "" ? failureText(result, language) : outcome.text);
+      setLocked(outcome.locked);
+    }
+  };
+  const openPicker = async (kind: "assign" | "owner") => {
+    if ((await loadTargets()) !== undefined) setSheet(kind);
+  };
+  const runShareAction = async (run: () => ReturnType<typeof store.assign>): Promise<void> => {
+    setSheet(undefined);
+    const result = await run();
+    setNotice(result.ok ? undefined : failureText(result, language));
+  };
+  const stopSharing = async () => {
+    if (point === undefined) return;
+    setConfirmingStop(false);
+    await runShareAction(() => store.unshare(point.id));
+  };
+  const thread = share === undefined ? (detail?.comments ?? []) : (detail?.thread ?? []);
   const now = new Date();
   const pendingChildren = (state.pending?.points ?? []).filter((p) => p.parentId === id);
   const pendingComments = (state.pending?.comments ?? []).filter((c) => c.pointId === id);
   const progress = subtaskProgress(detail?.children ?? []);
   const due = point === undefined ? undefined : dueView(point.due, now, language);
   const crumb = point === undefined ? "" : listName(state.snapshot, point.listId);
+  // A shared point's sub-tasks are one level deep, and a stopped mirror is read-only.
   const showSubtaskInput =
-    point === undefined ||
-    state.snapshot === undefined ||
-    canAddSubtask(state.snapshot.points, point.id);
+    !readOnly &&
+    (point === undefined ||
+      state.snapshot === undefined ||
+      (canAddSubtask(state.snapshot.points, point.id) && !isSharedSub(shares, point)));
   const backButton = (
     <Pressable accessibilityRole="button" onPress={goBack} style={styles.back}>
       <Text style={styles.backText}>{t(language, "common.back")}</Text>
@@ -201,7 +317,9 @@ export default function TodoPointRoute() {
                     done={point.status === "done"}
                     size={28}
                     label={checkLabel(language, point.status === "done", point.title)}
-                    onPress={() => void store.setDone(point.id, point.status !== "done")}
+                    onPress={() => {
+                      if (!readOnly) void store.setDone(point.id, point.status !== "done");
+                    }}
                   />
                   <Text style={[styles.title, point.status === "done" && styles.titleDone]}>
                     {point.title}
@@ -215,7 +333,8 @@ export default function TodoPointRoute() {
                     label: t(language, `todos.status.${status}`),
                     selected: point.status === status,
                     onPress: () => {
-                      if (point.status !== status) void store.setStatus(point.id, status);
+                      if (!readOnly && point.status !== status)
+                        void store.setStatus(point.id, status);
                     },
                   }))}
                 />
@@ -223,6 +342,9 @@ export default function TodoPointRoute() {
                   <Text style={styles.error}>{t(language, "todos.updateFailed")}</Text>
                 )}
                 <View style={styles.chips}>
+                  {shareBadges(share, language).map((badge) => (
+                    <TodoChip key={badge.kind} label={badge.label} tone={badgeTone(badge.kind)} />
+                  ))}
                   <TodoChip
                     label={t(language, "todos.priority", { n: point.priority })}
                     tone={priorityTone(point.priority)}
@@ -232,6 +354,40 @@ export default function TodoPointRoute() {
                     <TodoChip key={tag} label={tag} tone="accent" />
                   ))}
                 </View>
+                {readOnly && <Text style={styles.empty}>{t(language, "task.stoppedNote")}</Text>}
+                {share !== undefined && (
+                  <OwnerRows
+                    language={language}
+                    share={share}
+                    self={self}
+                    canAssign={controls?.canAssign === true}
+                    onAssign={() => void openPicker("assign")}
+                  />
+                )}
+                {source !== undefined && (
+                  <SourceRow
+                    language={language}
+                    onOpen={() =>
+                      router.push({
+                        pathname: "/chat",
+                        params: { conv: source.conv, at: source.messageId },
+                      })
+                    }
+                  />
+                )}
+                {controls !== undefined && (
+                  <ShareButtons
+                    language={language}
+                    controls={controls}
+                    confirmingStop={confirmingStop}
+                    onShare={() => void openShare()}
+                    onMakeOwner={() => void openPicker("owner")}
+                    onAskStop={() => setConfirmingStop(true)}
+                    onCancelStop={() => setConfirmingStop(false)}
+                    onStop={() => void stopSharing()}
+                  />
+                )}
+                {notice !== undefined && <Text style={styles.error}>{notice}</Text>}
                 {point.notes !== undefined && point.notes !== "" && (
                   <View style={styles.block}>
                     <Text style={styles.label}>{t(language, "todos.notes").toUpperCase()}</Text>
@@ -318,19 +474,28 @@ export default function TodoPointRoute() {
                 )}
                 <View style={styles.block}>
                   <Text style={styles.label}>
-                    {t(language, "todos.thread").toUpperCase()} · {detail.comments.length}
+                    {t(language, "todos.thread").toUpperCase()} · {thread.length}
                   </Text>
-                  {detail.comments.length === 0 && pendingComments.length === 0 && (
+                  {thread.length === 0 && pendingComments.length === 0 && (
                     <Text style={styles.empty}>{t(language, "todos.noComments")}</Text>
                   )}
-                  {detail.comments.map((c) => (
-                    <View key={c.id} style={styles.comment}>
-                      <Text style={styles.meta}>
-                        {c.author} · {commentTime(c.at, now, language)}
-                      </Text>
-                      <Text style={styles.body}>{c.text}</Text>
-                    </View>
-                  ))}
+                  {share !== undefined ? (
+                    <ThreadLines
+                      language={language}
+                      lines={detail.thread ?? []}
+                      self={self}
+                      now={now}
+                    />
+                  ) : (
+                    detail.comments.map((c) => (
+                      <View key={c.id} style={styles.comment}>
+                        <Text style={styles.meta}>
+                          {c.author} · {commentTime(c.at, now, language)}
+                        </Text>
+                        <Text style={styles.body}>{c.text}</Text>
+                      </View>
+                    ))
+                  )}
                   {pendingComments.map((c) => (
                     <View key={c.opId} style={styles.comment}>
                       <Text style={styles.meta}>
@@ -340,10 +505,24 @@ export default function TodoPointRoute() {
                     </View>
                   ))}
                 </View>
+                {share !== undefined && detail.comments.length > 0 && (
+                  <View style={styles.block}>
+                    <Text style={styles.label}>
+                      {t(language, "task.privateNotes").toUpperCase()}
+                    </Text>
+                    <Text style={styles.meta}>{t(language, "task.privateHint")}</Text>
+                    {detail.comments.map((c) => (
+                      <View key={c.id} style={styles.comment}>
+                        <Text style={styles.meta}>{commentTime(c.at, now, language)}</Text>
+                        <Text style={styles.body}>{c.text}</Text>
+                      </View>
+                    ))}
+                  </View>
+                )}
               </>
             )}
           </ScrollView>
-          {point !== undefined && detail !== undefined && (
+          {point !== undefined && detail !== undefined && !readOnly && (
             <View
               style={[
                 styles.composer,
@@ -362,7 +541,10 @@ export default function TodoPointRoute() {
                     setComment(text);
                     if (errorCode === "commentFailed") store.clearError();
                   }}
-                  placeholder={t(language, "todos.commentPlaceholder")}
+                  placeholder={t(
+                    language,
+                    share === undefined ? "todos.commentPlaceholder" : "task.replyInThread",
+                  )}
                   placeholderTextColor={theme.colors.textDim}
                   accessibilityLabel={t(language, "todos.commentLabel")}
                   style={[styles.input, styles.commentInput]}
@@ -383,6 +565,47 @@ export default function TodoPointRoute() {
             </View>
           )}
         </KeyboardAvoidingView>
+        {point !== undefined && (
+          <ShareSheet
+            visible={sheet === "share"}
+            language={language}
+            title={point.title}
+            targets={targets}
+            draft={draft}
+            deep={deep}
+            error={shareError}
+            locked={locked}
+            busy={sharing}
+            onConv={pickConv}
+            onAssignee={(login) => {
+              setDraft((d) => withAssignee(d, login));
+              setShareError(undefined);
+            }}
+            onOwner={(owner) => setDraft((d) => ({ ...d, owner }))}
+            onShare={() => void submitShare()}
+            onClose={() => setSheet(undefined)}
+          />
+        )}
+        {share !== undefined && point !== undefined && (
+          <MemberSheet
+            visible={sheet === "assign" || sheet === "owner"}
+            language={language}
+            title={t(language, sheet === "owner" ? "task.makeOwnerPick" : "task.assignTo")}
+            members={
+              sheet === "owner" ? ownerOptions(targets, share, self) : assignOptions(targets, share)
+            }
+            {...(sheet === "owner" || share.assignee === undefined
+              ? {}
+              : { current: share.assignee })}
+            withNobody={sheet !== "owner"}
+            onPick={(login) => {
+              if (sheet === "owner") {
+                if (login !== null) void runShareAction(() => store.makeOwner(point.id, login));
+              } else void runShareAction(() => store.assign(point.id, login));
+            }}
+            onClose={() => setSheet(undefined)}
+          />
+        )}
       </WidePanel>
     </WideShell>
   );

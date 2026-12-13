@@ -4,7 +4,7 @@
 
 import { hideMarkerLines } from "./chat-markup";
 
-export type ActivityKind = "message" | "mention" | "thread" | "pr" | "call" | "request";
+export type ActivityKind = "message" | "mention" | "thread" | "pr" | "task" | "call" | "request";
 
 export type ActivityEntry = {
   id: string;
@@ -18,7 +18,7 @@ export type ActivityEntry = {
   read: boolean;
 };
 
-export type ActivityFilter = "all" | "unread" | "mention" | "thread" | "pr" | "call";
+export type ActivityFilter = "all" | "unread" | "mention" | "thread" | "pr" | "task" | "call";
 
 /** The chips, in the laptop's order. */
 export const ACTIVITY_FILTERS: readonly ActivityFilter[] = [
@@ -27,6 +27,7 @@ export const ACTIVITY_FILTERS: readonly ActivityFilter[] = [
   "mention",
   "thread",
   "pr",
+  "task",
   "call",
 ];
 
@@ -35,6 +36,7 @@ const KINDS: ReadonlySet<string> = new Set([
   "mention",
   "thread",
   "pr",
+  "task",
   "call",
   "request",
 ]);

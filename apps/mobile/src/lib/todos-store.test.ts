@@ -420,3 +420,156 @@ describe("todos store offline", () => {
     expect(store.state.snapshot?.today.today[0]?.status).toBe("done");
   });
 });
+
+const sharedShares = {
+  a: {
+    taskId: "t1",
+    role: "owner",
+    owner: "me-login",
+    assignee: "gaber",
+    state: "active",
+    pending: 1,
+    conv: "c1",
+    root: "r1",
+    junk: true,
+  },
+  bad: { role: "owner" },
+};
+const sharedSnapshot = {
+  ...snapshot,
+  shares: sharedShares,
+  sources: { b: { conv: "c1", messageId: "m1", more: 1 }, x: { conv: "c1" } },
+  self: "me-login",
+};
+
+describe("shared todos", () => {
+  it("parseTodoSnapshot keeps shares and sources", async () => {
+    const client = fakeClient(() => ok(sharedSnapshot));
+    const store = createTodosStore({ client });
+    await store.load();
+    expect(store.state.snapshot?.shares).toEqual({
+      a: {
+        taskId: "t1",
+        role: "owner",
+        owner: "me-login",
+        assignee: "gaber",
+        state: "active",
+        pending: 1,
+        conv: "c1",
+        root: "r1",
+      },
+    });
+    expect(store.state.snapshot?.sources).toEqual({ b: { conv: "c1", messageId: "m1" } });
+    expect(store.state.snapshot?.self).toBe("me-login");
+  });
+
+  it("an older laptop's snapshot has no shares", async () => {
+    const client = fakeClient(() => ok(snapshot));
+    const store = createTodosStore({ client });
+    await store.load();
+    expect(store.state.snapshot?.shares).toEqual({});
+    expect(store.state.snapshot?.sources).toEqual({});
+    expect(store.state.snapshot?.self).toBeUndefined();
+  });
+
+  it("parsePointDetail keeps the thread", async () => {
+    const client = fakeClient((channel) =>
+      channel === "todos:detail"
+        ? ok({
+            ...detail("a"),
+            thread: [
+              { id: "m1", from: "gaber", at: 5, text: "hi", quiet: false },
+              { id: "m2", from: "gaber", at: 6, text: "done", quiet: true, extra: 1 },
+              { id: "", from: "x", at: 1, text: "bad", quiet: false },
+            ],
+          })
+        : ok(sharedSnapshot),
+    );
+    const store = createTodosStore({ client });
+    await store.openPoint("a");
+    expect(store.state.detail?.thread).toEqual([
+      { id: "m1", from: "gaber", at: 5, text: "hi", quiet: false },
+      { id: "m2", from: "gaber", at: 6, text: "done", quiet: true },
+    ]);
+  });
+
+  it("share sends the channel's argument and reloads", async () => {
+    const client = fakeClient((channel) =>
+      channel === "todos:share" ? ok({ taskId: "t9", root: "r9" }) : ok(sharedSnapshot),
+    );
+    const store = createTodosStore({ client });
+    const result = await store.share({ pointId: "a", conv: "c1", owner: "me", assignee: "gaber" });
+    expect(result).toEqual({ ok: true, taskId: "t9", root: "r9" });
+    expect(client.call).toHaveBeenCalledWith("todos:share", [
+      { pointId: "a", conv: "c1", owner: "me", assignee: "gaber" },
+    ]);
+    expect(client.call.mock.calls.map((c) => c[0])).toContain("todos:snapshot");
+  });
+
+  it("assign, makeOwner and unshare go through their channels", async () => {
+    const client = fakeClient((channel) =>
+      channel.startsWith("todos:s") ? ok(sharedSnapshot) : ok({ ok: true }),
+    );
+    const store = createTodosStore({ client });
+    expect(await store.assign("a", null)).toEqual({ ok: true });
+    expect(await store.makeOwner("a", "gaber")).toEqual({ ok: true });
+    expect(await store.unshare("a")).toEqual({ ok: true });
+    expect(client.call).toHaveBeenCalledWith("todos:assign", [{ pointId: "a", assignee: null }]);
+    expect(client.call).toHaveBeenCalledWith("todos:makeOwner", [{ pointId: "a", login: "gaber" }]);
+    expect(client.call).toHaveBeenCalledWith("todos:unshare", [{ pointId: "a" }]);
+  });
+
+  it("share is refused offline with a notice and sends nothing", async () => {
+    const client = fakeClient(() => ok(snapshot));
+    client.setState("closed");
+    const store = createTodosStore({ client });
+    expect(await store.share({ pointId: "a", conv: "c", owner: "me" })).toEqual({
+      ok: false,
+      reason: "offline",
+    });
+    expect(await store.assign("a", "x")).toEqual({ ok: false, reason: "offline" });
+    expect(await store.makeOwner("a", "x")).toEqual({ ok: false, reason: "offline" });
+    expect(await store.unshare("a")).toEqual({ ok: false, reason: "offline" });
+    expect(await store.fromMessage("c", "m")).toEqual({ ok: false, reason: "offline" });
+    expect(await store.shareTargets("a")).toEqual({ ok: false, reason: "offline" });
+    expect(client.call).not.toHaveBeenCalled();
+  });
+
+  it("a laptop refusal comes back as its text", async () => {
+    const client = fakeClient(() => remote("todos:share: tooLarge"));
+    const store = createTodosStore({ client });
+    expect(await store.share({ pointId: "a", conv: "c", owner: "me" })).toEqual({
+      ok: false,
+      reason: "refused",
+      text: "todos:share: tooLarge",
+    });
+  });
+
+  it("a dropped connection mid-call reads as offline", async () => {
+    const client = fakeClient(() => ({ ok: false, error: { kind: "timeout" } }) as RpcResult);
+    const store = createTodosStore({ client });
+    expect(await store.unshare("a")).toEqual({ ok: false, reason: "offline" });
+  });
+
+  it("fromMessage returns the new point; shareTargets parses the members", async () => {
+    const client = fakeClient((channel) =>
+      channel === "todos:fromMessage"
+        ? ok(point("n"))
+        : channel === "todos:shareTargets"
+          ? ok({
+              convs: [
+                { conv: "c1", title: "Gaber", members: [{ login: "gaber", reachable: true }] },
+              ],
+            })
+          : ok(snapshot),
+    );
+    const store = createTodosStore({ client });
+    const made = await store.fromMessage("c1", "m1");
+    expect(made.ok && made.point.id).toBe("n");
+    expect(client.call).toHaveBeenCalledWith("todos:fromMessage", [
+      { conv: "c1", messageId: "m1" },
+    ]);
+    const targets = await store.shareTargets("a");
+    expect(targets.ok && targets.targets.convs[0]?.members[0]?.login).toBe("gaber");
+  });
+});

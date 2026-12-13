@@ -684,3 +684,39 @@ describe("chat store: beta 2 actions", () => {
     });
   });
 });
+
+describe("shared tasks in messages", () => {
+  const task = {
+    taskId: "t1",
+    conv: "c1",
+    root: "m1",
+    title: "Fix login",
+    status: "doing",
+    owner: "gaber",
+    subtasks: { done: 1, total: 2 },
+    waiting: "me",
+    pending: 0,
+    state: "active",
+    unreachable: [],
+    role: "mirror",
+  };
+  it("keeps a task card and a task line, and drops a malformed card", () => {
+    const [card, line, bad, plain] =
+      parseMessages([
+        { ...MESSAGE, id: "a".repeat(22), task },
+        { ...MESSAGE, id: "b".repeat(22), taskLine: { quiet: true, extra: 1 } },
+        { ...MESSAGE, id: "c".repeat(22), task: { ...task, status: "weird" } },
+        { ...MESSAGE, id: "d".repeat(22) },
+      ]) ?? [];
+    expect(card?.task?.title).toBe("Fix login");
+    expect(card?.task?.waiting).toBe("me");
+    expect(line?.taskLine).toEqual({ quiet: true });
+    expect(bad?.task).toBeUndefined();
+    expect(plain?.task).toBeUndefined();
+    expect(plain?.taskLine).toBeUndefined();
+  });
+  it("a deleted message keeps no task", () => {
+    const [m] = parseMessages([{ ...MESSAGE, deleted: true, text: "", task }]) ?? [];
+    expect(m?.task).toBeUndefined();
+  });
+});

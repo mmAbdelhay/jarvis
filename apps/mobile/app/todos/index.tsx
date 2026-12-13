@@ -21,6 +21,7 @@ import { WideShell } from "@/components/WideShell";
 import { t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { useMachineId, useRpcClient } from "@/lib/rpc-context";
+import { openSharedCount } from "@/lib/task-share-model";
 import { theme } from "@/lib/theme";
 import { createAppTodosStore } from "@/lib/todos-shared";
 import type { TodosState } from "@/lib/todos-store";
@@ -30,6 +31,8 @@ import {
   listPills,
   parseSearchQuery,
   rowModel,
+  type SharedGroupKey,
+  sharedItems,
   type TodoSectionKey,
   todosSubtitle,
 } from "@/lib/todos-view";
@@ -43,6 +46,12 @@ const SECTION_COPY = {
   blocked: "todos.section.blocked",
   upcoming: "todos.section.upcoming",
 } as const satisfies Record<TodoSectionKey, string>;
+
+const GROUP_COPY = {
+  open: "task.groupOpen",
+  done: "task.done",
+  stopped: "task.stoppedSharing",
+} as const satisfies Record<SharedGroupKey, string>;
 
 // The laptop's Todos: Overdue / Today / Doing / Blocked / Upcoming, or one
 // flat list while a project pill or a search is active. A row opens the
@@ -58,6 +67,8 @@ export default function TodosRoute() {
   const [state, setState] = useState<TodosState>({ ...store.state });
   const [refreshing, setRefreshing] = useState(false);
   const [listId, setListId] = useState<string | undefined>(undefined);
+  // The Shared pill: only shared points, in place of a project's.
+  const [shared, setShared] = useState(false);
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [adding, setAdding] = useState(false);
@@ -82,8 +93,10 @@ export default function TodosRoute() {
     () =>
       snapshot === undefined
         ? { items: [], expand: new Set<string>() }
-        : listItems(snapshot, { listId, search }),
-    [snapshot, listId, search],
+        : shared
+          ? sharedItems(snapshot, search)
+          : listItems(snapshot, { listId, search }),
+    [snapshot, listId, search, shared],
   );
   const children = useMemo(() => childrenByParent(snapshot?.points ?? []), [snapshot]);
   const byId = useMemo(() => new Map((snapshot?.points ?? []).map((p) => [p.id, p])), [snapshot]);
@@ -102,7 +115,7 @@ export default function TodosRoute() {
     return (
       <TodoRow
         language={language}
-        row={rowModel(point, subs, now, language)}
+        row={rowModel(point, subs, now, language, snapshot?.shares[id])}
         subtasks={subs.map((sub) => rowModel(sub, children.get(sub.id) ?? [], now, language))}
         expanded={expanded.has(id) || searchExpand.has(id)}
         onToggle={() => toggle(id)}
@@ -170,15 +183,31 @@ export default function TodosRoute() {
         >
           <Pill
             label={t(language, "todos.all")}
-            on={listId === undefined}
-            onPress={() => setListId(undefined)}
+            on={listId === undefined && !shared}
+            onPress={() => {
+              setListId(undefined);
+              setShared(false);
+            }}
           />
+          {Object.keys(snapshot.shares).length > 0 && (
+            <Pill
+              label={`${t(language, "task.shared")} ${openSharedCount(snapshot.points, snapshot.shares)}`}
+              on={shared}
+              onPress={() => {
+                setListId(undefined);
+                setShared(true);
+              }}
+            />
+          )}
           {listPills(snapshot).map((pill) => (
             <Pill
               key={pill.id}
               label={pill.name}
-              on={listId === pill.id}
-              onPress={() => setListId(pill.id)}
+              on={listId === pill.id && !shared}
+              onPress={() => {
+                setListId(pill.id);
+                setShared(false);
+              }}
             />
           ))}
         </ScrollView>
@@ -252,13 +281,17 @@ export default function TodosRoute() {
                   <Text style={styles.label}>
                     {t(language, SECTION_COPY[item.section]).toUpperCase()} · {item.count}
                   </Text>
+                ) : item.kind === "group" ? (
+                  <Text style={styles.label}>
+                    {t(language, GROUP_COPY[item.group]).toUpperCase()} · {item.count}
+                  </Text>
                 ) : (
                   renderRow(item.id, list.expand)
                 )
               }
             />
           )}
-          {snapshot !== undefined && !unavailable && (
+          {snapshot !== undefined && !unavailable && !shared && (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={t(language, "todos.addButton")}

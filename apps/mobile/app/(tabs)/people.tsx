@@ -419,10 +419,12 @@ export default function PeopleScreen() {
             language={language}
             now={now}
             threads={chatView.threads}
+            tasks={chatView.tasks}
             conversations={chatView.conversations}
             {...(self === undefined ? {} : { self })}
             query={query}
             onOpen={(conv, root) => router.push({ pathname: "/thread", params: { conv, root } })}
+            onOpenTask={(id) => router.push({ pathname: "/todos/[id]", params: { id } })}
             onMarkAll={() => {
               for (const x of chatView.threads) {
                 if (x.unread > 0) void chat.markThreadRead(x.conv, x.root);

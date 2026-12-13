@@ -42,7 +42,13 @@ export function TodosSection(props: {
         <Text style={styles.empty}>{t(language, "todos.dashboardEmpty")}</Text>
       )}
       {points.map((point) => {
-        const row = rowModel(point, childrenOf(point.id), props.now, language);
+        const row = rowModel(
+          point,
+          childrenOf(point.id),
+          props.now,
+          language,
+          snapshot.shares[point.id],
+        );
         return (
           <View key={point.id} style={styles.card}>
             <TodoCheck

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ACTIVITY_FILTERS,
   type ActivityEntry,
   activityRoute,
   filterActivity,
@@ -106,5 +107,16 @@ describe("activityRoute", () => {
     });
     expect(activityRoute(e({ kind: "request", login: "sara" }))).toBeUndefined();
     expect(activityRoute(e())).toBeUndefined();
+  });
+});
+
+describe("the task kind", () => {
+  it("is a known kind and a filter chip, not folded into message", () => {
+    expect(
+      parseActivityEntry({ id: "a", at: 1, kind: "task", title: "t", read: false })?.kind,
+    ).toBe("task");
+    expect(ACTIVITY_FILTERS).toContain("task");
+    const entries = [e({ id: "1", kind: "task" }), e({ id: "2", kind: "pr" })];
+    expect(filterActivity(entries, "task").map((x) => x.id)).toEqual(["1"]);
   });
 });

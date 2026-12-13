@@ -3,6 +3,7 @@
 // pull request, and then "On me" / "On them" narrow it by whose turn it is.
 import type { ChatSummary, ThreadSummary } from "./chat-store";
 import { hasPrThreads, type PrFilter, prThreadMatches } from "./pr-model";
+import { filterTasks, type TaskFilter, type TaskView } from "./task-share-model";
 
 export type ThreadFilter = "all" | "unread" | PrFilter;
 export const THREAD_FILTERS: readonly ThreadFilter[] = ["all", "unread"];
@@ -71,3 +72,38 @@ export function threadRows(input: {
 /** The unread total shown on the Threads segment. */
 export const threadsUnread = (threads: readonly { unread: number }[]): number =>
   threads.reduce((n, t) => n + t.unread, 0);
+
+export type TaskRow = { task: TaskView; convName: string };
+
+/**
+ * The Tasks chip's list: shared tasks narrowed by the chosen turn, with where each lives
+ * ("@bob", "Pairing"), matched against a search. The laptop already sorts them newest first.
+ */
+export function taskRows(input: {
+  tasks: readonly TaskView[];
+  conversations: readonly Pick<ChatSummary, "id" | "title" | "members">[];
+  self?: string;
+  filter: TaskFilter;
+  query?: string;
+}): TaskRow[] {
+  const self = input.self?.toLowerCase();
+  const q = (input.query ?? "").trim().toLowerCase();
+  const name = (conv: string): string => {
+    const c = input.conversations.find((x) => x.id === conv);
+    if (c === undefined) return "";
+    if (c.title !== undefined) return c.title;
+    return c.members
+      .filter((m) => m.toLowerCase() !== self)
+      .map((m) => `@${m}`)
+      .join(", ");
+  };
+  return filterTasks(input.tasks, input.filter)
+    .map((task) => ({ task, convName: name(task.conv) }))
+    .filter(
+      (r) =>
+        q === "" ||
+        `${r.convName} ${r.task.title} ${r.task.owner} ${r.task.assignee ?? ""}`
+          .toLowerCase()
+          .includes(q),
+    );
+}
