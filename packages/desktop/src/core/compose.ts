@@ -4217,6 +4217,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     status,
     peopleChat,
     peoplePrs,
+    peopleTasks,
     activity,
     peopleFiles,
     setup,

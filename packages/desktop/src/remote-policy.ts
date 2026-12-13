@@ -415,6 +415,7 @@ export const CHANNEL_POLICY = {
   "chat:markThreadRead": "remote",
   // PR review threads: the phone lists them and posts markers (gh stays on the laptop).
   "chat:prThreads": "remote",
+  "chat:taskThreads": "remote",
   "chat:prTrack": "remote",
   "chat:prSetState": "remote",
   "chat:createGroup": "desktop-only",
@@ -539,6 +540,13 @@ export const CHANNEL_POLICY = {
   "todos:link": "desktop-only",
   "todos:unlink": "desktop-only",
   "todos:pointsForSession": "desktop-only",
+  // Shared tasks: the owner's or a member's own actions, so a phone may make them.
+  "todos:share": "remote",
+  "todos:assign": "remote",
+  "todos:makeOwner": "remote",
+  "todos:unshare": "remote",
+  "todos:fromMessage": "remote",
+  "todos:shareTargets": "remote",
   // Reviews (Task 10): remote, all but openOnGithub — the phone reads and
   // answers PR conversations the same as the desktop page. Every argument
   // (prKey shape, body size, paneKey liveness) is re-checked in
@@ -805,6 +813,7 @@ export const REMOTE_EFFECT = {
   "chat:threads": "read",
   "chat:markThreadRead": "mutate",
   "chat:prThreads": "read",
+  "chat:taskThreads": "read",
   "chat:prTrack": "mutate",
   "chat:prSetState": "mutate",
   "files:accept": "mutate",
@@ -860,6 +869,12 @@ export const REMOTE_EFFECT = {
   "todos:addPoint": "mutate",
   "todos:updatePoint": "mutate",
   "todos:addComment": "mutate",
+  "todos:share": "mutate",
+  "todos:assign": "mutate",
+  "todos:makeOwner": "mutate",
+  "todos:unshare": "mutate",
+  "todos:fromMessage": "mutate",
+  "todos:shareTargets": "read",
   // Keep awake: the status is a read; a set writes jarvis.yaml.
   "awake:status": "read",
   "awake:set": "mutate",

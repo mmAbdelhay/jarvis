@@ -32,7 +32,8 @@ import {
   type Turn,
 } from "@jarvis/core";
 import type { AgentAttachResult } from "./agent-attach.js";
-import type { PointDetail, TodoSnapshot } from "./todo-service.js";
+import type { TaskView } from "./core/collab-tasks.js";
+import type { PointDetail, ShareTargets, TodoSnapshot } from "./todo-service.js";
 import type { NewPoint, PointPatch } from "@jarvis/platform";
 import type { AgentChatView } from "./agent-chat-doc.js";
 import type { AgentCommandResult, AgentModeResult, AgentStopResult } from "./agent-controls.js";
@@ -1497,6 +1498,8 @@ export type RendererApi = {
   chatMarkThreadRead(input: { conv: string; root: string }): Promise<void>;
   /** The threads that track a pull request (PR review threads), by whose turn it is. */
   chatPrThreads(input: { filter?: PrListFilter }): Promise<ThreadView[]>;
+  /** Shared task threads, by whose turn it is (limit defaults to 100, at most 500). */
+  chatTaskThreads(input: { filter?: "me" | "them" | "done"; limit?: number }): Promise<TaskView[]>;
   /** Tracks (or stops tracking) a PR thread; tracking tells the thread's members too. */
   chatPrTrack(input: { conv: string; root: string; on: boolean }): Promise<void>;
   /** Posts a PR thread's manual state as a marker reply; `onGithub` also submits an approval or
@@ -1812,6 +1815,19 @@ export type RendererApi = {
   }): Promise<TodoSessionLink>;
   todosUnlink(pointId: string, sessionId: string): Promise<void>;
   todosPointsForSession(sessionId: string): Promise<TodoPoint[]>;
+  /** Shares a point into a conversation; refusals carry a reason code (see MESSAGES.taskShareRefusal). */
+  todosShare(input: {
+    pointId: string;
+    conv: string;
+    assignee?: string;
+    owner: "me" | "assignee";
+    confirmDeep?: boolean;
+  }): Promise<{ taskId: string; root: string }>;
+  todosAssign(input: { pointId: string; assignee: string | null }): Promise<{ ok: true }>;
+  todosMakeOwner(input: { pointId: string; login: string }): Promise<{ ok: true }>;
+  todosUnshare(input: { pointId: string }): Promise<{ ok: true }>;
+  todosFromMessage(input: { conv: string; messageId: string; listId?: string }): Promise<TodoPoint>;
+  todosShareTargets(input: { pointId: string }): Promise<ShareTargets>;
   /** Something in the todos changed; re-read with todosSnapshot. */
   onTodosChanged(cb: () => void): void;
   /** Keep awake (Task 18): whether Jarvis holds the screen and machine

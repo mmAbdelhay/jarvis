@@ -328,6 +328,12 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
       link: vi.fn(() => ({}) as never),
       unlink: vi.fn(),
       pointsForSession: vi.fn(() => []),
+      share: vi.fn(async () => ({ taskId: "t", root: "r" })),
+      assign: vi.fn(async () => undefined),
+      makeOwner: vi.fn(async () => undefined),
+      unshare: vi.fn(async () => undefined),
+      fromMessage: vi.fn(() => ({}) as never),
+      shareTargets: vi.fn(() => ({ convs: [] })),
     },
     awake: {
       status: vi.fn(() => AWAKE_OFF),

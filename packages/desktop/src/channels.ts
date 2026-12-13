@@ -380,6 +380,12 @@ export const INVOKE_CHANNELS = {
   todosLink: "todos:link",
   todosUnlink: "todos:unlink",
   todosPointsForSession: "todos:pointsForSession",
+  todosShare: "todos:share",
+  todosAssign: "todos:assign",
+  todosMakeOwner: "todos:makeOwner",
+  todosUnshare: "todos:unshare",
+  todosFromMessage: "todos:fromMessage",
+  todosShareTargets: "todos:shareTargets",
   // Keep awake (Task 18, keep-awake.ts): both remote-legal — a phone may
   // read it and flip it; idleSeconds changes only through Settings' save.
   awakeStatus: "awake:status",
@@ -525,6 +531,7 @@ export const INVOKE_CHANNELS = {
   chatThreads: "chat:threads",
   chatMarkThreadRead: "chat:markThreadRead",
   chatPrThreads: "chat:prThreads",
+  chatTaskThreads: "chat:taskThreads",
   chatPrTrack: "chat:prTrack",
   chatPrSetState: "chat:prSetState",
   chatCreateGroup: "chat:createGroup",

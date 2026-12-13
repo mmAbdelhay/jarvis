@@ -39,6 +39,8 @@ import {
   type CollabProject,
   type SessionEditPatch,
   type StreamSnapshot,
+  TaskCapError,
+  TodoInputError,
   type Turn,
 } from "@jarvis/core";
 import type { DockerConfig, PlanCommentStore, PlanFiles, SnippetLanguage } from "@jarvis/platform";
@@ -59,6 +61,7 @@ import type { StatusService } from "./core/collab-status.js";
 import type { ChatService } from "./core/collab-chat.js";
 import type { ActivityFilter, ActivityService } from "./core/collab-activity.js";
 import type { PrsService } from "./core/collab-prs.js";
+import { type TasksService, TaskShareError } from "./core/collab-tasks.js";
 import { FILE_MAX_BYTES, type FilesService } from "./core/collab-files.js";
 import type { GifSearchResult } from "./core/giphy.js";
 import type { CollabService } from "./core/collab-service.js";
@@ -544,6 +547,8 @@ export type DispatchDeps = {
   peopleChat: ChatService;
   /** PR review threads (collab-prs.ts). Absent: the prTrack / prSetState channels refuse. */
   peoplePrs?: PrsService;
+  /** Shared task threads (collab-tasks.ts). Absent: chat:taskThreads is empty. */
+  peopleTasks?: Pick<TasksService, "list">;
   /** The Activity log (collab-activity.ts). Absent: the log is empty and marking is a no-op. */
   activity?: ActivityService;
   peopleFiles: FilesService;
@@ -620,6 +625,12 @@ export type DispatchDeps = {
     | "link"
     | "unlink"
     | "pointsForSession"
+    | "share"
+    | "assign"
+    | "makeOwner"
+    | "unshare"
+    | "fromMessage"
+    | "shareTargets"
   >;
   // Keep awake (Task 18): keep-awake.ts's createKeepAwake, built once in
   // compose.ts — narrowed to the two calls its channels make.
@@ -902,6 +913,20 @@ function todoVendor(
     throw new Error(`${channel}: invalid ${name}`);
   }
   return value;
+}
+
+/** A shared-task action's refusal: the same thrown Error the other todos handlers raise, with the
+ *  reason code (TaskShareError / TaskCapError) in the message and on `.reason` for the UI to map. */
+function refuseShare<T>(channel: string, run: () => Promise<T> | T): Promise<T> {
+  return Promise.resolve()
+    .then(run)
+    .catch((e: unknown) => {
+      if (e instanceof TaskShareError || e instanceof TaskCapError) {
+        throw Object.assign(new Error(`${channel}: ${e.reason}`), { reason: e.reason });
+      }
+      if (e instanceof TodoInputError) throw new Error(`${channel}: ${e.message}`);
+      throw e;
+    });
 }
 
 function todoDue(channel: string, value: unknown): string {
@@ -2395,6 +2420,22 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       }
       return deps.peopleChat.prThreads(filter === undefined ? {} : { filter });
     },
+    "chat:taskThreads": async ([input]) => {
+      const o = (input ?? {}) as Record<string, unknown>;
+      const filter = o["filter"];
+      if (filter !== undefined && filter !== "me" && filter !== "them" && filter !== "done") {
+        throw new Error("filter must be me, them or done");
+      }
+      const limit = o["limit"];
+      if (
+        limit !== undefined &&
+        (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1)
+      ) {
+        throw new Error("limit must be a positive whole number");
+      }
+      const views = deps.peopleTasks?.list(filter) ?? [];
+      return views.slice(0, Math.min(limit ?? 100, 500));
+    },
     "chat:prTrack": async ([input]) => {
       const on = (input as Record<string, unknown> | undefined)?.["on"];
       if (typeof on !== "boolean") throw new Error("on must be true or false");
@@ -3194,6 +3235,67 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       ),
     "todos:pointsForSession": ([sessionIdArg]) =>
       deps.todos.pointsForSession(todoId("todos:pointsForSession", "sessionId", sessionIdArg)),
+
+    "todos:share": ([inputArg]) => {
+      const input = todoRecord("todos:share", "input", inputArg);
+      const assignee = todoOptional(input.assignee, (v) => todoId("todos:share", "assignee", v));
+      if (input.owner !== "me" && input.owner !== "assignee") {
+        throw new Error("todos:share: invalid owner");
+      }
+      const owner: "me" | "assignee" = input.owner;
+      if (input.confirmDeep !== undefined && typeof input.confirmDeep !== "boolean") {
+        throw new Error("todos:share: invalid confirmDeep");
+      }
+      const args = {
+        pointId: todoId("todos:share", "pointId", input.pointId),
+        conv: todoId("todos:share", "conv", input.conv),
+        ...(assignee !== undefined ? { assignee } : {}),
+        owner,
+        ...(input.confirmDeep !== undefined ? { confirmDeep: input.confirmDeep } : {}),
+      };
+      return refuseShare("todos:share", () => deps.todos.share(args));
+    },
+    "todos:assign": ([inputArg]) => {
+      const input = todoRecord("todos:assign", "input", inputArg);
+      const pointId = todoId("todos:assign", "pointId", input.pointId);
+      const assignee =
+        input.assignee === null ? null : todoId("todos:assign", "assignee", input.assignee);
+      return refuseShare("todos:assign", async () => {
+        await deps.todos.assign({ pointId, assignee });
+        return { ok: true as const };
+      });
+    },
+    "todos:makeOwner": ([inputArg]) => {
+      const input = todoRecord("todos:makeOwner", "input", inputArg);
+      const pointId = todoId("todos:makeOwner", "pointId", input.pointId);
+      const login = todoId("todos:makeOwner", "login", input.login);
+      return refuseShare("todos:makeOwner", async () => {
+        await deps.todos.makeOwner({ pointId, login });
+        return { ok: true as const };
+      });
+    },
+    "todos:unshare": ([inputArg]) => {
+      const input = todoRecord("todos:unshare", "input", inputArg);
+      const pointId = todoId("todos:unshare", "pointId", input.pointId);
+      return refuseShare("todos:unshare", async () => {
+        await deps.todos.unshare({ pointId });
+        return { ok: true as const };
+      });
+    },
+    "todos:fromMessage": ([inputArg]) => {
+      const input = todoRecord("todos:fromMessage", "input", inputArg);
+      const conv = todoId("todos:fromMessage", "conv", input.conv);
+      const messageId = todoId("todos:fromMessage", "messageId", input.messageId);
+      const listId = todoOptional(input.listId, (v) => todoId("todos:fromMessage", "listId", v));
+      return refuseShare("todos:fromMessage", () =>
+        deps.todos.fromMessage(conv, messageId, listId),
+      );
+    },
+    "todos:shareTargets": ([inputArg]) => {
+      const input = todoRecord("todos:shareTargets", "input", inputArg);
+      const pointId = todoId("todos:shareTargets", "pointId", input.pointId);
+      return refuseShare("todos:shareTargets", () => deps.todos.shareTargets(pointId));
+    },
 
     "awake:status": () => deps.awake.status(),
     "awake:set": async ([patchArg]) => deps.awake.set(awakePatch(patchArg)),

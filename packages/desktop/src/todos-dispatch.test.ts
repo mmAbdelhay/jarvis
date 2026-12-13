@@ -2,6 +2,8 @@
 // and routing to the todo service. dispatch.test.ts's `fakeDeps` seeds the
 // `todos` fake; each test overrides what it asserts on.
 import { describe, expect, it, vi } from "vitest";
+import { TaskCapError, TodoInputError } from "@jarvis/core";
+import { TaskShareError } from "./core/collab-tasks.js";
 import { createDispatchTable, DESKTOP_ORIGIN, type Origin } from "./dispatch.js";
 import { fakeDeps } from "./dispatch.test.js";
 
@@ -174,5 +176,133 @@ describe("other todos:* channels", () => {
       agentId: "claude",
       vendor: "anthropic",
     });
+  });
+});
+
+describe("shared todos channels", () => {
+  const share = { pointId: "p1", conv: "c1", assignee: "bob", owner: "me", confirmDeep: true };
+
+  it("todos:share validates, routes, and refuses bad input", async () => {
+    const fn = vi.fn(async () => ({ taskId: "t1", root: "r1" }));
+    const t = table({ share: fn });
+    expect(await call(t, "todos:share", REMOTE_ORIGIN, share)).toEqual({
+      taskId: "t1",
+      root: "r1",
+    });
+    expect(fn).toHaveBeenCalledWith(share);
+    await desktop(t, "todos:share", {
+      pointId: "p1",
+      conv: "c1",
+      owner: "assignee",
+      assignee: null,
+    });
+    expect(fn).toHaveBeenLastCalledWith({ pointId: "p1", conv: "c1", owner: "assignee" });
+    for (const bad of [
+      "x",
+      { ...share, owner: "you" },
+      { ...share, conv: "" },
+      { ...share, pointId: 3 },
+      { ...share, confirmDeep: "yes" },
+      { ...share, assignee: 5 },
+    ]) {
+      expect(() => desktop(t, "todos:share", bad)).toThrow("todos:share: invalid");
+    }
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  it("todos:assign passes a login or null and answers {ok:true}", async () => {
+    const assign = vi.fn(async () => undefined);
+    const t = table({ assign });
+    expect(await desktop(t, "todos:assign", { pointId: "p1", assignee: "bob" })).toEqual({
+      ok: true,
+    });
+    await call(t, "todos:assign", REMOTE_ORIGIN, { pointId: "p1", assignee: null });
+    expect(assign).toHaveBeenNthCalledWith(1, { pointId: "p1", assignee: "bob" });
+    expect(assign).toHaveBeenNthCalledWith(2, { pointId: "p1", assignee: null });
+    expect(() => desktop(t, "todos:assign", { pointId: "p1" })).toThrow(
+      "todos:assign: invalid assignee",
+    );
+    expect(() => desktop(t, "todos:assign", { assignee: "bob" })).toThrow(
+      "todos:assign: invalid pointId",
+    );
+  });
+
+  it("todos:makeOwner and todos:unshare validate and route", async () => {
+    const makeOwner = vi.fn(async () => undefined);
+    const unshare = vi.fn(async () => undefined);
+    const t = table({ makeOwner, unshare });
+    expect(await desktop(t, "todos:makeOwner", { pointId: "p1", login: "bob" })).toEqual({
+      ok: true,
+    });
+    expect(makeOwner).toHaveBeenCalledWith({ pointId: "p1", login: "bob" });
+    expect(() => desktop(t, "todos:makeOwner", { pointId: "p1" })).toThrow(
+      "todos:makeOwner: invalid login",
+    );
+    expect(await desktop(t, "todos:unshare", { pointId: "p1" })).toEqual({ ok: true });
+    expect(unshare).toHaveBeenCalledWith({ pointId: "p1" });
+    expect(() => desktop(t, "todos:unshare", null)).toThrow("todos:unshare: invalid input");
+  });
+
+  it("todos:fromMessage passes conv, message and an optional list", async () => {
+    const fromMessage = vi.fn(() => ({ id: "p9" }));
+    const t = table({ fromMessage });
+    expect(await desktop(t, "todos:fromMessage", { conv: "c", messageId: "m" })).toEqual({
+      id: "p9",
+    });
+    await call(t, "todos:fromMessage", REMOTE_ORIGIN, { conv: "c", messageId: "m", listId: "l1" });
+    expect(fromMessage).toHaveBeenNthCalledWith(1, "c", "m", undefined);
+    expect(fromMessage).toHaveBeenNthCalledWith(2, "c", "m", "l1");
+    expect(() => desktop(t, "todos:fromMessage", { conv: "c" })).toThrow(
+      "todos:fromMessage: invalid messageId",
+    );
+  });
+
+  it("todos:shareTargets passes the point id", async () => {
+    const shareTargets = vi.fn(() => ({ convs: [] }));
+    const t = table({ shareTargets });
+    expect(await desktop(t, "todos:shareTargets", { pointId: "p1" })).toEqual({ convs: [] });
+    expect(shareTargets).toHaveBeenCalledWith("p1");
+    expect(() => desktop(t, "todos:shareTargets", { pointId: "" })).toThrow(
+      "todos:shareTargets: invalid pointId",
+    );
+  });
+
+  it("maps TaskShareError, TaskCapError and TodoInputError to a refusal with a reason", async () => {
+    const t = table({
+      share: vi.fn(async () => {
+        throw new TaskShareError("unreachable");
+      }),
+      assign: vi.fn(async () => {
+        throw new TaskCapError("tooLarge");
+      }),
+      unshare: vi.fn(() => {
+        throw new TodoInputError("shared todos are not available");
+      }),
+    });
+    const err = await (desktop(t, "todos:share", share) as Promise<unknown>).catch(
+      (e: unknown) => e,
+    );
+    expect(err).toMatchObject({ message: "todos:share: unreachable", reason: "unreachable" });
+    const cap = await (
+      desktop(t, "todos:assign", { pointId: "p", assignee: "b" }) as Promise<unknown>
+    ).catch((e: unknown) => e);
+    expect(cap).toMatchObject({ message: "todos:assign: tooLarge", reason: "tooLarge" });
+    await expect(desktop(t, "todos:unshare", { pointId: "p" })).rejects.toThrow(
+      "todos:unshare: shared todos are not available",
+    );
+  });
+
+  it("chat:taskThreads filters, limits (default 100, max 500) and validates", async () => {
+    const views = Array.from({ length: 600 }, (_, i) => ({ taskId: `t${i}` }));
+    const list = vi.fn(() => views);
+    const base = fakeDeps();
+    const t = createDispatchTable(fakeDeps({ todos: base.todos, peopleTasks: { list } as never }));
+    expect(await desktop(t, "chat:taskThreads", {})).toHaveLength(100);
+    expect(list).toHaveBeenLastCalledWith(undefined);
+    expect(await desktop(t, "chat:taskThreads", { filter: "me", limit: 9999 })).toHaveLength(500);
+    expect(list).toHaveBeenLastCalledWith("me");
+    expect(await call(t, "chat:taskThreads", REMOTE_ORIGIN, { limit: 3 })).toHaveLength(3);
+    await expect(desktop(t, "chat:taskThreads", { filter: "all" })).rejects.toThrow("filter");
+    await expect(desktop(t, "chat:taskThreads", { limit: 0 })).rejects.toThrow("limit");
   });
 });

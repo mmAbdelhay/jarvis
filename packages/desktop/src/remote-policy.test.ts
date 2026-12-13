@@ -349,6 +349,7 @@ describe("remote policy", () => {
         "chat:markThreadRead",
         "chat:markThreadsRead",
         "chat:prThreads",
+        "chat:taskThreads",
         "chat:prTrack",
         "chat:prSetState",
         // Beta 6: the phone's chat header leaves an offline contact a missed call.
@@ -445,6 +446,7 @@ describe("remote policy", () => {
     ["chat:markThreadRead", "always"],
     ["chat:markThreadsRead", "always"],
     ["chat:prThreads", "never"],
+    ["chat:taskThreads", "never"],
     ["chat:prTrack", "always"],
     ["chat:prSetState", "always"],
     ["files:accept", "always"],
@@ -534,6 +536,21 @@ describe("reviews:* policy", () => {
     expect(isRemoteAllowed(channel)).toBe(true);
     expect(REMOTE_EFFECT[channel as keyof typeof REMOTE_EFFECT]).toBe("mutate");
     expect(auditPolicyFor(channel, () => false)).toBe("always");
+  });
+});
+
+describe("shared todos policy", () => {
+  it.each([
+    ["todos:share", "mutate"],
+    ["todos:assign", "mutate"],
+    ["todos:makeOwner", "mutate"],
+    ["todos:unshare", "mutate"],
+    ["todos:fromMessage", "mutate"],
+    ["todos:shareTargets", "read"],
+    ["chat:taskThreads", "read"],
+  ] as const)("allows %s remotely, classified %s", (channel, effect) => {
+    expect(isRemoteAllowed(channel)).toBe(true);
+    expect(REMOTE_EFFECT[channel]).toBe(effect);
   });
 });
 
