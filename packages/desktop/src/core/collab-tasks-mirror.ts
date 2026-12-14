@@ -18,6 +18,8 @@ import { randomUUID } from "node:crypto";
 import type { TaskLineKey } from "./collab-tasks.js";
 
 export const RESYNC_GAP_MS = 60_000;
+/** An op the owner has not listed after this long, when a full snapshot arrives, is sent again. */
+const REFORWARD_AFTER_MS = 30_000;
 
 type Result = { handled: boolean; quiet: boolean };
 const IGNORED: Result = { handled: true, quiet: true };
@@ -107,8 +109,54 @@ export function createMirror(ctx: MirrorCtx): Mirror {
     return IGNORED;
   };
 
+  const reforwarded = new Set<string>();
+
+  /** A full snapshot that does not list one of my old pending ops: the owner never saw it (it quit,
+   *  or the op sat in a lost batch). Send it once more (ops are idempotent); when the snapshot
+   *  already has its effect, or the owner could not take it, stop waiting for it. */
+  const reforward = (s: PointShare, snap: TaskSnapshot): void => {
+    const me = ctx.selfLogin();
+    for (const p of store.pending(s.taskId)) {
+      if (ctx.now() - p.at < REFORWARD_AFTER_MS || reforwarded.has(p.opId)) continue;
+      let op: TaskOp | undefined;
+      try {
+        op = JSON.parse(p.op) as TaskOp;
+      } catch {}
+      const res = op === undefined ? undefined : applyTaskOp(snap, op);
+      if (op === undefined || res === undefined || !("next" in res)) {
+        clearPending(s.taskId, [p.opId]);
+        if (res === undefined || !("dropped" in res) || res.dropped !== "same") {
+          ctx.log(`pending op ${p.opId} for ${s.taskId} dropped: the owner cannot take it`);
+        }
+        continue;
+      }
+      reforwarded.add(p.opId);
+      try {
+        const { key, vars } = ctx.describe(snap, res.next);
+        const text = formatTaskMessage({
+          readable: ctx.line(key, { who: me ?? "", ...vars }),
+          taskId: s.taskId,
+          op,
+        });
+        ctx
+          .send({ conv: s.conv, text, thread: s.root })
+          .catch((e) => ctx.log(`op ${p.opId} for ${s.taskId} not re-sent: ${String(e)}`));
+      } catch (e) {
+        clearPending(s.taskId, [p.opId]);
+        ctx.log(`pending op ${p.opId} for ${s.taskId} dropped: ${String(e)}`);
+      }
+    }
+  };
+
   /** Replaces my copy with the owner's snapshot, when it is newer and can be written whole. */
-  const adopt = (s: PointShare, snap: TaskSnapshot, text: string, by: string, me: string) => {
+  const adopt = (
+    s: PointShare,
+    snap: TaskSnapshot,
+    text: string,
+    by: string,
+    me: string,
+    full = false,
+  ) => {
     if (snap.v <= s.v || snap.owner !== s.owner) return IGNORED;
     if (!ctx.writable(s, snap)) return resync(s);
     const before = ctx.buildSnap(s);
@@ -121,6 +169,7 @@ export function createMirror(ctx: MirrorCtx): Mirror {
     }
     auth.set(s.taskId, snap);
     clearPending(s.taskId, snap.applied);
+    if (full) reforward(s, snap);
     ctx.changed(s.conv);
     return { handled: true, quiet: !ctx.alert(next, by, before, snap, me, text) };
   };
@@ -150,7 +199,7 @@ export function createMirror(ctx: MirrorCtx): Mirror {
   const onSnapshot: Mirror["onSnapshot"] = (s, msg, sender, me) => {
     // The caller checked the sender (the owner, or the old owner handing over).
     if (msg.snap === undefined) return IGNORED;
-    return adopt(s, msg.snap, msg.readable, sender, me);
+    return adopt(s, msg.snap, msg.readable, sender, me, true);
   };
 
   const onThread: Mirror["onThread"] = (s, msg, sender, me) => {

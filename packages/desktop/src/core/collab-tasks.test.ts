@@ -442,7 +442,8 @@ describe("ownership", () => {
       role: "mirror",
       state: "active",
     });
-    // Before the handover snapshot: the snapshot is the truth, this op is not replayed.
+    // Before the handover snapshot but never listed by the old owner (it reached the new owner
+    // first): replayed too, whatever its place in the thread.
     deliver("carol", opMsg(op({ opId: "o1", set: "priority", to: 1 })), root, taskId);
     const ownerText = formatTaskMessage({
       readable: "owner",
@@ -483,11 +484,112 @@ describe("ownership", () => {
     expect(r.quiet).toBe(false);
     expect(loud).toEqual([{ kind: "owner", by: "bob" }]);
     expect(store.shareByTask(taskId)).toMatchObject({ role: "owner", owner: "alice", v: 3 });
-    expect(store.point(pointId)).toMatchObject({ status: "doing", priority: 2 });
+    expect(store.point(pointId)).toMatchObject({ status: "doing", priority: 1 });
     expect(store.point(sub.id)?.status).toBe("done");
     expect(store.pending(taskId)).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1100);
-    expect(lastSet()).toMatchObject({ v: 4, applied: ["o2", "o4"] });
+    expect(lastSet()).toMatchObject({ v: 4, applied: ["o1", "o2", "o4"] });
+  });
+
+  /** I am alice, a mirror of bob's task; `thread` is what the chat log holds when bob's handover
+   *  arrives. Returns what the handover needs to be delivered. */
+  function handoverSetup(
+    before: { from: string; o: TaskOp }[] | ((subId: string) => { from: string; o: TaskOp }[]),
+    opts: { priorSet?: { applied?: string[] }; applied?: string[]; pending?: string[] } = {},
+  ) {
+    const pointId = mkPoint("Fix login", ["a"]);
+    const sub = store.points().find((p) => p.parentId === pointId) as { id: string };
+    const taskId = newTaskId();
+    const root = plantRoot(
+      "bob",
+      { readable: "shared", taskId, owner: "bob", snap: snapOf({ v: 1, owner: "bob" }) },
+      undefined,
+    ).id;
+    store.putShare({
+      pointId,
+      taskId,
+      conv: CONV,
+      root,
+      owner: "bob",
+      v: 1,
+      role: "mirror",
+      state: "active",
+    });
+    const put = (from: string, m: TaskMessage) =>
+      msgs.push({
+        id: `m${++seq}`.padEnd(22, "x"),
+        from,
+        at: seq,
+        text: formatTaskMessage({ taskId, ...m }),
+        thread: root,
+      });
+    for (const b of typeof before === "function" ? before(sub.id) : before) {
+      put(b.from, opMsg(b.o));
+    }
+    if (opts.priorSet) {
+      put("bob", {
+        readable: "bob changed it",
+        set: {
+          v: 2,
+          fields: {},
+          ...(opts.priorSet.applied ? { applied: opts.priorSet.applied } : {}),
+        },
+      });
+    }
+    for (const id of opts.pending ?? []) store.addPending(taskId, id, "{}", 1);
+    const text = formatTaskMessage({
+      readable: "owner",
+      taskId,
+      owner: "alice",
+      snap: snapOf({
+        v: 5,
+        owner: "alice",
+        subtasks: [{ id: sub.id, title: "a", status: "todo" }],
+        ...(opts.applied ? { applied: opts.applied } : {}),
+      }),
+    });
+    const id = `m${++seq}`.padEnd(22, "x");
+    msgs.push({ id, from: "bob", at: seq, text, thread: root });
+    const handover = () =>
+      svc.onMessage({ conv: CONV, id, sender: "bob", at: seq, text, thread: root });
+    return { pointId, sub, taskId, root, handover };
+  }
+
+  it("replays an op that sat in the old owner's lost batch (before the handover, never listed)", async () => {
+    const h = handoverSetup([
+      { from: "carol", o: op({ opId: "lost1", set: "status", to: "doing" }) },
+    ]);
+    h.handover();
+    expect(store.point(h.pointId)?.status).toBe("doing");
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(lastSet()?.applied).toEqual(["lost1"]);
+  });
+
+  it("replays an op that reached the new owner before the handover but the old owner after it", async () => {
+    // Order in the log: carol's op, then bob's owner marker; bob (now a mirror) ignored the op.
+    const h = handoverSetup((sub) => [
+      { from: "carol", o: op({ opId: "early", subtask: sub, status: "done" }) },
+    ]);
+    h.handover();
+    expect(store.point(h.sub.id)?.status).toBe("done");
+  });
+
+  it("does not replay an op older than the old owner's previous post, or one any post lists", async () => {
+    const h = handoverSetup(
+      [
+        { from: "carol", o: op({ opId: "stale", set: "priority", to: 1 }) },
+        { from: "carol", o: op({ opId: "listed", set: "status", to: "blocked" }) },
+      ],
+      { priorSet: { applied: ["listed"] } },
+    );
+    h.handover();
+    expect(store.point(h.pointId)).toMatchObject({ priority: 2, status: "todo" });
+  });
+
+  it("clears my own pending ops the handover snapshot lists, though they are not in the thread", async () => {
+    const h = handoverSetup([], { applied: ["mine"], pending: ["mine", "other"] });
+    h.handover();
+    expect(store.pending(h.taskId).map((p) => p.opId)).toEqual(["other"]);
   });
 
   it("is not loud for an owner marker naming someone else", async () => {
@@ -1111,6 +1213,68 @@ describe("mirror", () => {
     );
     expect(store.shareByTask(TID)).toMatchObject({ role: "owner", owner: "bob", v: 2 });
     expect(store.point(pointId)?.title).toBe("Mine");
+  });
+
+  describe("a full snapshot that does not list an old pending op", () => {
+    const opMsgs = () => sentBySelf().filter((m) => parsed(m).op !== undefined);
+
+    it("sends the op once more, once, and keeps waiting for the owner to list it", async () => {
+      const { root, pointId } = mirrorOf();
+      await svc.forward(pointId, { set: "priority", to: 1 });
+      const opId = store.pending(TID)[0]?.opId as string;
+      expect(opMsgs()).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(40_000);
+      deliver("alice", { readable: "alice sent all", snap: rootSnap({ v: 2 }) }, root, TID);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(opMsgs().map((m) => parsed(m).op?.opId)).toEqual([opId, opId]);
+      expect(store.pending(TID)).toHaveLength(1);
+      deliver("alice", { readable: "alice sent all", snap: rootSnap({ v: 3 }) }, root, TID);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(opMsgs()).toHaveLength(2);
+      deliver("alice", setMsg(4, { priority: 1 }, [opId]), root, TID);
+      expect(store.pending(TID)).toHaveLength(0);
+    });
+
+    it("leaves a young op alone: the owner has had no time to list it", async () => {
+      const { root, pointId } = mirrorOf();
+      await svc.forward(pointId, { set: "priority", to: 1 });
+      await vi.advanceTimersByTimeAsync(5_000);
+      deliver("alice", { readable: "alice sent all", snap: rootSnap({ v: 2 }) }, root, TID);
+      expect(opMsgs()).toHaveLength(1);
+      expect(store.pending(TID)).toHaveLength(1);
+    });
+
+    it("stops waiting for an op the snapshot already carries", async () => {
+      const { root, pointId } = mirrorOf();
+      await svc.forward(pointId, { set: "priority", to: 1 });
+      await vi.advanceTimersByTimeAsync(40_000);
+      deliver(
+        "alice",
+        { readable: "alice sent all", snap: rootSnap({ v: 2, priority: 1 }) },
+        root,
+        TID,
+      );
+      expect(opMsgs()).toHaveLength(1);
+      expect(store.pending(TID)).toHaveLength(0);
+    });
+
+    it("drops an op the owner could not take (its sub-task is gone) and says so in the log", async () => {
+      const { root, pointId } = mirrorOf();
+      await svc.forward(pointId, { subtask: "subA", status: "done" });
+      await vi.advanceTimersByTimeAsync(40_000);
+      deliver(
+        "alice",
+        {
+          readable: "alice sent all",
+          snap: rootSnap({ v: 2, subtasks: [{ id: "subB", title: "b", status: "done" }] }),
+        },
+        root,
+        TID,
+      );
+      expect(opMsgs()).toHaveLength(1);
+      expect(store.pending(TID)).toHaveLength(0);
+      expect(logs.some((l) => /dropped/.test(l))).toBe(true);
+    });
   });
 
   it("after Stop sharing, sharing the same point again reaches a member who kept the stopped copy", () => {

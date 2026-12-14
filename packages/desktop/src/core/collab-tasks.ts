@@ -778,25 +778,33 @@ export function createTasksService(deps: TasksDeps): TasksService {
       );
     }
 
+    // What the old owner never listed: every member's op in the thread since its previous post
+    // (a handover cannot know which of them reached it), minus whatever any post already lists.
+    // Ops are idempotent, so one that did land is a no-op here.
     const thread = deps.thread(s.conv, s.root);
     const ok = new Set(members(s.conv));
-    let from = -1;
-    let applied: string[] = [];
-    thread.forEach((t, idx) => {
-      if (t.deleted || lc(t.from) !== sender) return;
+    const taskMsg = (t: (typeof thread)[number]): TaskMessage | undefined => {
+      if (t.deleted) return undefined;
       const m = parseTaskMessage(t.text);
+      return m && (m.taskId === undefined || m.taskId === s.taskId) ? m : undefined;
+    };
+    const handoverAt = thread.findIndex((t) => t.id === messageId);
+    const until = handoverAt < 0 ? thread.length : handoverAt;
+    let from = -1;
+    const listed = new Set<string>(msg.snap?.applied ?? []);
+    thread.forEach((t, idx) => {
+      const m = taskMsg(t);
       const set = t.id === messageId ? msg.snap : (m?.snap ?? m?.set);
-      if (set && (m === undefined || m.taskId === undefined || m.taskId === s.taskId)) {
-        from = idx;
-        applied = set.applied ?? [];
-      }
+      if (!set || !ok.has(lc(t.from))) return;
+      for (const id of set.applied ?? []) listed.add(id);
+      if (idx < until && lc(t.from) === sender) from = idx;
     });
     const replayed: string[] = [];
     thread.slice(from + 1).forEach((t) => {
-      if (t.deleted || !ok.has(lc(t.from))) return;
-      const m = parseTaskMessage(t.text);
-      if (!m?.op || (m.taskId !== undefined && m.taskId !== s.taskId)) return;
-      if (applied.includes(m.op.opId) || replayed.includes(m.op.opId)) return;
+      if (!ok.has(lc(t.from))) return;
+      const m = taskMsg(t);
+      if (!m?.op) return;
+      if (listed.has(m.op.opId) || replayed.includes(m.op.opId)) return;
       replayed.push(m.op.opId);
       const r = applyIncomingOp(s.taskId, m.op);
       if (r?.next && lc(t.from) !== me) {
@@ -810,7 +818,8 @@ export function createTasksService(deps: TasksDeps): TasksService {
         });
       }
     });
-    store.clearPending(s.taskId, replayed);
+    // My own ops the handover lists were applied by the old owner: nothing left to wait for.
+    store.clearPending(s.taskId, [...replayed, ...(msg.snap?.applied ?? [])]);
     deps.changed(s.conv);
     const after = buildSnap(store.shareByTask(s.taskId) ?? s) ?? base;
     return alert(s, sender, before, { ...after, owner: me }, me, msg.readable);
