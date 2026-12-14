@@ -7,7 +7,7 @@ description: "A tour of the Dashboard: machine load, provider capacity, project 
 
 The Dashboard is the first route in the top bar. It shows what every agent is doing and what the machine is doing, on one screen, and it is where you talk to Jarvis by voice or text. This page is for anyone using Jarvis day to day: it names every panel, says what each control does, and lists what to check when something looks wrong. For the other routes, see [The routes](./routes.md).
 
-<!-- shot: dashboard-overview | Dashboard: System panel on the left, the JARVIS core with orbiting agents and threads down to project cards in the middle, Providers on the right, Sessions and Conversation below -->
+![The Dashboard: System panel on the left, the JARVIS core with orbiting agents and threads down to the project cards in the middle, Providers on the right, Sessions and Conversation below.](../media/shots/dashboard-hero.webp)
 
 ## What is on it
 

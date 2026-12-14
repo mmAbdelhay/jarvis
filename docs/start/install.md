@@ -93,7 +93,7 @@ On first launch Jarvis writes `~/.config/jarvis/jarvis.yaml` with one agent and 
 
 On a first run, a welcome wizard opens over the app. It takes about two minutes and everything in it can be changed later in Settings. **People** and **Phone** can be skipped on their own; the other steps have a sensible default and a **Continue** button.
 
-<!-- shot: install-wizard-welcome | The first step of the welcome wizard, "Hello, I'm Jarvis" and its Get started button -->
+![The first step of the welcome wizard, with its Get started button.](../media/shots/wizard-01-welcome.webp)
 
 | Step | What it does |
 |---|---|

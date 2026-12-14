@@ -24,7 +24,7 @@ an editor or a shell the way they navigate a website.
 ## The browser
 
 <p align="center">
-  <img src="../media/workspace-browser.png" width="100%" alt="The Workspace browser: a project's tab strip, address bar and bookmarks sidebar around an ordinary web page.">
+  <img src="../media/shots/workspace-browser.webp" width="100%" alt="The Workspace browser: a project's tab strip, address bar and a bookmark, around an ordinary web page.">
 </p>
 
 An address bar, back/forward/reload, and per-project bookmarks kept in
@@ -134,7 +134,7 @@ on disk**, and everything follows from that:
 ## Editor
 
 <p align="center">
-  <img src="../media/workspace-editor.png" width="100%" alt="The Editor tab: code-server running inside Jarvis, with the project's file tree on the left and a TypeScript source file open.">
+  <img src="../media/shots/workspace-editor.webp" width="100%" alt="The Editor tab: code-server running inside Jarvis, with the project's file tree on the left and a TypeScript source file open.">
 </p>
 
 <p align="center">
@@ -188,7 +188,7 @@ project whose editor is already open is not warmed again.
 ## Database
 
 <p align="center">
-  <img src="../media/workspace-database.png" width="100%" alt="The Database tab: DbGate running inside Jarvis, choosing a connection type for a new connection.">
+  <img src="../media/shots/workspace-database.webp" width="100%" alt="The Database tab: DbGate running inside Jarvis, showing a table's rows and columns and the table list.">
 </p>
 
 Spawns `dbgate-serve` for the project — a full SQL client: schema tree, data
@@ -258,7 +258,7 @@ login, because loopback is the whole mitigation.
 ## Docker
 
 <p align="center">
-  <img src="../media/workspace-docker.png" width="100%" alt="The Docker tab: the project's containers on the left, the selected container's logs on the right. Container names and log contents are blurred.">
+  <img src="../media/shots/workspace-docker.webp" width="100%" alt="The Docker tab: the project's containers on the left, the selected container's logs on the right.">
 </p>
 
 One tab per project, listing the containers `docker:` maps to it, under a
@@ -338,7 +338,7 @@ sends your comments back, is described in
 ## API
 
 <p align="center">
-  <img src="../media/workspace-api.png" width="100%" alt="The API tab: a request builder over the project's Bruno collections — folders of requests on the left, the request under edit on the right. Collection names are blurred.">
+  <img src="../media/shots/workspace-api.webp" width="100%" alt="The API tab: a request builder over the project's Bruno collections, with a request sent and its JSON response.">
 </p>
 
 A request builder over the project's own Bruno collections. See

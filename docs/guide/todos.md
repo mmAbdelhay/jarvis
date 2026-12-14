@@ -7,7 +7,7 @@ description: "Keep points, sub-tasks, tags and due dates per project, link them 
 
 Todos is a page, on the laptop and on the phone, for the points you need to do. Each point lives in a list, can have sub-tasks, comments, tags, a priority and a due date, and can be linked to agent sessions. This page is for anyone using Jarvis to track work: it covers the page, quick add, every field, search, linking to sessions and the phone. To share a point with a contact, see [Shared todos and PR threads](./shared-todos-and-pr-threads.md).
 
-<!-- shot: todos-today | Todos page, Today view, grouped by urgency, with the list rail on the left and a point's detail panel on the right -->
+![The Todos page with a point's detail open: status, priority, due date, tags, sub-tasks, a linked live session and a comment.](../media/shots/todos-detail.webp)
 
 ## The page
 

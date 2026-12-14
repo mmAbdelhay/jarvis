@@ -7,7 +7,7 @@ description: How Jarvis runs coding agents as real terminal sessions, how to sta
 
 An agent is a coding assistant such as Claude Code, Codex or Copilot that Jarvis knows how to launch. A session is one running copy of an agent in a project. This page is for anyone who uses Jarvis to run agents: it explains how to start a session, what its states mean, how to answer its questions, how to find and resume old sessions, and how to give each session its own git worktree. For the Dashboard that summarises them, see [Dashboard](./dashboard.md).
 
-<!-- shot: session-table | Session route: searchable table of every session with project, agent, state, last active, Resume and edit buttons -->
+![The Session route: a searchable table of every session with its agent, state and when it was last active.](../media/shots/sessions-list.webp)
 
 ## Agents
 

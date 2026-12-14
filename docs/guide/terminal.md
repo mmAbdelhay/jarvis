@@ -9,7 +9,7 @@ This page is the complete guide to the Terminal tab in the Workspace: your login
 
 ## The shell
 
-<!-- shot: terminal-blocks | Terminal tab: blocks with exit state, duration and directory, file sidebar on the left, chip row under the prompt -->
+![The Terminal tab: command blocks with exit state, duration and directory, the file sidebar on the left, and the chip row under the prompt.](../media/shots/workspace-terminal.webp)
 
 Your login shell (`$SHELL -l`), rooted at the project, under a real pty. One
 per tab — two terminals in the same project is an ordinary thing to want.

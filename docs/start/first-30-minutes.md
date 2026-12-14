@@ -31,7 +31,7 @@ start claude on acme and ask it to list the top-level files and say what each is
 
 Use your own project name and agent. The brain resolves the project and the agent against what is configured, starts the session, and gives the agent its first instruction.
 
-<!-- shot: first-30-dashboard-session | Dashboard with one running session listed under Sessions and the project card showing it running -->
+![The Dashboard with three running sessions listed under Sessions and each project card showing its session.](../media/shots/dashboard-hero.webp)
 
 **Checkpoint.** The **Sessions** card lists a new row with the agent, the project and its state. When the agent stops to ask permission, the row shows its question with one button per option. Answer it there, or open the **Session** route and answer in the terminal. See [Dashboard](../guide/dashboard.md) and [Agents and sessions](../guide/agents-and-sessions.md).
 
@@ -61,7 +61,7 @@ Let the agent change a file first (ask it to add a line to the README), then:
 2. Click a file to see its diff, side by side or unified.
 3. Stage what you want, write a **Commit message…** and press **Commit**.
 
-<!-- shot: first-30-changes-commit | Changes route with a file list on the left, a side-by-side diff, and the commit message box and Commit button -->
+![The Changes route for a project: the changed-files list and a side-by-side diff.](../media/shots/changes-storefront-web.webp)
 
 **Checkpoint.** The file list empties and `git log` in your Terminal tab shows the new commit. **Push** and **Pull request** are in the row above the diff, when you want them. See [Changes](../guide/changes.md).
 
@@ -71,7 +71,7 @@ Let the agent change a file first (ask it to add a line to the README), then:
 2. Press **Add to todo**. Choose **New point from this session**. Jarvis creates a point in the project's list, titled from the session's summary and linked to it. The same menu has **Link to existing point…** for a point that already exists.
 3. Open **Todos**. Find the point. You can also quick-add one with a line like `Fix login #acme !p1 due fri`.
 
-<!-- shot: first-30-todos-linked | Todos page with a point that shows its linked session -->
+![A Todos point whose detail shows its linked session.](../media/shots/todos-detail.webp)
 
 **Checkpoint.** The point is in Todos, and the **Add to todo** menu on the session says "Linked to:" with its title. See [Todos](../guide/todos.md).
 

@@ -10,13 +10,12 @@ There is no Jarvis account and no central server. Collaboration signs in with Gi
 
 **Website: [mmabdelhay.github.io/jarvis](https://mmabdelhay.github.io/jarvis/)**
 
-<!-- shot: readme-dashboard -->
 <p align="center">
-  <img src="./docs/media/dashboard.png" width="100%" alt="The Dashboard: machine load on the left, the JARVIS core with orbiting agents and threads down to the project cards in the middle, provider capacity on the right, sessions and the conversation below.">
+  <img src="./docs/media/shots/dashboard-hero.webp" width="100%" alt="The Dashboard: machine load on the left, the JARVIS core with orbiting agents and threads down to the project cards in the middle, provider capacity on the right, sessions and the conversation below.">
 </p>
 
 <p align="center">
-  <sub>The Dashboard. Project names, provider accounts and capacity figures are blurred — everything else is the running app.</sub>
+  <sub>The Dashboard in a demo setup: three projects, three running sessions, and each provider's remaining capacity.</sub>
 </p>
 
 ## Download
@@ -45,13 +44,12 @@ the projects and sessions that actually exist, so "افتح متجر أكمي" r
 project keyed `acme`. Speak to a session instead and the words go to that
 agent's stdin.
 
-<!-- shot: readme-session -->
 <p align="center">
-  <img src="./docs/media/session.png" width="100%" alt="The Session route: a searchable table of every session across every project, with its agent, its state and when it was last active.">
+  <img src="./docs/media/shots/sessions-list.webp" width="100%" alt="The Session route: a searchable table of every session across every project, with its agent, its state and when it was last active.">
 </p>
 
 <p align="center">
-  <sub>Every session Jarvis has ever run, across every project. Prompts, project names and agent accounts are blurred — the table, the states and the timestamps are the running app.</sub>
+  <sub>Every session Jarvis has ever run, across every project. Running and finished sessions, with their agent, state and last activity.</sub>
 </p>
 
 **Comes with you.** A companion phone app pairs with the desktop over your
@@ -75,9 +73,8 @@ editor, its tables in a database client, its endpoints in an API client, its
 cluster in a browser, and a shell rooted where the project is — each as an
 ordinary tab beside the others.
 
-<!-- shot: readme-workspace-editor -->
 <p align="center">
-  <img src="./docs/media/workspace-editor.png" width="100%" alt="The Workspace with the Editor tab open: code-server running inside Jarvis, showing the project's file tree and a TypeScript source file.">
+  <img src="./docs/media/shots/workspace-editor.webp" width="100%" alt="The Workspace with the Editor tab open: code-server running inside Jarvis, showing the project's file tree and a TypeScript source file.">
 </p>
 
 <p align="center">
@@ -95,9 +92,8 @@ When Claude Code writes a plan, it opens beside the terminal: edit a section in
 place, pin comments to it, and send them all back as one message
 ([the plan panel](docs/guide/workspace-tabs.md#the-plan-panel)).
 
-<!-- shot: readme-terminal -->
 <p align="center">
-  <img src="./docs/media/terminal.png" width="100%" alt="The Terminal tab: each command and its output as an addressable block with its own timing and working directory, a file sidebar on the left, and a row of chips naming the directory, branch and uncommitted count.">
+  <img src="./docs/media/shots/workspace-terminal.webp" width="100%" alt="The Terminal tab: each command and its output as an addressable block with its own timing and working directory, a file sidebar on the left, and a row of chips naming the directory, branch and uncommitted count.">
 </p>
 
 <p align="center">

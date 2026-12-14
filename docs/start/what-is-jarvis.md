@@ -32,7 +32,7 @@ Along the top is a row of routes. Only one shows at a time.
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
-<!-- shot: overview-app-map | The full Jarvis window on the Dashboard, with the top route bar visible -->
+![The full Jarvis window on the Dashboard, with the route bar along the top.](../media/shots/dashboard-hero.webp)
 
 ## Project
 

@@ -7,7 +7,7 @@ description: "Review, stage and commit a session's git changes, switch branches,
 
 The Changes route shows the working tree of a session's project: which files changed, the diff for each, staging, and committing, plus branch, pull, push and pull request. This page is for anyone who wants to review and ship what an agent wrote without leaving Jarvis. For worktrees, see [Agents and sessions](./agents-and-sessions.md#worktrees).
 
-<!-- shot: changes-overview | Changes route: changed files list with stage checkboxes, side-by-side diff, branch row with Pull/Push/Pull request, commit bar -->
+![The Changes route: the changed-files list on the left and a side-by-side diff of one file.](../media/shots/changes-payments-api.webp)
 
 ## Open it
 

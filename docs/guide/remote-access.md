@@ -51,7 +51,7 @@ connection drops and reconnects, and every open sidecar tab's handle is
 cleared, so open sidecar tabs need reopening.
 
 <p align="center">
-  <img src="../media/settings-remote.png" width="100%" alt="Settings → Remote access: the bridge switch, Tailscale or Local Wi-Fi bind picker, sidecar proxy with an issued certificate, push toggles and the paired-devices list. Addresses, the tailnet name and the device name are blurred.">
+  <img src="../media/shots/settings-remote-access.webp" width="100%" alt="Settings → Remote access: the bridge switch, Tailscale or Local Wi-Fi bind picker, sidecar proxy with an issued certificate, push toggles and the paired-devices list. Addresses are placeholders.">
 </p>
 
 ## The `tailscale cert` walkthrough
