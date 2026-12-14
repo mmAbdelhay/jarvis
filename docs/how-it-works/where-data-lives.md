@@ -102,7 +102,7 @@ The Jarvis window is Electron, which keeps its browser profile (cookies and stor
 
 ## What leaves the machine
 
-- **Never:** the device key, the owner password, refresh tokens, room member tokens, or file or message content to any server (the one exception is the push preview described below).
+- **Never:** the device key, the owner password, refresh tokens, room member tokens, or file or message content to any server (the exceptions are the push preview, and the text of other people's captions, which goes to Claude when you turn translation on; GIF search text also goes to GIPHY if you use the picker).
 - **To GitHub:** the public half of the device key, key lookups, and (only if you opt in) a public card gist.
 - **To the relay:** signed connection setup messages only. See [Security model](security-model.md#what-the-relay-sees).
 - **To other people you chat with:** the messages and files you send them, directly.

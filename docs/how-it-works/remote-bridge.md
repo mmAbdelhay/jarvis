@@ -37,7 +37,7 @@ Pairing opens a short window and a second confirmation step on the laptop. This 
 3. When the phone connects and presents the right secret, the laptop opens a **confirmation** and shows a dialog naming the requesting device and the source address it connected from. You have 60 seconds to approve. A QR photographed by an attacker can name itself "iPhone", but cannot choose the address it connects from.
 4. On approval the laptop mints a device id and a long device token. Only one window is open at a time, and opening a new one cancels the old.
 
-A phone holds several machines, but a link never silently replaces the pairing it already holds for a machine: that machine must be removed first. Adding another machine is a separate flow (see [Remote access](../guide/remote-access.md#your-machines-on-tailscale)). Pairing protocol version is 2; an app and a laptop on different versions refuse each other at connect.
+A phone holds several machines, but a link never silently replaces the pairing it already holds for a machine: that machine must be removed first. A link or QR code for a machine the phone does not yet hold adds that machine through the same pair screen, up to 16 (the browser client holds one). More machines can also be added by name; see [Remote access](../guide/remote-access.md#your-machines-on-tailscale). Pairing protocol version is 2; an app and a laptop on different versions refuse each other at connect.
 
 ## TLS: two ways to be trusted
 

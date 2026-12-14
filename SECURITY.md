@@ -554,7 +554,7 @@ talking. Chat goes directly between the two laptops over the encrypted
 PeerLink. No server stores messages: each person's signalling relay (their
 home relay, a contact's, or a previous home) only sets up the link, and TURN,
 when configured, can carry the already encrypted DataChannel. Every message,
-operation and receipt goes through the sender's `collab.db` outbox, which
+operation and read receipt goes through the sender's `collab.db` outbox, which
 flushes only while the home relay is connected, so a message to someone offline
 or sent while your relay is down waits there until both are reachable. Only
 immediate replies (delivered receipts, acknowledgements, typing) go out over a
@@ -921,10 +921,14 @@ these collaboration channels are open to it:
   `collab:activityRead` and the `inbox:*` channels, plus the
   `chat:typingUpdate` push. A phone can also send a text Request to a contact's
   agent (`chat:sendToAgent`, rate-limited, audited, it waits on a card at the
-  contact) and offer a file it uploaded (`files:offerUpload`). Only these stay
-  on the laptop: `chat:markUnread`, `chat:gifMedia`, `collab:setGiphyKey`,
-  `files:offerClip`, `files:offerData` and `chat:armClip`. The authoritative
-  list is `packages/desktop/src/remote-policy.ts`. `chat:send` takes an optional
+  contact) and offer a file it uploaded (`files:offerUpload`). Among others these
+  stay on the laptop: `chat:createGroup`, `files:pick`, `files:offer`,
+  `chat:markUnread`, `chat:gifMedia`, `collab:setGiphyKey`, `chat:prefs`,
+  `chat:setPrefs`, `chat:viewing`, `collab:notifyOnline`,
+  `collab:testNotification`, `files:offerClip`, `files:offerData` and
+  `chat:armClip`. This list is a summary: the authoritative one is
+  `packages/desktop/src/remote-policy.ts`, and any channel not marked remote
+  there is unreachable from a phone. `chat:send` takes an optional
   `thread`. A phone can also accept an invite (`collab:acceptInvite`, which
   sends a contact request), start a 1:1 call and hand a call off
   (`call:start`, `call:handoff`).
