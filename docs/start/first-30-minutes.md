@@ -7,7 +7,7 @@ description: A hands-on tutorial that takes you from an empty Jarvis to an agent
 
 This tutorial walks you through the everyday loop in nine steps: add a project, start an agent, talk to it, open a Workspace tab, commit, track the work as a todo, pair your phone, invite a colleague and share a task. It is for someone who has just [installed Jarvis](install.md) and finished the welcome wizard. Each step ends with a checkpoint, so you know it worked before you move on. Steps 7 to 9 are optional.
 
-You need a coding-agent command-line tool such as `claude` installed and signed in, and a git project on disk that you do not mind an agent reading.
+You need a coding-agent command-line tool such as `claude` installed and signed in, and a git project on disk that you do not mind an agent reading. Talking to Jarvis itself (the brain) always needs Claude Code signed in, even if your agents are Codex or Copilot. The welcome wizard can install Codex, but a Codex it installed must still be added in **Settings → Agents** before a session can start.
 
 ## Step 1: Add a project
 
@@ -37,7 +37,7 @@ Use your own project name and agent. The brain resolves the project and the agen
 
 ## Step 3: Talk with ⌥Space
 
-Press **⌥Space** from anywhere and say "what is running?". Press **⌥⇧Space** to stop listening.
+Press **⌥Space** from anywhere and say "what is running?". Press **⌥⇧Space** to stop and send what you said.
 
 - On Linux and Windows the talk key is Alt+Space (on Windows Jarvis uses Ctrl+Shift+Space instead if another app holds Alt+Space, and says so at startup). On Linux under Wayland no app can register a global shortcut, and Jarvis says so at startup. The microphone button beside the box works everywhere.
 - Voice needs Whisper and a model, which the welcome wizard's Voice step installs. Without them the box above still works. See [Voice](../guide/voice.md).
@@ -49,9 +49,9 @@ Press **⌥Space** from anywhere and say "what is running?". Press **⌥⇧Space
 
 1. On the Dashboard, press the terminal button on your project's card.
 2. Jarvis opens a Terminal tab in that project's folder. The tab strip is per project.
-3. Press the browser button on the project card to open a web page tab beside it. Try the editor button too, if you installed code-server.
+3. Go back to the Dashboard and press the browser button on the project card to open a web page tab in the same strip. Try the editor button too, if you installed code-server.
 
-**Checkpoint.** You have two tabs side by side in one project: a shell in the project folder and a web page. Each command in the terminal is a block you can collapse or copy. See [Workspace tabs](../guide/workspace-tabs.md) and [Terminal](../guide/terminal.md).
+**Checkpoint.** The project's tab strip holds two tabs, a Terminal and a web page. Click between them; the strip shows one at a time. Each command in the terminal is a block you can collapse or copy. See [Workspace tabs](../guide/workspace-tabs.md) and [Terminal](../guide/terminal.md).
 
 ## Step 5: Review and commit in Changes
 
@@ -68,8 +68,8 @@ Let the agent change a file first (ask it to add a line to the README), then:
 ## Step 6: Add a todo and link it to the session
 
 1. Open the **Session** route and click your session.
-2. Press **Add to todo**. Choose **New point from this session**. Jarvis creates a point in the project's list, titled from the session's summary and linked to it. The same menu has **Link a session** options for a point that already exists.
-3. Open **Todos**. Find the point. You can also quick-add one with a line like `Fix login #payments !p1 due fri`.
+2. Press **Add to todo**. Choose **New point from this session**. Jarvis creates a point in the project's list, titled from the session's summary and linked to it. The same menu has **Link to existing point…** for a point that already exists.
+3. Open **Todos**. Find the point. You can also quick-add one with a line like `Fix login #acme !p1 due fri`.
 
 <!-- shot: first-30-todos-linked | Todos page with a point that shows its linked session -->
 
@@ -79,7 +79,7 @@ Let the agent change a file first (ask it to add a line to the README), then:
 
 1. On the laptop, open **Settings → Remote access**. Set an **Owner account** password of at least 12 characters. The bridge stays off without one.
 2. Turn on **allow remote access**. Under **reachable on**, pick **Local Wi-Fi** or **Tailscale** so the phone can reach the laptop. Press **Restart Jarvis** if Settings shows it.
-3. Install `jarvis-mobile-<version>.apk` on the phone. Under **Pair a device** the laptop shows a QR code and a link. Scan the QR code with the app, or paste the link. **New code** makes a fresh one if it expires.
+3. Install `jarvis-mobile-<version>.apk` on the phone. Press **New code** under **Pair a device**. The laptop shows a QR code and a link, valid for two minutes; press **New code** again if it expires. Scan the QR code with the app, or paste the link.
 4. The phone shows the host and the last 4 characters of the certificate's fingerprint. Check they match the laptop, approve there, then approve the laptop's own confirmation dialog.
 5. Sign in on the phone with the owner password.
 
@@ -89,17 +89,21 @@ Let the agent change a file first (ask it to add a line to the README), then:
 
 ## Step 8: Sign in to People and invite a colleague
 
-1. Open **Settings → Collaboration** and press **Sign in with GitHub**. Enter the code it shows at `github.com/login/device` and approve.
-2. Open **People → Add person** and go to the **Invite link** tab. Choose how long the link lasts (1 hour, 1 day or 7 days) and create it.
-3. Send the link to your colleague. They paste it into their Jarvis, which checks it against your public GitHub account, then press **Ask to connect**.
-4. You get the request in the **Inbox** (the bell in the top bar). Approve it.
+Your colleague needs the same Jarvis version, and a relay of their own.
 
-**Checkpoint.** Your colleague shows up in the People list with a presence dot, and a chat thread opens. Send "hello". See [People and chat](../guide/people-and-chat.md). Your colleague needs the same Jarvis version.
+1. Open **Settings → Collaboration** and press **Sign in with GitHub**. Enter the code it shows at `github.com/login/device` and approve.
+2. Under **How people reach you**, set up a relay. There is no default: until you choose a method, an invite carries no relay and your colleague's request has no route to you. Pick **Cloudflare relay** (the recommended one: create an access key once, paste it and press **Set up my relay**), **Tailscale**, or **Custom relay**. Wait for the state to read **Connected**. Your colleague does the same on their side. See [How people reach you](../guide/people-and-chat.md#how-people-reach-you).
+3. Open **People → Add person** and go to the **Invite link** tab. Choose how long the link lasts (1 hour, 24 hours or 7 days) and create it.
+4. Send the link to your colleague. In their Jarvis they open **People → Add person → Invite link**, paste it into the **Paste a link** field (Jarvis checks it against your public GitHub account), then press **Ask to connect**.
+5. You get the request in the **Inbox** (the bell in the top bar). Approve it.
+
+**Checkpoint.** Your colleague shows up in the People list with a presence dot, and a chat thread opens. Send "hello". See [People and chat](../guide/people-and-chat.md).
 
 ## Step 9: Share a todo into the chat
 
 1. In **Todos**, open your point and choose **Share with…**.
-2. Pick the conversation with your colleague. Optionally pick an assignee, and who owns the point (you, by default).
+2. Pick the conversation with your colleague. Optionally pick an assignee, and who owns the point (**Me** or **The assignee**).
+3. Press **Share**. (If deeper sub-tasks will stay private, the button reads **Share anyway**.)
 
 **Checkpoint.** The chat shows the point as a task card with its status and sub-tasks, and your colleague sees it in their own Todos, marked "from" you. See [Shared todos and PR threads](../guide/shared-todos-and-pr-threads.md).
 

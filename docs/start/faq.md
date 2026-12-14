@@ -17,11 +17,11 @@ Jarvis runs any command-line coding agent you list under **Settings → Agents**
 
 ## Does Jarvis install the agents?
 
-No. Install `claude` or another agent yourself and sign in to it. Jarvis shows the agent it cannot find until you do. Jarvis can install the optional tools around the agents (voice, Editor, Database and so on), and only when you press the button. See [Install](install.md).
+The welcome wizard can install Claude Code or Codex for you; you still sign in to it yourself, and a Codex installed there must be added in **Settings → Agents**. For any other agent, install it yourself. Jarvis shows the agent it cannot find until you do. Jarvis can install the optional tools around the agents (voice, Editor, Database and so on), and only when you press the button. See [Install](install.md).
 
 ## Is there a server? Do I need an account?
 
-No server and no account. Jarvis is built for one person on one machine. The one thing that involves other machines is collaboration. For that you sign in with GitHub, and two installs find each other through a small relay that only passes signed connection messages. By default Jarvis deploys that relay into your own free Cloudflare account. You can use a relay on your Tailscale network or one your team runs instead. After the connection, data flows directly between the two machines. See [People and chat](../guide/people-and-chat.md).
+No server and no account. Jarvis is built for one person on one machine. The one thing that involves other machines is collaboration. For that you sign in with GitHub, and two installs find each other through a small relay that only passes signed connection messages. You choose the relay in Settings (there is no default): the recommended one is deployed into your own free Cloudflare account. You can use a relay on your Tailscale network or one your team runs instead. After the connection, data flows directly between the two machines. See [People and chat](../guide/people-and-chat.md).
 
 ## What leaves my machine?
 
@@ -45,11 +45,11 @@ Yes. Jarvis speaks and understands Arabic and English, and the phone app is in b
 
 ## How do I use it by voice?
 
-Press ⌥Space (Alt+Space on Linux and Windows) and talk. Press ⌥⇧Space to stop. It needs Whisper, ffmpeg and a model, which the welcome wizard installs. See [Voice](../guide/voice.md).
+Press ⌥Space (Alt+Space on Linux and Windows) and talk. Press ⌥⇧Space to stop and send. It needs Whisper, ffmpeg and a model, which the welcome wizard installs. See [Voice](../guide/voice.md).
 
 ## Does it work on Windows?
 
-Yes, and it is tested in CI on every change. The Terminal tab runs PowerShell, the chords are Ctrl+Shift, and the Editor tab is unavailable because code-server has no Windows build. The 0.3.0 release has no Windows download, so you build it from source for now. See [Install](install.md#windows) and [Installation: On Windows](../guide/installation.md#on-windows).
+Yes, and it is tested in CI on every change. There is no Windows download. The Terminal tab runs PowerShell, the chords are mostly Ctrl+Shift (see [Terminal](../guide/terminal.md) for the exceptions), and the Editor tab is unavailable because code-server has no Windows build. Windows users run it from source. See [Install](install.md#windows) and [Installation: On Windows](../guide/installation.md#on-windows).
 
 ## Does it work on an Intel Mac?
 

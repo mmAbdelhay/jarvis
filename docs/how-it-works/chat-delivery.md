@@ -96,6 +96,6 @@ A group has 2 to 4 members, fixed by its creator. The creator sends a signed gro
 - **The other person is offline for a week.** The message is dropped from the outbox. Your local copy stays but never shows as delivered.
 - **The signature fails.** The message is dropped and a rate-limited log line says so. Nothing is created.
 - **They run an older Jarvis.** Unknown frame types are dropped without a reply, so new operations stay in your outbox until they expire.
-- **The relay is down but a link is up.** Chat keeps working: the relay is only needed to *set up* a link.
+- **The relay is down but a link is up.** New messages wait in the outbox until your relay reconnects, even over an open link: every chat message, operation, read receipt and missed-call notice goes only through the outbox, and the outbox flushes only while the home relay is ready. Only immediate replies (delivered receipts, acknowledgements, typing) go out over the live link meanwhile.
 
 Next: how a todo is kept consistent between people, in [Shared-todo sync](shared-todo-sync.md).

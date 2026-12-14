@@ -20,9 +20,9 @@ The current release is 0.3.0. Its files are:
 | `jarvis-mobile-0.3.0.apk` | Android phone |
 | `SHA256SUMS` | the checksum of each file above |
 
-There is no Windows file in the 0.3.0 release. Windows is built and tested in CI on every change, and the README describes a `.zip` build for it, but the 0.3.0 release does not carry one. On Windows, [build from source](#from-source) for now.
+There is no Windows file in the 0.3.0 release. Windows is built and tested in CI on every change, but there is no Windows download, so Windows users run Jarvis from source: see [From source](#from-source).
 
-You also need a coding-agent command-line tool installed, such as `claude`. Jarvis runs it; it does not bundle it. Until one is installed, Jarvis reports the agent it cannot find.
+You also need a coding-agent command-line tool installed, such as `claude`. Jarvis runs it; it does not bundle it, though the welcome wizard can install Claude Code or Codex for you. Until one is installed, Jarvis reports the agent it cannot find.
 
 ## macOS
 
@@ -45,7 +45,7 @@ Run Jarvis from Applications, not from the mounted disk image or from Downloads.
    ./Jarvis-*.AppImage
    ```
 
-3. On Ubuntu 22.04 and later, an AppImage needs `libfuse2` (`sudo apt install libfuse2t64`). Without it, run `./Jarvis-*.AppImage --appimage-extract-and-run`.
+3. On Ubuntu 22.04 and later, an AppImage needs `libfuse2` (`sudo apt install libfuse2` on 22.04, `libfuse2t64` on 24.04 and later). Without it, run `./Jarvis-*.AppImage --appimage-extract-and-run`.
 
 An AppImage does not add a launcher entry or an icon. [Installation](../guide/installation.md#putting-jarvis-in-your-application-launcher) shows how. If it will not start, see [Troubleshooting](../guide/troubleshooting.md).
 
@@ -54,7 +54,7 @@ An AppImage does not add a launcher entry or an icon. [Installation](../guide/in
 Windows is CI-tested but the 0.3.0 release has no Windows download, so build it from source (below). On Windows:
 
 - The Terminal tab runs PowerShell.
-- The app's own chords use Ctrl+Shift, not ⌘, as on Linux. The talk shortcut is Alt+Space, or Ctrl+Shift+Space if another app (PowerToys Run, for example) already holds Alt+Space.
+- The app's own chords are mostly Ctrl+Shift instead of ⌘, as on Linux; [Terminal](../guide/terminal.md) lists the exceptions. The talk shortcut is Alt+Space, or Ctrl+Shift+Space if another app (PowerToys Run, for example) already holds Alt+Space.
 - The Editor tab is unavailable, because code-server has no Windows build. Every other tab works.
 
 All of it is in [Installation: On Windows](../guide/installation.md#on-windows).
@@ -87,7 +87,7 @@ The longer walk-through, with the optional tools, is [SETUP.md](../../SETUP.md).
 
 ## First run
 
-On first launch Jarvis writes `~/.config/jarvis/jarvis.yaml` with one agent and an empty brain, and opens full screen. You do not write a config file first.
+On first launch Jarvis writes `~/.config/jarvis/jarvis.yaml` with one agent and an empty brain, and opens maximised. You do not write a config file first.
 
 ## The welcome wizard
 
@@ -98,7 +98,7 @@ On a first run, a welcome wizard opens over the app. It takes about two minutes 
 | Step | What it does |
 |---|---|
 | **Welcome** | A greeting. Press **Get started**. |
-| **1 · Agents** | Lists the coding agents Jarvis found on this computer. |
+| **1 · Agents** | Lists the coding agents Jarvis found on this computer, with **Install** for a missing Claude Code or Codex (you still sign in to it yourself; a Codex installed here must be added in **Settings → Agents**). |
 | **2 · Voice** | Press the talk shortcut anywhere to talk, and the stop shortcut to stop. Speech stays on this computer: recognition and voices run locally. Allow the microphone if the system asks. Speech tools install in the background, and a sample voice plays once installed. |
 | **3 · Projects** | Scans the usual folders for git projects and lists them. Tick the ones to add, or drop a folder, or choose one. Each gets its own agents, terminals and tabs. The button reads **Add N projects**. |
 | **4 · Workspace** | Tools to open as tabs next to your agents (Editor, Database and so on). Tick what you want and **Install**. They install in the background while you carry on. Nothing installs until you press the button, and a command that needs root is shown to copy, never run. |
@@ -106,7 +106,7 @@ On a first run, a welcome wizard opens over the app. It takes about two minutes 
 | **6 · Phone** | Turns on phone access. You choose an owner password of at least 12 characters, then a QR code appears for the phone to scan. Optional. |
 | **Done** | Summarises what was set up. Anything still installing finishes in the background. Press **Open Jarvis**. |
 
-If the pairing link points only at this computer (`localhost`), the Phone step says so, because a phone cannot reach it. Pick a network address in **Settings → Devices**. See [Remote access](../guide/remote-access.md).
+If the pairing link points only at this computer (`localhost`), the Phone step says so, because a phone cannot reach it. Pick a network address in **Settings → Remote access**, under **reachable on**. See [Remote access](../guide/remote-access.md).
 
 To run the wizard again, use **Settings → Show welcome again**. The old setup screen, listing every optional tool, is behind **Settings → Tools…**.
 

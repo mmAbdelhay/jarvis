@@ -67,7 +67,7 @@ Tap the mic, speak, tap again. The recording goes to the laptop, is transcribed 
 | `voice.piperBinary`, `voice.piperModel`, `voice.piperArabicModel` | Piper and one model per language. |
 | `voice.englishVoice`, `voice.arabicVoice` | macOS voices. |
 | `voice.speakGreeting`, `voice.greeting` | The opening line. |
-| `brain.accountId`, `brain.cwd`, `brain.systemPrompt` | Which agent answers, and where it works. The account needs a `configDir`. |
+| `brain.accountId`, `brain.cwd`, `brain.systemPrompt` | Which agent answers, and where it works. If you set `brain.accountId`, that agent must declare a `configDir`; unset, the brain uses your default Claude login with no capacity attribution. The brain needs Claude Code signed in, even if your agents are Codex or Copilot. |
 
 All are in [Configuration](./configuration.md).
 

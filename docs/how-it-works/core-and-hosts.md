@@ -62,7 +62,7 @@ Details of the control channel, because it is a trust boundary:
 
 - **Where it listens.** A Unix socket in `~/.config/jarvis/run`, a directory with mode 0700 whose socket and secret files are 0600. On Windows it is a named pipe whose name is `jarvisd-` plus 16 random hex characters chosen at each start and written to `control.endpoint`, because the pipe namespace is machine-wide.
 - **A mutual handshake.** The daemon writes a fresh secret at every start. Each side proves it knows the secret by signing the other side's fresh 32-byte nonce with HMAC-SHA256, using its own label (`jarvisd-server`, `jarvisd-client`), server first. The secret never crosses the wire, a recorded proof is useless on the next connection, and a squatter on the endpoint can neither harvest the secret nor pass the client's check. A client of a different build is told to restart.
-- **A pid lock.** `run/jarvisd.pid` holds a pid and a random token and is created exclusively. A lock is stale when its pid is dead, is the caller's own, or is alive but nothing answers on the endpoint. Taking over a stale lock is serialised by a second exclusive file, so of any number of racing starters exactly one wins; the others exit with code 3.
+- **A pid lock.** `run/jarvisd.pid` holds a pid and a random token and is created exclusively. A lock is stale when its pid is dead, is the caller's own, or is alive but nothing answers on the endpoint. Taking over a stale lock is serialised by a second exclusive file, so of any number of racing starters exactly one wins; the others exit (with code 3 when run by hand; under launchd or systemd they exit 0, so the service manager does not respawn them).
 - **A login item.** Turning the setting on installs an OS login item: a LaunchAgent on macOS, a systemd user unit on Linux, a `Run` registry value on Windows. It is reinstalled if it names a different binary, for example after you move the app.
 
 ## Core versus platform packages
@@ -86,6 +86,6 @@ One rule keeps three operating systems in one codebase: a function whose behavio
 - **The daemon dies.** On macOS and Linux the service manager restarts it. On Windows there is no manager, so it stays down until you open Jarvis or start it.
 - **The socket drops.** The window rejects in-flight calls, shows its state, and resyncs completely on reconnect.
 - **A second daemon is started.** It loses the lock race and exits.
-- **A daemon of another build.** The client is told `restart-required` rather than speaking to it.
+- **A daemon of another build.** The client is told `restart-required` rather than speaking to it. The app then restarts it through the service manager, at most 3 times in 10 minutes, before giving up and saying so.
 
 Next: how two people's installs come to trust each other, in [Identity and trust](identity-and-trust.md).

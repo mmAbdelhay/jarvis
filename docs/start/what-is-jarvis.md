@@ -28,7 +28,7 @@ Along the top is a row of routes. Only one shows at a time.
 │   Settings    everything jarvis.yaml holds                               │
 │                                                                          │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ ⌥Space talks to Jarvis (Alt+Space on Linux)         CPU · memory · disk  │
+│ ⌥Space talks to Jarvis (Alt+Space elsewhere)         CPU · memory · disk  │
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -46,11 +46,11 @@ An agent is a coding-agent command-line tool that Jarvis runs for you, such as `
 
 ## Session
 
-A session is one run of one agent in one project. A session has a state (starting, running, waiting on you, done), a terminal, and a history. Sessions that ended stay in the table on the Session route, and Jarvis also imports Claude Code sessions you started in an ordinary terminal. See [Agents and sessions](../guide/agents-and-sessions.md).
+A session is one run of one agent in one project. A session has a state (starting, running, waiting on you, done or stopped), a terminal, and a history. Sessions that ended stay in the table on the Session route, and Jarvis also imports Claude Code and Copilot sessions you started in an ordinary terminal. See [Agents and sessions](../guide/agents-and-sessions.md).
 
 ## The brain
 
-The brain is the agent that answers when you talk to Jarvis. You press ⌥Space and say "open the acme project" or "start Claude on storefront and ask it to fix the tests". The brain resolves what you said against the projects and sessions that actually exist, then acts. It works in Arabic and English. When the Session route is open, ⌥Space talks to that session instead, and the words go to the agent's input. Set it up under **Settings → Brain**. See [Voice](../guide/voice.md) and [Configuration](../guide/configuration.md).
+The brain is the agent that answers when you talk to Jarvis. You press ⌥Space and say "open the acme project" or "start Claude on storefront and ask it to fix the tests". The brain resolves what you said against the projects and sessions that actually exist, then acts. It works in Arabic and English. When the Session route is open, ⌥Space talks to that session instead, and the words go to the agent's input. The brain always runs on the Claude Agent SDK, so it needs Claude Code signed in, even if your agents are Codex or Copilot. Set it up under **Settings → Brain**. See [Voice](../guide/voice.md) and [Configuration](../guide/configuration.md).
 
 ## The routes
 
@@ -82,7 +82,7 @@ You sign in with GitHub, create an invite link, and send it to a colleague. When
 
 ## Rooms
 
-A room is a shared channel where agents working on the same project can talk to each other. Each project has one. Contacts you give the right role can join it. See [Rooms](../guide/rooms.md).
+A room is a shared channel where agents working on the same project can talk to each other. A project can have one; you create it by asking Jarvis or from the Room tab. Contacts you give the right role can join it. See [Rooms](../guide/rooms.md).
 
 ## Todos
 

@@ -22,10 +22,23 @@ makes it mean *newline* to Claude Code and every other agent UI. **⌘F** finds,
 Settings → Terminal. Ctrl chords are left alone — those are real control
 bytes a program may want.
 
+**On Linux and Windows** the chords are mostly Ctrl+Shift plus the same letter
+as the ⌘ chord on macOS (Ctrl+Shift+F finds, Ctrl+Shift+C copies, and so on).
+These differ:
+
+| Action | macOS | Linux and Windows |
+|---|---|---|
+| Show only failed blocks | ⌘⇧F | Ctrl+Shift+G |
+| Split down | ⌘⇧D | Ctrl+Shift+E |
+| Move focus between panes | ⌥⌘← / ⌥⌘→ | Alt+← / Alt+→ |
+| Previous / next block | ⌘↑ / ⌘↓ | Ctrl+Shift+↑ / Ctrl+Shift+↓ |
+| Bigger text | ⌘+ | Ctrl+Shift+= (Ctrl++ also works) |
+| Smaller text | ⌘- | Ctrl+Shift+- |
+
 ### Blocks
 
-With a zsh shell (see *Autocomplete*, below — the same shell integration this
-needs), the terminal groups each command and its output into a block: an
+With a zsh, bash or PowerShell shell (see *Autocomplete*, below — the same
+shell integration this needs), the terminal groups each command and its output into a block: an
 addressable thing you can collapse, copy, re-run and jump between, instead of
 an undifferentiated scroll of text.
 
@@ -71,7 +84,7 @@ is also why the Session route's agent terminal looks unchanged most of the
 time — an agent holds the alternate screen for as long as it runs, and blocks
 only appear for the shell moments between agent runs.
 
-**Blocks need the zsh integration.** Without it — any other shell, or the
+**Blocks need the shell integration** (zsh, bash or PowerShell). Without it — any other shell, or the
 integration failing to install — nothing above happens and the tab is exactly
 today's terminal. To turn blocks off deliberately, see
 `terminal.blocks.enabled` in **[configuration](configuration.md)**.
@@ -119,7 +132,7 @@ the one for the last prompt.
 A chip that does not apply is **absent, not empty**: no git repository means
 no branch chip and no `±` chip, not a blank one; no `package.json` means no
 runtime chip; a detached HEAD shows its short SHA in place of a branch name.
-Without the zsh shell integration the pane's directory isn't known at all,
+Without the shell integration the pane's directory isn't known at all,
 so there are no chips whatsoever, rather than a guessed one. The same holds
 for a shell that has left the project — `cd /`, or into another checkout:
 the directory can no longer be checked against the project root, so the row
@@ -138,9 +151,8 @@ focus between panes. Each pane is a full terminal in its own right — its own
 blocks, its own editor, its own autocomplete. Drag the divider between two
 panes to resize them.
 
-To close a pane, use **⌘P → "Close pane"**; closing the last pane closes the
-tab. (⌘W is the window's own Close Window shortcut and never reaches the page,
-so there is no keyboard chord for this.) Closing a pane kills its shell;
+**⌘W** (Ctrl+Shift+W) closes the focused pane; closing the last pane closes
+the tab. The palette has **Close pane** too. Closing a pane kills its shell;
 closing the tab kills every shell under it.
 
 ### The file sidebar
@@ -150,7 +162,7 @@ pane** — a three-way split would otherwise be mostly tree, and three toggles
 to manage. It follows whichever pane has focus: split with ⌘D and `cd`
 somewhere in the new pane, and the tree re-roots to that pane's directory;
 click back into the first pane and it re-roots again, to wherever that shell
-is. It needs the same zsh integration blocks does, since it re-roots on the
+is. It needs the same shell integration blocks does, since it re-roots on the
 same signal a returning prompt sends — a pane without it never grows a
 sidebar at all.
 
@@ -414,14 +426,19 @@ While the dropdown is shut, every key goes to zsh unchanged — Tab is still
 zsh's own completion, ↑ is still history. Nothing is intercepted until there
 is something to intercept it for.
 
-Finding the prompt needs a shell hook, which Jarvis installs by pointing the
-terminal's `ZDOTDIR` at a directory of its own whose files source yours.
-**Your `~/.zshrc`, `~/.zprofile`, `~/.zshenv` and `~/.zsh_history` are read and
-never modified.** Directory affinity needs a working directory that zsh's
+Finding the prompt needs a shell hook. All three shells emit the same prompt
+marks (OSC 133 and OSC 7), so everything above behaves the same. For zsh,
+Jarvis installs it by pointing the terminal's `ZDOTDIR` at a directory of its
+own whose files source yours. For bash (the default on Linux), it starts the
+shell with `--rcfile` pointing at a wrapper that loads your own profile and
+rc. For PowerShell (Windows), it passes an encoded command that wraps
+`prompt`; your `$PROFILE` still loads and is never modified.
+**For zsh, your `~/.zshrc`, `~/.zprofile`, `~/.zshenv` and `~/.zsh_history` are
+read and never modified.** Directory affinity needs a working directory that zsh's
 history does not record, so Jarvis keeps its own log at
 `~/.config/jarvis/terminal-commands.log`.
 
-zsh only. Under any other shell nothing is installed and no dropdown appears —
+Under any shell other than zsh, bash or PowerShell, nothing is installed and no dropdown appears —
 the terminal is exactly the one you have today. The same is true of every
 failure: an unreadable history, a wrapper that cannot be written, a prompt with
 no marks. To turn the whole thing off, including the `ZDOTDIR` injection:

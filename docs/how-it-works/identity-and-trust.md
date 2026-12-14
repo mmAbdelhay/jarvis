@@ -90,7 +90,7 @@ Each install has its own key, so revoking is per device.
 - **Remove or block a contact** in Jarvis. Their chat queue is dropped, room tokens are revoked and open room streams are reset.
 - **Revoke the OAuth app** under GitHub's Authorized OAuth Apps to take the token away as well.
 
-**One device per login.** A mailbox belongs to one device key. Signing in on a second computer makes the newer connection take the mailbox, and the older one shows "Another Jarvis is using this identity". Contacts keep the key they verified, so signalling from a different key is dropped.
+**One device per login.** A mailbox is derived from the device key, and each computer makes its own key. A second computer therefore has a key your contacts do not recognise: they keep the key they verified, so signalling from it is dropped. Only running the same key twice (a copied `device-key.pem`, say) makes the newer connection take the mailbox; the older one then shows "Another Jarvis took over".
 
 ## Phones and "delegation"
 
@@ -104,6 +104,6 @@ What stands in its place is the phone's authenticated bridge connection. Moving 
 |---|---|
 | GitHub | That you signed in, your public signing key with its hostname title, lookups of other people's keys, and (only if you enable it) a public card gist |
 | The relay | Which mailboxes are online and who signals whom; see [Networking](networking.md) |
-| A contact | Your login, name, key fingerprint, and (during calls) your IP addresses |
+| A contact | Your login, name, key fingerprint, and your IP addresses (from the connection itself, not only during calls) |
 
 Next: [Networking](networking.md).

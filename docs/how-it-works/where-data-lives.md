@@ -56,6 +56,9 @@ Paths below are relative to it unless they start with `~` or say otherwise. "060
 | `partyline/rooms.db` | The rooms server's own database. Directory mode 0700 | Private |
 | `~/Downloads/Jarvis/<login>/` | Files a contact sent you that you accepted. Created 0700 | Private |
 | `jarvis-rooms.<team>.mcp.json` | A room member token, in the **agent's own config directory**. Mode 0600 | **Secret** |
+| `partyline/room-guard.mjs`, `weights.json`, `log.jsonl`, `instructed/`, and `settings.json.bak-jarvis` | The guard hook Jarvis installs in each agent's config directory, its weights, its log, its per-session marks, and a backup of the settings file it edited | Private |
+| `<project>/.jarvis/uploads` | Files attached to a pane | Private |
+| Electron `userData/models` | The caption model | Private |
 
 The Cloudflare access key is not on this list on purpose: it is held in memory for one setup or removal and is never written anywhere.
 
@@ -103,10 +106,11 @@ The Jarvis window is Electron, which keeps its browser profile (cookies and stor
 - **To GitHub:** the public half of the device key, key lookups, and (only if you opt in) a public card gist.
 - **To the relay:** signed connection setup messages only. See [Security model](security-model.md#what-the-relay-sees).
 - **To other people you chat with:** the messages and files you send them, directly.
-- **To Expo's push service:** notification text, if you enable phone push.
+- **To Expo's push service:** notification text, if you enable phone push. With message previews and push details on, this can include the first 80 characters of a chat message.
+- **To other optional services:** GIPHY if you use the GIF picker, Hugging Face for the caption model download, Claude for caption translation, Cloudflare during relay setup, and Tailscale if you use it.
 
 ## Moving to another machine
 
-The identity is the device key plus your GitHub login. A mailbox belongs to one device key, and a newer connection takes it over, so two computers cannot both use the same key at once. Choose how to move files yourself; Jarvis does not prescribe a method.
+The identity is the device key plus your GitHub login. A mailbox is derived from the device key, and a newer connection with the same key takes it over, so two computers cannot both use the same key at once. To keep your contacts on a new machine, copy `collab/device-key.pem` across; a new machine makes a new key that contacts do not recognise. Choose how to move files yourself; Jarvis does not prescribe a method.
 
 Next: [Security model](security-model.md).

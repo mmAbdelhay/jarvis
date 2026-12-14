@@ -79,7 +79,11 @@ One deliberate limit: rotating a contact's key does not by itself revoke room me
 
 ## The guard hook
 
-Agents get room servers configured only when Jarvis's partyline **guard hook** is installed in that agent's own config directory, never in the default `~/.claude` unless `collab.allowGuardInDefaultClaudeDir` is set. Jarvis refuses to write through symlinks when installing it and keeps a `.bak-jarvis` backup of the settings file it edits.
+Agents get room servers configured only when Jarvis's partyline **guard hook** is installed in that agent's own config directory, never in the default `~/.claude` unless `collab.allowGuardInDefaultClaudeDir` is set. Only Claude Code agents are eligible. Jarvis refuses to write through symlinks when installing it and keeps a `.bak-jarvis` backup of the settings file it edits. An agent that is already running when the guard is missing gets no room servers until its session ends, because hooks are read at start-up.
+
+What the hook does: it is a Claude Code hook on three events. After an agent reads a room (`read_messages`, `list_tasks`), it marks the session as instructed by a room. From then on, before every tool call, it weighs the action from a local `weights.json` as free (run as usual), notify (run, and tell you) or approve (stop and ask you). Nothing in a room can change the weights. Some rules hold whatever the weights say: output redirections, writes outside the project or into `.git`, `git -c`, unknown environment variables, reading secrets or files outside the project, and reaching the network all need approval. A prompt from you clears the mark (automatic notifications do not). Jarvis tails the hook's log and turns approvals into notifications; the push version never carries the action text.
+
+This hook is the only gate between a contact's room messages and your agents' actions. Room messages do not wait on an approval card, unlike every other contact-to-agent route.
 
 ## Known edge
 

@@ -11,7 +11,7 @@ The Changes route shows the working tree of a session's project: which files cha
 
 ## Open it
 
-Changes is a route in the top bar. It describes one session's project. Open it from a session (on the Dashboard, the Session table or History); a session that has ended still shows its repository's current state, and the view says so. It is not a snapshot of what that agent did. On the phone, Changes is a section of Workspace.
+Changes is a route in the top bar. It describes one session's project. Open it from a session (on the Dashboard, the Session table or History), or press the **Changes** button in the top bar, which opens the most recently active session's project (it does nothing when no session exists); a session that has ended still shows its repository's current state, and the view says so. It is not a snapshot of what that agent did. On the phone, Changes is a section of Workspace.
 
 ## The file list and the diff
 

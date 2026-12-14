@@ -11,7 +11,7 @@ An agent is a coding assistant such as Claude Code, Codex or Copilot that Jarvis
 
 ## Agents
 
-Agents are the `agents:` section of `jarvis.yaml`, edited in Settings. Each has a command (the executable as you would type it), an optional `model`, a `configDir` for its account, a `vendor` (`anthropic` or `github`, which decides how capacity is reported) and an optional `default: true`. The `routing:` section says which agent handles which project or intent. When no rule matches, the default agent is used. A per-agent **Test** button in Settings runs the health probe against the command as written. Every key is described in [Configuration](./configuration.md).
+Agents are the `agents:` section of `jarvis.yaml`, edited in Settings. Each has a command (the executable as you would type it), an optional `model`, a `configDir` for its account, a `vendor` (`anthropic`, `github` or `openai`, which decides how capacity is reported) and an optional `default: true`. The `routing:` section says which agent handles which project or intent. When no rule matches, the default agent is used. A per-agent **Test** button in Settings runs the health probe against the command as written. Every key is described in [Configuration](./configuration.md).
 
 Each agent is a real process under a real pty, not an API call. What the agent draws is what the Session route shows, which is why slash commands, permission prompts and plan mode all work.
 

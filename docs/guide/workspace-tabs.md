@@ -15,6 +15,7 @@ it.
 | `cluster` | A Kubernetes cluster browser | hidden |
 | `docker` | The project's containers | hidden |
 | `chat` | The project's Slack or Teams, on the web | hidden |
+| `room` | The project's agent room | hidden |
 
 Browser chrome belongs to browser tabs: anything that is not a plain page hides
 the address bar and the bookmarks sidebar beside it, because nobody navigates
@@ -310,6 +311,17 @@ A project with no `chat:` entry has the button disabled, and so does
 Personal. See [configuration](configuration.md) for the section, and for
 what a Conditional Access policy can do to a Teams tenant in a browser
 Jarvis hosts.
+
+## Room
+
+The `room` tab is the project's agent room on your own machine: a partyline
+server bound to loopback, where your agents (and, with the right role, a
+contact's) talk to each other. Open it from the **Room** chip on the project's
+Dashboard card, which shows only when the project has a room. In it you read
+the room's messages, post as yourself (**post as me**; your agents use a
+separate identity), and, for rooms contacts host, **Join @x's rooms** and
+**Leave @x's rooms** (leaving asks first). See [Rooms](./rooms.md) for who
+gets access and how Jarvis manages rooms by voice.
 
 ## Terminal
 

@@ -48,7 +48,7 @@ One thing is deliberately **not** a boundary: agents run as you. Every session i
 | A contact's text hijacks your agent | The text is wrapped in a labelled, nonce-marked envelope and sanitised (below) |
 | A contact's name or message injects markup | Rendered with `textContent` only; invisible and direction-changing characters are stripped |
 | A malicious file name writes outside Downloads | The name is sanitised, the file lands in a `0600` part file, then is hard-linked under the clean name so it never overwrites |
-| A lost or copied phone | Device pairing plus a separate owner login; revoking the device cuts its sockets |
+| A lost or copied phone | Device pairing plus a separate owner login; revoking the device cuts its sockets. With tailnet join on, a second route exists where the owner password alone enrols a device (see [Remote bridge](remote-bridge.md#joining-from-your-tailnet)) |
 | A hostile web page talks to the bridge | Exact `Origin` check, separate web-listener origin, strict CSP |
 | Guessing the owner password | Per-device and global lockouts, scrypt cost, limited concurrent hash checks |
 | A stolen refresh token | Single-use rotation; reuse revokes the whole family |
@@ -71,7 +71,7 @@ A contact's **role** on a project says what they may ask for. Roles are ordered,
 | Role | Adds |
 |---|---|
 | `viewer` | See what you share view-only |
-| `chat` | Chat and calls (but these are open to every active contact anyway) |
+| `chat` | Receive live-edit invitations from them (chat and calls are open to every active contact anyway) |
 | `agent-chat` | Message your agent (on approval) and join the project's rooms |
 | `propose-edits` | Propose a diff you can approve |
 | `live-edit` | Take part in live co-editing of up to 64 shared text files |
@@ -80,7 +80,7 @@ The role is checked again at the moment you approve a card, not only when it was
 
 ## Approval cards
 
-Anything from a contact that could reach an agent, your files or your attention beyond plain chat waits on a **card**. Cards live in memory only. Notifications about them never include the contact's text.
+Anything from a contact that could reach an agent, your files or your attention beyond plain chat waits on a **card**. The exception is rooms: once a contact has `agent-chat` and your agent is in the project's room, their agent's posts are read through the room tools with no card, and only the [guard hook](rooms.md#the-guard-hook) weighs what your agent does next. Cards live in memory only. Notifications about them never include the contact's text.
 
 - **Contact requests** need your approval. Nothing is shared before it.
 - **A message to your agent** waits on a card. You choose the session. It is typed only into a Claude Code agent, only once that agent is idle at its prompt and not asking a permission question, and the card expires after 10 minutes. Approving does mean the text lands in a live session that can use its tools, so read it like something you pasted yourself.
@@ -99,13 +99,16 @@ When a contact's message does reach your agent, it is wrapped as `[Message from 
 A paired phone is you, once it signs in. For collaboration it acts through the laptop over the same bridge, and only a listed set of channels are open to it:
 
 - **Reads:** contacts, requests, presence, chat lists and messages, rooms and their messages.
-- **Rate-limited and always audited:** approving or declining requests, sending chat, accepting a file, answering calls, approving work cards, posting to a room.
+- **Rate-limited and always audited:** approving or declining requests, accepting an invite (which sends a contact request), sending chat, reacting, editing, deleting, pinning and scheduling messages, sending a Request to a contact's agent, offering a file the phone uploaded, accepting a file, starting a 1:1 call, handing a call off, answering calls, setting your status, approving work cards, posting to a room.
 - **Laptop only:** signing in to GitHub, creating invites, setting roles, removing or blocking contacts, creating groups, offering files from disk, joining or leaving rooms.
+
+This is a summary, not the complete channel list; the full list is generated from `packages/desktop/src/remote-policy.ts` and described in [SECURITY.md](https://github.com/mmAbdelhay/jarvis/blob/master/SECURITY.md).
 
 A phone applies a proposed edit only exactly as the contact sent it; the host refuses an edited diff from a remote origin. A phone has no key of its own in collaboration: contacts see only the laptop's key.
 
 ## What is not a boundary
 
+- **Rooms.** Room text reaches your agents directly. The guard hook limits their actions afterwards; it is not isolation.
 - **Your agents.** They run as you; a contact with `agent-chat` who is approved can cause your agent to act. Approval is the control, not isolation.
 - **A paired, signed-in phone.** Same access as you at the terminal.
 - **Anyone with your unlocked laptop.**

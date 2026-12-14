@@ -10,8 +10,12 @@ This page covers everything about the People route except calls, rooms and share
 ## Set it up once
 
 Jarvis ships with its own GitHub app, so you do not register one. Open
-**Settings → Collaboration**, press **Sign in with GitHub** and then choose
-how people reach you (see "How people reach you" below). That is all.
+**Settings → Collaboration**, press **Sign in with GitHub** and then set up
+how people reach you (see "How people reach you" below). The second step is
+required: there is no default relay, so until you choose a method (Cloudflare
+relay, Tailscale or Custom relay) your invites carry no relay and nobody can
+reach you. Wait for the state to read Connected. The person you invite needs a
+relay of their own.
 
 To use your own GitHub OAuth App instead, open the **GitHub app** fold in
 Settings → Collaboration and paste its Client ID (the app needs **Enable
@@ -56,12 +60,12 @@ who follow you on GitHub and the people you follow, and shows who is on Jarvis (
 "Connect from GitHub" below). **Invite link** works with anyone.
 
 The **Invite link** tab has two parts. **Invite** makes a `jarvis://invite#…`
-link (you choose how long it lasts: 1 hour, 1 day or 7 days) to send to someone. **Paste a
+link (you choose how long it lasts: 1 hour, 24 hours or 7 days) to send to someone. **Paste a
 link** takes a link you received: the check starts by itself as you paste, asks
 GitHub whether the key that signed it really belongs to that login, then shows
 "@login — verified on GitHub" or says plainly why it can't trust it. Only the
 exact text that was checked can be accepted. **Ask to connect** puts them in your
-contacts as pending and sends them a request (see Rendezvous below); they
+contacts as pending and sends them a request (see "How people reach you" below); they
 become active once the other person approves in their Inbox. You must be signed
 in to add someone.
 
@@ -321,6 +325,8 @@ quoted text of that conversation's lines. The lines are
 stored in `collab.db` on your laptop; the phone only reads them. An older
 laptop has no Activity log, so the phone's segment says "Update Jarvis on your laptop to see Activity here."
 
+### Message actions
+
 Hover a message (or tab to it) for **React**, **Reply in thread**, **Edit**
 (your own), **Pin** and **More** (**Delete**, your own; **Copy text**; **Mark unread**, theirs).
 
@@ -407,7 +413,7 @@ directly between the two machines over WebRTC. Each person has their own
 the contact's relay, so nobody has to share a server. Choose the method in
 **Settings → Collaboration**:
 
-- **Cloudflare relay** (default, recommended). Jarvis deploys a small relay
+- **Cloudflare relay** (recommended; no method is chosen until you pick one). Jarvis deploys a small relay
   into your own free Cloudflare account. Create an access key (the page links
   to Cloudflare with the permissions prefilled, named "Jarvis relay"), and
   paste it once. Jarvis uses it for that one setup and then forgets it: it is
@@ -441,7 +447,7 @@ the contact's relay, so nobody has to share a server. Choose the method in
   `packages/rendezvous/README.md`.
 
 The page shows the state as Connected, Connecting or Offline, or "Another
-Jarvis is using this identity on the rendezvous" (see below). Changing the
+Jarvis took over" (see below). Changing the
 method takes effect at once, with no restart. Your contacts are told your new
 relay, and keep reaching you through the old one for 10 minutes meanwhile.
 
@@ -451,6 +457,8 @@ Both people must run beta 2. After switching, existing contacts keep working
 through the old relay for 10 minutes. If a contact was added on beta 1 and you
 cannot reach each other once both have set up relays, re-invite them.
 
+### Requests and delivery
+
 Asking to connect with a pasted invite sends a contact request to its owner, who sees it in the **Inbox** (on the laptop, and on a paired phone in its own Inbox) and approves or declines it.
 A request or answer that cannot be delivered yet (the other person is offline)
 is kept and retried with a growing delay, up to 30 minutes between tries, and
@@ -459,12 +467,14 @@ or has expired, their device never gets an answer: the invite owner's Jarvis
 ignores strangers who do not hold a live invite, so that request simply stays
 "pending" on their side until it is given up.
 
-**One device per login.** A mailbox belongs to one device key. If you sign in
-to Jarvis on a second computer, the newer connection takes the mailbox and the
-older one shows "Another Jarvis is using this identity on the rendezvous" and
-stops reconnecting. Contacts keep the key they verified for you: a second
-device (or a rotated key) is not recognised by them, and signaling from it is
-dropped (with a note in the log).
+**One device per login.** A mailbox belongs to one device key, and each
+computer makes its own key. If you sign in to Jarvis on a second computer, it
+has a key your contacts do not recognise: they keep the key they verified for
+you, so signaling from the new computer is dropped (with a note in the log).
+Only if the same key runs twice (for example a copied `device-key.pem`) does
+the newer connection take the mailbox, and the older one shows "Another Jarvis
+took over" and stops reconnecting. To move your identity, copy
+`collab/device-key.pem` (see [Where data lives](../how-it-works/where-data-lives.md)).
 
 ## What is published to GitHub
 
@@ -530,7 +540,6 @@ them out rather than showing a dead button:
 - choosing the starting role on an invite
 - "Accept with camera off" on an incoming call
 - a QR code for an invite
-- a speaking ring around who is talking in a call
 - the project's name on the incoming-call toast
 - "seen …" for an offline contact
 - a "seen" state for missed calls (they stay listed in the Inbox, uncounted)

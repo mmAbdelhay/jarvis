@@ -9,7 +9,7 @@ This page explains how the phone app and the browser client reach your laptop: w
 
 ## It is off unless you ask
 
-The bridge never listens unless `remote.enabled` is on **and** either a device is already paired or a pairing window is open. It binds only the one address `remote.bindAddress` names (loopback by default), never every interface unless you configure that. It will not start at all without an owner password. With nothing paired and no window open, no socket is open.
+The bridge never listens unless `remote.enabled` is on **and** one of these holds: a device is already paired, a pairing window is open (or a pair session is in progress), or Tailscale join-by-password is on (`remote.tailnet.enabled`, see [Joining from your tailnet](#joining-from-your-tailnet)). It binds only the one address `remote.bindAddress` names (loopback by default), never every interface unless you configure that. It will not start at all without an owner password. With nothing paired, no window open and tailnet join off, no socket is open.
 
 An optional **idle auto-disable** closes the listener after a set number of minutes with no paired device connected and no pairing window open, then writes `remote.enabled: false` back to `jarvis.yaml`.
 
@@ -30,14 +30,14 @@ An optional **idle auto-disable** closes the listener after a set number of minu
 
 ## Pairing
 
-Pairing opens a short window and a second confirmation step on the laptop.
+Pairing opens a short window and a second confirmation step on the laptop. This is one of two ways a device gets a token; the other, [joining from your tailnet](#joining-from-your-tailnet), has no confirmation step.
 
 1. You open a pairing window. It carries a secret that is valid for **120 seconds**, shown as a QR code and link: `jarvis://pair?v=2&host=…&port=…&secret=…&fp=…`.
 2. The phone scans it. It first shows the host, port and the certificate fingerprint tail so you can check they match before anything connects.
 3. When the phone connects and presents the right secret, the laptop opens a **confirmation** and shows a dialog naming the requesting device and the source address it connected from. You have 60 seconds to approve. A QR photographed by an attacker can name itself "iPhone", but cannot choose the address it connects from.
 4. On approval the laptop mints a device id and a long device token. Only one window is open at a time, and opening a new one cancels the old.
 
-A phone that already has a pairing refuses a new link outright, so a link cannot silently replace an existing pairing. Pairing protocol version is 2; an app and a laptop on different versions refuse each other at connect.
+A phone holds several machines, but a link never silently replaces the pairing it already holds for a machine: that machine must be removed first. Adding another machine is a separate flow (see [Remote access](../guide/remote-access.md#your-machines-on-tailscale)). Pairing protocol version is 2; an app and a laptop on different versions refuse each other at connect.
 
 ## TLS: two ways to be trusted
 
@@ -49,6 +49,17 @@ How the phone trusts the laptop is fixed at pairing time.
 | **Named** | A real certificate from `tailscale cert` with a DNS name | The operating system's normal trust store; the link carries the name |
 
 The sidecar tabs (Editor, Database, Cluster) on a phone work only in the named mode, because they run in a browser view that needs a trusted name. If the laptop's certificate setup changes, devices must pair again.
+
+## Joining from your tailnet
+
+With `remote.tailnet.enabled` (off by default, changeable only at the laptop), a device on your tailnet can enrol with the owner password alone, over `/pair`. This path needs no pairing window and shows **no confirmation dialog**: the owner password is the only gate, and an alert follows afterwards (a desktop alert naming the device and, if push is on, a push to your paired phones). The device is then listed with the paired devices and revoked there.
+
+- **Limits.** Failed joins share one limiter: after 5 wrong passwords every join is refused for 60 seconds, doubling with each further failure up to 1 hour. It is separate from the owner-login limits, so failed joins never lock out a paired device.
+- **Funnel guard.** Turning it on is refused while Tailscale Funnel exposes the bridge or web port, and Jarvis rechecks every 60 seconds. If Funnel starts exposing either port, every listener closes until Funnel is off and the switch is cycled.
+- **Relay mode.** In relay mode Jarvis binds `127.0.0.1` and `tailscale serve --proxy-protocol=2` forwards to it, so the real source address comes from a PROXY v2 header. The header is read only in this mode, only on a loopback listener, and is required there.
+- **The peer file.** The web listener answers `/jarvis-peer.json` so other Jarvis machines on the tailnet can find this one (five fields, nothing else).
+
+The details, with what is in scope, are in [SECURITY.md](https://github.com/mmAbdelhay/jarvis/blob/master/SECURITY.md).
 
 ## Owner login
 
@@ -62,7 +73,7 @@ Pairing alone opens nothing. A connection is **locked** and answers only the sig
 
 ## The browser client and passkeys
 
-The same app runs in a browser, served from a **second** TLS listener on its own port (the bridge's plus one, 7718 by default). A separate port is a separate browser origin, so pages proxied through the bridge cannot read the web app's storage. The web listener serves only static files: `GET` or `HEAD`, exactly one `Host` header matching the certificate name and port, no path tricks, no upgrades, under a strict Content-Security-Policy. Anything else has its socket destroyed with no reply.
+The same app runs in a browser, served from a **second** TLS listener on its own port (the bridge's plus one, 7718 by default). A separate port is a separate browser origin, so pages proxied through the bridge cannot read the web app's storage. The web listener serves only static files: `GET` or `HEAD`, exactly one `Host` header matching the certificate name and port, no path tricks, no upgrades, under a strict Content-Security-Policy. With tailnet access on, it also answers `/jarvis-peer.json` with five fields (machine name, label, protocol version, bridge port, web port) and nothing else. Anything else has its socket destroyed with no reply.
 
 A browser can also sign in with a **passkey** (WebAuthn). The relying party is the certificate's DNS name and the expected origin is the web listener's. Registering one requires an already signed-in connection and asks for the password again. With either value unknown, every passkey call answers `unsupported`. The phone app uses the password and the phone's own unlock instead.
 
@@ -78,7 +89,7 @@ Revoking a device closes its connections and cuts every sidecar socket and handl
 
 ## The audit log
 
-`~/.config/jarvis/remote/audit.log` (mode 0600, rotated once to `audit.log.1` past 5 MiB) records pairings, connections, authentication failures, sign-ins and lockouts, revocations, every mutating remote call, the first input into each session per connection, and idle shut-offs, by device id and channel name. By design, no event type can carry a token, a secret, what you typed, what an agent printed, or file content. Repeated refusals are collapsed into one line with a count so a retry loop cannot flood it.
+`~/.config/jarvis/remote/audit.log` (mode 0600, rotated once to `audit.log.1` past 5 MiB) records pairings, connections, authentication failures, sign-ins and lockouts, revocations, every mutating remote call, the first input into each session per connection, refused calls (capped per connection), pushes the laptop queued (`push-queued`), tailnet joins (`joined-by-password`, `join-failed`) and idle shut-offs, by device id and channel name. By design, no event type can carry a token, a secret, what you typed, what an agent printed, or file content. Repeated refusals are collapsed into one line with a count so a retry loop cannot flood it.
 
 ## Collaboration over the bridge
 

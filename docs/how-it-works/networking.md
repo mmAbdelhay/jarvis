@@ -32,6 +32,8 @@ A PeerLink is a WebRTC peer connection between two daemons, implemented with the
 | `chat` | Signed chat messages, operations, receipts, missed-call notices |
 | `file` | File offers and chunks |
 | `call` | Call signalling |
+| `work` | Contact messages to your agent, proposed diffs, replies and shares |
+| `coedit` | Live co-editing |
 | `pl:<mailbox>` | The rooms tunnel to a host (see [Rooms](rooms.md)) |
 
 Each side registers the labels it is willing to accept. A label the other side opens that you did not allow is closed unbound. A **stranger** link, to someone not yet a contact, can carry only `ctl`. Closing any one channel closes the link. An inbound message over 256 KiB closes the link.

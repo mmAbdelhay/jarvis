@@ -14,7 +14,7 @@ agents:
     model: opus                 # passed as --model
     default: true               # used when no routing rule matches
     configDir: /Users/you/.claude-main
-    vendor: anthropic           # anthropic | github — decides capacity reporting
+    vendor: anthropic           # anthropic | github | openai — decides capacity reporting
   copilot:
     command: copilot
     args: ["-p"]

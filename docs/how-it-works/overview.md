@@ -44,9 +44,9 @@ Jarvis is one program with a few layers and no server of its own.
 
 A few rules show up on every page, so it helps to know them first.
 
-1. **No Jarvis server holds your data.** The relay, GitHub and Expo's push service are the only outside parties, and none of them sees message, file, project or session content.
+1. **No Jarvis server holds your data.** The relay, GitHub and Expo's push service are the main outside parties, and none of them sees message, file, project or session content, with one exception: a phone push can carry the first 80 characters of a chat message through Expo when message previews and push details are on (`collab.messagePreviews`, `remote.push.includeProjectNames`). Optional features add others: GIPHY (searches, your IP, and the receiver fetching the GIF), Hugging Face (the caption model download), Claude (the text of a caption translation), Cloudflare (the API during relay setup, DNS over HTTPS, and TURN, which carries encrypted traffic) and Tailscale.
 2. **Content is checked at the receiving end.** A signature is verified by the machine that receives a message, against a key it fetched from GitHub or remembered when you accepted the contact. A relay cannot make a message look like it came from someone else.
-3. **A person approves anything that reaches your agents or files.** A contact's message waits on a card until you approve it.
+3. **A person approves anything that reaches your agents or files.** A contact's message waits on a card until you approve it. Rooms are the exception: room text reaches your agents directly, and the partyline guard hook weighs what they do next (see [Rooms](rooms.md#the-guard-hook)).
 4. **Untrusted text is only ever text.** Names, messages and file names from other people are rendered as plain text with invisible and direction-changing characters removed.
 5. **Each layer fails closed.** An unknown origin, a bad signature, an unknown label, an over-limit frame: all are dropped, not repaired.
 
