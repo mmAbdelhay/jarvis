@@ -25,7 +25,7 @@ Pairing needs the laptop's remote bridge turned on. It is off by default.
 4. Approve the laptop's own confirmation dialog, which names the requesting device.
 5. The phone shows an unlock screen. Enter the owner password.
 
-A phone that already has a pairing refuses a new link until you unpair in Settings. If the laptop's certificate changes, the phone keeps retrying and shows a banner with **Pair again**. Which network path to use (Tailscale with a certificate, or bare LAN) is explained in [Remote access](./remote-access.md#three-paths-to-a-pairing).
+Pairing by QR code or link is one machine per link: a link never replaces the pairing the phone already holds for that machine until you remove it. A phone holds up to 16 machines. It adds more by name with the owner password, or from the switcher's **Add**, and switches between them from the Home connection pill, the sidebar or the unlock screen; see [Remote access](./remote-access.md#your-machines-on-tailscale). If the laptop's certificate changes, the phone keeps retrying and shows a banner with **Pair again**. Which network path to use (Tailscale with a certificate, or bare LAN) is explained in [Remote access](./remote-access.md#three-paths-to-a-pairing).
 
 ### Signing in and the lock
 
@@ -44,6 +44,7 @@ The bottom bar has five tabs, with the Talk button in the middle: **Dashboard**,
 | **Workspace** | The laptop's open tabs by project. You can close or rename a tab, attach to a Terminal tab's pane, open Docker and the API client, and open Editor, Database and Cluster when the pairing supports them. Changes lives here. |
 | **Changes** | Stage, unstage, commit, switch branch, Pull, Push and Pull request. See [Changes](./changes.md). |
 | **History** | Every session and its read-only transcript. |
+| **Reviews** | The pull requests the laptop watches, mine and review requested. Open it from the Dashboard or a PR notification; a card opens the PR thread. |
 | **People** | Chats, calls, threads, groups, the Inbox and Activity, rooms. See [People and chat](./people-and-chat.md). |
 | **Todos** | See below. |
 | **Settings** | See below. |
@@ -66,7 +67,7 @@ Turn them on in **Settings â†’ Notifications**, and on the laptop in Settings â†
 
 On a tablet or a wide browser window the app switches to a desktop-style layout; it changes only how the app is drawn, not what it can reach. It applies when the shorter side is at least 600 points and the width at least 744; a landscape phone stays on the phone layout. It switches live on resize or rotation, keeping the same session or terminal open.
 
-- A top bar replaces the bottom tabs, with Dashboard, People, Sessions, Workspace, Changes, History, Voice and Settings, the laptop's CPU, RAM, disk and network, the connection state, the number of running sessions and a clock. Under 900 points wide the readout is hidden and the navigation shrinks to icons.
+- A left sidebar replaces the bottom tabs: 240 points wide, with a text item for each section, a badge for what is waiting, a **Capacity** card (on every section but Home) and Settings at the bottom. It shrinks to a 64-point icon rail under 900 points wide, and always while you are in Workspace.
 - **Dashboard**: System, Sessions and Projects panels side by side (three columns from 1100 points).
 - **Sessions**: the list on one side and the session on the other.
 - **Workspace**: the tab strip with a terminal, Changes, Docker or the API client inline. Wide enough, a Files aside and a Plan dock appear.

@@ -32,6 +32,18 @@ Inbox and call history, with its time, when their Jarvis is back. **Notify me
 when … is online** alerts you once when they come online (it is forgotten
 after that, if you remove or block them, or when Jarvis restarts).
 
+## During a call
+
+The call window has more than mute, camera and screen share.
+
+- **Reactions and raised hands.** The **Reactions** button sends one of six emoji (👍 ❤️ 😂 😮 👏 🎉), which float over your tile for a few seconds on everyone's screen. **Raise hand** shows a "Hand raised" badge on your tile until you lower it. Reactions are rate-limited (5 per 3 seconds). They travel on a data channel between the call's peers, never through the relay.
+- **Live captions.** The **Captions** button opens a panel: **Show captions**, **I speak** (Auto-detect, Arabic (Egypt) or English) and **Translate to** (Off, or English, Arabic, French, Spanish, German, Turkish, Urdu, Hindi, Portuguese or Russian). Your own microphone is turned to text on this computer with Whisper, from a speech model you download once from the panel (it is stored on this computer and can be deleted there). Only text leaves your computer, only while the toggle is on, and only to the people in the call; audio is never stored. A translation of other people's final lines is made with your Claude access.
+- **Background effects.** The **Background** button, with your camera on, offers None, Blur, one of five scenes (Office, Plants, Night, Wood, Dusk) or your own picture, with a preview before **Apply**. You are cut out of each frame on this computer and nothing about it touches the network; your picture stays on this computer.
+- **Pop out and picture-in-picture.** The call can pop out into its own window, and back (the main window keeps a pill). A small always-on-top **picture-in-picture** window shows whoever is talking, your camera, the latest caption and mic, camera and hang-up buttons; double-click it to go back to the full call. It can open by itself when you leave Jarvis during a call.
+- **Moving the call between your devices.** **Move to phone** and **Join here** move a call between your laptop and a paired phone, without it dropping. When the other person moves their call to another of their devices, your side builds the new connection first and cross-fades to it only once media flows, so you hear no gap. A screen share does not move.
+
+The phone opens the same data channel, so it shows reactions, raised hands and captions too. Its own captions use Android's on-device recognizer.
+
 ## Voice, video and screen share
 
 Voice, video and screen-share calls go directly between devices (WebRTC); the
@@ -72,7 +84,7 @@ media is peer-to-peer, the contacts you call learn your IP addresses.
   on a direct connection and never keeps a block page as a photo. A photo that
   failed is asked for again after ten minutes (the wait doubles on each failure,
   up to an hour), and the window re-checks when you come back to it. A photo that cannot load is logged once, with the reason.
-- **Phone**: **Collaboration → Calls** lists incoming calls, your active
+- **Phone**: the **Calls** segment of the **People** tab (or **Collaboration → Calls**) lists incoming calls, your active
   contacts and recent history. The phone calls one person at a time, voice
   first; turn the camera on during the call. Leaving the screen or sending the
   app to the background hangs up — except while you share your screen, when
