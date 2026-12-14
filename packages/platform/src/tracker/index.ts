@@ -8,6 +8,8 @@ export * from "./github/errors.js";
 export * from "./git/installation.js";
 export * from "./git/run.js";
 export * from "./git/version.js";
+export * from "./mirror/mirror-errors.js";
+export * from "./mirror/mirror-git.js";
 export * from "./process/run-command.js";
 export * from "./settings/access-checks.js";
 export * from "./settings/account-profiles.js";
