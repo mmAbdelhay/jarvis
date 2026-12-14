@@ -1113,6 +1113,69 @@ describe("mirror", () => {
     expect(store.point(pointId)?.title).toBe("Mine");
   });
 
+  it("after Stop sharing, sharing the same point again reaches a member who kept the stopped copy", () => {
+    const { root, pointId } = mirrorOf();
+    deliver("alice", { readable: "stopped", unshared: true }, root, TID);
+    const kept = store.points().filter((p) => p.parentId === pointId);
+    // The stopped copy keeps its content under ids of its own.
+    expect(kept.map((p) => p.title).sort()).toEqual(["a", "b"]);
+    expect(kept.map((p) => p.id)).not.toContain("subA");
+    expect(kept.map((p) => p.id)).not.toContain("subB");
+    const T2 = "U".repeat(22);
+    const again = deliver(
+      "alice",
+      { readable: "alice shared", owner: "alice", snap: rootSnap() },
+      undefined,
+      T2,
+    );
+    expect(again.res.handled).toBe(true);
+    const fresh = store.shareByTask(T2);
+    expect(fresh).toMatchObject({ role: "mirror", state: "active" });
+    const subs = store.points().filter((p) => p.parentId === fresh?.pointId);
+    expect(subs.map((p) => p.id).sort()).toEqual(["subA", "subB"]);
+    expect(store.shareByTask(TID)).toMatchObject({ state: "unshared" });
+    expect(store.points().filter((p) => p.parentId === pointId)).toHaveLength(2);
+  });
+
+  it("a stopped copy archived before the fix still gives way to a new root", () => {
+    const { pointId } = mirrorOf();
+    // As an older build left it: unshared, children still under the owner's ids.
+    const share = store.shareByTask(TID) as NonNullable<ReturnType<typeof store.shareByTask>>;
+    store.putShare({ ...share, state: "unshared" });
+    const T2 = "V".repeat(22);
+    const again = deliver(
+      "alice",
+      { readable: "alice shared", owner: "alice", snap: rootSnap() },
+      undefined,
+      T2,
+    );
+    expect(again.res.handled).toBe(true);
+    const fresh = store.shareByTask(T2);
+    expect(fresh).toMatchObject({ role: "mirror", state: "active" });
+    expect(
+      store
+        .points()
+        .filter((p) => p.parentId === fresh?.pointId)
+        .map((p) => p.id)
+        .sort(),
+    ).toEqual(["subA", "subB"]);
+    expect(store.points().filter((p) => p.parentId === pointId)).toHaveLength(2);
+  });
+
+  it("a root whose sub-task ids belong to a live point is still refused", () => {
+    const { pointId } = mirrorOf();
+    const T2 = "W".repeat(22);
+    deliver("alice", { readable: "alice shared", owner: "alice", snap: rootSnap() }, undefined, T2);
+    expect(store.shareByTask(T2)).toBeUndefined();
+    expect(
+      store
+        .points()
+        .filter((p) => p.parentId === pointId)
+        .map((p) => p.id)
+        .sort(),
+    ).toEqual(["subA", "subB"]);
+  });
+
   it("an unshared marker from the owner archives the mirror and clears pending", async () => {
     const { root, pointId } = mirrorOf();
     await svc.forward(pointId, { set: "status", to: "doing" });

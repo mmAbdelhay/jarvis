@@ -267,5 +267,58 @@ describe.skipIf(WINDOWS)("shared todos, two daemons over a real rendezvous and W
       role: "mirror",
       state: "unshared",
     });
-  }, 360_000);
+
+    // 8. Sharing it again after Stop sharing, owner "me": Bob (the owner of the stopped point)
+    // shares it with Alice, who still holds the stopped copy under the same sub-task ids. A new
+    // active mirror appears for her, sub-tasks included, and the stopped copy stays as it was.
+    const activeOf = async (login: string) => {
+      const snap = await snapshot(login);
+      const point = snap.points.find(
+        (p) =>
+          p.title === TITLE && p.parentId === undefined && snap.shares[p.id]?.state === "active",
+      );
+      const subs = point ? snap.points.filter((p) => p.parentId === point.id) : [];
+      return { snap, point, subs, share: point ? snap.shares[point.id] : undefined };
+    };
+    const second = await call<{ taskId: string; root: string }>("bob", "todos:share", {
+      pointId: bobPoint.id,
+      conv,
+      assignee: "alice",
+      owner: "me",
+    });
+    expect(second.root).not.toBe(shared.root);
+    const again = await until(
+      () => activeOf("alice"),
+      (v) => v.point !== undefined && v.subs.length === SUBS.length,
+      WAIT,
+    );
+    expect(again.share).toMatchObject({ role: "mirror", owner: "bob", assignee: "alice" });
+    expect(again.subs.map((x) => x.title).sort()).toEqual([...SUBS].sort());
+    const stopped = (await snapshot("alice")).points.filter(
+      (p) => p.title === TITLE && p.parentId === undefined,
+    );
+    expect(stopped).toHaveLength(2);
+
+    // 9. Stop again, then share with owner "assignee": Alice becomes the owner of a new copy.
+    await call("bob", "todos:unshare", { pointId: bobPoint.id });
+    await until(
+      async () => (await activeOf("alice")).point,
+      (p) => p === undefined,
+      WAIT,
+    );
+    await call("bob", "todos:share", {
+      pointId: bobPoint.id,
+      conv,
+      assignee: "alice",
+      owner: "assignee",
+    });
+    const handed = await until(
+      () => activeOf("alice"),
+      (v) => v.point !== undefined && v.subs.length === SUBS.length,
+      WAIT,
+    );
+    expect(handed.share).toMatchObject({ role: "owner", owner: "alice", assignee: "alice" });
+    expect(handed.subs.map((x) => x.title).sort()).toEqual([...SUBS].sort());
+    expect((await activeOf("bob")).share).toMatchObject({ role: "mirror", owner: "alice" });
+  }, 600_000);
 });

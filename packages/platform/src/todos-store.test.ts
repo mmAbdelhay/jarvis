@@ -472,4 +472,40 @@ describe("todo store shares", () => {
     expect(() => s.addPointWithId({ id: "x", listId: l.id, title: "  " })).toThrow();
     expect(s.point("x")).toBeUndefined();
   });
+
+  it("reidPoint gives a point a new id and keeps everything that hangs off it", () => {
+    const s = openStore();
+    const l = s.createList("Inbox");
+    s.addPointWithId({ id: "top", listId: l.id, title: "top" });
+    s.addPointWithId({
+      id: "kid",
+      listId: l.id,
+      parentId: "top",
+      title: "kid",
+      tags: ["api"],
+      notes: "n",
+    });
+    s.addPointWithId({ id: "grand", listId: l.id, parentId: "kid", title: "grand" });
+    s.updatePoint("kid", { status: "done" });
+    s.addComment("kid", "me", "private");
+    s.link({ pointId: "kid", sessionId: "sess", agentId: "a1" });
+    s.setSource("kid", { conv: "c", messageId: "m" });
+    s.reidPoint("kid", "kid2");
+    expect(s.point("kid")).toBeUndefined();
+    expect(s.point("kid2")).toMatchObject({
+      title: "kid",
+      status: "done",
+      parentId: "top",
+      tags: ["api"],
+      notes: "n",
+    });
+    expect(s.point("grand")?.parentId).toBe("kid2");
+    expect(s.comments("kid2").map((c) => c.text)).toEqual(["private"]);
+    expect(s.links("kid2")).toHaveLength(1);
+    expect(s.source("kid2")).toEqual({ conv: "c", messageId: "m" });
+    // Order among siblings and the point count are unchanged.
+    expect(s.points(l.id)).toHaveLength(3);
+    expect(() => s.reidPoint("kid2", "top")).toThrow(/already exists/);
+    expect(() => s.reidPoint("nope", "x")).toThrow(/no such point/);
+  });
 });

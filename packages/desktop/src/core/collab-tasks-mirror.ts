@@ -14,6 +14,7 @@ import {
   type TaskSnapshot,
 } from "@jarvis/core";
 import type { PointShare, TodoStore } from "@jarvis/platform";
+import { randomUUID } from "node:crypto";
 import type { TaskLineKey } from "./collab-tasks.js";
 
 export const RESYNC_GAP_MS = 60_000;
@@ -124,6 +125,28 @@ export function createMirror(ctx: MirrorCtx): Mirror {
     return { handled: true, quiet: !ctx.alert(next, by, before, snap, me, text) };
   };
 
+  /** Fresh ids for the direct sub-tasks of a point (content, comments and order kept). */
+  const reidChildren = (pointId: string): void => {
+    for (const c of store.points().filter((p) => p.parentId === pointId)) {
+      try {
+        store.reidPoint(c.id, randomUUID());
+      } catch (e) {
+        ctx.log(`sub-task ${c.id} of ${pointId} could not take a new id: ${String(e)}`);
+      }
+    }
+  };
+
+  /** The sub-task ids of `snap` that a stopped mirror's children hold, when nothing else does. */
+  const staleHolders = (snap: TaskSnapshot): string[] | undefined => {
+    const held = snap.subtasks.map((t) => t.id).filter((id) => store.point(id) !== undefined);
+    const stale = held.filter((id) => {
+      const parent = store.point(id)?.parentId;
+      const sh = parent === undefined ? undefined : store.share(parent);
+      return sh?.role === "mirror" && sh.state === "unshared";
+    });
+    return stale.length === held.length ? stale : undefined;
+  };
+
   const onSnapshot: Mirror["onSnapshot"] = (s, msg, sender, me) => {
     // The caller checked the sender (the owner, or the old owner handing over).
     if (msg.snap === undefined) return IGNORED;
@@ -137,6 +160,9 @@ export function createMirror(ctx: MirrorCtx): Mirror {
       const cur = ctx.buildSnap(s);
       const archived: PointShare = { ...s, state: "unshared" };
       store.putShare(archived);
+      // A stopped copy stays in Shared, read-only. Its sub-tasks give up the owner's ids, so a
+      // later share of the same point (same ids) is not blocked by them.
+      reidChildren(s.pointId);
       clearPending(
         s.taskId,
         store.pending(s.taskId).map((p) => p.opId),
@@ -186,6 +212,18 @@ export function createMirror(ctx: MirrorCtx): Mirror {
       role,
       state: "active",
     };
+    // Sharing again after Stop sharing reuses the sub-task ids that stopped copies still hold
+    // (copies archived before they gave their ids up): those make room first.
+    const stale = staleHolders(snap);
+    if (stale !== undefined) {
+      for (const id of stale) {
+        try {
+          store.reidPoint(id, randomUUID());
+        } catch (e) {
+          ctx.log(`stopped sub-task ${id} could not take a new id: ${String(e)}`);
+        }
+      }
+    }
     if (!ctx.writable(draft, snap)) return IGNORED;
     let point: string | undefined;
     let share: PointShare;

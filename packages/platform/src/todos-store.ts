@@ -101,6 +101,9 @@ export type TodoStore = {
   source(pointId: string): { conv: string; messageId: string } | undefined;
   /** Like addPoint, but the point keeps the given id (mirror sub-tasks). */
   addPointWithId(p: NewPoint & { id: string }): Point;
+  /** Gives a point a new id, keeping its place and everything attached to it (children,
+   *  comments, session links, tags, source). */
+  reidPoint(id: string, newId: string): void;
   close(): void;
 };
 
@@ -460,6 +463,28 @@ export function createTodoStore(
 
     addPointWithId(input) {
       return insertPoint(input, input.id);
+    },
+
+    reidPoint(id, to) {
+      inTransaction(() => {
+        pointRow(id);
+        if (get("SELECT 1 FROM points WHERE id = ?", to)) {
+          throw new TodoInputError(`point already exists: ${to}`);
+        }
+        // The references are rewritten one by one: checked at commit, not row by row.
+        run("PRAGMA defer_foreign_keys = ON");
+        run("UPDATE points SET id = ? WHERE id = ?", to, id);
+        run("UPDATE points SET parentId = ? WHERE parentId = ?", to, id);
+        for (const table of [
+          "comments",
+          "session_links",
+          "point_tags",
+          "point_shares",
+          "point_sources",
+        ]) {
+          run(`UPDATE ${table} SET pointId = ? WHERE pointId = ?`, to, id);
+        }
+      });
     },
 
     updatePoint(id, patch) {
