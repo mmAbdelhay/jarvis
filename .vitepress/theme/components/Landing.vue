@@ -28,9 +28,9 @@ useReveal(root);
           </p>
           <div class="cta">
             <DownloadButton />
-            <a class="btn ghost" :href="withBase('/docs/guide/installation')">Read the docs</a>
+            <a class="btn ghost" :href="withBase('/docs/start/what-is-jarvis')">Read the docs</a>
           </div>
-          <div class="os">Free &amp; open source · macOS · Linux · Android</div>
+          <div class="os">Free &amp; open source · macOS (Apple Silicon) · Linux · Android</div>
         </div>
         <HeroCore />
       </div>

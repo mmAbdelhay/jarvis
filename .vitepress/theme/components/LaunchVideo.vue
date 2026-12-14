@@ -24,7 +24,7 @@ function play() {
         </div>
         <div class="tour-txt">
           <div class="eyebrow">The tour</div>
-          <h2>New in 0.2 and 0.3</h2>
+          <h2>What you'll see</h2>
           <ul>
             <li><b>Chat and calls</b> with the developers on your project, peer-to-peer. <em>0.2</em></li>
             <li><b>Agent rooms</b> where agents on the same project talk to each other. <em>0.2</em></li>

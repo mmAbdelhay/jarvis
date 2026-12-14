@@ -31,7 +31,7 @@ const features = [
     title: "Just talk",
     img: voice,
     alt: "The Dashboard Conversation panel and Sessions list.",
-    body: "⌥Space talks to the brain in English or Arabic. It matches what you say to your real projects and sessions, or sends your words straight to an agent.",
+    body: "⌥Space talks to Jarvis in English or Arabic. It matches what you say to your real projects and sessions, or sends your words straight to an agent.",
   },
   {
     tag: "Workspace",
@@ -39,7 +39,7 @@ const features = [
     img: workspace,
     clip: workspaceClip,
     alt: "The Workspace: tabs and a Terminal with command blocks and a file sidebar.",
-    body: "Editor, database client, API client, cluster browser and a Warp-style terminal, as tabs beside your agents.",
+    body: "Editor, database client, API client, cluster browser and a terminal with command blocks, as tabs beside your agents.",
   },
   {
     tag: "People",
@@ -47,7 +47,7 @@ const features = [
     img: chat,
     clip: chatClip,
     alt: "A direct message with a shared task card and a PR thread chip.",
-    body: "Threads, files, voice notes, and voice, video and screen share for up to 4 people. Delivered even when they were offline.",
+    body: "Threads, files, voice notes, and voice, video and screen share for up to 4 people. A message to someone offline is delivered when you are both back online.",
   },
   {
     tag: "New in 0.3",

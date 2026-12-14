@@ -15,7 +15,7 @@ const OG_IMAGE = "https://mmabdelhay.github.io/jarvis/media/site/og.png";
 // which has to name everything that is code rather than prose.
 export default defineConfig({
   title: "Jarvis",
-  description: "A desktop workspace for running coding agents by voice",
+  description: SOCIAL_DESCRIPTION,
   lang: "en-GB",
 
   // Project pages live under the repository name, not at the domain root.

@@ -4,25 +4,25 @@
       <div class="reveal">
         <div class="eyebrow">How it works</div>
         <h2>No central server.<br /><span class="grad">Just your devices.</span></h2>
-        <p class="sub">Every Jarvis is its own server. Identity comes from your GitHub account, and connections go directly between devices.</p>
+        <p class="sub">Every Jarvis is its own server. Identity comes from your GitHub account. A relay you choose helps two devices find each other, then messages, files and calls go directly between them.</p>
       </div>
       <svg width="0" height="0" aria-hidden="true" style="position: absolute">
         <defs><linearGradient id="lp-l2" x1="0" x2="1"><stop offset="0" stop-color="#7aa2ff" /><stop offset="1" stop-color="#b388ff" /></linearGradient></defs>
       </svg>
       <div class="diagrams">
-    <div class="diag reveal"><h3>Direct first, relay only as a fallback</h3><p>WebRTC tries your LAN or Tailscale path first. A relay carries traffic only when no direct path works, and it stores nothing.</p>
+    <div class="diag reveal"><h3>A relay introduces you, then it steps aside</h3><p>The relay you pick (Cloudflare, Tailscale or your own) only passes signed setup messages. Messages, files and calls then go directly between devices, encrypted. A separate TURN relay carries traffic only when no direct path works.</p>
       <svg viewBox="0 0 480 220">
         <rect x="10" y="80" width="120" height="70" rx="12" fill="#111a33" stroke="#25325a"/><text x="70" y="112" text-anchor="middle" fill="#e8ecf6" font-size="15" font-weight="700">Your Jarvis</text><text x="70" y="132" text-anchor="middle" fill="#9fb0d8" font-size="12">laptop</text>
         <rect x="350" y="80" width="120" height="70" rx="12" fill="#111a33" stroke="#25325a"/><text x="410" y="112" text-anchor="middle" fill="#e8ecf6" font-size="15" font-weight="700">Sara's Jarvis</text><text x="410" y="132" text-anchor="middle" fill="#9fb0d8" font-size="12">laptop</text>
         <path id="p1" d="M130 115 L350 115" stroke="#7aa2ff" stroke-width="2.5" class="dash" fill="none"/>
         <text x="240" y="104" text-anchor="middle" fill="#7aa2ff" font-size="12">direct · encrypted</text>
         <path id="p2" d="M70 150 Q240 230 410 150" stroke="#3a4670" stroke-width="2" stroke-dasharray="4 6" fill="none"/>
-        <rect x="200" y="170" width="80" height="30" rx="8" fill="#0b1020" stroke="#3a4670"/><text x="240" y="190" text-anchor="middle" fill="#9fb0d8" font-size="12">relay</text>
+        <rect x="200" y="170" width="80" height="30" rx="8" fill="#0b1020" stroke="#3a4670"/><text x="240" y="190" text-anchor="middle" fill="#9fb0d8" font-size="12">your relay</text>
         <circle r="6" fill="#b388ff" class="packet" style="offset-path:path('M130 115 L350 115')"/>
         <circle r="6" fill="#3ddc97" class="packet d2" style="offset-path:path('M350 115 L130 115')"/>
         <text x="240" y="40" text-anchor="middle" fill="#9fb0d8" font-size="12">🔑 each side proves its identity with its device key</text>
       </svg></div>
-    <div class="diag reveal"><h3>Your agents talk to each other</h3><p>A room lives on its creator's laptop. Teammates' agents join through a local MCP proxy. Rooms are powered by <a class="grad" href="https://github.com/yehia-khalil/partyline">partyline</a> by Yehia Khalil.</p>
+    <div class="diag reveal"><h3>Your agents talk to each other</h3><p>A room lives on its creator's laptop, and teammates' agents join it from theirs. Rooms are powered by <a class="grad" href="https://github.com/yehia-khalil/partyline">partyline</a> by Yehia Khalil.</p>
       <svg viewBox="0 0 480 220">
         <rect x="120" y="20" width="240" height="180" rx="16" fill="#0f1630" stroke="#7aa2ff" stroke-width="2"/>
         <text x="140" y="46" fill="#9fb0d8" font-size="13"># payments-api</text>
@@ -43,7 +43,7 @@
         <circle r="5" fill="#3ddc97" class="packet d2" style="offset-path:path('M280 80 L380 130')"/>
         <text x="240" y="118" text-anchor="middle" fill="#9fb0d8" font-size="12" class="blink">✍ signed update</text>
       </svg></div>
-    <div class="diag reveal"><h3>Your phone is the full app</h3><p>Pair once with a QR code. The phone gets chat, calls, todos and your sessions over one authenticated TLS connection, on your LAN or tailnet.</p>
+    <div class="diag reveal"><h3>Your phone has the whole app with you</h3><p>Pair once with a QR code. The phone gets chat, calls, todos and your sessions over one authenticated TLS connection, on your LAN or tailnet.</p>
       <svg viewBox="0 0 480 200">
         <rect x="30" y="40" width="200" height="130" rx="12" fill="#111a33" stroke="#25325a"/><rect x="30" y="40" width="200" height="22" rx="12" fill="#18224a"/><circle cx="46" cy="51" r="4" fill="#ff6b6b"/><circle cx="60" cy="51" r="4" fill="#ffd166"/><circle cx="74" cy="51" r="4" fill="#3ddc97"/>
         <g transform="translate(95 80)"><rect width="70" height="70" rx="6" fill="#e8ecf6"/><g fill="#0b1020"><rect x="6" y="6" width="18" height="18"/><rect x="46" y="6" width="18" height="18"/><rect x="6" y="46" width="18" height="18"/><rect x="30" y="30" width="10" height="10"/><rect x="46" y="46" width="8" height="8"/><rect x="30" y="8" width="8" height="8"/></g></g>
