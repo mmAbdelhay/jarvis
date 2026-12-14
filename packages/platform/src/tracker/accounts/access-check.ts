@@ -5,12 +5,16 @@ import type {
   Repository,
   RepositoryAccessCheck,
 } from "@jarvis/core/tracker";
+import { parseSshRemote } from "@jarvis/core/tracker";
 
 import { GitError, runGit } from "../git/run.js";
+import { createGitHubClient } from "../github/client.js";
+import { GitHubApiError } from "../github/errors.js";
 import type { GitHubApiErrorKind } from "../github/errors.js";
-import { buildEnvironment } from "../process/run-command.js";
+import { buildEnvironment, runCommand } from "../process/run-command.js";
+import type { CommandRunner } from "../process/run-command.js";
 
-import { outputExcerpt } from "./ssh.js";
+import { outputExcerpt, probeSshLogin } from "./ssh.js";
 import type { SshProbeResult } from "./ssh.js";
 
 /** What a check finds, before it's stored. `userId` feeds the noreply identity; it isn't stored. */
@@ -197,6 +201,22 @@ export const LS_REMOTE_SSH_COMMAND = "ssh -o BatchMode=yes -o ConnectTimeout=10"
 
 export const DEFAULT_LS_REMOTE_TIMEOUT_MILLISECONDS = 30_000;
 
+export interface RunAccessCheckOptions {
+  profile: Pick<AccountProfile, "githubLogin" | "sshHost">;
+  repository: Pick<Repository, "owner" | "name" | "remoteUrl">;
+  /** Resolved by the caller (`resolveProfileToken`). */
+  token: string;
+  runner?: CommandRunner | undefined;
+  fetch?: typeof globalThis.fetch | undefined;
+  githubBaseUrl?: string | undefined;
+  baseEnvironment?: NodeJS.ProcessEnv;
+  lsRemoteTimeoutMilliseconds?: number | undefined;
+  /** The host OS, from the entry point; passed on to the ssh probe and ls-remote. */
+  platform?: NodeJS.Platform | undefined;
+  /** Replaces the real `git ls-remote` (tests). */
+  listRemote?: ((remoteUrl: string) => Promise<RemoteOutcome>) | undefined;
+}
+
 /** The remote the tracker uses: the repo's override, else SSH through the profile's host. */
 export const repositoryRemoteUrl = (
   profile: Pick<AccountProfile, "sshHost">,
@@ -206,6 +226,16 @@ export const repositoryRemoteUrl = (
 
 // Hides credentials someone put into an https override URL.
 const redactUrl = (url: string) => url.replace(/\/\/[^/@\s]*@/u, "//***@");
+
+const toApiFailure = (error: unknown): ApiFailure =>
+  error instanceof GitHubApiError
+    ? {
+        kind: error.kind,
+        message: error.message,
+        ssoRequired: error.ssoRequired,
+        timedOut: error.timedOut,
+      }
+    : { kind: "unexpected-response", message: "the request failed unexpectedly." };
 
 export interface ListRemoteHeadsOptions {
   baseEnvironment?: NodeJS.ProcessEnv | undefined;
@@ -247,5 +277,73 @@ export const listRemoteHeads = async (
   }
 };
 
-// PR Tracker's runAccessCheck (API, SSH and ls-remote parts in parallel, then decideAccess)
-// needs the GitHub client, so it arrives with Task 6 together with its tests.
+/** Runs the API, SSH and ls-remote parts in parallel and decides. Never throws for a failed part. */
+export const runAccessCheck = async (
+  options: RunAccessCheckOptions,
+): Promise<AccessCheckResult> => {
+  const { profile, repository } = options;
+  const baseEnvironment = options.baseEnvironment ?? process.env;
+  const client = createGitHubClient({
+    token: options.token,
+    baseUrl: options.githubBaseUrl,
+    fetch: options.fetch,
+  });
+  const remoteUrl = repositoryRemoteUrl(profile, repository);
+  // Probe the host fetch and push will use, so an override can't pass on another account's key.
+  const sshRemote = parseSshRemote(remoteUrl);
+  const listRemote =
+    options.listRemote ??
+    ((url: string) =>
+      listRemoteHeads(url, {
+        baseEnvironment,
+        timeoutMilliseconds: options.lsRemoteTimeoutMilliseconds,
+        ...(options.platform === undefined ? {} : { platform: options.platform }),
+      }));
+
+  const [user, repositoryOutcome, ssh, remote] = await Promise.all([
+    client.getAuthenticatedUser().then(
+      (found): ApiUserOutcome => ({ ok: true, login: found.login, id: found.id }),
+      (error: unknown): ApiUserOutcome => ({ ok: false, error: toApiFailure(error) }),
+    ),
+    client.getRepository(repository.owner, repository.name).then(
+      (found): ApiRepositoryOutcome => ({
+        ok: true,
+        fullName: found.fullName,
+        canPush: found.permissions.push,
+      }),
+      (error: unknown): ApiRepositoryOutcome => ({ ok: false, error: toApiFailure(error) }),
+    ),
+    sshRemote === undefined
+      ? Promise.resolve<SshNotProbed>({
+          ok: false,
+          reason: "unsupported-remote",
+          message: "Not probed: the remote URL is not an SSH remote.",
+        })
+      : probeSshLogin(sshRemote.host, {
+          runner: options.runner ?? runCommand,
+          baseEnvironment,
+          // Same port and user as fetch and push, e.g. ssh.github.com:443 behind a firewall.
+          ...(sshRemote.port === undefined ? {} : { port: sshRemote.port }),
+          ...(sshRemote.user === undefined ? {} : { user: sshRemote.user }),
+          ...(options.platform === undefined ? {} : { platform: options.platform }),
+        }),
+    sshRemote === undefined
+      ? Promise.resolve<RemoteOutcome>({
+          ok: false,
+          reason: "unsupported-remote",
+          message: `${redactUrl(remoteUrl)} is not an SSH remote: only SSH remotes are supported (git@host:owner/name.git or ssh://git@host/owner/name.git).`,
+        })
+      : listRemote(remoteUrl),
+  ]);
+
+  return decideAccess({
+    profileLogin: profile.githubLogin,
+    sshHost: sshRemote?.host ?? profile.sshHost,
+    owner: repository.owner,
+    name: repository.name,
+    user,
+    repository: repositoryOutcome,
+    ssh,
+    remote,
+  });
+};
