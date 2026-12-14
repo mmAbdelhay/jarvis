@@ -11,6 +11,9 @@ export default defineConfig({
       "@jarvis/partyline-host": fileURLToPath(
         new URL("./packages/partyline-host/src/index.ts", import.meta.url),
       ),
+      "@jarvis/platform/tracker": fileURLToPath(
+        new URL("./packages/platform/src/tracker/index.ts", import.meta.url),
+      ),
       "@jarvis/platform": fileURLToPath(
         new URL("./packages/platform/src/index.ts", import.meta.url),
       ),
