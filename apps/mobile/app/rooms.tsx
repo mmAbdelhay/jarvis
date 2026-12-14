@@ -5,6 +5,7 @@
 // Creating and joining rooms, room join requests, "Ask my agent", "New task" and "Invite" stay
 // on the laptop (R-A2-2), so there are no such buttons here. Everything is rendered as <Text>.
 
+import { useTimeFormat } from "@/lib/use-time-format";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -64,6 +65,7 @@ function roomLabel(room: RoomSummary, language: Language): string {
 type Segment = "stream" | "tasks" | "members";
 
 function RoomsScreen() {
+  useTimeFormat();
   const language = useLanguage();
   const client = useRpcClient();
   const store = useMemo(() => createRoomsStore({ client, appState: AppState }), [client]);

@@ -308,6 +308,26 @@ tailscale serve --tcp=7717 off
 tailscale serve --tcp=7718 off
 ```
 
+## Notifications do not appear on a Mac
+
+Jarvis is signed ad hoc at build time with its own identifier
+(`com.jarvis.desktop`), which macOS needs before it delivers notifications. If
+nothing appears:
+
+1. Open **Settings → Collaboration → Chat → Send a test notification**. If macOS
+   refuses it, the card says so.
+2. Open **System Settings → Notifications → Jarvis** and turn on **Allow
+   notifications** (Banners or Alerts). macOS asks the first time a
+   notification is shown; if you dismissed that, turn it on here. After an
+   update the prompt can return once.
+3. Check **Focus** (Do Not Disturb in macOS) and Jarvis's own status: **Do not
+   disturb** shows no message notifications, **Busy** shows them silently.
+4. Still nothing: `codesign -dv /Applications/Jarvis.app` must print
+   `Identifier=com.jarvis.desktop` and `codesign --verify --deep --strict` must
+   pass. A copy that prints `Identifier=Electron` was not signed properly;
+   install the current release again. Refused notifications are also logged as
+   `notification not delivered: …`.
+
 ## On Windows, `claude` is not recognised in a terminal
 
 The CLI is installed somewhere PATH does not name — usually

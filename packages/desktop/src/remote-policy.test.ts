@@ -58,6 +58,16 @@ describe("remote policy", () => {
     "plans:openLink",
     // Reviews: opens the laptop's own browser.
     "reviews:openOnGithub",
+    // Todos: lists, deletes, comment edits and session links wait for the phone PR.
+    "todos:createList",
+    "todos:renameList",
+    "todos:deleteList",
+    "todos:deletePoint",
+    "todos:editComment",
+    "todos:deleteComment",
+    "todos:link",
+    "todos:unlink",
+    "todos:pointsForSession",
     // The file sidebar's "Open in editor" for a folder: opens a tab on the
     // laptop, like terminal:openFile.
     "terminal:openFolder",
@@ -215,6 +225,8 @@ describe("remote policy", () => {
     "collab:previewInvite",
     "collab:acceptInvite",
     "collab:photo",
+    "collab:activity",
+    "collab:activityRead",
   ];
   it("makes exactly the listed collab channels remote", () => {
     const remote = Object.entries(CHANNEL_POLICY)
@@ -333,6 +345,13 @@ describe("remote policy", () => {
         "chat:send",
         "chat:sendToAgent",
         "chat:markRead",
+        "chat:threads",
+        "chat:markThreadRead",
+        "chat:markThreadsRead",
+        "chat:prThreads",
+        "chat:taskThreads",
+        "chat:prTrack",
+        "chat:prSetState",
         // Beta 6: the phone's chat header leaves an offline contact a missed call.
         "chat:offlineCall",
         // Beta 2 chat parity: the phone's own chat actions on messages, send later, GIF search,
@@ -361,6 +380,7 @@ describe("remote policy", () => {
     for (const c of [
       "files:pick",
       "files:offerClip",
+      "files:offerData",
       "chat:armClip",
       "chat:gifMedia",
       "collab:setGiphyKey",
@@ -422,6 +442,13 @@ describe("remote policy", () => {
     ["files:list", "never"],
     ["chat:send", "always"],
     ["chat:markRead", "always"],
+    ["chat:threads", "never"],
+    ["chat:markThreadRead", "always"],
+    ["chat:markThreadsRead", "always"],
+    ["chat:prThreads", "never"],
+    ["chat:taskThreads", "never"],
+    ["chat:prTrack", "always"],
+    ["chat:prSetState", "always"],
     ["files:accept", "always"],
     ["files:decline", "always"],
     ["rooms:messages", "never"],
@@ -436,6 +463,8 @@ describe("remote policy", () => {
     ["collab:decline", "always"],
     ["collab:acceptInvite", "always"],
     ["collab:photo", "never"],
+    ["collab:activity", "never"],
+    ["collab:activityRead", "always"],
     ["call:status", "never"],
     ["call:start", "always"],
     ["call:accept", "always"],
@@ -508,6 +537,37 @@ describe("reviews:* policy", () => {
     expect(REMOTE_EFFECT[channel as keyof typeof REMOTE_EFFECT]).toBe("mutate");
     expect(auditPolicyFor(channel, () => false)).toBe("always");
   });
+});
+
+describe("shared todos policy", () => {
+  it.each([
+    ["todos:share", "mutate"],
+    ["todos:assign", "mutate"],
+    ["todos:makeOwner", "mutate"],
+    ["todos:unshare", "mutate"],
+    ["todos:fromMessage", "mutate"],
+    ["todos:shareTargets", "read"],
+    ["chat:taskThreads", "read"],
+  ] as const)("allows %s remotely, classified %s", (channel, effect) => {
+    expect(isRemoteAllowed(channel)).toBe(true);
+    expect(REMOTE_EFFECT[channel]).toBe(effect);
+  });
+});
+
+describe("todos:* policy", () => {
+  it.each(["todos:snapshot", "todos:detail"])("allows %s remotely as a read", (channel) => {
+    expect(isRemoteAllowed(channel)).toBe(true);
+    expect(REMOTE_EFFECT[channel as keyof typeof REMOTE_EFFECT]).toBe("read");
+  });
+
+  it.each(["todos:quickAdd", "todos:addPoint", "todos:updatePoint", "todos:addComment"])(
+    "allows %s remotely and audits it as a mutation",
+    (channel) => {
+      expect(isRemoteAllowed(channel)).toBe(true);
+      expect(REMOTE_EFFECT[channel as keyof typeof REMOTE_EFFECT]).toBe("mutate");
+      expect(auditPolicyFor(channel, () => false)).toBe("always");
+    },
+  );
 });
 
 // The phone's chat view of a terminal pane: a read, a verified prompt

@@ -9,6 +9,8 @@ export type CollabAlert = {
   body: string;
   /** The conversation a click opens (messages). */
   conv?: string;
+  /** A reply's thread: a click opens that thread's panel in `conv`. */
+  thread?: string;
   /** The contact a click opens (missed calls, "is online"), or the caller. */
   login?: string;
   /** The call (incoming call, its end). */

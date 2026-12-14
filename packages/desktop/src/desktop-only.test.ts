@@ -84,7 +84,7 @@ describe("desktop-only registrations", () => {
 
   // Beta 5: which conversation is in sight, and the test notification, go to main's alerts.
   it("routes chat:viewing and collab:testNotification to the native alerts", async () => {
-    const alerts = { setViewing: vi.fn(), test: vi.fn(() => true) };
+    const alerts = { setViewing: vi.fn(), test: vi.fn(async () => ({ supported: true })) };
     const handle = vi.fn();
     registerDesktopOnly({ ...fakeDesktopDeps(), alerts, handle });
     const listener = (channel: string) =>
@@ -93,11 +93,13 @@ describe("desktop-only registrations", () => {
         ...args: unknown[]
       ) => Promise<unknown>;
     await listener("chat:viewing")({}, { conv: "d1" });
-    expect(alerts.setViewing).toHaveBeenLastCalledWith("d1");
-    await listener("chat:viewing")({}, { conv: null });
-    expect(alerts.setViewing).toHaveBeenLastCalledWith(undefined);
+    expect(alerts.setViewing).toHaveBeenLastCalledWith("d1", undefined);
+    await listener("chat:viewing")({}, { conv: "d1", thread: "t1" });
+    expect(alerts.setViewing).toHaveBeenLastCalledWith("d1", "t1");
+    await listener("chat:viewing")({}, { conv: null, thread: "t1" });
+    expect(alerts.setViewing).toHaveBeenLastCalledWith(undefined, undefined);
     await listener("chat:viewing")({}, { conv: "x".repeat(65) });
-    expect(alerts.setViewing).toHaveBeenLastCalledWith(undefined);
+    expect(alerts.setViewing).toHaveBeenLastCalledWith(undefined, undefined);
     expect(await listener("collab:testNotification")({})).toEqual({ supported: true });
   });
 

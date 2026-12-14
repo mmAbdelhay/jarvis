@@ -2,6 +2,7 @@
 // separators, grouping of one sender's messages within 5 minutes, thread replies kept out of the
 // main feed, the receipt line under my last message, and who the 1:1 header is about.
 
+import { isMarkersOnly } from "./chat-markup";
 import type { ChatMessage, ChatState, ChatSummary, Transfer } from "./chat-store";
 import { formatSize, receiptOf } from "./chat-store";
 import { dayLabel, hhmm } from "./collab-ui";
@@ -42,10 +43,13 @@ export function chatRows(
   language: Language,
   opts: { thread?: string } = {},
 ): ChatRow[] {
-  const messages = all.filter((m) =>
-    opts.thread === undefined
-      ? m.thread === undefined
-      : m.id === opts.thread || m.thread === opts.thread,
+  const messages = all.filter(
+    (m) =>
+      (opts.thread === undefined
+        ? m.thread === undefined
+        : m.id === opts.thread || m.thread === opts.thread) &&
+      // Nothing but marker lines: nothing to show (a thread's first message stays as its anchor).
+      (m.id === opts.thread || (m.replies ?? 0) > 0 || !isMarkersOnly(m.text)),
   );
   const rows: ChatRow[] = [];
   let lastDay: string | undefined;

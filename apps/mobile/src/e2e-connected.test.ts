@@ -99,6 +99,7 @@ function setup(foreground: () => boolean = () => true) {
     "collab:requests": [],
     "work:cards": { cards: [], shares: [], viewing: [], grants: [], sent: [] },
     "chat:list": conversation(0),
+    "chat:threads": [],
   };
   return { client, socket, shown, cancelled, notifier, reads };
 }

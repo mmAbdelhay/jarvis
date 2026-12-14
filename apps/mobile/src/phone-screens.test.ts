@@ -36,8 +36,9 @@ describe("Collaboration screen", () => {
 
 describe("People", () => {
   const source = read("app", "(tabs)", "people.tsx");
-  it("has Chats, Calls and Groups segments at the top", () => {
-    expect(source).toMatch(/\["chats", "calls", "groups"\]/);
+  it("has Chats, Calls, Groups and Threads segments at the top", () => {
+    expect(source).toMatch(/PEOPLE_SEGMENTS\.map/);
+    expect(source).toMatch(/<ThreadsList/);
     expect(source).toMatch(/people\.seg\./);
   });
   it("my avatar opens the status sheet, with the status in its label", () => {

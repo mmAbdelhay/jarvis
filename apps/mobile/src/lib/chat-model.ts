@@ -78,9 +78,11 @@ export type MessageAction =
   | "react"
   | "thread"
   | "askAgent"
+  | "trackPr"
   | "pin"
   | "unpin"
   | "copy"
+  | "addTodo"
   | "edit"
   | "delete";
 
@@ -90,12 +92,19 @@ export function messageActions(
   m: ChatMessage,
   opts: { inThread: boolean; editable: boolean; canAskAgent: boolean },
 ): MessageAction[] {
-  if (m.deleted) return [];
+  // A shared-task line is a status note, not a message to act on.
+  if (m.deleted || m.taskLine !== undefined) return [];
   const out: MessageAction[] = ["react"];
   if (!opts.inThread) out.push("thread");
   if (opts.canAskAgent) out.push("askAgent");
+  // A PR link (not yet tracked) can become a PR review thread.
+  if (!opts.inThread && m.pr !== undefined && (m.pr.mode === "none" || m.pr.mode === "stopped")) {
+    out.push("trackPr");
+  }
   out.push(m.pinned ? "unpin" : "pin");
   if (m.att === undefined) out.push("copy");
+  // Every message that still exists can become a todo (the laptop refuses what has no text).
+  out.push("addTodo");
   if (m.mine) {
     if (opts.editable) out.push("edit");
     out.push("delete");
@@ -103,12 +112,15 @@ export function messageActions(
   return out;
 }
 
-/** A message the author may edit: plain text of their own (no file, GIF or agent line). */
+/** A message the author may edit: plain text of their own (no file, GIF, agent line or shared-task card or line). */
 export function isEditable(m: ChatMessage): boolean {
   return (
     m.mine &&
     !m.deleted &&
     m.att === undefined &&
+    m.prMarker === undefined &&
+    m.taskLine === undefined &&
+    m.task === undefined &&
     !/^\[GIF \d/.test(m.text) &&
     !m.text.startsWith("[Agent reply ")
   );

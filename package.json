@@ -19,7 +19,8 @@
     "test:watch": "vitest",
     "typecheck": "tsc -b",
     "typecheck:mobile": "pnpm --dir apps/mobile exec tsc --noEmit -p tsconfig.json",
-    "typecheck:all": "pnpm run typecheck && pnpm run typecheck:mobile"
+    "typecheck:all": "pnpm run typecheck && pnpm run typecheck:mobile",
+    "sim": "node packages/desktop/scripts/sim/sim-cli.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.13",

@@ -10,6 +10,8 @@ import { describe, expect, it, vi } from "vitest";
 import {
   parseAgentReply,
   applyFormat,
+  hideMarkerLines,
+  isMarkersOnly,
   parseAttachmentLine,
   MARKUP_MAX_CHARS,
   MAX_NODES,
@@ -273,5 +275,17 @@ describe("agent reply lines", () => {
     });
     expect(parseAgentReply("[Agent reply x] hi")).toBeUndefined();
     expect(parseAgentReply("hello [Agent reply msg_ABCDEFGH1234]\nhi")).toBeUndefined();
+  });
+});
+
+describe("marker lines", () => {
+  it("are hidden in the parsed tree, plain text and rendered bubble", () => {
+    expect(hideMarkerLines("a\njarvis-todo:x1\nb")).toBe("a\nb");
+    expect(plainText("Shared a todo\njarvis-todo:x1")).toBe("Shared a todo");
+    expect(render("Shared a todo\njarvis-todo:x1").textContent).toBe("Shared a todo");
+    expect(render("jarvis-todo:x1").textContent).toBe("");
+    expect(plainText("jarvis-todo:x1")).toBe("");
+    expect(isMarkersOnly("jarvis-todo:x1\njarvis-a:b")).toBe(true);
+    expect(isMarkersOnly("hello")).toBe(false);
   });
 });

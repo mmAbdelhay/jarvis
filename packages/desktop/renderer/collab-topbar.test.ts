@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { setUnreadTotal } from "./chat-unread.js";
 import { mountCollabTopbar } from "./collab-topbar.js";
+import { showView } from "./views.js";
 
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 6; i++) await Promise.resolve();
@@ -73,6 +75,23 @@ describe("collab top bar", () => {
     expect(stack.hidden).toBe(false);
     expect(stack.querySelectorAll(".collab-av").length).toBe(3);
     expect(stack.querySelector(".presence-more")?.textContent).toBe("4 online");
+  });
+
+  it("shows unread chat messages on the stack while People is not the active tab", async () => {
+    const { api } = build({ collabPresence: vi.fn(async () => ({})) });
+    mountCollabTopbar(api as never, { onInbox: () => {} });
+    await flush();
+    const stack = document.getElementById("presence-stack") as HTMLElement;
+    expect(stack.hidden).toBe(true);
+    setUnreadTotal(4);
+    expect(stack.hidden).toBe(false);
+    expect(stack.querySelector(".presence-unread")?.textContent).toBe("4");
+    expect(stack.querySelector(".presence-unread")?.getAttribute("aria-label")).toBe("4 unread");
+    showView("people");
+    expect(stack.hidden).toBe(true);
+    showView("dashboard");
+    setUnreadTotal(0);
+    expect(stack.querySelector(".presence-unread")).toBeNull();
   });
 
   it("hides the stack when nobody is online and follows pushes", async () => {

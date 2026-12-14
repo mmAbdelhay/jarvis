@@ -168,7 +168,11 @@ export function ChangesScreen(props: {
       : (phoneHeader || split) && merged.length > 1
         ? `${selectedRow.summary} ▾`
         : selectedRow.summary;
-  const footerBottom = phoneHeader ? (keyboardHeight > 0 ? 10 : Math.max(insets.bottom, 26)) : 10;
+  // Android: the root view already reserves the nav bar (NavBarInset).
+  const footerBottom =
+    phoneHeader && keyboardHeight === 0 && Platform.OS !== "android"
+      ? Math.max(insets.bottom, 26)
+      : 10;
 
   const statusBlock = (
     <>

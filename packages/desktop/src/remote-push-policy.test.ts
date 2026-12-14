@@ -26,6 +26,7 @@ const DESKTOP_ONLY = new Set([
   "call:notificationAction",
   "call:captionModel",
   "window:appFocus",
+  "window:systemClock",
   "update:state",
   "machine:state",
   "office:changed",
@@ -113,6 +114,7 @@ describe("REMOTE_PUSH_POLICY", () => {
     expect(REMOTE_PUSH_POLICY["workspace:update"]).toEqual({ kind: "reliable" });
     expect(REMOTE_PUSH_POLICY["reviews:changed"]).toEqual({ kind: "reliable" });
     expect(REMOTE_PUSH_POLICY["awake:changed"]).toEqual({ kind: "reliable" });
+    expect(REMOTE_PUSH_POLICY["todos:changed"]).toEqual({ kind: "reliable" });
 
     const exitPolicy = REMOTE_PUSH_POLICY["terminal:exit"] as ReliablePolicy;
     expect(exitPolicy.kind).toBe("reliable");

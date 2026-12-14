@@ -4,6 +4,7 @@
 //
 // Logins come from GitHub and from other people: textContent only, after cleanText, in <bdi>.
 // The panel is built once; the search field is never rebuilt, so typing keeps focus.
+import { formatClock } from "./chat-prefs.js";
 import type { ContactState } from "@jarvis/core";
 import type { GithubPeople, GithubPersonRow } from "../src/core/collab-discovery.js";
 import type { RendererApi } from "../src/ipc.js";
@@ -37,8 +38,7 @@ const INVITE_DAYS = 7;
 
 type RowBusy = "connecting" | "sent" | "copied" | { error: string };
 
-const time = (ms: number): string =>
-  new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+const time = (ms: number): string => formatClock(ms);
 
 export function mountGithubFriends(
   api: GithubFriendsApi,

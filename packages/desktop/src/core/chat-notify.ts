@@ -6,7 +6,7 @@ export type ChatNotifyKind = "message" | "mention" | "file";
 
 export function chatNotification(
   login: string,
-  info: { name?: string; preview: string; conv?: string } | undefined,
+  info: { name?: string; preview: string; conv?: string; thread?: string } | undefined,
   kind: ChatNotifyKind,
   opts: { previews: boolean; pushDetails: boolean },
 ): { body: string; pushBody: string } {

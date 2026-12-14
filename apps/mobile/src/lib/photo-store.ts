@@ -40,7 +40,14 @@ export function createPhotoStore(deps: {
     try {
       const r = await deps.client.call(
         "collab:photo",
-        [{ login, ...(held?.rev === undefined ? {} : { have: held.rev }) }],
+        [
+          {
+            login,
+            ...(held?.rev === undefined ? {} : { have: held.rev }),
+            // A retry after a miss: the laptop may skip its own failure backoff for it.
+            ...(held?.failed === true ? { force: true } : {}),
+          },
+        ],
         { whenNotOpen: "reject" },
       );
       const v = r.ok ? r.value : undefined;

@@ -17,6 +17,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "@/components/Avatar";
+import { activityRoute } from "@/lib/activity-model";
 import { Icon } from "@/components/Icon";
 import { WidePanel } from "@/components/WidePanel";
 import { WideShell } from "@/components/WideShell";
@@ -30,6 +31,7 @@ import { useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
 import { useInbox } from "@/lib/use-inbox";
 import { useLayoutClass } from "@/lib/use-layout-class";
+import { ActivityList } from "@/screens/inbox/ActivityList";
 import { diffLines } from "@/lib/work-diff";
 import {
   createWorkStore,
@@ -61,6 +63,7 @@ function InboxScreen() {
   const [workView, setWorkView] = useState<WorkState>(work.get());
   const inbox = useInbox();
   const [refreshing, setRefreshing] = useState(false);
+  const [segment, setSegment] = useState<"requests" | "activity">("requests");
   const [now, setNow] = useState(Date.now());
   const { refresh: refreshInbox } = inbox;
   const insets = useSafeAreaInsets();
@@ -94,8 +97,8 @@ function InboxScreen() {
     setTimeout(() => setRefreshing(false), 250);
   }, [collab, work, refreshInbox]);
 
-  // The header shows the shared store's count, the same number as the People tab badge.
-  const count = inbox.count;
+  // The header counts what waits for an answer; the People tab badge adds unread Activity.
+  const count = inbox.waiting;
   const items = inboxItems(
     {
       requests: collabView.requests,
@@ -145,17 +148,51 @@ function InboxScreen() {
                 })}
         </Text>
       </View>
-      {error !== undefined && (
+      <View style={styles.seg} accessibilityRole="tablist">
+        {(["requests", "activity"] as const).map((seg) => (
+          <TouchableOpacity
+            key={seg}
+            style={[styles.segBtn, segment === seg && styles.segOn]}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: segment === seg }}
+            onPress={() => setSegment(seg)}
+          >
+            <Text style={[styles.segText, segment === seg && styles.segTextOn]}>
+              {t(language, `inbox.seg.${seg}`)}
+              {seg === "activity" && inbox.activityUnread > 0 ? ` ${inbox.activityUnread}` : ""}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+      {segment === "activity" && (
+        <ActivityList
+          language={language}
+          now={now}
+          unread={inbox.activityUnread}
+          tick={inbox.activityTick}
+          supported={inbox.activitySupported}
+          load={inbox.fetchActivity}
+          onMarkAll={() => void inbox.readAllActivity()}
+          onOpen={(entry) => {
+            if (!entry.read) void inbox.readActivity(entry.id);
+            const route = activityRoute(entry);
+            if (route !== undefined) router.push(route);
+            // A connect request is answered under Requests.
+            else if (entry.kind === "request") setSegment("requests");
+          }}
+        />
+      )}
+      {segment === "requests" && error !== undefined && (
         <Text selectable style={styles.error}>
           {t(language, error)}
         </Text>
       )}
-      {items.length === 0 && inbox.phase === "loading" && (
+      {segment === "requests" && items.length === 0 && inbox.phase === "loading" && (
         <Text style={styles.empty} accessibilityLiveRegion="polite">
           {t(language, "inbox.loading")}
         </Text>
       )}
-      {items.length === 0 && inbox.phase === "error" && (
+      {segment === "requests" && items.length === 0 && inbox.phase === "error" && (
         <View style={styles.emptyBlock}>
           <Text style={styles.empty}>{t(language, "inbox.loadFailed")}</Text>
           <TouchableOpacity style={styles.retryButton} accessibilityRole="button" onPress={refresh}>
@@ -163,32 +200,33 @@ function InboxScreen() {
           </TouchableOpacity>
         </View>
       )}
-      {items.length === 0 && inbox.phase === "ready" && (
+      {segment === "requests" && items.length === 0 && inbox.phase === "ready" && (
         <Text style={styles.empty}>{t(language, "inbox.empty")}</Text>
       )}
-      {items.map((item) => (
-        <Item
-          key={item.key}
-          item={item}
-          language={language}
-          now={now}
-          collabBusy={collabView.busy}
-          work={work}
-          workView={workView}
-          onApprove={(login) => void collab.approve(login)}
-          onDecline={(login) => void collab.decline(login)}
-          onCallBack={(login, kind) =>
-            router.push({ pathname: "/call", params: { to: login, kind } })
-          }
-          onMessage={(login, draft) =>
-            router.push({
-              pathname: "/chat",
-              params: draft === undefined ? { to: login } : { to: login, draft },
-            })
-          }
-          onDismiss={(key) => void inbox.dismissCall(key)}
-        />
-      ))}
+      {segment === "requests" &&
+        items.map((item) => (
+          <Item
+            key={item.key}
+            item={item}
+            language={language}
+            now={now}
+            collabBusy={collabView.busy}
+            work={work}
+            workView={workView}
+            onApprove={(login) => void collab.approve(login)}
+            onDecline={(login) => void collab.decline(login)}
+            onCallBack={(login, kind) =>
+              router.push({ pathname: "/call", params: { to: login, kind } })
+            }
+            onMessage={(login, draft) =>
+              router.push({
+                pathname: "/chat",
+                params: draft === undefined ? { to: login } : { to: login, draft },
+              })
+            }
+            onDismiss={(key) => void inbox.dismissCall(key)}
+          />
+        ))}
     </ScrollView>
   );
 }

@@ -32,6 +32,8 @@ import type { AuthChannel, PushKind } from "@jarvis/wire";
 import type { RemoteWebState } from "./remote-web.js";
 import type { RunningCounts, UpdateError } from "./updater.js";
 import type { AwakeStatus } from "./keep-awake.js";
+import type { TaskLoud } from "@jarvis/core";
+import type { TaskLineKey } from "./core/collab-tasks.js";
 
 export const PRIMARY_LANGUAGE = "en";
 
@@ -58,6 +60,112 @@ function splitOnNamePlaceholder(template: string): { before: string; after: stri
     after: template.slice(index + NAME_PLACEHOLDER.length),
   };
 }
+
+type Bi = { ar: string; en: string };
+
+const TASK_UI = {
+  shared: { en: "Shared", ar: "مشتركة" },
+  fromLogin: { en: "from @{login}", ar: "من @{login}" },
+  withLogin: { en: "with @{login}", ar: "مع @{login}" },
+  waiting: { en: "waiting", ar: "بالانتظار" },
+  cantReach: { en: "can't reach", ar: "لا يمكن الوصول" },
+  shareWith: { en: "Share with…", ar: "شارك مع…" },
+  makeOwner: { en: "Make owner", ar: "اجعله المالك" },
+  stopSharing: { en: "Stop sharing", ar: "أوقف المشاركة" },
+  addToTodos: { en: "Add to Todos", ar: "أضف إلى المهام" },
+  fromChat: { en: "From chat", ar: "من المحادثة" },
+  privateNotes: { en: "Private notes", ar: "ملاحظات خاصة" },
+  tasks: { en: "Tasks", ar: "المهام" },
+  waitingOnMe: { en: "Waiting on me", ar: "بانتظاري" },
+  waitingOnThem: { en: "Waiting on them", ar: "بانتظارهم" },
+  done: { en: "Done", ar: "منجزة" },
+  owner: { en: "Owner", ar: "المالك" },
+  makeLoginOwner: { en: "Make @{login} the owner", ar: "اجعل @{login} المالك" },
+  confirmStop: { en: "Stop sharing for everyone?", ar: "إيقاف المشاركة للجميع؟" },
+  you: { en: "you", ar: "أنت" },
+  assignee: { en: "Assignee", ar: "المُسنَد إليه" },
+  nobody: { en: "Nobody", ar: "لا أحد" },
+  source: { en: "Source", ar: "المصدر" },
+  stoppedSharing: { en: "Stopped sharing", ar: "توقفت المشاركة" },
+  stoppedNote: {
+    en: "Stopped sharing. This point is read-only.",
+    ar: "توقفت المشاركة. هذه المهمة للقراءة فقط.",
+  },
+  replyInThread: { en: "Reply in thread", ar: "الرد في النقاش" },
+  shareTitle: { en: 'Share "{title}"', ar: "مشاركة «{title}»" },
+  shareSub: {
+    en: "Posts a task card in the conversation you pick.",
+    ar: "ينشر بطاقة مهمة في المحادثة التي تختارها.",
+  },
+  directMessage: { en: "Direct message", ar: "رسالة مباشرة" },
+  group: { en: "Group", ar: "مجموعة" },
+  noConversations: {
+    en: "No conversations to share into yet.",
+    ar: "لا محادثات للمشاركة فيها بعد.",
+  },
+  assignTo: { en: "Assign to", ar: "أسند إلى" },
+  ownerMe: { en: "Me", ar: "أنا" },
+  ownerAssignee: { en: "The assignee", ar: "المُسنَد إليه" },
+  share: { en: "Share", ar: "شارك" },
+  shareAnyway: { en: "Share anyway", ar: "شارك على أي حال" },
+  deepTitle: { en: "Deeper sub-tasks stay private", ar: "المهام الفرعية الأعمق تبقى خاصة" },
+  task: { en: "Task", ar: "مهمة" },
+  statusLabel: { en: "Status", ar: "الحالة" },
+  statusTodo: { en: "To do", ar: "للتنفيذ" },
+  statusDoing: { en: "Doing", ar: "قيد التنفيذ" },
+  statusBlocked: { en: "Blocked", ar: "معلّقة" },
+  statusDone: { en: "Done", ar: "منجزة" },
+  due: { en: "Due", ar: "الموعد" },
+  fromYou: { en: "from you", ar: "منك" },
+  waitingOnYou: { en: "Waiting on you", ar: "بانتظارك" },
+  waitingOnLogin: { en: "Waiting on @{login}", ar: "بانتظار @{login}" },
+  notDelivered: {
+    en: "@{login} hasn't got this yet. It is delivered when they are back online.",
+    ar: "لم تصل هذه إلى @{login} بعد. تُسلَّم عندما يعود متصلًا.",
+  },
+  openInTodos: { en: "Open in Todos", ar: "افتح في المهام" },
+  assignEllipsis: { en: "Assign…", ar: "أسند…" },
+  subTasks: { en: "Sub-tasks", ar: "المهام الفرعية" },
+  addedToTodos: { en: "Added to Todos", ar: "أُضيفت إلى المهام" },
+  open: { en: "Open", ar: "افتح" },
+  noTasks: { en: "No tasks.", ar: "لا مهام." },
+  deepBody: {
+    en: "Only the first level of sub-tasks is shared. Deeper sub-tasks stay on your laptop and are not sent.",
+    ar: "يُشارَك المستوى الأول من المهام الفرعية فقط. الأعمق يبقى على جهازك ولا يُرسَل.",
+  },
+} satisfies Record<string, Bi>;
+export type TaskUiKey = keyof typeof TASK_UI;
+
+const TASK_REFUSALS = {
+  conv: { en: "You are not in that conversation.", ar: "لست في هذه المحادثة." },
+  assignee: { en: "That person is not in the conversation.", ar: "هذا الشخص ليس في المحادثة." },
+  unreachable: {
+    en: "Jarvis cannot reach that person.",
+    ar: "لا يستطيع جارفيس الوصول إلى هذا الشخص.",
+  },
+  shared: { en: "This point is already shared.", ar: "هذه المهمة مشتركة بالفعل." },
+  subtask: {
+    en: "A sub-task cannot be shared on its own.",
+    ar: "لا يمكن مشاركة مهمة فرعية وحدها.",
+  },
+  deep: {
+    en: "Only one level of sub-tasks is shared. Deeper ones stay private.",
+    ar: "يُشارَك مستوى واحد من المهام الفرعية. الأعمق يبقى خاصًا.",
+  },
+  notShared: { en: "This point is not shared.", ar: "هذه المهمة غير مشتركة." },
+  notOwner: { en: "Only the owner can do that.", ar: "المالك وحده يستطيع ذلك." },
+  self: { en: "Sign in to share.", ar: "سجّل الدخول للمشاركة." },
+  tooLarge: { en: "This point is too large to share.", ar: "هذه المهمة أكبر من أن تُشارَك." },
+  title: { en: "The title is too long to share.", ar: "العنوان أطول من أن يُشارَك." },
+  notes: { en: "The notes are too long to share.", ar: "الملاحظات أطول من أن تُشارَك." },
+  subtasks: { en: "Too many sub-tasks to share.", ar: "المهام الفرعية أكثر من أن تُشارَك." },
+  subTitle: {
+    en: "A sub-task title is too long to share.",
+    ar: "عنوان مهمة فرعية أطول من أن يُشارَك.",
+  },
+  tags: { en: "Too many tags to share.", ar: "الوسوم أكثر من أن تُشارَك." },
+} satisfies Record<string, Bi>;
+export type TaskRefusalReason = keyof typeof TASK_REFUSALS;
 
 export const MESSAGES = {
   planPanelLabel: (language: "ar" | "en"): string =>
@@ -2112,6 +2220,205 @@ export const MESSAGES = {
   navSession: (language: "ar" | "en"): string => (language === "ar" ? "الجلسة" : "Session"),
   navPeople: (language: "ar" | "en"): string => (language === "ar" ? "الأشخاص" : "People"),
   navReviews: (language: "ar" | "en"): string => (language === "ar" ? "المراجعات" : "Reviews"),
+  navTodos: (language: "ar" | "en"): string => (language === "ar" ? "المهام" : "Todos"),
+  todosToday: (language: "ar" | "en"): string => (language === "ar" ? "اليوم" : "Today"),
+  todosUpcoming: (language: "ar" | "en"): string => (language === "ar" ? "القادمة" : "Upcoming"),
+  todosProjects: (language: "ar" | "en"): string => (language === "ar" ? "المشاريع" : "Projects"),
+  todosArchived: (language: "ar" | "en"): string => (language === "ar" ? "المؤرشفة" : "Archived"),
+  todosArchivedListLabel: (name: string, language: "ar" | "en"): string =>
+    language === "ar" ? `${name} (مؤرشفة)` : `${name} (archived)`,
+  todosLists: (language: "ar" | "en"): string => (language === "ar" ? "القوائم" : "Lists"),
+  todosNewList: (language: "ar" | "en"): string =>
+    language === "ar" ? "+ قائمة جديدة" : "+ New list",
+  todosNewListLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "اسم القائمة الجديدة" : "New list name",
+  todosGroupBy: (language: "ar" | "en"): string => (language === "ar" ? "تجميع حسب" : "Group by"),
+  todosByUrgency: (language: "ar" | "en"): string =>
+    language === "ar" ? "حسب الاستعجال" : "By urgency",
+  todosByProject: (language: "ar" | "en"): string =>
+    language === "ar" ? "حسب المشروع" : "By project",
+  todosQuickAddLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "إضافة سريعة" : "Quick add",
+  todosQuickAddPlaceholder: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "أضف نقطة…  مثال: «إصلاح تحديث الرمز #Payments !p1 due fri»"
+      : "Add a point…  e.g. “Fix token refresh #Payments !p1 due fri”",
+  todosGroupOverdue: (language: "ar" | "en"): string => (language === "ar" ? "متأخرة" : "Overdue"),
+  todosGroupToday: (language: "ar" | "en"): string =>
+    language === "ar" ? "مستحقة اليوم" : "Due today",
+  todosGroupDoing: (language: "ar" | "en"): string =>
+    language === "ar" ? "قيد التنفيذ" : "In progress",
+  todosGroupBlocked: (language: "ar" | "en"): string => (language === "ar" ? "معطّلة" : "Blocked"),
+  todosGroupOpen: (language: "ar" | "en"): string => (language === "ar" ? "مفتوحة" : "Open"),
+  todosGroupDone: (language: "ar" | "en"): string => (language === "ar" ? "منجزة" : "Done"),
+  todosStatusTodo: (language: "ar" | "en"): string => (language === "ar" ? "للتنفيذ" : "To do"),
+  todosStatusDoing: (language: "ar" | "en"): string =>
+    language === "ar" ? "قيد التنفيذ" : "Doing",
+  todosStatusBlocked: (language: "ar" | "en"): string => (language === "ar" ? "معطّلة" : "Blocked"),
+  todosStatusDone: (language: "ar" | "en"): string => (language === "ar" ? "منجزة" : "Done"),
+  todosPriorityLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "الأولوية" : "Priority",
+  todosStatusLabel: (language: "ar" | "en"): string => (language === "ar" ? "الحالة" : "Status"),
+  todosDueLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "تاريخ الاستحقاق" : "Due date",
+  todosDueToday: (language: "ar" | "en"): string => (language === "ar" ? "اليوم" : "Today"),
+  todosDueTomorrow: (language: "ar" | "en"): string => (language === "ar" ? "غدًا" : "Tomorrow"),
+  todosDueYesterday: (language: "ar" | "en"): string => (language === "ar" ? "أمس" : "Yesterday"),
+  todosEmpty: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا شيء هنا بعد." : "Nothing here yet.",
+  todosEmptyDetail: (language: "ar" | "en"): string =>
+    language === "ar" ? "اختر نقطة لعرض تفاصيلها." : "Select a point to see its details.",
+  todosTitleLabel: (language: "ar" | "en"): string => (language === "ar" ? "العنوان" : "Title"),
+  todosNotes: (language: "ar" | "en"): string => (language === "ar" ? "ملاحظات" : "Notes"),
+  todosNotesPlaceholder: (language: "ar" | "en"): string =>
+    language === "ar" ? "أضف ملاحظات…" : "Add notes…",
+  todosSubtasks: (language: "ar" | "en"): string =>
+    language === "ar" ? "المهام الفرعية" : "Sub-tasks",
+  todosAddSubtask: (language: "ar" | "en"): string =>
+    language === "ar" ? "أضف مهمة فرعية…" : "Add a sub-task…",
+  todosLinkedSessions: (language: "ar" | "en"): string =>
+    language === "ar" ? "الجلسات المرتبطة" : "Linked sessions",
+  todosThread: (language: "ar" | "en"): string => (language === "ar" ? "النقاش" : "Thread"),
+  todosCommentPlaceholder: (language: "ar" | "en"): string =>
+    language === "ar" ? "اكتب تعليقًا…" : "Write a comment…",
+  todosSend: (language: "ar" | "en"): string => (language === "ar" ? "إرسال" : "Send"),
+  todosNoComments: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا تعليقات بعد." : "No comments yet.",
+  todosDelete: (language: "ar" | "en"): string => (language === "ar" ? "حذف" : "Delete"),
+  todosConfirmDelete: (language: "ar" | "en"): string =>
+    language === "ar" ? "اضغط مرة أخرى للحذف" : "Click again to delete",
+  todosBack: (language: "ar" | "en"): string =>
+    language === "ar" ? "العودة إلى الأصل" : "Back to parent",
+  todosClose: (language: "ar" | "en"): string => (language === "ar" ? "إغلاق" : "Close"),
+  todosDeleteComment: (language: "ar" | "en"): string =>
+    language === "ar" ? "حذف التعليق" : "Delete comment",
+  todosError: (language: "ar" | "en"): string =>
+    language === "ar" ? "لم تنجح العملية. حاول مجددًا." : "That did not work. Try again.",
+  todosMe: (language: "ar" | "en"): string => (language === "ar" ? "أنت" : "you"),
+  todosStale: (count: number, language: "ar" | "en"): string =>
+    language === "ar" ? `${count} بلا تحديث منذ 7 أيام أو أكثر` : `${count} untouched for 7+ days`,
+  todosSubtitle: (open: number, overdue: number, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `${open} مستحقة اليوم · ${overdue} متأخرة`
+      : `${open} due today · ${overdue} overdue`,
+  todosMarkDone: (title: string, done: boolean, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `${done ? "إعادة فتح" : "إنجاز"}: ${title}`
+      : `${done ? "Reopen" : "Mark done"}: ${title}`,
+  todosSubtaskProgress: (done: number, total: number): string => `${done}/${total}`,
+  todosLinkSession: (language: "ar" | "en"): string =>
+    language === "ar" ? "ربط جلسة" : "Link a session",
+  todosNoSessionsToLink: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا توجد جلسات للربط." : "No sessions to link.",
+  todosUnlink: (language: "ar" | "en"): string => (language === "ar" ? "فصل" : "Unlink"),
+  todosSessionMissing: (language: "ar" | "en"): string =>
+    language === "ar" ? "الجلسة غير موجودة" : "Session not found",
+  todosSessionRunning: (language: "ar" | "en"): string =>
+    language === "ar" ? "قيد التشغيل" : "Running",
+  todosSessionEnded: (language: "ar" | "en"): string => (language === "ar" ? "انتهت" : "Ended"),
+  todosAgentAccount: (language: "ar" | "en"): string =>
+    language === "ar" ? "حساب الوكيل" : "Agent account",
+  todosNoAccount: (language: "ar" | "en"): string =>
+    language === "ar" ? "بلا حساب" : "No account",
+  todosAddToTodo: (language: "ar" | "en"): string =>
+    language === "ar" ? "أضف إلى المهام" : "Add to todo",
+  todosLinkedTo: (titles: string, language: "ar" | "en"): string =>
+    language === "ar" ? `مرتبطة بـ: ${titles}` : `Linked to: ${titles}`,
+  todosNewFromSession: (language: "ar" | "en"): string =>
+    language === "ar" ? "نقطة جديدة من هذه الجلسة" : "New point from this session",
+  todosLinkExisting: (language: "ar" | "en"): string =>
+    language === "ar" ? "ربط بنقطة موجودة…" : "Link to existing point…",
+  todosSearchPoints: (language: "ar" | "en"): string =>
+    language === "ar" ? "ابحث في النقاط" : "Search points",
+  todosNoMatchingPoints: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا نقاط مطابقة." : "No matching points.",
+  todosUnavailable: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "المهام غير متاحة: تعذّر فتح قاعدة بياناتها."
+      : "Todos unavailable: its database could not be opened.",
+  todosRenameList: (language: "ar" | "en"): string =>
+    language === "ar" ? "إعادة تسمية القائمة" : "Rename list",
+  todosRenameListLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "اسم القائمة" : "List name",
+  todosDeleteList: (language: "ar" | "en"): string =>
+    language === "ar" ? "حذف القائمة" : "Delete list",
+  todosConfirmDeleteList: (name: string, count: number, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `حذف القائمة "${name}" و${count} نقطة فيها؟`
+      : `Delete the list "${name}" and its ${count} ${count === 1 ? "point" : "points"}?`,
+  todosConfirmYesDelete: (language: "ar" | "en"): string =>
+    language === "ar" ? "نعم، احذف" : "Yes, delete",
+  todosCancel: (language: "ar" | "en"): string => (language === "ar" ? "إلغاء" : "Cancel"),
+  todosEditComment: (language: "ar" | "en"): string =>
+    language === "ar" ? "تعديل التعليق" : "Edit comment",
+  todosSaveComment: (language: "ar" | "en"): string => (language === "ar" ? "حفظ" : "Save"),
+  todosEditCommentLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "نص التعليق" : "Comment text",
+  todosConfirmDeleteComment: (language: "ar" | "en"): string =>
+    language === "ar" ? "حذف هذا التعليق؟" : "Delete this comment?",
+  todosSearchSessions: (language: "ar" | "en"): string =>
+    language === "ar" ? "ابحث في الجلسات" : "Search sessions",
+  todosNoMatchingSessions: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا جلسات مطابقة." : "No matching sessions.",
+  todosSessionPointFallback: (agentId: string, language: "ar" | "en"): string =>
+    language === "ar" ? `جلسة ${agentId}` : `${agentId} session`,
+  // Todos v2: tags, search, expandable rows, resizable detail.
+  todosPriorityName: (priority: 1 | 2 | 3, language: "ar" | "en"): string =>
+    priority === 1
+      ? language === "ar"
+        ? "عالية"
+        : "High"
+      : priority === 2
+        ? language === "ar"
+          ? "متوسطة"
+          : "Medium"
+        : language === "ar"
+          ? "منخفضة"
+          : "Low",
+  todosPoint: (language: "ar" | "en"): string => (language === "ar" ? "نقطة" : "Point"),
+  todosWiden: (language: "ar" | "en"): string =>
+    language === "ar" ? "توسيع اللوحة" : "Widen the panel",
+  todosRestoreWidth: (language: "ar" | "en"): string =>
+    language === "ar" ? "استعادة العرض" : "Restore the width",
+  todosResizeLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "تغيير عرض لوحة التفاصيل" : "Resize the detail panel",
+  todosShowSubtasks: (language: "ar" | "en"): string =>
+    language === "ar" ? "عرض المهام الفرعية" : "Show sub-tasks",
+  todosHideSubtasks: (language: "ar" | "en"): string =>
+    language === "ar" ? "إخفاء المهام الفرعية" : "Hide sub-tasks",
+  todosTags: (language: "ar" | "en"): string => (language === "ar" ? "الوسوم" : "Tags"),
+  todosAddTag: (language: "ar" | "en"): string => (language === "ar" ? "+ إضافة" : "+ add"),
+  todosAddTagLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "أضف وسمًا" : "Add a tag",
+  todosRemoveTag: (tag: string, language: "ar" | "en"): string =>
+    language === "ar" ? `إزالة الوسم ${tag}` : `Remove the tag ${tag}`,
+  todosBadTag: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "الوسم كلمة واحدة: حروف وأرقام و - أو _ (حتى 32)، وفيه حرف."
+      : "A tag is one word: letters, numbers, - or _ (up to 32), with a letter in it.",
+  todosTooManyTags: (language: "ar" | "en"): string =>
+    language === "ar" ? "الحد الأقصى 10 وسوم." : "At most 10 tags.",
+  todosSubtasksOf: (done: number, total: number, language: "ar" | "en"): string =>
+    language === "ar" ? `${done} من ${total}` : `${done} of ${total}`,
+  todosLinkShort: (language: "ar" | "en"): string => (language === "ar" ? "+ ربط" : "+ Link"),
+  todosSearchScope: (language: "ar" | "en"): string =>
+    language === "ar" ? "نطاق البحث" : "Search scope",
+  todosScopeList: (language: "ar" | "en"): string =>
+    language === "ar" ? "هذه القائمة" : "This list",
+  todosScopeAll: (language: "ar" | "en"): string =>
+    language === "ar" ? "كل القوائم" : "All lists",
+  todosMatches: (count: number, language: "ar" | "en"): string =>
+    language === "ar" ? `${count} نتيجة` : count === 1 ? "1 match" : `${count} matches`,
+  todosFilterOn: (tag: string, on: boolean, language: "ar" | "en"): string =>
+    language === "ar"
+      ? on
+        ? `إزالة تصفية الوسم ${tag}`
+        : `تصفية بالوسم ${tag}`
+      : on
+        ? `Remove the ${tag} tag filter`
+        : `Filter by the ${tag} tag`,
+  todosAddSubtaskHint: (language: "ar" | "en"): string =>
+    language === "ar" ? "أضف مهمة فرعية… (+وسم)" : "Add a sub-task… (+tag works too)",
   navWorkspace: (language: "ar" | "en"): string =>
     language === "ar" ? "مساحة العمل" : "Workspace",
   navSettings: (language: "ar" | "en"): string => (language === "ar" ? "الإعدادات" : "Settings"),
@@ -2425,6 +2732,17 @@ export const MESSAGES = {
       soundsDesc: ar
         ? "صوت قصير لكل رسالة جديدة. المكالمات ترن دائمًا، إلا في وضع عدم الإزعاج."
         : "A short sound for each new message. Calls always ring, except in Do not disturb.",
+      volumeTitle: ar ? "مستوى صوت الإشعارات" : "Notification volume",
+      volumeDesc: ar
+        ? "مستوى صوت رسالة جديدة. المكالمات لها رنينها الخاص."
+        : "How loud the new-message sound is. Calls ring on their own.",
+      timeFormatTitle: ar ? "تنسيق الوقت" : "Time format",
+      timeFormatDesc: ar
+        ? "كيف تظهر الأوقات في الدردشة والمكالمات وصندوق الوارد."
+        : "How times show in chat, calls and the Inbox.",
+      timeAuto: ar ? "تلقائي (النظام)" : "Automatic (system)",
+      time12: ar ? "12 ساعة" : "12-hour",
+      time24: ar ? "24 ساعة" : "24-hour",
       testTitle: ar ? "إشعارات سطح المكتب" : "Desktop notifications",
       testNote: ar
         ? "إن لم يظهر شيء، فإشعارات Jarvis متوقفة في إعدادات النظام ← الإشعارات."
@@ -2433,6 +2751,13 @@ export const MESSAGES = {
       testSent: ar
         ? "تم الإرسال. إن لم يظهر، فعّل إشعارات Jarvis في إعدادات النظام ← الإشعارات."
         : "Sent. If it didn't appear, allow notifications for Jarvis in System Settings → Notifications.",
+      testBlocked: ar
+        ? "رفض النظام الإشعار. افتح إعدادات النظام ← الإشعارات ← Jarvis وفعّل السماح بالإشعارات."
+        : "The system refused the notification. Open System Settings → Notifications → Jarvis and turn on Allow notifications.",
+      testWaiting: ar ? "بانتظار النظام…" : "Waiting for the system…",
+      testUnconfirmed: ar
+        ? "لا رد من النظام. إن لم يظهر شيء، فعّل إشعارات Jarvis في إعدادات النظام ← الإشعارات."
+        : "No answer from the system. If nothing appeared, allow Jarvis in the system notification settings (macOS: System Settings → Notifications).",
       testUnsupported: ar
         ? "هذا النظام لا يدعم إشعارات سطح المكتب."
         : "This system has no desktop notifications.",
@@ -3074,6 +3399,16 @@ export const MESSAGES = {
         ? "تُرسل المقاطع كملفات: يجب أن تكونا متصلين، ويقبلها الطرف الآخر ليشغّلها."
         : "Clips go as files: you both need to be online, and they accept it to play it.",
       clipTooBig: ar ? "المقطع كبير جدًا للإرسال." : "That clip is too large to send.",
+      attachmentsDropped: (n: number): string =>
+        ar
+          ? `${n} من المرفقات كانت لمحادثة أخرى ولم تُرسل.`
+          : `${n} ${n === 1 ? "file was" : "files were"} for another chat and ${n === 1 ? "wasn't" : "weren't"} sent.`,
+      fileEmpty: ar ? "الملف فارغ، ولا يمكن إرساله." : "That file is empty and can't be sent.",
+      openConversationFirst: ar ? "افتح محادثة أولًا." : "Open a conversation first.",
+      removeAttachment: ar ? "إزالة المرفق" : "Remove attachment",
+      fileTooBig: ar
+        ? "الملف أكبر من 25 ميغابايت، الحد الأقصى للإرسال."
+        : "That file is over 25 MiB, the limit for sending.",
       typing: (who: string): string => (ar ? `${who} يكتب…` : `${who} is typing…`),
       typingMany: ar ? "عدة أشخاص يكتبون…" : "Several people are typing…",
       react: ar ? "تفاعل" : "React",
@@ -3097,7 +3432,135 @@ export const MESSAGES = {
       lastReply: (time: string): string => (ar ? `آخر رد ${time}` : `Last reply ${time}`),
       thread: ar ? "سلسلة" : "Thread",
       closeThread: ar ? "إغلاق السلسلة" : "Close thread",
+      resizeThread: ar ? "تغيير عرض السلسلة" : "Resize thread panel",
       replyPlaceholder: ar ? "رد…" : "Reply…",
+      threadUnreadAria: (n: number): string =>
+        ar ? `${n} ردود غير مقروءة` : `${n} unread ${n === 1 ? "reply" : "replies"}`,
+      threadNew: (n: number): string => (ar ? `${n} جديدة` : `${n} new`),
+      newMessages: (n: number): string =>
+        ar ? `↓ ${n} رسائل جديدة` : `↓ ${n} new ${n === 1 ? "message" : "messages"}`,
+      jumpLatest: ar ? "↓ الانتقال إلى الأحدث" : "↓ Jump to latest",
+      jumpLatestAria: ar ? "الانتقال إلى أحدث رسالة" : "Jump to the latest message",
+      chatZoom: ar ? "حجم المحادثة" : "Chat zoom",
+      chatZoomShort: "Aa",
+      chatZoomPercent: (n: number): string => `${n}%`,
+      chatZoomWide: ar ? "استخدام العرض الكامل" : "Use the full width",
+      chatZoomHint: (mod: string): string =>
+        ar
+          ? `${mod}+ / ${mod}− / ${mod}0 أثناء تركيز المحادثة. يتغير حجم المحادثة فقط.`
+          : `${mod}+ / ${mod}− / ${mod}0 while the chat has focus. Only the chat changes size.`,
+      activityTitle: ar ? "النشاط" : "Activity",
+      activityOpen: ar ? "النشاط" : "Activity",
+      activityOpenAria: (n: number): string =>
+        ar ? `النشاط، ${n} غير مقروء` : `Activity, ${n} unread`,
+      activityMore: ar ? "عرض المزيد" : "Show more",
+      activityMarkAll: ar ? "تعليم الكل كمقروء" : "Mark all read",
+      activityAll: ar ? "الكل" : "All",
+      activityUnread: ar ? "غير مقروءة" : "Unread",
+      activityMentions: ar ? "الإشارات" : "Mentions",
+      activityThreads: ar ? "السلاسل" : "Threads",
+      activityPrs: ar ? "PR" : "PRs",
+      activityCalls: ar ? "المكالمات" : "Calls",
+      activityEmpty: ar
+        ? "لا نشاط بعد. كل ما يُرسل لك إشعارًا يظهر هنا لمدة 30 يومًا."
+        : "Nothing yet. Everything that notifies you shows up here for 30 days.",
+      activityNoUnread: ar ? "لا نشاط غير مقروء." : "Nothing unread.",
+      activityNoMatch: ar ? "لا شيء في هذا التصنيف." : "Nothing in this filter.",
+      threadsTitle: ar ? "السلاسل" : "Threads",
+      threadsHint: ar ? "كل السلاسل التي تشارك فيها" : "Every thread you are in",
+      threadsAll: ar ? "الكل" : "All",
+      threadsUnread: ar ? "غير مقروءة" : "Unread",
+      threadsPr: ar ? "مراجعات PR" : "PR reviews",
+      threadsMarkAll: ar ? "تعليم الكل كمقروء" : "Mark all read",
+      threadsWaitMe: ar ? "بانتظاري" : "Waiting on me",
+      threadsWaitThem: ar ? "بانتظارهم" : "Waiting on them",
+      threadsDone: ar ? "منتهية" : "Done",
+      threadsNoPr: ar
+        ? "لا مراجعات PR متتبَّعة. افتح رابط PR في محادثة واختر «تتبع كمراجعة PR»."
+        : "No PR reviews tracked. Open a PR link in a chat and choose Track as PR review.",
+      prStatus: (status: string): string =>
+        (
+          ({
+            "waiting-review": ar ? "بانتظار المراجعة" : "Waiting for review",
+            "changes-requested": ar ? "مطلوب تعديلات" : "Changes requested",
+            "re-review": ar ? "مطلوب إعادة مراجعة" : "Re-review requested",
+            approved: ar ? "تمت الموافقة" : "Approved",
+            merged: ar ? "تم الدمج" : "Merged",
+            closed: ar ? "مغلق" : "Closed",
+            draft: ar ? "مسودة" : "Draft",
+          }) as Record<string, string>
+        )[status] ?? status,
+      prTurn: (turn: string, status: string): string => {
+        if (turn === "me") {
+          const why: Record<string, string> = {
+            "waiting-review": ar ? "مراجعة" : "review",
+            "re-review": ar ? "إعادة مراجعة" : "re-review",
+            "changes-requested": ar ? "تعديل" : "fix",
+            approved: ar ? "دمج" : "merge",
+            draft: ar ? "إنهاء" : "finish",
+          };
+          const w = why[status];
+          return ar
+            ? `دورك${w === undefined ? "" : ` · ${w}`}`
+            : `Your turn${w === undefined ? "" : ` · ${w}`}`;
+        }
+        if (turn === "them") return ar ? "بانتظارهم" : "Waiting on them";
+        return ar ? "منتهية" : "Done";
+      },
+      prRound: (n: number): string => (ar ? `الجولة ${n}` : `Round ${n}`),
+      prTrack: ar ? "تتبع كمراجعة PR" : "Track as PR review",
+      prOffer: (who: string): string =>
+        ar ? `${who} يتتبع هذه المراجعة` : `${who} tracks this PR review`,
+      prOfferTrack: ar ? "تتبع" : "Track",
+      prOfferNotNow: ar ? "ليس الآن" : "Not now",
+      prApprove: ar ? "موافقة" : "Approve",
+      prRequestChanges: ar ? "طلب تعديلات" : "Request changes",
+      prFixed: ar ? "تم التعديل · إعادة مراجعة" : "Fixed · re-review",
+      prOpenGh: ar ? "فتح على GitHub" : "Open on GitHub",
+      prMore: ar ? "المزيد" : "More",
+      prMarkMerged: ar ? "تعليم كمدموج" : "Mark merged",
+      prMarkClosed: ar ? "تعليم كمغلق" : "Mark closed",
+      prStop: ar ? "إيقاف التتبع" : "Stop tracking",
+      prAlsoGh: ar ? "وعلى GitHub أيضًا" : "Also on GitHub",
+      prGhUnavailable: ar
+        ? "حالة GitHub غير متاحة (العلامات فقط)"
+        : "GitHub status unavailable (markers only)",
+      prChecked: (time: string): string => (ar ? `آخر فحص ${time}` : `checked ${time}`),
+      prGhFailed: (why: string): string =>
+        ar
+          ? `تعذّر إرسال المراجعة إلى GitHub: ${why}`
+          : `Could not post the review on GitHub: ${why}`,
+      prMarker: (kind: string): string =>
+        (
+          ({
+            track: ar ? "تتبع مراجعة PR" : "Tracking PR review",
+            "changes-requested": ar ? "طلب تعديلات" : "Requested changes",
+            approved: ar ? "وافق" : "Approved",
+            fixed: ar ? "تم التعديل · جاهز لإعادة المراجعة" : "Fixed · ready for re-review",
+            merged: ar ? "تم الدمج" : "Merged",
+            closed: ar ? "أُغلق" : "Closed",
+          }) as Record<string, string>
+        )[kind] ?? kind,
+      prEvent: (kind: string, by: string, comments?: number): string => {
+        const n = comments === undefined ? "" : ` · ${comments}`;
+        const text: Record<string, string> = {
+          asked: ar ? `${by} طلب مراجعة` : `${by} asked for review`,
+          "changes-requested": ar ? `${by} طلب تعديلات${n}` : `${by} requested changes${n}`,
+          approved: ar ? `${by} وافق` : `${by} approved`,
+          fixed: ar ? `${by} عدّل · إعادة مراجعة` : `${by} fixed · re-review`,
+          pushed: ar ? `${by} دفع تعديلات · إعادة مراجعة` : `${by} pushed fixes · re-review`,
+          merged: ar ? "تم الدمج" : "Merged",
+          closed: ar ? "أُغلق" : "Closed",
+        };
+        return text[kind] ?? kind;
+      },
+      threadsEmpty: ar
+        ? "لا سلاسل بعد. السلاسل التي تبدأها أو ترد فيها أو يُشار إليك فيها تظهر هنا."
+        : "No threads yet. Threads you start, reply in or are mentioned in show up here.",
+      threadsNoUnread: ar ? "لا سلاسل غير مقروءة." : "No unread threads.",
+      threadsIn: (name: string): string => (ar ? `في ${name}` : `in ${name}`),
+      threadsOpen: ar ? "فتح السلسلة" : "Open thread",
+      threadsYou: ar ? "أنت" : "You",
       newMarker: ar ? "جديد" : "New",
       pinnedCount: (n: number): string => (ar ? `${n} مثبّتة` : `${n} pinned`),
       pinnedTitle: ar ? "الرسائل المثبّتة" : "Pinned messages",
@@ -5071,6 +5534,8 @@ export const MESSAGES = {
         return language === "ar" ? "ردّ جارفيس على رسالتك." : "Jarvis replied to your message.";
       case "call":
         return language === "ar" ? "مكالمة واردة." : "Incoming call.";
+      case "chat":
+        return language === "ar" ? "رسالة جديدة." : "New message.";
       case "review-comment":
         return language === "ar"
           ? `تعليق مراجعة جديد على ${prLabel}.`
@@ -5256,6 +5721,94 @@ export const MESSAGES = {
     const label = labels[reason];
     return label === undefined ? reason : label[language];
   },
+  /** The readable first line of a shared-task marker message (collab-tasks.ts), in the sender's
+   *  language. Never starts with "jarvis-". Variables: who, title, status, assignee, owner, old, sub. */
+  taskLine: (key: TaskLineKey, vars: Record<string, string>, language: "ar" | "en"): string => {
+    const ar = language === "ar";
+    const who = vars.who ? `@${vars.who}` : ar ? "أحدهم" : "Someone";
+    const title = vars.title ?? "";
+    const sub = vars.sub ?? "";
+    const states: Record<string, { ar: string; en: string }> = {
+      todo: { en: "to do", ar: "للتنفيذ" },
+      doing: { en: "doing", ar: "قيد التنفيذ" },
+      blocked: { en: "blocked", ar: "معلّقة" },
+      done: { en: "done", ar: "منجزة" },
+    };
+    const status = states[vars.status ?? ""]?.[language] ?? vars.status ?? "";
+    switch (key) {
+      case "shared":
+        return ar
+          ? `${who} شارك مهمة: ${title}${vars.assignee ? ` · لـ @${vars.assignee}` : ""}`
+          : `${who} shared a task: ${title}${vars.assignee ? ` · for @${vars.assignee}` : ""}`;
+      case "assigned":
+        return ar
+          ? `${who} أسند «${title}» إلى @${vars.assignee ?? ""}`
+          : `${who} assigned "${title}" to @${vars.assignee ?? ""}`;
+      case "unassigned":
+        return ar ? `${who} ألغى إسناد «${title}»` : `${who} unassigned "${title}"`;
+      case "status":
+        return ar ? `${who} جعل «${title}» ${status}` : `${who} set "${title}" to ${status}`;
+      case "done":
+        return ar ? `${who} أنجز «${title}»` : `${who} marked "${title}" done`;
+      case "title":
+        return ar
+          ? `${who} غيّر اسم «${vars.old ?? ""}» إلى «${title}»`
+          : `${who} renamed "${vars.old ?? ""}" to "${title}"`;
+      case "subAdded":
+        return ar ? `${who} أضاف مهمة فرعية «${sub}»` : `${who} added sub-task "${sub}"`;
+      case "subDone":
+        return ar ? `${who} أنجز المهمة الفرعية «${sub}»` : `${who} finished sub-task "${sub}"`;
+      case "subRemoved":
+        return ar ? `${who} حذف المهمة الفرعية «${sub}»` : `${who} removed sub-task "${sub}"`;
+      case "owner":
+        return ar
+          ? `${who} جعل @${vars.owner ?? ""} مالك «${title}»`
+          : `${who} made @${vars.owner ?? ""} the owner of "${title}"`;
+      case "unshared":
+        return ar ? `${who} أوقف مشاركة «${title}»` : `${who} stopped sharing "${title}"`;
+      case "dropped":
+        return ar
+          ? `تغيير على «${title}» لم يعد ينطبق`
+          : `A change to "${title}" no longer applied`;
+      case "resync":
+        return ar
+          ? `${who} طلب آخر حالة لـ «${title}»`
+          : `${who} asked for the latest state of "${title}"`;
+      case "edited":
+        return ar ? `${who} عدّل «${title}»` : `${who} edited "${title}"`;
+    }
+  },
+  /** The alert for a shared task that needs me (assigned to me, done, handed to me). An empty
+   *  `title` (message previews off) says "a task" instead of quoting it. */
+  taskAlert: (kind: TaskLoud, by: string, title: string, language: "ar" | "en"): string => {
+    const who = `@${by}`;
+    const ar = language === "ar";
+    const what = title === "" ? (ar ? "مهمة" : "a task") : ar ? `«${title}»` : `"${title}"`;
+    if (ar) {
+      return kind === "assigned"
+        ? `${who} أسند إليك ${what}`
+        : kind === "done"
+          ? `${who} أنجز ${what}`
+          : `${who} جعلك مالك ${what}`;
+    }
+    return kind === "assigned"
+      ? `${who} assigned you ${what}`
+      : kind === "done"
+        ? `${who} marked ${what} done`
+        : `${who} made you the owner of ${what}`;
+  },
+  /** The Activity line's title for news on a shared task (its readable line is the body). */
+  taskActivityTitle: (by: string, language: "ar" | "en"): string =>
+    language === "ar" ? `@${by} حدّث مهمة مشتركة` : `@${by} updated a shared task`,
+  /** Short UI strings for shared todos (the Todos view, the Tasks view, the thread card). */
+  taskUi: (key: TaskUiKey, language: "ar" | "en", login = ""): string => {
+    const t = TASK_UI[key];
+    // The one argument fills {login}, or {title} for the share dialog's heading.
+    return t[language].replace("{login}", login).replace("{title}", login);
+  },
+  /** Why a share was refused (TaskShareError / TaskCapError reason). */
+  taskShareRefusal: (reason: TaskRefusalReason, language: "ar" | "en"): string =>
+    TASK_REFUSALS[reason][language],
   // The only `registered: false` text the laptop ever sends (PushRegisterResult,
   // @jarvis/wire's push.ts) — the phone builds every other registration line
   // (laptop off, pending, denied…) from its own i18n table plus the boolean

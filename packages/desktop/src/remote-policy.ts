@@ -409,6 +409,15 @@ export const CHANNEL_POLICY = {
   // the owner still approves it under their own role rules).
   "chat:sendToAgent": "remote",
   "chat:markRead": "remote",
+  "chat:markThreadsRead": "remote",
+  // The Threads list and reading one thread: the phone has the same segment.
+  "chat:threads": "remote",
+  "chat:markThreadRead": "remote",
+  // PR review threads: the phone lists them and posts markers (gh stays on the laptop).
+  "chat:prThreads": "remote",
+  "chat:taskThreads": "remote",
+  "chat:prTrack": "remote",
+  "chat:prSetState": "remote",
   "chat:createGroup": "desktop-only",
   "files:pick": "desktop-only",
   "files:offer": "desktop-only",
@@ -437,11 +446,16 @@ export const CHANNEL_POLICY = {
   "inbox:dismissCall": "remote",
   // A contact's cached photo (data URL, <=256 KB, active contacts and me only): a read.
   "collab:photo": "remote",
+  // The Activity log: the phone's Inbox has the same list.
+  "collab:activity": "remote",
+  "collab:activityRead": "remote",
   "collab:notifyOnline": "desktop-only",
   "chat:viewing": "desktop-only",
   "collab:testNotification": "desktop-only",
   "chat:setPrefs": "desktop-only",
   "files:offerClip": "desktop-only",
+  // A pasted or dropped file's bytes (base64, 25 MiB cap) from the desktop window.
+  "files:offerData": "desktop-only",
   "chat:armClip": "desktop-only",
   // The phone plays a finished clip and shows an image attachment (bytes of a transfer the
   // person's own laptop holds; the service refuses anything that is not a clip or an image).
@@ -508,6 +522,31 @@ export const CHANNEL_POLICY = {
   // Electron-bound channel in this table already is. A paired phone opens
   // a plan's links with its own OS, not this one's.
   "plans:openLink": "desktop-only",
+  // Todos: the phone reads, adds and updates points and comments; lists,
+  // deletes, comment edits and session links stay on the desktop until the
+  // phone PR.
+  "todos:snapshot": "remote",
+  "todos:detail": "remote",
+  "todos:createList": "desktop-only",
+  "todos:renameList": "desktop-only",
+  "todos:deleteList": "desktop-only",
+  "todos:quickAdd": "remote",
+  "todos:addPoint": "remote",
+  "todos:updatePoint": "remote",
+  "todos:deletePoint": "desktop-only",
+  "todos:addComment": "remote",
+  "todos:editComment": "desktop-only",
+  "todos:deleteComment": "desktop-only",
+  "todos:link": "desktop-only",
+  "todos:unlink": "desktop-only",
+  "todos:pointsForSession": "desktop-only",
+  // Shared tasks: the owner's or a member's own actions, so a phone may make them.
+  "todos:share": "remote",
+  "todos:assign": "remote",
+  "todos:makeOwner": "remote",
+  "todos:unshare": "remote",
+  "todos:fromMessage": "remote",
+  "todos:shareTargets": "remote",
   // Reviews (Task 10): remote, all but openOnGithub — the phone reads and
   // answers PR conversations the same as the desktop page. Every argument
   // (prKey shape, body size, paneKey liveness) is re-checked in
@@ -763,11 +802,20 @@ export const REMOTE_EFFECT = {
   "inbox:dismissedCalls": "read",
   "inbox:dismissCall": "mutate",
   "collab:photo": "read",
+  "collab:activity": "read",
+  "collab:activityRead": "mutate",
   "chat:messages": "read",
   "chat:send": "mutate",
   "chat:sendToAgent": "mutate",
   "chat:offlineCall": "mutate",
   "chat:markRead": "mutate",
+  "chat:markThreadsRead": "mutate",
+  "chat:threads": "read",
+  "chat:markThreadRead": "mutate",
+  "chat:prThreads": "read",
+  "chat:taskThreads": "read",
+  "chat:prTrack": "mutate",
+  "chat:prSetState": "mutate",
   "files:accept": "mutate",
   "files:decline": "mutate",
   "files:list": "read",
@@ -814,6 +862,19 @@ export const REMOTE_EFFECT = {
   "reviews:postSummary": "mutate",
   "reviews:pollNow": "mutate",
   "reviews:requeue": "mutate",
+  // Todos: the reads and the remote-legal writes (which persist to todos.db).
+  "todos:snapshot": "read",
+  "todos:detail": "read",
+  "todos:quickAdd": "mutate",
+  "todos:addPoint": "mutate",
+  "todos:updatePoint": "mutate",
+  "todos:addComment": "mutate",
+  "todos:share": "mutate",
+  "todos:assign": "mutate",
+  "todos:makeOwner": "mutate",
+  "todos:unshare": "mutate",
+  "todos:fromMessage": "mutate",
+  "todos:shareTargets": "read",
   // Keep awake: the status is a read; a set writes jarvis.yaml.
   "awake:status": "read",
   "awake:set": "mutate",

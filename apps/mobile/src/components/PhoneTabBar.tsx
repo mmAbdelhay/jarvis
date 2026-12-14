@@ -1,4 +1,4 @@
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon } from "@/components/Icon";
 import type { IconName } from "@/lib/icon-paths";
@@ -40,7 +40,13 @@ export function PhoneTabBar(
     };
   });
   return (
-    <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 26) }]}>
+    // Android: the root view already reserves the nav bar (NavBarInset).
+    <View
+      style={[
+        styles.bar,
+        { paddingBottom: Platform.OS === "android" ? 10 : Math.max(insets.bottom, 26) },
+      ]}
+    >
       {slots.map((slot) => {
         if (slot.kind === "talk") {
           const active = current === slot.route;

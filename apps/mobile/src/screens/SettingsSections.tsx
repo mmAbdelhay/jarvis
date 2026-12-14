@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { AppSwitch } from "@/components/AppSwitch";
 import { connectedService } from "@/lib/connected-service";
+import { ChatPrefsSection } from "./ChatPrefsSection";
 import { LaptopSettingsSection } from "./LaptopSettingsSection";
 import { UpdatesSection } from "./UpdatesSection";
 import { Linking, Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
@@ -107,6 +108,12 @@ export function SettingsSections(props: Props): React.JSX.Element {
               <Text style={styles.langButtonText}>{t(props.language, "settings.language.ar")}</Text>
             </TouchableOpacity>
           </View>
+        </View>
+      )}
+
+      {shown("general") && (
+        <View style={wide ? [styles.section, SETTINGS_CARD] : styles.section}>
+          <ChatPrefsSection language={props.language} />
         </View>
       )}
 

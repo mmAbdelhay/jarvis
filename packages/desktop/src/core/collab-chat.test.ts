@@ -9,7 +9,15 @@ import {
   loadOrCreateDeviceKey,
   type PeerLink,
 } from "@jarvis/platform";
-import { chatOpSigData, chatThreadSigData } from "@jarvis/core";
+import {
+  chatOpSigData,
+  chatPreview,
+  chatThreadSigData,
+  formatTaskMessage,
+  type PrGhPort,
+  prStateLine,
+  prTrackLine,
+} from "@jarvis/core";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   CHAT_RATE_MAX,
@@ -21,6 +29,8 @@ import {
   createChatService,
   directConvId,
 } from "./collab-chat.js";
+import { createPrsService, type PrsService } from "./collab-prs.js";
+import type { TasksService } from "./collab-tasks.js";
 
 // ---- in-memory links: a pair of PeerLink ends per two people -----------------
 
@@ -76,11 +86,15 @@ type Person = {
   logs: string[];
   released: string[];
   mentioned: string[];
-  typings: { conv: string; from: string }[];
+  typings: { conv: string; from: string; thread?: string }[];
   online: Set<string>;
   hidden?: boolean;
-  infos: { name?: string; preview: string }[];
+  infos: { name?: string; preview: string; conv?: string; thread?: string }[];
   missed: { from: string; at: number; kind: string }[];
+  prs?: PrsService;
+  tasks?: Pick<TasksService, "onMessage" | "forConv">;
+  turns: string[];
+  activityReads: unknown[];
 };
 
 const T0 = 1_700_000_000_000;
@@ -88,7 +102,7 @@ const clock = { t: T0 };
 const dirs: string[] = [];
 let seq = 0;
 
-async function person(login: string): Promise<Person> {
+async function person(login: string, gh?: PrGhPort): Promise<Person> {
   const dir = await mkdtemp(join(tmpdir(), `chat-${login}-`));
   dirs.push(dir);
   const key = await loadOrCreateDeviceKey(dir);
@@ -104,10 +118,12 @@ async function person(login: string): Promise<Person> {
     logs: [] as string[],
     released: [] as string[],
     mentioned: [] as string[],
-    typings: [] as { conv: string; from: string }[],
+    typings: [] as { conv: string; from: string; thread?: string }[],
     online: new Set<string>(),
     infos: [] as { name?: string; preview: string }[],
     missed: [] as { from: string; at: number; kind: string }[],
+    activityReads: [] as unknown[],
+    turns: [] as string[],
   } as Person;
   p.chat = createChatService({
     store,
@@ -125,6 +141,16 @@ async function person(login: string): Promise<Person> {
     appearOffline: () => p.hidden === true,
     missedCall: (from, at, kind) => p.missed.push({ from: from.login, at, kind }),
     log: (l) => p.logs.push(l),
+    readActivity: (i) => p.activityReads.push(i),
+    prs: {
+      forConv: (c) => p.prs?.forConv(c) ?? (() => undefined),
+      onMessage: (m) => p.prs?.onMessage(m) ?? false,
+      changed: (conv, id) => p.prs?.changed(conv, id),
+    },
+    tasks: {
+      forConv: (c) => p.tasks?.forConv(c) ?? new Map(),
+      onMessage: (m) => p.tasks?.onMessage(m) ?? { handled: false, quiet: false },
+    },
     outbox: {
       enqueue: (toMbox, kind, payload) => p.outbox.push({ id: ++seq, toMbox, kind, payload }),
       drop: (toMbox, kind, match) => {
@@ -135,6 +161,18 @@ async function person(login: string): Promise<Person> {
       release: (toMbox) => p.released.push(toMbox),
     },
   });
+  if (gh !== undefined) {
+    p.prs = createPrsService({
+      store,
+      self: () => login,
+      now: () => clock.t,
+      gh,
+      push: (u) => p.pushes.push(u),
+      send: (i) => p.chat.send(i),
+      active: () => true,
+      turnToMe: (i) => p.turns.push(`${i.repo}#${i.number}`),
+    });
+  }
   return p;
 }
 
@@ -777,6 +815,44 @@ describe("collab-chat: reactions, edits, deletes, threads, pins (beta 2)", () =>
     expect(b.typings).toHaveLength(2);
   });
 
+  it("carries the thread root on a typing frame, throttled apart from the main chat", async () => {
+    const { a, b, conv, id } = await dm();
+    a.chat.typing({ conv });
+    a.chat.typing({ conv, thread: id });
+    a.chat.typing({ conv, thread: id });
+    await settle();
+    expect(b.typings).toEqual([
+      { conv, from: "alice" },
+      { conv, from: "alice", thread: id },
+    ]);
+    // A thread id that is not an id is never sent.
+    a.chat.typing({ conv, thread: "not an id!" });
+    await settle();
+    expect(b.typings).toHaveLength(2);
+  });
+
+  it("drops typing for a thread it does not hold", async () => {
+    const { a, conv } = await dm();
+    a.links
+      .get("bob")
+      ?.deliver("chat", JSON.stringify({ t: "typing", conv, thread: "z".repeat(22) }));
+    await settle();
+    expect(a.typings).toEqual([]);
+  });
+
+  it("ignores a malformed thread on a received typing frame and keeps the rest", async () => {
+    const { a, conv, id } = await dm();
+    const deliver = (extra: object) =>
+      a.links.get("bob")?.deliver("chat", JSON.stringify({ t: "typing", conv, ...extra }));
+    deliver({ thread: id });
+    deliver({ thread: 5 });
+    await settle();
+    expect(a.typings).toEqual([
+      { conv, from: "bob", thread: id },
+      { conv, from: "bob" },
+    ]);
+  });
+
   it("notifies a mention as a mention, without the text", async () => {
     const { a, b, conv } = await dm();
     await a.chat.send({ conv, text: "hey @Bob look" });
@@ -957,5 +1033,567 @@ describe("collab-chat: calling someone offline (beta 5)", () => {
     await settle();
     expect(b.missed).toEqual([]);
     await expect(a.chat.offlineCall({ to: "zed", kind: "audio" })).rejects.toThrow();
+  });
+});
+
+describe("collab-chat: per-thread read state and the Threads list", () => {
+  async function dm() {
+    const a = await person("alice");
+    const b = await person("bob");
+    befriend(a, b);
+    linkPair(a, b);
+    const { conv, id } = await a.chat.send({ to: "bob", text: "hello" });
+    await flush(a, [b]);
+    return { a, b, conv, id };
+  }
+  const reply = async (
+    from: Person,
+    to: Person | Person[],
+    conv: string,
+    thread: string,
+    text = "re",
+  ) => {
+    clock.t += 1000;
+    const r = await from.chat.send({ conv, text, thread });
+    await flush(from, Array.isArray(to) ? to : [to]);
+    return r;
+  };
+
+  it("opening the conversation leaves thread replies unread until the thread is opened", async () => {
+    const { a, b, conv, id } = await dm();
+    const r = await reply(a, b, conv, id);
+    expect(b.chat.list()[0]).toMatchObject({ unread: 2, threadUnread: 1 });
+    b.chat.markRead({ conv, scope: "main" });
+    expect(b.chat.list()[0]).toMatchObject({ unread: 1, threadUnread: 1 });
+    const view = b.chat.messages({ conv });
+    expect(view.find((m) => m.id === id)).toMatchObject({ replies: 1, threadUnread: 1 });
+    expect(view.find((m) => m.id === r.id)?.unread).toBe(true);
+    b.chat.markThreadRead({ conv, root: id });
+    expect(b.chat.list()[0]).toMatchObject({ unread: 0, threadUnread: 0 });
+    expect(b.chat.messages({ conv }).find((m) => m.id === id)?.threadUnread).toBeUndefined();
+    // A later reply is unread again, and the sender is told the first one was read.
+    await flush(b, [a]);
+    expect(a.chat.messages({ conv }).find((m) => m.id === r.id)).toMatchObject({ read: ["bob"] });
+    await reply(a, b, conv, id, "again");
+    expect(b.chat.list()[0]).toMatchObject({ unread: 1, threadUnread: 1 });
+  });
+
+  it("read receipts stay inside their scope: the main chat's does not read a thread reply", async () => {
+    const { a, b, conv, id } = await dm();
+    const r = await reply(a, b, conv, id);
+    clock.t += 1000;
+    const m2 = await a.chat.send({ conv, text: "main again" });
+    await flush(a, [b]);
+    // Bob reads the main chat only.
+    b.chat.markRead({ conv, scope: "main" });
+    await flush(b, [a]);
+    const view = a.chat.messages({ conv });
+    expect(view.find((m) => m.id === m2.id)?.read).toEqual(["bob"]);
+    expect(view.find((m) => m.id === r.id)?.read).toEqual([]);
+    // Then he opens the thread.
+    b.chat.markThreadRead({ conv, root: id });
+    await flush(b, [a]);
+    expect(a.chat.messages({ conv }).find((m) => m.id === r.id)?.read).toEqual(["bob"]);
+  });
+
+  it("an older client's markRead (no scope) reads the conversation's threads too", async () => {
+    const { a, b, conv, id } = await dm();
+    await reply(a, b, conv, id);
+    b.chat.markRead({ conv });
+    expect(b.chat.list()[0]).toMatchObject({ unread: 0, threadUnread: 0 });
+  });
+
+  it("markThreadsRead reads every thread, of one conversation or all", async () => {
+    const { a, b, conv, id } = await dm();
+    await reply(a, b, conv, id);
+    b.chat.markRead({ conv, scope: "main" });
+    expect(b.chat.list()[0]?.threadUnread).toBe(1);
+    b.chat.markThreadsRead({});
+    expect(b.chat.list()[0]).toMatchObject({ unread: 0, threadUnread: 0 });
+    expect(() => b.chat.markThreadsRead({ conv: "nope" })).toThrow();
+  });
+
+  it("every read mark that moves reads the matching Activity lines, with the canonical root", async () => {
+    const { a, b, conv, id } = await dm();
+    const r = await reply(a, b, conv, id);
+    b.activityReads.length = 0;
+    b.chat.markRead({ conv, scope: "main" });
+    b.chat.markRead({ conv });
+    b.chat.markThreadsRead({ conv });
+    b.chat.markThreadsRead({});
+    // A reply's id stands for its thread; nothing unread still reads the lines.
+    b.chat.markThreadRead({ conv, root: r.id });
+    b.chat.markThreadRead({ conv, root: id });
+    expect(b.activityReads).toEqual([
+      { conv, thread: "" },
+      { conv },
+      { threads: true, conv },
+      { threads: true },
+      { conv, thread: id },
+      { conv, thread: id },
+    ]);
+    b.activityReads.length = 0;
+    await b.chat.send({ conv, text: "mine", thread: id });
+    expect(b.activityReads).toEqual([{ conv, thread: id }]);
+  });
+
+  it("markThreadRead given a reply's id reads that reply's thread", async () => {
+    const { a, b, conv, id } = await dm();
+    const r = await reply(a, b, conv, id);
+    b.chat.markThreadRead({ conv, root: r.id });
+    expect(b.chat.list()[0]?.threadUnread).toBe(0);
+    expect(b.store.threadReads(conv)[r.id]).toBeUndefined();
+  });
+
+  it("a reply from me marks my side of the thread read", async () => {
+    const { a, b, conv, id } = await dm();
+    await reply(a, b, conv, id);
+    expect(b.chat.list()[0]?.threadUnread).toBe(1);
+    await reply(b, a, conv, id, "answer");
+    expect(b.chat.list()[0]?.threadUnread).toBe(0);
+  });
+
+  it("lists threads I am in, newest activity first, with their unread counts", async () => {
+    const { a, b, conv, id } = await dm();
+    expect(b.chat.threads({})).toEqual([]);
+    await reply(a, b, conv, id, "first reply");
+    clock.t += 1000;
+    const other = await b.chat.send({ conv, text: "second root" });
+    await flush(b, [a]);
+    await reply(a, b, conv, other.id, "on the second");
+    const list = b.chat.threads({});
+    expect(list.map((t) => t.root)).toEqual([other.id, id]);
+    expect(list[1]).toMatchObject({
+      conv,
+      root: id,
+      from: "alice",
+      text: "hello",
+      replies: 1,
+      unread: 1,
+      last: { from: "alice", text: "first reply" },
+      repliers: ["alice"],
+    });
+    b.chat.markThreadRead({ conv, root: id });
+    expect(b.chat.threads({}).map((t) => t.unread)).toEqual([1, 0]);
+    expect(b.chat.threads({ conv: "x".repeat(22) })).toEqual([]);
+  });
+
+  it("a group thread I am not in does not count as unread; a mention or a reply brings me in", async () => {
+    const a = await person("alice");
+    const b = await person("bob");
+    const c = await person("carol");
+    befriend(a, b, c);
+    linkPair(a, b);
+    linkPair(a, c);
+    linkPair(b, c);
+    const { conv } = await a.chat.createGroup({ members: ["bob", "carol"] });
+    await flush(a, [b, c]);
+    clock.t += 1000;
+    const root = await a.chat.send({ conv, text: "plans" });
+    await flush(a, [b, c]);
+    await reply(a, [b, c], conv, root.id, "just between us");
+    // carol never wrote, never replied and is not mentioned: nothing to read.
+    expect(c.chat.list().find((x) => x.id === conv)?.threadUnread).toBe(0);
+    expect(c.chat.threads({})).toEqual([]);
+    // ...and carol was not told about it either (only about the first message).
+    expect(c.infos.map((i) => i.preview)).toEqual(["plans"]);
+    expect(b.chat.threads({}).map((t) => t.root)).toEqual([]);
+    // bob replies: he is in it now.
+    await reply(b, [a, c], conv, root.id, "bob here");
+    expect(b.chat.threads({}).map((t) => t.root)).toEqual([root.id]);
+    // a mention of carol brings her in, with the earlier replies unread.
+    await reply(a, [b, c], conv, root.id, "hey @carol");
+    expect(c.chat.threads({}).map((t) => [t.root, t.unread])).toEqual([[root.id, 3]]);
+    expect(c.chat.list().find((x) => x.id === conv)?.threadUnread).toBe(3);
+  });
+
+  it("a notification for a reply carries its thread", async () => {
+    const { a, b, conv, id } = await dm();
+    clock.t += 11_000;
+    await reply(a, b, conv, id, "ping");
+    expect(b.infos.at(-1)).toMatchObject({ conv, thread: id });
+    clock.t += 11_000;
+    await a.chat.send({ conv, text: "plain" });
+    await flush(a, [b]);
+    expect(b.infos.at(-1)).toMatchObject({ preview: "plain" });
+    expect(b.infos.at(-1)?.thread).toBeUndefined();
+  });
+
+  it("messages({thread}) also returns an old thread that fell out of the window", async () => {
+    const { a, b, conv, id } = await dm();
+    await reply(a, b, conv, id, "old reply");
+    for (let i = 0; i < 5; i++) {
+      clock.t += 1000;
+      await a.chat.send({ conv, text: `filler ${i}` });
+    }
+    await flush(a, [b]);
+    expect(b.chat.messages({ conv, limit: 3 }).some((m) => m.id === id)).toBe(false);
+    const view = b.chat.messages({ conv, limit: 3, thread: id });
+    expect(view.some((m) => m.id === id)).toBe(true);
+    expect(view.find((m) => m.id === id)).toMatchObject({ replies: 1, threadUnread: 1 });
+  });
+});
+
+describe("collab-chat: PR review threads", () => {
+  const URL = "https://github.com/acme/api/pull/412";
+  const noGh: PrGhPort = {
+    prState: async () => ({ kind: "unavailable" }),
+    submitReview: async () => ({ ok: true }),
+  };
+
+  it("tracks a PR link on one side and offers it on the other, in plain signed messages", async () => {
+    const a = await person("alice", noGh);
+    const b = await person("bob", noGh);
+    befriend(a, b);
+    linkPair(a, b);
+    const root = await a.chat.send({ to: "bob", text: URL });
+    await flush(a, [b]);
+    expect(b.chat.messages({ conv: root.conv })[0]?.pr).toMatchObject({
+      mode: "none",
+      number: 412,
+    });
+    await a.prs?.track({ conv: root.conv, root: root.id, on: true });
+    // The announcement is a normal thread reply: no new frame or op kind.
+    expect(a.outbox.map((e) => e.kind)).toEqual(["chat:msg"]);
+    await flush(a, [b]);
+    await b.prs?.settle();
+    const seen = b.chat.messages({ conv: root.conv });
+    expect(seen[0]?.pr).toMatchObject({ mode: "offered", offeredBy: "alice" });
+    expect(seen[1]).toMatchObject({ thread: root.id, prMarker: { kind: "track" } });
+    expect(seen[1]?.text).toBe(prTrackLine({ repo: "acme/api", number: 412 }).split("\n")[0]);
+    // Accepting tracks without announcing again.
+    await b.prs?.track({ conv: root.conv, root: root.id, on: true });
+    expect(b.outbox).toEqual([]);
+    await a.prs?.setState({ conv: root.conv, root: root.id, state: "fixed" });
+    await flush(a, [b]);
+    const view = b.chat.threads({})[0];
+    expect(view?.pr).toMatchObject({ mode: "tracking", status: "re-review", turn: "me" });
+    expect(b.chat.prThreads({ filter: "me" }).map((t) => t.root)).toEqual([root.id]);
+    expect(b.chat.prThreads({ filter: "them" })).toEqual([]);
+    expect(b.chat.threads({})[0]?.last?.text).toBe("● Fixed · ready for re-review");
+  });
+
+  it("one alert for a marker that makes it my turn, not two", async () => {
+    const a = await person("alice", noGh);
+    const b = await person("bob", noGh);
+    befriend(a, b);
+    linkPair(a, b);
+    const root = await b.chat.send({ to: "alice", text: URL });
+    await flush(b, [a]);
+    await b.prs?.track({ conv: root.conv, root: root.id, on: true });
+    await flush(b, [a]);
+    await a.prs?.track({ conv: root.conv, root: root.id, on: true });
+    a.notified.length = 0;
+    // Alice reviews: changes requested. Bob (the author) now has the turn.
+    await a.prs?.setState({ conv: root.conv, root: root.id, state: "changes-requested" });
+    b.notified.length = 0;
+    await flush(a, [b]);
+    expect(b.turns).toEqual(["acme/api#412"]);
+    expect(b.notified).toEqual([]);
+    // A marker that does not change my turn is an ordinary message notification.
+    await a.prs?.setState({ conv: root.conv, root: root.id, state: "approved" });
+    await flush(a, [b]);
+    expect(b.turns).toEqual(["acme/api#412"]);
+    expect(b.notified).toEqual(["ALICE"]);
+  });
+
+  it("deleting a marker takes its state back", async () => {
+    const a = await person("alice", noGh);
+    const b = await person("bob", noGh);
+    befriend(a, b);
+    linkPair(a, b);
+    const root = await a.chat.send({ to: "bob", text: URL });
+    await a.prs?.track({ conv: root.conv, root: root.id, on: true });
+    await b.prs?.settle();
+    await flush(a, [b]);
+    await b.prs?.track({ conv: root.conv, root: root.id, on: true });
+    await b.prs?.setState({ conv: root.conv, root: root.id, state: "merged" });
+    await flush(b, [a]);
+    expect(a.chat.threads({})[0]?.pr?.status).toBe("merged");
+    const marker = b.chat
+      .messages({ conv: root.conv })
+      .find((m) => m.prMarker?.kind === "merged") as { id: string };
+    await b.chat.remove({ conv: root.conv, id: marker.id });
+    expect(b.chat.threads({})[0]?.pr?.status).toBe("waiting-review");
+    await flush(b, [a]);
+    expect(a.chat.threads({})[0]?.pr?.status).toBe("waiting-review");
+  });
+
+  it("a tracked PR thread in a group is mine even if I never wrote in it", async () => {
+    const a = await person("alice", noGh);
+    const b = await person("bob", noGh);
+    const c = await person("carol", noGh);
+    befriend(a, b, c);
+    linkPair(a, b);
+    linkPair(a, c);
+    linkPair(b, c);
+    const { conv } = await a.chat.createGroup({ members: ["bob", "carol"], title: "Team" });
+    await flush(a, [b, c]);
+    const root = await a.chat.send({ conv, text: URL });
+    await a.prs?.track({ conv, root: root.id, on: true });
+    await flush(a, [b, c]);
+    // Bob accepts the offer without ever writing in the thread.
+    expect(b.chat.threads({})).toEqual([]);
+    await b.prs?.track({ conv, root: root.id, on: true });
+    expect(b.chat.prThreads({ filter: "me" }).map((t) => t.root)).toEqual([root.id]);
+    expect(b.chat.threads({}).map((t) => t.root)).toEqual([root.id]);
+    // Carol did not track it: it is not hers.
+    expect(c.chat.prThreads({})).toEqual([]);
+  });
+
+  it("previews a marker as its readable line", () => {
+    expect(chatPreview(prStateLine("approved"))).toBe("● Approved");
+  });
+
+  it("an older peer shows the marker message as readable text and acks it", async () => {
+    // A peer without PR support stores the text unchanged: two lines, the marker last.
+    const a = await person("alice", noGh);
+    const b = await person("bob"); // no PR service
+    befriend(a, b);
+    linkPair(a, b);
+    const root = await a.chat.send({ to: "bob", text: URL });
+    await a.prs?.track({ conv: root.conv, root: root.id, on: true });
+    await flush(a, [b]);
+    const texts = b.chat.messages({ conv: root.conv }).map((m) => m.text);
+    expect(texts[1]).toContain("Tracking PR review: acme/api#412");
+    // It was delivered and acked: nothing stays queued for a retry.
+    expect(a.outbox).toEqual([]);
+  });
+});
+
+describe("collab-chat: shared task lines", () => {
+  const TID = "T".repeat(22);
+  const LINE = formatTaskMessage({
+    readable: "@alice set the task to doing",
+    taskId: TID,
+    set: { v: 2, fields: { status: "doing" } },
+  });
+
+  const pair = async () => {
+    const a = await person("alice");
+    const b = await person("bob");
+    befriend(a, b);
+    linkPair(a, b);
+    return { a, b };
+  };
+
+  it("a quiet task line is stored quiet and not notified", async () => {
+    const { a, b } = await pair();
+    const seen: string[] = [];
+    b.tasks = {
+      // Stored first: the ownership replay re-reads the thread.
+      onMessage: (m) => {
+        seen.push(b.store.chatMessage(m.conv, m.id) === undefined ? "missing" : "stored");
+        return { handled: true, quiet: true };
+      },
+      forConv: () => new Map(),
+    };
+    const root = await a.chat.send({ to: "bob", text: "plain" });
+    await flush(a, [b]);
+    // Past the 10 s per-contact throttle: only the task-line skip can keep it quiet.
+    clock.t += 11_000;
+    const line = await a.chat.send({ conv: root.conv, text: LINE, thread: root.id });
+    await flush(a, [b]);
+    expect(seen).toEqual(["stored"]);
+    expect(b.store.chatMessage(root.conv, line.id)?.quiet).toBe(true);
+    expect(b.notified).toHaveLength(1); // the plain root only
+    const view = b.chat.messages({ conv: root.conv }).find((m) => m.id === line.id);
+    expect(view).toMatchObject({ taskLine: { quiet: true }, text: "@alice set the task to doing" });
+    // A quiet line is never the conversation's preview.
+    expect(b.chat.list()[0]?.last?.text).toBe("plain");
+  });
+
+  it("a loud one notifies once, through the tasks service and not the message path", async () => {
+    const { a, b } = await pair();
+    const calls: string[] = [];
+    b.tasks = {
+      onMessage: (m) => {
+        calls.push(m.id);
+        return { handled: true, quiet: false };
+      },
+      forConv: () => new Map(),
+    };
+    const root = await a.chat.send({ to: "bob", text: "plain" });
+    await flush(a, [b]);
+    clock.t += 11_000;
+    const line = await a.chat.send({ conv: root.conv, text: LINE, thread: root.id });
+    await flush(a, [b]);
+    expect(calls).toEqual([line.id]);
+    expect(b.store.chatMessage(root.conv, line.id)?.quiet).toBeUndefined();
+    expect(b.notified).toHaveLength(1); // only the plain root
+    expect(b.chat.messages({ conv: root.conv }).find((m) => m.id === line.id)?.taskLine).toEqual({
+      quiet: false,
+    });
+  });
+
+  it("control: a task line the service does not handle notifies like any message", async () => {
+    const { a, b } = await pair();
+    b.tasks = { onMessage: () => ({ handled: false, quiet: false }), forConv: () => new Map() };
+    const root = await a.chat.send({ to: "bob", text: "plain" });
+    await flush(a, [b]);
+    clock.t += 11_000;
+    await a.chat.send({ conv: root.conv, text: LINE, thread: root.id });
+    await flush(a, [b]);
+    expect(b.notified).toHaveLength(2);
+  });
+
+  it("a member's edit op on a task-marker message (or into one) is refused on arrival", async () => {
+    const { a, b } = await pair();
+    const op = async (from: Person, o: Record<string, unknown>) => {
+      const full = {
+        id: `op${String(++seq).padStart(20, "0")}`,
+        from: from.login,
+        at: clock.t,
+        ...o,
+      };
+      const sig = from.key.sign(
+        chatOpSigData(full as unknown as Parameters<typeof chatOpSigData>[0]),
+      );
+      return JSON.stringify({ t: "op", ...full, sig });
+    };
+    const marker = await a.chat.send({ to: "bob", text: LINE });
+    const plain = await a.chat.send({ conv: marker.conv, text: "plain" });
+    await flush(a, [b]);
+    clock.t += 1_000;
+    // alice (the author) edits with a modified client: the receiving bob must not apply it.
+    b.links
+      .get("alice")
+      ?.deliver(
+        "chat",
+        await op(a, { conv: marker.conv, op: "edit", target: marker.id, value: "x" }),
+      );
+    b.links
+      .get("alice")
+      ?.deliver(
+        "chat",
+        await op(a, { conv: marker.conv, op: "edit", target: plain.id, value: LINE }),
+      );
+    await settle();
+    expect(b.store.chatMessage(marker.conv, marker.id)?.text).toBe(LINE);
+    expect(b.store.chatMessage(marker.conv, plain.id)?.text).toBe("plain");
+    expect(b.store.chatMessage(marker.conv, marker.id)?.editedAt).toBeUndefined();
+    // Control: an ordinary edit from the same author still applies.
+    b.links
+      .get("alice")
+      ?.deliver(
+        "chat",
+        await op(a, { conv: marker.conv, op: "edit", target: plain.id, value: "ok" }),
+      );
+    await settle();
+    expect(b.store.chatMessage(marker.conv, plain.id)?.text).toBe("ok");
+  });
+
+  it("a task root carries its task view; an unhandled line keeps the normal notify", async () => {
+    const { a, b } = await pair();
+    const root = await a.chat.send({
+      to: "bob",
+      text: formatTaskMessage({ readable: "Shared: Ship it", taskId: TID }),
+    });
+    b.tasks = {
+      onMessage: () => ({ handled: false, quiet: false }),
+      forConv: () => new Map([[root.id, { taskId: "t1", title: "Ship it" } as never]]),
+    };
+    await flush(a, [b]);
+    expect(b.notified).toHaveLength(1);
+    expect(b.chat.messages({ conv: root.conv })[0]).toMatchObject({
+      text: "Shared: Ship it",
+      task: { taskId: "t1" },
+    });
+  });
+
+  it("prose that merely starts with jarvis-task is an ordinary, loud, editable message shown whole", async () => {
+    const { a, b } = await pair();
+    let hooked = 0;
+    b.tasks = {
+      onMessage: () => {
+        hooked++;
+        return { handled: true, quiet: true };
+      },
+      forConv: () => new Map(),
+    };
+    const text = "have a look\njarvis-tasks.ts is broken\nand jarvis-task-share branch is merged";
+    const sent = await a.chat.send({ to: "bob", text });
+    await flush(a, [b]);
+    expect(hooked).toBe(0);
+    expect(b.notified).toHaveLength(1);
+    expect(b.store.chatMessage(sent.conv, sent.id)?.quiet).toBeUndefined();
+    const view = b.chat.messages({ conv: sent.conv }).find((m) => m.id === sent.id);
+    expect(view?.text).toBe(text);
+    expect(view?.taskLine).toBeUndefined();
+    await a.chat.edit({ conv: sent.conv, id: sent.id, text: "fixed it" });
+  });
+
+  it("a marker-shaped line that does not parse stays quiet and is not cut to its first line", async () => {
+    const { a, b } = await pair();
+    b.tasks = {
+      onMessage: () => ({ handled: true, quiet: true }),
+      forConv: () => new Map(),
+    };
+    const text = "hello\njarvis-task-set:!!!";
+    const root = await a.chat.send({ to: "bob", text: "plain" });
+    const sent = await a.chat.send({ conv: root.conv, text, thread: root.id });
+    await flush(a, [b]);
+    expect(b.store.chatMessage(sent.conv, sent.id)?.quiet).toBe(true);
+    const view = b.chat.messages({ conv: sent.conv }).find((m) => m.id === sent.id);
+    expect(view?.taskLine).toBeUndefined();
+    expect(view?.text).toBe(text);
+  });
+
+  it("allowPrunedRoot lets the tasks service reply to a thread id whose root is gone", async () => {
+    const { a, b } = await pair();
+    const root = await a.chat.send({ to: "bob", text: "plain" });
+    const gone = "G".repeat(22);
+    await expect(a.chat.send({ conv: root.conv, text: "x", thread: gone })).rejects.toThrow(
+      /No such thread/,
+    );
+    const sent = await a.chat.send({
+      conv: root.conv,
+      text: "reply",
+      thread: gone,
+      allowPrunedRoot: true,
+    });
+    expect(a.store.chatMessage(root.conv, sent.id)?.thread).toBe(gone);
+    await flush(a, [b]);
+    expect(b.store.chatMessage(root.conv, sent.id)?.thread).toBe(gone);
+    // Every other check stays: the conversation must exist and the id must be well formed.
+    await expect(
+      a.chat.send({ conv: "nope".padEnd(22, "x"), text: "x", thread: gone, allowPrunedRoot: true }),
+    ).rejects.toThrow(/No such conversation/);
+    await expect(
+      a.chat.send({ conv: root.conv, text: "x", thread: "short", allowPrunedRoot: true }),
+    ).rejects.toThrow(/No such thread/);
+  });
+
+  it("a throwing tasks hook never blocks the message", async () => {
+    const { a, b } = await pair();
+    b.tasks = {
+      onMessage: () => {
+        throw new Error("boom");
+      },
+      forConv: () => new Map(),
+    };
+    const root = await a.chat.send({ to: "bob", text: LINE });
+    await flush(a, [b]);
+    expect(b.store.chatMessage(root.conv, root.id)).toBeDefined();
+    expect(b.logs.some((l) => l.includes("task hook failed"))).toBe(true);
+    // The line is sync noise even though the service broke: stored quiet, no notification.
+    expect(b.store.chatMessage(root.conv, root.id)?.quiet).toBe(true);
+    expect(b.notified).toHaveLength(0);
+  });
+
+  it("an edit op on a task-marker message is refused", async () => {
+    const { a, b } = await pair();
+    const root = await a.chat.send({ to: "bob", text: "plain" });
+    const line = await a.chat.send({ conv: root.conv, text: LINE, thread: root.id });
+    await expect(a.chat.edit({ conv: root.conv, id: line.id, text: "now plain" })).rejects.toThrow(
+      /cannot be edited/,
+    );
+    // Nor can a plain message become one.
+    await expect(a.chat.edit({ conv: root.conv, id: root.id, text: LINE })).rejects.toThrow(
+      /cannot be edited/,
+    );
+    await flush(a, [b]);
+    expect(a.store.chatMessage(root.conv, line.id)?.text).toBe(LINE);
+    expect(b.store.chatMessage(root.conv, line.id)?.text).toBe(LINE);
   });
 });

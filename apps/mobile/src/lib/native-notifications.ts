@@ -10,6 +10,7 @@
 // function, never at module top level, so a static `import` of this file
 // (e.g. from push-registration.ts's type-only usage) never reaches a
 // native module during a Vitest run.
+import { soundFor } from "./chime";
 import type { NotificationResponse, NotificationsAdapter, PushPermission } from "./notifications";
 import { ANDROID_CHANNEL_ID } from "./push-registration";
 
@@ -53,7 +54,7 @@ export type NotificationsModule = {
   // this function at all.
   getLastNotificationResponseAsync?(): Promise<NativeNotificationResponse | null | undefined>;
   setNotificationHandler(handler: {
-    handleNotification: () => Promise<{
+    handleNotification: (notification?: { request?: { content?: { data?: unknown } } }) => Promise<{
       shouldShowBanner: boolean;
       shouldShowList: boolean;
       shouldPlaySound: boolean;
@@ -193,12 +194,12 @@ export function buildNotificationsAdapter(getModules: () => NativeModules): Noti
       // the banner without sound or a badge count, since this app has no
       // unread-count concept).
       Notifications.setNotificationHandler({
-        handleNotification: async () => ({
+        handleNotification: async (notification) => ({
           shouldShowBanner: true,
           shouldShowList: true,
           // Connected-mode notifications (local-notifications.ts) carry the channel's own
           // sound; a quiet one sits on a low-importance channel that has none.
-          shouldPlaySound: true,
+          shouldPlaySound: soundFor(notification?.request?.content?.data),
           shouldSetBadge: false,
         }),
       });

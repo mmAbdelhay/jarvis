@@ -1088,3 +1088,57 @@ describe("welcomeText", () => {
     expect(MESSAGES.welcomeText("stepOf", "en", { n: 2, m: 6 })).toBe("Step 2 of 6");
   });
 });
+
+describe("shared task strings", () => {
+  const KEYS = [
+    "shared",
+    "assigned",
+    "unassigned",
+    "status",
+    "done",
+    "title",
+    "subAdded",
+    "subDone",
+    "subRemoved",
+    "owner",
+    "unshared",
+    "dropped",
+    "resync",
+    "edited",
+  ] as const;
+  const vars = {
+    who: "gaber",
+    title: "Ship it",
+    status: "doing",
+    assignee: "omar",
+    owner: "omar",
+    old: "Old",
+    sub: "Step",
+  };
+
+  it("has a readable line in both languages for every task line key", () => {
+    for (const language of ["en", "ar"] as const) {
+      for (const key of KEYS) {
+        const line = MESSAGES.taskLine(key, vars, language);
+        expect(line, `${language} ${key}`).not.toBe("");
+        expect(line.startsWith("jarvis-")).toBe(false);
+        expect(line).not.toContain("undefined");
+      }
+    }
+    expect(MESSAGES.taskLine("assigned", vars, "en")).toBe('@gaber assigned "Ship it" to @omar');
+    expect(MESSAGES.taskLine("done", { title: "T" }, "en")).toBe('Someone marked "T" done');
+  });
+
+  it("words the alerts and hides the title without previews", () => {
+    expect(MESSAGES.taskAlert("assigned", "gaber", "Ship it", "en")).toBe(
+      '@gaber assigned you "Ship it"',
+    );
+    expect(MESSAGES.taskAlert("owner", "gaber", "", "en")).toBe(
+      "@gaber made you the owner of a task",
+    );
+    expect(MESSAGES.taskAlert("done", "gaber", "", "ar")).not.toContain("undefined");
+    expect(MESSAGES.taskUi("fromLogin", "en", "gaber")).toBe("from @gaber");
+    expect(MESSAGES.taskUi("waitingOnMe", "ar")).not.toBe("");
+    expect(MESSAGES.taskShareRefusal("unreachable", "en")).toMatch(/reach/);
+  });
+});

@@ -6,6 +6,7 @@
 import { parseCallStatus, type CallHistoryRow } from "./call-store";
 import { parseCoeditStatus } from "./coedit-store";
 import { parseRequests } from "./collab-store";
+import { type ActivityEntry, type ActivityFilter, parseActivity } from "./activity-model";
 import { inboxCount, type InboxSources } from "./inbox-model";
 import type { RpcClient } from "./rpc-client";
 import { parseSnapshot } from "./work-store";
@@ -14,6 +15,17 @@ export type InboxView = InboxSources & {
   history: CallHistoryRow[];
   /** Missed calls dismissed on any device (`caller:call`). */
   dismissed: string[];
+  /** Unread Activity lines, and the part no other counter shows (PR turns, missed calls). */
+  activityUnread: number;
+  activityExtra: number;
+  /** Bumped on every Activity push: an open list reads again. */
+  activityTick: number;
+  /** False when the laptop has no Activity log (an older Jarvis). */
+  activitySupported: boolean;
+  /** What waits for an answer (requests, cards, invitations): the Inbox header's number. */
+  waiting: number;
+  /** The badge: what waits plus the unread Activity nothing else counts (a message is already
+   *  in the chat unread, a request in `waiting`). */
   count: number;
   /** "loading" until the first read of every source settles; "error" when none could be read. */
   phase: "loading" | "ready" | "error";
@@ -26,12 +38,29 @@ export type InboxStore = {
   refresh(): void;
   /** Dismisses a missed call (off the Inbox on every device; it stays in the call history). */
   dismissCall(key: string): Promise<boolean>;
+  /** A page of the Activity list; undefined when the laptop did not answer. */
+  fetchActivity(input: {
+    filter: ActivityFilter;
+    limit: number;
+    before?: string;
+  }): Promise<{ entries: ActivityEntry[]; unread: number } | undefined>;
+  /** Reads one Activity line (on every device); false when the laptop did not take it. */
+  readActivity(id: string): Promise<boolean>;
+  /** Opening a thread reads its lines, even with no unread message (a PR turn). */
+  readActivityThread(conv: string, root: string): Promise<boolean>;
+  readAllActivity(): Promise<boolean>;
 };
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-const CHANNELS = ["collab:update", "work:update", "coedit:update", "call:event"] as const;
+const CHANNELS = [
+  "collab:update",
+  "work:update",
+  "coedit:update",
+  "call:event",
+  "collab:activityUpdate",
+] as const;
 
 /** setTimeout's longest delay; a later expiry is re-checked when this one fires. */
 const MAX_DELAY = 2_147_483_647;
@@ -45,6 +74,11 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
     invitations: [],
     history: [],
     dismissed: [],
+    activityUnread: 0,
+    activityExtra: 0,
+    activityTick: 0,
+    activitySupported: true,
+    waiting: 0,
     count: 0,
     phase: "loading",
   };
@@ -56,13 +90,18 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
       InboxSources & {
         history: CallHistoryRow[];
         dismissed: string[];
+        activityUnread: number;
+        activityExtra: number;
+        activityTick: number;
+        activitySupported: boolean;
         phase: InboxView["phase"];
       }
     >,
   ): void {
     const next = { ...view, ...patch };
     const at = now();
-    view = { ...next, count: inboxCount(next, at) };
+    const waiting = inboxCount(next, at);
+    view = { ...next, waiting, count: waiting + next.activityExtra };
     // Recount when the next open invitation expires (it drops out of the count).
     if (expiry !== undefined) clearTimeout(expiry);
     expiry = undefined;
@@ -107,6 +146,23 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
       }
     });
 
+  /** The counts only (limit 1): the list itself is read by the Activity screen when it shows. */
+  const readActivityCounts = async (): Promise<boolean> => {
+    const result = await deps.client.call("collab:activity", [{ limit: 1 }], {
+      whenNotOpen: "reject",
+    });
+    if (teardown === undefined) return result.ok;
+    const parsed = result.ok ? parseActivity(result.value) : undefined;
+    if (parsed) {
+      setView({
+        activityUnread: parsed.unread,
+        activityExtra: parsed.extra,
+        activitySupported: true,
+      });
+    } else if (!result.ok && view.phase === "loading") setView({ activitySupported: false });
+    return result.ok;
+  };
+
   function refresh(): void {
     if (teardown === undefined) return;
     void Promise.all([
@@ -115,6 +171,7 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
       readCoedit(),
       readCalls(),
       readDismissed(),
+      readActivityCounts(),
     ]).then((answers) => {
       if (teardown === undefined) return;
       // "error" only when nothing answered and nothing was ever loaded: a later failed
@@ -146,6 +203,19 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
           void readDismissed();
         }
       }),
+      deps.client.onPush("collab:activityUpdate", (payload) => {
+        if (!isRecord(payload) || typeof payload["unread"] !== "number") return;
+        const unread = Math.max(0, Math.floor(payload["unread"]));
+        const extra =
+          typeof payload["extra"] === "number"
+            ? Math.min(unread, Math.max(0, Math.floor(payload["extra"])))
+            : view.activityExtra;
+        setView({
+          activityUnread: unread,
+          activityExtra: extra,
+          activityTick: view.activityTick + 1,
+        });
+      }),
       deps.client.onState((state) => {
         if (state === "open") refresh();
       }),
@@ -167,6 +237,38 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
       if (!result.ok || !Array.isArray(result.value)) return false;
       setView({ dismissed: result.value.filter((x): x is string => typeof x === "string") });
       return true;
+    },
+    async fetchActivity(input) {
+      const result = await deps.client.call("collab:activity", [input], { whenNotOpen: "reject" });
+      const parsed = result.ok ? parseActivity(result.value) : undefined;
+      if (!parsed) return undefined;
+      setView({
+        activityUnread: parsed.unread,
+        activityExtra: parsed.extra,
+        activitySupported: true,
+      });
+      return { entries: parsed.entries, unread: parsed.unread };
+    },
+    async readActivity(id) {
+      const result = await deps.client.call("collab:activityRead", [{ id }], {
+        whenNotOpen: "reject",
+      });
+      if (result.ok) await readActivityCounts();
+      return result.ok;
+    },
+    async readActivityThread(conv, root) {
+      const result = await deps.client.call("collab:activityRead", [{ conv, thread: root }], {
+        whenNotOpen: "reject",
+      });
+      return result.ok;
+    },
+    async readAllActivity() {
+      const result = await deps.client.call("collab:activityRead", [{ all: true }], {
+        whenNotOpen: "reject",
+      });
+      if (result.ok)
+        setView({ activityUnread: 0, activityExtra: 0, activityTick: view.activityTick + 1 });
+      return result.ok;
     },
     subscribe(listener) {
       listeners.add(listener);

@@ -62,6 +62,9 @@ export type PushChannels = IpcChannels & {
   // payload is a key, never comment text; the renderer and a paired phone
   // re-read with reviewsList/reviewsThread on receipt.
   "reviews:changed": string | null;
+  // Todos: any change to lists, points, comments or links. No payload; the
+  // renderer and a paired phone re-read todosSnapshot on receipt.
+  "todos:changed": null;
   // Keep awake (Task 18): the whole status, after it changes — small, and
   // nothing in it is private; the renderer and a paired phone redraw from it.
   "awake:changed": AwakeStatus;
@@ -360,6 +363,29 @@ export const INVOKE_CHANNELS = {
   reviewsRequeue: "reviews:requeue",
   // Desktop-only: opens the PR in the laptop's own browser.
   reviewsOpenOnGithub: "reviews:openOnGithub",
+  // Todos: the todo service's surface. Policy per channel in remote-policy.ts;
+  // dispatch.ts checks every argument first regardless of origin.
+  todosSnapshot: "todos:snapshot",
+  todosDetail: "todos:detail",
+  todosCreateList: "todos:createList",
+  todosRenameList: "todos:renameList",
+  todosDeleteList: "todos:deleteList",
+  todosQuickAdd: "todos:quickAdd",
+  todosAddPoint: "todos:addPoint",
+  todosUpdatePoint: "todos:updatePoint",
+  todosDeletePoint: "todos:deletePoint",
+  todosAddComment: "todos:addComment",
+  todosEditComment: "todos:editComment",
+  todosDeleteComment: "todos:deleteComment",
+  todosLink: "todos:link",
+  todosUnlink: "todos:unlink",
+  todosPointsForSession: "todos:pointsForSession",
+  todosShare: "todos:share",
+  todosAssign: "todos:assign",
+  todosMakeOwner: "todos:makeOwner",
+  todosUnshare: "todos:unshare",
+  todosFromMessage: "todos:fromMessage",
+  todosShareTargets: "todos:shareTargets",
   // Keep awake (Task 18, keep-awake.ts): both remote-legal — a phone may
   // read it and flip it; idleSeconds changes only through Settings' save.
   awakeStatus: "awake:status",
@@ -501,6 +527,13 @@ export const INVOKE_CHANNELS = {
   chatSend: "chat:send",
   chatSendToAgent: "chat:sendToAgent",
   chatMarkRead: "chat:markRead",
+  chatMarkThreadsRead: "chat:markThreadsRead",
+  chatThreads: "chat:threads",
+  chatMarkThreadRead: "chat:markThreadRead",
+  chatPrThreads: "chat:prThreads",
+  chatTaskThreads: "chat:taskThreads",
+  chatPrTrack: "chat:prTrack",
+  chatPrSetState: "chat:prSetState",
   chatCreateGroup: "chat:createGroup",
   // Beta 2: Slack-style chat. Desktop-only for now (remote-policy); phones keep plain text.
   chatReact: "chat:react",
@@ -523,10 +556,14 @@ export const INVOKE_CHANNELS = {
   inboxDismissCall: "inbox:dismissCall",
   // A contact's GitHub photo for a paired phone, served from this laptop's cache (phone-photo.ts).
   collabPhoto: "collab:photo",
+  // C3: the Activity log (what notified me): list with a filter, mark read.
+  collabActivity: "collab:activity",
+  collabActivityRead: "collab:activityRead",
   collabNotifyOnline: "collab:notifyOnline",
   chatViewing: "chat:viewing",
   collabTestNotification: "collab:testNotification",
   filesOfferClip: "files:offerClip",
+  filesOfferData: "files:offerData",
   chatArmClip: "chat:armClip",
   filesMedia: "files:media",
   filesOfferUpload: "files:offerUpload",
@@ -579,11 +616,14 @@ export const PUSH_CHANNELS = {
   onChat: "chat:update",
   onChatTyping: "chat:typingUpdate",
   onCollabAlert: "collab:alert",
+  onCollabActivity: "collab:activityUpdate",
   onChatOpen: "chat:openTarget",
   onCallNotificationAction: "call:notificationAction",
   onAppFocus: "window:appFocus",
+  onSystemClock: "window:systemClock",
   onPlansChanged: "plans:changed",
   onReviewsChanged: "reviews:changed",
+  onTodosChanged: "todos:changed",
   onAwakeChanged: "awake:changed",
   onTabPlans: "workspace:tabPlans",
   onUpdateState: "update:state",

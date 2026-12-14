@@ -20,6 +20,7 @@ import {
 } from "./changes.js";
 import { currentView, onViewChange, setMachineShown, showView, syncHostedView } from "./views.js";
 import { initReviews, listTerminalPanes, type ReviewsView } from "./reviews-view.js";
+import { initTodos, type TodosView } from "./todos-view.js";
 import {
   focusTerminalPane,
   initWorkspace,
@@ -45,10 +46,12 @@ import {
 import { browserCallAudio } from "./call-audio.js";
 import { setAvatarPhotoLoader } from "./collab-ui.js";
 import { type CallWindow, createCallWindow } from "./call-window.js";
+import { formatClock, loadChatPrefs, noteSystemClock, soundVolume } from "./chat-prefs.js";
 import { browserChatSound } from "./chat-sound.js";
 import { routeToSpeaker, withPreferredDevices } from "./call-devices.js";
 import { openCollabSettings, renderCollabSettings } from "./collab-settings.js";
 import { mountHostKeys } from "./host-key.js";
+import { mountChatUnread } from "./chat-unread.js";
 import { mountCollabTopbar } from "./collab-topbar.js";
 import { mountAccountMenu } from "./account-menu.js";
 import { initStatusStore } from "./status-ui.js";
@@ -309,22 +312,22 @@ export function setPresenceThinking(value: boolean): void {
 }
 
 window.jarvis.onMetrics((metrics) => renderMetrics(metrics));
+// Which live sessions are sitting at a prompt. Polled, not pushed: a
+// session never enters a "waiting" state of its own (notify.ts infers it
+// from a quiet spell), and reading a 2 KB tail per live session every few
+// seconds is cheaper than a push channel for it. Only while the Dashboard
+// could be looking. Started once, not per sessions push (each push used to add another poller).
+setInterval(() => {
+  if (typeof document === "undefined" || document.visibilityState !== "visible") return;
+  const live = latestSessions
+    .filter((session) => LIVE_STATES.has(session.state))
+    .map((session) => session.id);
+  void refreshPrompts(live, () => renderSessions(latestSessions));
+}, 2500);
 window.jarvis.onSessions((sessions) => {
   const previous = latestSessions;
   if (sessions.length !== previous.length) refreshUsage();
 
-  // Which live sessions are sitting at a prompt. Polled, not pushed: a
-  // session never enters a "waiting" state of its own (notify.ts infers it
-  // from a quiet spell), and reading a 2 KB tail per live session every few
-  // seconds is cheaper than a push channel for it. Only while the Dashboard
-  // could be looking.
-  setInterval(() => {
-    if (document.visibilityState !== "visible") return;
-    const live = latestSessions
-      .filter((session) => LIVE_STATES.has(session.state))
-      .map((session) => session.id);
-    void refreshPrompts(live, () => renderSessions(latestSessions));
-  }, 2500);
   latestSessions = sessions;
   office?.setSessions(sessions);
   renderSessions(latestSessions);
@@ -474,7 +477,9 @@ function reportViewing(): void {
 function wireNav(): void {
   // Contacts' GitHub photos on every avatar: main fetches them (collab-avatar.ts) as data: URLs.
   if (typeof window.jarvis?.collabAvatarFor === "function")
-    setAvatarPhotoLoader((login) => window.jarvis.collabAvatarFor({ login }));
+    setAvatarPhotoLoader((login, force) =>
+      window.jarvis.collabAvatarFor({ login, ...(force ? { force: true } : {}) }),
+    );
   // Leaving the Session view hands speech back to the brain: while a
   // session's terminal is open, ⌥Space types into that agent, and once it
   // is not, speaking is addressed to Jarvis again.
@@ -547,6 +552,11 @@ function wireNav(): void {
       console.error(`statuses did not initialise: ${String(error)}`);
     }
     try {
+      mountChatUnread(window.jarvis);
+    } catch (error) {
+      console.error(`unread badges did not initialise: ${String(error)}`);
+    }
+    try {
       mountCollabTopbar(window.jarvis, { onInbox: () => inbox?.toggle() });
     } catch (error) {
       console.error(`collab top bar did not initialise: ${String(error)}`);
@@ -590,6 +600,9 @@ function wireNav(): void {
             showView("workspace");
           },
           onOpenCollabSettings: openCollabSettings,
+          // A task card's "Open in Todos" and the Add to Todos toast: the Todos view on the point.
+          onOpenTodos: (pointId) =>
+            window.dispatchEvent(new CustomEvent("jarvis:open-todos", { detail: pointId })),
         });
       } catch (error) {
         console.error(`people view did not initialise: ${String(error)}`);
@@ -649,6 +662,37 @@ function wireNav(): void {
     releaseVoice();
     showView("reviews");
     void reviews?.open(prKey);
+  });
+  // The Todos page: guarded like Reviews. It reads once now so the nav badge
+  // counts today's work before the page is opened, then on every push.
+  let todos: TodosView | undefined;
+  try {
+    todos = initTodos({
+      api: window.jarvis,
+      openSession,
+      // "From chat": the People view on that conversation, flashing the message.
+      openMessage: (conv, messageId) => {
+        releaseVoice();
+        showView("people");
+        people?.openMessage(conv, messageId);
+      },
+    });
+    void todos.refresh();
+  } catch {
+    // The Todos page's own markup is absent in this harness.
+  }
+  document.getElementById("nav-todos")?.addEventListener("click", () => {
+    releaseVoice();
+    showView("todos");
+    void todos?.refresh();
+  });
+  // The detail is the point's id; other views (a session's linked todos) open it.
+  window.addEventListener("jarvis:open-todos", (event) => {
+    const pointId = (event as CustomEvent<unknown>).detail;
+    if (typeof pointId !== "string") return;
+    releaseVoice();
+    showView("todos");
+    void todos?.open(pointId);
   });
   document.getElementById("nav-workspace")?.addEventListener("click", () => {
     releaseVoice();
@@ -727,6 +771,7 @@ function wireNav(): void {
         setBrowserSnapshot(settings.browser);
         setTerminalLinksInternal(settings.browser.openTerminalLinksInternally);
         setKnownAgents(Object.keys(settings.registry.agents));
+        todos?.setAgents(Object.keys(settings.registry.agents));
         setKnownAgentIds(Object.keys(settings.registry.agents));
       })
       .catch(() => undefined);
@@ -743,6 +788,7 @@ function wireNav(): void {
           setBrowserSnapshot(settings.browser);
           setTerminalLinksInternal(settings.browser.openTerminalLinksInternally);
           setKnownAgents(Object.keys(settings.registry.agents));
+          todos?.setAgents(Object.keys(settings.registry.agents));
           setKnownAgentIds(Object.keys(settings.registry.agents));
         })
         .catch(() => undefined);
@@ -791,11 +837,19 @@ function wireNav(): void {
   // Beta 5: native notifications are main's (desktop-alerts.ts); the window plays the message
   // sound, opens what a click names, and answers a call from its notification's buttons.
   try {
-    const chatSound = browserChatSound();
+    loadChatPrefs(window.jarvis);
+    window.jarvis.onSystemClock?.(noteSystemClock);
+    const chatSound = browserChatSound(soundVolume);
     window.jarvis.onCollabAlert?.((alert) => {
       if (alert.kind !== "message" || !alert.sound) return;
       // Already looking at that conversation in a focused window: no sound.
-      if (document.hasFocus() && alert.conv !== undefined && people?.viewing() === alert.conv)
+      // (A reply is only seen with its own thread panel open.)
+      if (
+        document.hasFocus() &&
+        alert.conv !== undefined &&
+        people?.viewing() === alert.conv &&
+        (alert.thread === undefined || people.viewingThread() === alert.thread)
+      )
         return;
       chatSound.message();
     });
@@ -1790,11 +1844,7 @@ function startClock(): void {
 
   const tick = (): void => {
     const now = new Date();
-    timeEl.textContent = now.toLocaleTimeString("en-US", {
-      hour: "numeric",
-      minute: "2-digit",
-      hour12: true,
-    });
+    timeEl.textContent = formatClock(now.getTime());
     if (dateEl !== null) dateEl.textContent = topbarDate(now);
     clock.title = now.toLocaleDateString("en-GB", {
       day: "2-digit",

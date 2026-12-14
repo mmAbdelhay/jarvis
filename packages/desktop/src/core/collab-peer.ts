@@ -1057,16 +1057,18 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     }
     flushing = track(
       (async () => {
-        do {
-          again = false;
-          await pass();
-        } while (again && rvState === "ready");
+        try {
+          do {
+            again = false;
+            await pass();
+          } while (again && rvState === "ready");
+        } finally {
+          // Cleared in the same tick as the last `again` check: a flush that lands between the
+          // two would set `again` for a loop that has ended, and wait out the 60 s back-off.
+          flushing = undefined;
+        }
       })(),
-    )
-      .catch((e: unknown) => log(`collab outbox: ${String(e)}`))
-      .finally(() => {
-        flushing = undefined;
-      });
+    ).catch((e: unknown) => log(`collab outbox: ${String(e)}`));
     return flushing;
   }
 

@@ -11,6 +11,7 @@ import { createEmojiPicker, noteEmojiUse } from "./chat-emoji-picker.js";
 import { createDateTimePicker } from "./date-time-picker.js";
 import { replaceShortcodes, searchShortcodes } from "./emoji-data.js";
 import { avatar, bdi } from "./collab-ui.js";
+import { formatBytes } from "./format.js";
 import { type PeopleApi, T, el, isolate } from "./people-shared.js";
 
 export type MentionCandidate = { login: string; label: string; agent: boolean };
@@ -30,6 +31,10 @@ export type ComposerOpts = {
   api: ComposerApi;
   /** The thread panel's box: no commands and no send later. */
   thread?: boolean;
+  /** "edit": changing one sent message. Keeps the toolbar, emoji, mentions and shortcodes; no
+   *  attach, GIF, recording, commands or send later. `send` saves, Esc calls `onCancel`. */
+  mode?: "edit";
+  onCancel?(): void;
   placeholder(): string;
   mentions(): MentionCandidate[];
   commands(): SlashEntry[];
@@ -40,6 +45,9 @@ export type ComposerOpts = {
   schedule(text: string, when: { sendAt?: number; whenOnline?: true }): Promise<boolean>;
   runCommand(cmd: SlashCommand, rest: string): void;
   attach(): void;
+  /** Sends the pending attachments (pasted or dropped files) to the conversation (and thread)
+   *  of `target`, one after another; resolves false when one failed (they are then kept). */
+  sendFiles?(files: File[], target: ClipTarget, sent?: (file: File) => void): Promise<boolean>;
   /** Where a recording started now will go (the conversation, and thread, of this moment);
    *  undefined refuses to record. Taken when recording starts, never when it ends. */
   clipTarget(): ClipTarget | undefined;
@@ -58,13 +66,25 @@ export type Composer = {
   /** Stops a recording (or one still starting) and throws it away: the microphone and camera
    *  are released. Called on a conversation switch, a route change and thread-panel close. */
   cancelRecording(): void;
+  /** Drops the pending attachments (a conversation or thread change: they were meant for the
+   *  one they were added in). */
+  clearPending(): void;
+  /** Adds pasted or dropped files as pending attachments (chips above the text box). */
+  addFiles(files: File[]): void;
   /** Re-reads the placeholder and the send button's state. */
   render(): void;
   /** Inserts text at the caret (a picked emoji, a snippet fence). */
   insert(text: string, caretBack?: number): void;
+  /** Removes the listener this composer put on the document. Call when it is thrown away. */
+  dispose(): void;
 };
 
+const sameTarget = (a: ClipTarget | undefined, b: ClipTarget | undefined): boolean =>
+  a?.conv === b?.conv && a?.thread === b?.thread;
+
 const MAX_TEXT_BYTES = 16 * 1024;
+/** The attach button's limit (collab-files FILE_MAX_BYTES). */
+const ATTACH_MAX_BYTES = 25 * 1024 * 1024;
 const VOICE_MAX_MS = 5 * 60_000;
 const VIDEO_MAX_MS = 2 * 60_000;
 /** Below the core's 11 MiB clip cap, with room for the last chunk. */
@@ -140,7 +160,11 @@ function ib(
 
 export function createComposer(o: ComposerOpts): Composer {
   const T_ = T();
-  const root = el("div", `chat-comp${o.thread ? " chat-comp--thread" : ""}`);
+  const edit = o.mode === "edit";
+  const root = el(
+    "div",
+    `chat-comp${o.thread ? " chat-comp--thread" : ""}${edit ? " chat-comp--edit" : ""}`,
+  );
   const toolbar = el("div", "chat-tb");
   toolbar.setAttribute("role", "toolbar");
   toolbar.setAttribute("aria-label", T_.formatting);
@@ -151,7 +175,62 @@ export function createComposer(o: ComposerOpts): Composer {
   recStrip.hidden = true;
   const bar = el("div", "chat-bb");
   const popHost = el("div", "chat-pop-host");
-  root.append(popHost, toolbar, input, recStrip, bar);
+  /** Pasted or dropped files waiting for Send. */
+  const pendingStrip = el("div", "chat-pending");
+  pendingStrip.hidden = true;
+  root.append(popHost, toolbar, pendingStrip, input, recStrip, bar);
+  let pending: File[] = [];
+  /** Where they were added: they are never sent anywhere else. */
+  let pendingTarget: ClipTarget | undefined;
+  let thumbs: string[] = [];
+  const clearPending = (): void => {
+    pending = [];
+    drawPending();
+  };
+  function drawPending(): void {
+    for (const u of thumbs) URL.revokeObjectURL?.(u);
+    thumbs = [];
+    pendingStrip.hidden = pending.length === 0;
+    pendingStrip.replaceChildren(
+      ...pending.map((file) => {
+        const chip = el("div", "chat-pending-chip");
+        if (file.type.startsWith("image/") && typeof URL.createObjectURL === "function") {
+          const url = URL.createObjectURL(file);
+          thumbs.push(url);
+          const img = el("img", "chat-pending-th");
+          img.alt = "";
+          img.src = url;
+          chip.append(img);
+        }
+        const name = el("span", "chat-pending-name", file.name);
+        name.title = file.name;
+        chip.append(
+          name,
+          el("span", "chat-pending-size", formatBytes(file.size)),
+          ib(T_.removeAttachment, ICONS.close(), () => {
+            pending = pending.filter((f) => f !== file);
+            drawPending();
+            render();
+          }),
+        );
+        return chip;
+      }),
+    );
+  }
+  function addFiles(files: File[]): void {
+    if (o.sendFiles === undefined) return;
+    const here = o.clipTarget();
+    if (pending.length > 0 && !sameTarget(pendingTarget, here)) pending = [];
+    pendingTarget = here;
+    for (const file of files) {
+      if (file.size === 0) o.fail(T_.fileEmpty);
+      else if (file.size > ATTACH_MAX_BYTES) o.fail(T_.fileTooBig);
+      else pending.push(file);
+    }
+    drawPending();
+    render();
+    input.focus();
+  }
 
   let showToolbar = true;
   let busy = false;
@@ -218,14 +297,20 @@ export function createComposer(o: ComposerOpts): Composer {
       build();
     }
   };
-  document.addEventListener("mousedown", (e) => {
+  const onDocMouseDown = (e: MouseEvent): void => {
     if (pop !== undefined && !root.contains(e.target as Node)) closePop(false);
-  });
+  };
+  document.addEventListener("mousedown", onDocMouseDown);
   root.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && pop !== undefined) {
+    if (e.key !== "Escape") return;
+    if (pop !== undefined) {
       e.preventDefault();
       e.stopPropagation();
       closePop();
+    } else if (edit && !e.defaultPrevented) {
+      e.preventDefault();
+      e.stopPropagation();
+      o.onCancel?.();
     }
   });
 
@@ -355,7 +440,7 @@ export function createComposer(o: ComposerOpts): Composer {
 
   // / commands
   const slashPop = (): void => {
-    const q = o.thread ? undefined : slashQuery(input.value, input.selectionStart);
+    const q = o.thread || edit ? undefined : slashQuery(input.value, input.selectionStart);
     if (q === undefined) {
       if (pop?.kind === "slash") closePop(false);
       return;
@@ -829,25 +914,31 @@ export function createComposer(o: ComposerOpts): Composer {
   });
   const hint = el("span", "chat-hint", T_.composerHint);
   const send = el("div", "chat-send");
-  const s1 = ib(T_.send, ICONS.send(), () => void sendText(), "chat-send-1");
+  const s1 = ib(edit ? T_.save : T_.send, ICONS.send(), () => void sendText(), "chat-send-1");
   const s2 = ib(T_.sendLater, "▾", laterPop, "chat-send-2");
   s2.dataset["pop"] = "later";
   s2.setAttribute("aria-haspopup", "listbox");
   s2.setAttribute("aria-expanded", "false");
-  send.append(s1, ...(o.thread ? [] : [s2]));
-  bar.append(
-    plus,
-    aa,
-    emojiBtn,
-    gifBtn,
-    mentionBtn,
-    el("span", "chat-sep"),
-    videoBtn,
-    micBtn,
-    ...(o.thread ? [] : [el("span", "chat-sep"), slashBtn]),
-    hint,
-    send,
-  );
+  send.append(s1, ...(o.thread || edit ? [] : [s2]));
+  const cancelBtn = ib(T_.cancel, ICONS.close(), () => o.onCancel?.());
+  if (edit) {
+    hint.textContent = T_.editHint;
+    bar.append(aa, emojiBtn, mentionBtn, hint, cancelBtn, send);
+  } else {
+    bar.append(
+      plus,
+      aa,
+      emojiBtn,
+      gifBtn,
+      mentionBtn,
+      el("span", "chat-sep"),
+      videoBtn,
+      micBtn,
+      ...(o.thread ? [] : [el("span", "chat-sep"), slashBtn]),
+      hint,
+      send,
+    );
+  }
 
   // ---- sending -------------------------------------------------------------------------------
   const COMMAND_RE = /^\/(call|share-view|request|ask|ask-agent|propose|snippet)(?:\s+([\s\S]*))?$/;
@@ -855,8 +946,9 @@ export function createComposer(o: ComposerOpts): Composer {
     if (busy) return;
     // :joy: and friends go out as the emoji (older peers and phones show them as typed).
     const text = replaceShortcodes(input.value);
-    if (text.trim() === "") return;
-    const cmd = o.thread ? null : COMMAND_RE.exec(text.trim());
+    // An edit never carries attachments: pending files wait for the next real send.
+    if (text.trim() === "" && (edit || pending.length === 0)) return;
+    const cmd = o.thread || edit || text.trim() === "" ? null : COMMAND_RE.exec(text.trim());
     if (cmd) {
       const name = (REQUEST_ALIASES.has(cmd[1] ?? "") ? "request" : cmd[1]) as SlashCommand;
       const entry = o.commands().find((c) => c.cmd === name);
@@ -875,6 +967,40 @@ export function createComposer(o: ComposerOpts): Composer {
       return;
     }
     busy = true;
+    if (pending.length > 0 && !edit) {
+      const target = o.clipTarget();
+      if (target === undefined) o.fail(T_.openConversationFirst);
+      else if (!sameTarget(pendingTarget, target)) {
+        // Added for another conversation or thread: never sent to this one.
+        const dropped = pending.length;
+        busy = false;
+        clearPending();
+        o.fail(T_.attachmentsDropped(dropped));
+        render();
+        return;
+      }
+      const sent =
+        target !== undefined &&
+        (await o
+          .sendFiles?.([...pending], target, (file) => {
+            // A chip that went never goes again, whatever happens to the next ones.
+            pending = pending.filter((f) => f !== file);
+            drawPending();
+          })
+          .catch(() => false));
+      if (sent !== true) {
+        busy = false;
+        render();
+        return;
+      }
+      clearPending();
+      if (text.trim() === "") {
+        busy = false;
+        input.focus();
+        render();
+        return;
+      }
+    }
     input.value = "";
     grow();
     render();
@@ -908,15 +1034,40 @@ export function createComposer(o: ComposerOpts): Composer {
     slashPop();
     if (pop?.kind !== "mention" && pop?.kind !== "slash") shortcodePop();
     const now = Date.now();
-    if (input.value.trim() !== "" && now - lastTyping >= TYPING_EVERY_MS) {
+    if (!edit && input.value.trim() !== "" && now - lastTyping >= TYPING_EVERY_MS) {
       lastTyping = now;
       o.typing();
     }
   });
   input.addEventListener("click", () => mentionPop());
+  // A pasted screenshot or copied file becomes a pending attachment. Text wins: office apps put
+  // a picture of the cells next to the text, and that paste is the text.
+  input.addEventListener("paste", (e) => {
+    const data = e.clipboardData;
+    const files = [...(data?.files ?? [])];
+    if (files.length === 0 || o.sendFiles === undefined) return;
+    // "Copy image" in a browser writes the bitmap plus an <img> as html (and, off macOS, its URL
+    // as text): no text. A spreadsheet's html has text of its own.
+    const plain = (data?.getData("text/plain") ?? "").trim();
+    const html = data?.getData("text/html") ?? "";
+    const doc = html === "" ? undefined : new DOMParser().parseFromString(html, "text/html");
+    const htmlText = (doc?.body.textContent ?? "").trim();
+    // The parsed attribute: entities (&amp;) are decoded, as in the plain-text copy of the URL.
+    const imgSrc = doc?.querySelector("img")?.getAttribute("src") ?? undefined;
+    const hasText = (htmlText !== "" || plain !== "") && !(htmlText === "" && plain === imgSrc);
+    if (hasText && files.every((f) => f.type.startsWith("image/"))) return;
+    e.preventDefault();
+    addFiles(files);
+  });
   input.addEventListener("keydown", (e) => {
     if (pop?.keys?.(e)) {
       e.preventDefault();
+      return;
+    }
+    if (e.key === "Escape" && pending.length > 0) {
+      e.preventDefault();
+      clearPending();
+      render();
       return;
     }
     const mod = e.metaKey || e.ctrlKey;
@@ -942,7 +1093,7 @@ export function createComposer(o: ComposerOpts): Composer {
     aa.title = aa.getAttribute("aria-label") ?? "";
     input.placeholder = o.placeholder();
     input.setAttribute("aria-label", input.placeholder);
-    const empty = input.value.trim() === "";
+    const empty = input.value.trim() === "" && pending.length === 0;
     send.classList.toggle("is-idle", empty);
     s2.disabled = empty;
     const recording = rec !== undefined;
@@ -964,7 +1115,10 @@ export function createComposer(o: ComposerOpts): Composer {
       recGen++;
       endRecording(false);
     },
+    addFiles,
+    clearPending,
     render,
     insert,
+    dispose: () => document.removeEventListener("mousedown", onDocMouseDown),
   };
 }

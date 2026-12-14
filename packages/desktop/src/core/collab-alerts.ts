@@ -27,6 +27,12 @@ export function alertPolicy(
   return { show: true, sound: soundsOn && kind === "message", push: true };
 }
 
+/** The `kind` a phone push carries (its "Sound for chat messages" switch looks at it): a chat
+ *  message says "chat", a call "call", anything else says nothing. */
+export function pushKindOf(kind: CollabAlertKind): "chat" | "call" | undefined {
+  return kind === "call" ? "call" : kind === "message" ? "chat" : undefined;
+}
+
 /** "Notify me when @x is online": one-time watches, fired once, dropped when the person is no
  *  longer an active contact. In memory: a restart forgets them. */
 export type OnlineWatch = {

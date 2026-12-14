@@ -180,6 +180,9 @@ export type CallsDeps = {
   push(event: CallEvent): void;
   /** Desktop notification plus phone push; the text is "@login is calling", never more. */
   notify(body: string): void;
+  /** A ring that never rang here (Do not disturb, busy in another call): already in the call
+   *  history as missed; the Activity log keeps it. */
+  missed?(from: string, kind: "audio" | "video"): void;
   now(): number;
   /** Whether the device behind a call origin (`remote:<deviceId>`) has an owner-unlocked
    *  bridge connection right now (open but locked does not count). The desktop never counts. */
@@ -665,6 +668,7 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
     ended.push(ring.call);
     if (ended.length > ENDED_MAX) ended.shift();
     deps.push({ type: "history" });
+    deps.missed?.(c.caller, c.kind);
   }
 
   function newLive(call: Call): Live {

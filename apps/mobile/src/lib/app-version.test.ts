@@ -19,6 +19,7 @@ describe("appVersion", () => {
     ["0.2.0-beta.5", 124],
     ["0.2.0-beta.6", 125],
     ["0.2.0-beta.7", 126],
+    ["0.3.0-beta.1", 201],
   ])("maps %s to Android versionCode %i", (version, versionCode) => {
     expect(appVersion(JSON.stringify({ version }))).toEqual({ version, versionCode });
   });

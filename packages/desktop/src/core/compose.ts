@@ -56,10 +56,18 @@ import { createCaptionTranslator } from "../call-translate.js";
 import { type CallEvent, createCollabCalls } from "./collab-calls.js";
 import { createStatusService, type StatusService } from "./collab-status.js";
 import { type ChatService, createChatService } from "./collab-chat.js";
+import { createPrsService, type PrsService } from "./collab-prs.js";
+import { createTasksService, type TasksService, whenTasksUnavailable } from "./collab-tasks.js";
 import { createFilesService, type FilesService } from "./collab-files.js";
 import { createGiphy, validGiphyKey } from "./giphy.js";
 import { type ChatNotifyKind, chatNotification } from "./chat-notify.js";
-import { alertPolicy, type CollabAlert, createOnlineWatch } from "./collab-alerts.js";
+import {
+  type ActivityInput,
+  activityOfAlert,
+  chatActivity,
+  createActivityService,
+} from "./collab-activity.js";
+import { alertPolicy, type CollabAlert, createOnlineWatch, pushKindOf } from "./collab-alerts.js";
 import { createCollabService, randomInviteNonce } from "./collab-service.js";
 import { createDiscovery, type Discovery } from "./collab-discovery.js";
 import {
@@ -133,6 +141,7 @@ import {
   type PendingRelay,
 } from "./collab-network-settings.js";
 import { createReviewService } from "../review-service.js";
+import { openTodoService } from "../todo-service.js";
 import {
   createKeepAwake,
   IDLE_TIME_COMMAND,
@@ -213,6 +222,7 @@ import {
   createSessionImporter,
   listAgentProcesses,
   parseLsofCwd,
+  createGhPrState,
   createGhReviews,
   createReviewStore,
   resolveProject,
@@ -313,6 +323,7 @@ import {
   DEFAULT_AWAKE,
   DEFAULT_CONFIG_PATH,
   DEFAULT_GITHUB_CLIENT_ID,
+  DEFAULT_SOUND_VOLUME,
   DEFAULT_TERMINAL,
   collabGithubClientId,
   mergeConfigInPlace,
@@ -1469,6 +1480,26 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       });
       if (input !== undefined) child.stdin?.end(input);
     });
+  // One GitHub rate-limit gate for Reviews and PR review threads (both go through `gh`).
+  let ghBlockedUntil = 0;
+  const ghGate = {
+    blockedUntil: () => ghBlockedUntil,
+    block: (until: number) => {
+      // Never longer than an hour, whatever a Retry-After says.
+      ghBlockedUntil = Math.max(ghBlockedUntil, Math.min(until, Date.now() + 3_600_000));
+    },
+  };
+
+  // Todos: ~/.config/jarvis/todos.db. A list per configured project, kept in
+  // step with the config at start and on every Settings save.
+  // A bad todos.db leaves Todos unavailable; it never stops the core starting.
+  const todos = openTodoService({
+    dbPath: join(homedir(), ".config/jarvis/todos.db"),
+    projects: Object.keys(config.projects),
+    // The one "known sessions" list: live and external first, so a live
+    // session's state wins over its history row.
+    sessions: () => [...mergedSessions(), ...sessionStore.history()],
+  });
   const reviewStore = createReviewStore(join(homedir(), ".config/jarvis/reviews.json"));
   const reviews = createReviewService({
     shells,
@@ -1496,7 +1527,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     agents: () => registry.list(),
     config: () => config.reviews ?? DEFAULT_REVIEWS_CONFIG,
     projectDirs: () => Object.values(config.projects),
-    createPoller: (options) => createReviewPoller(options),
+    createPoller: (options) => createReviewPoller({ ...options, gate: ghGate }),
     now: () => Date.now(),
     schedule: (fn, ms) => {
       const timer = setTimeout(fn, ms);
@@ -1868,6 +1899,13 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
           next as unknown as Record<string, unknown>,
         );
         registry.replace(next.registry);
+        // The settings file is already written: a failing Todos db must not
+        // turn this save into a reported failure.
+        try {
+          todos.ensureProjectLists(Object.keys(config.projects));
+        } catch (error) {
+          console.error(`todos: could not sync project lists: ${String(error)}`);
+        }
         keepAwake?.refresh();
         const nextAgents = registry.list();
         if (!providerAgentListsEqual(previousAgents, nextAgents)) {
@@ -2011,6 +2049,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // coalescing rules, audit) every other push kind does. Both listeners
   // are cleared by reviews.dispose() at shutdown.
   reviews.onChanged((prKey) => broadcast.send("reviews:changed", prKey));
+  todos.onChanged(() => broadcast.send("todos:changed", null));
   reviews.onNotify((event) => notifier.review(event));
 
   // Keep awake (Task 18): the core decides when the machine must stay
@@ -2344,6 +2383,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     safely("session importer", () => sessionImporter.stop());
     // The review poller's timer and the delivery timers.
     safely("reviews", () => reviews.dispose());
+    safely("todos", () => todos.dispose());
     // Releases the stay-awake and the fallback's timers.
     safely("keep awake", () => awake.dispose());
     // Its gh children: after dispose, so nothing spawns another.
@@ -2735,9 +2775,18 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // paired phones when push is on. Status rules: Do not disturb shows nothing, Busy shows
   // without sound or push, calls are rung by the call service.
   const soundsOn = (): boolean => config.collab?.notificationSounds !== false;
-  const sendPushes = (body: string, kind?: "call"): void => {
+  const sendPushes = (
+    body: string,
+    kind?: "call" | "chat",
+    chat?: { conv?: string; thread?: string },
+  ): void => {
     if (!remoteAccess.pushSettings().enabled) return;
+    // A chat push also names its conversation and thread (opaque ids, no text): a tap opens it.
     const data: Record<string, string> = kind === undefined ? {} : { kind };
+    if (kind === "chat" && chat?.conv !== undefined) {
+      data["conv"] = chat.conv;
+      if (chat.thread !== undefined) data["thread"] = chat.thread;
+    }
     remoteAccess.sendPush(
       remoteAccess.pushTargets().map((target) => ({
         to: target.token,
@@ -2751,21 +2800,50 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       })),
     );
   };
-  const notifyAlert = (alert: Omit<CollabAlert, "sound">, pushBody?: string): void => {
+  // The Activity log: everything below that notified the user is written here too, shown or not
+  // (Do not disturb hides the popup, not the log). Bodies obey "message previews".
+  const activity = createActivityService({
+    store: collabStore,
+    now: () => Date.now(),
+    previews: () => config.collab?.messagePreviews !== false,
+    push: (unread, extra) => broadcast.send("collab:activityUpdate", { unread, extra }),
+  });
+  activity.prune();
+  const notifyAlert = (
+    alert: Omit<CollabAlert, "sound">,
+    pushBody?: string,
+    log?: Pick<ActivityInput, "kind" | "title" | "body">,
+  ): void => {
+    const entry = activityOfAlert(alert, log);
+    if (entry !== undefined) {
+      // The log must never cost a notification: a failed write (busy, disk full) is logged.
+      try {
+        activity.record(entry);
+      } catch (error) {
+        console.error(`[collab] activity log: ${errorMessage(error)}`);
+      }
+    }
     const policy = alertPolicy(alert.kind, statusRef?.get().mine.chosen, soundsOn());
     if (!policy.show) return;
     broadcast.local("collab:alert", { ...alert, sound: policy.sound });
     if (policy.push && pushBody !== undefined) {
-      sendPushes(pushBody, alert.kind === "call" ? "call" : undefined);
+      // A chat push says so: the phone's "Sound for chat messages" switch looks at the kind.
+      sendPushes(pushBody, pushKindOf(alert.kind), {
+        ...(alert.conv === undefined ? {} : { conv: alert.conv }),
+        ...(alert.thread === undefined ? {} : { thread: alert.thread }),
+      });
     }
   };
   // `pushBody` defaults to the desktop text; the approval notice passes one without the action.
-  const notifyCollab = (body: string, pushBody: string = body): void =>
-    notifyAlert({ kind: "other", title: "Jarvis", body }, pushBody);
+  const notifyCollab = (body: string, pushBody: string = body, login?: string): void =>
+    notifyAlert(
+      { kind: "other", title: "Jarvis", body, ...(login === undefined ? {} : { login }) },
+      pushBody,
+    );
   /** A chat notification (chat-notify.ts): "Name: preview" with previews on. */
   const notifyChat = (
     login: string,
-    info: { name?: string; preview: string; conv?: string } | undefined,
+    info: { name?: string; preview: string; conv?: string; thread?: string } | undefined,
     kind: ChatNotifyKind,
   ): void => {
     const n = chatNotification(login, info, kind, {
@@ -2779,8 +2857,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         body: n.body,
         login: login.toLowerCase(),
         ...(info?.conv === undefined ? {} : { conv: info.conv }),
+        ...(info?.thread === undefined ? {} : { thread: info.thread }),
       },
       n.pushBody,
+      chatActivity(login, info, kind, config.collab?.messagePreviews !== false),
     );
   };
   const roomsHost = createRoomsHost({
@@ -3054,6 +3134,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   const callAlerts = (event: CallEvent): void => {
     if (event.type === "update") {
       const v = event.call;
+      // A call that connects settles any missed-call line from those people.
+      if (v.phase === "connected") {
+        for (const m of v.members) if (m !== v.self) activity.readCalls({ login: m });
+      }
       const rings = v.direction === "in" && v.phase !== "ended" && v.status[v.self] === "ringing";
       if (rings && !ringing.has(v.call)) {
         ringing.set(v.call, { caller: v.caller, kind: v.kind });
@@ -3065,8 +3149,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
           login: v.caller,
         });
       } else if (!rings && ringing.has(v.call)) {
-        ringing.delete(v.call);
+        // An ended call's own "ended" event follows this update and settles it (it decides
+        // between a missed call and one that was answered), so the entry stays until then.
         if (v.phase === "ended") return;
+        ringing.delete(v.call);
         notifyAlert({ kind: "call-end", title: "Jarvis", body: "", call: v.call });
       }
       return;
@@ -3097,6 +3183,17 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       if (event.type === "update" || event.type === "ended") statusRef?.refresh();
       callAlerts(event);
     },
+    // A ring that never rang (Do not disturb, busy): still a line in the Activity log.
+    missed: (from, kind) =>
+      notifyAlert(
+        {
+          kind: "missed-call",
+          title: "Jarvis",
+          body: `Missed ${kind === "video" ? "video" : "voice"} call from @${from}`,
+          login: from,
+        },
+        `Missed call from @${from}`,
+      ),
     // The phone's push: "@login is calling" and nothing more (no call id or call kind); the
     // payload's push kind "call" only makes a tap open the phone's call screen. The desktop's
     // own alert (with Accept and Decline) comes from the call events (callAlerts).
@@ -3110,6 +3207,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // People chat (B1): created right after collab (it uses collab's key and outbox); links
   // announced before that have no chat yet, and none are announced before collab.start().
   let peopleChat: ChatService | undefined;
+  let peoplePrs: PrsService | undefined;
+  let peopleTasks: TasksService | undefined;
   let peopleFiles: FilesService | undefined;
   // The embedded relay on the Tailscale address. It runs only while collab.network is
   // "tailscale"; it is bound before collab.refreshNetwork() is called (once per start,
@@ -3234,7 +3333,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // push to paired phones when push is on. The wire PushKind set has no
     // "collab" kind yet, so the payload carries no `kind` (a tap just opens
     // the app) and the text is the only thing that leaves the laptop.
-    notifyRequest: (login) => notifyCollab(`@${login} wants to connect`),
+    notifyRequest: (login) => notifyCollab(`@${login} wants to connect`, undefined, login),
   });
   collabRef = collab;
   const discovery = createDiscovery({
@@ -3355,6 +3454,24 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // is off; a phone's push carries the preview only when its settings allow content.
     notify: (login, info) => notifyChat(login, info, "message"),
     notifyMention: (login, info) => notifyChat(login, info, "mention"),
+    // Read marks move the Activity lines too (canonical thread roots come from the chat service).
+    readActivity: (input) => {
+      // Opening the chat with someone settles their missed-call line.
+      if (input.conv !== undefined && input.threads !== true && !input.thread) {
+        const self = collab.selfLogin();
+        for (const m of collabStore.conversation(input.conv)?.members ?? []) {
+          if (m !== self) activity.readCalls({ login: m });
+        }
+      }
+      if (input.threads === true)
+        activity.readThreads(input.conv === undefined ? {} : { conv: input.conv });
+      else if (input.conv !== undefined) {
+        activity.readConversation({
+          conv: input.conv,
+          ...(input.thread === undefined ? {} : { thread: input.thread }),
+        });
+      }
+    },
     // Ephemeral: its own push, so chat:update's shape stays what paired phones parse.
     typing: (update) => broadcast.send("chat:typingUpdate", update),
     online: async (login) => (await collab.presence())[login] === "online",
@@ -3369,8 +3486,139 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         `Missed call from @${from.displayLogin}`,
       );
     },
+    // PR review threads (collab-prs.ts), created below with the chat service.
+    prs: {
+      forConv: (conv) => peoplePrs?.forConv(conv) ?? (() => undefined),
+      onMessage: (m) => peoplePrs?.onMessage(m) ?? false,
+      changed: (conv, id) => peoplePrs?.changed(conv, id),
+    },
+    // Shared todos (collab-tasks.ts), created below with the chat service.
+    tasks: {
+      forConv: (conv) => peopleTasks?.forConv(conv) ?? new Map(),
+      onMessage: (m) => peopleTasks?.onMessage(m) ?? whenTasksUnavailable(m.text),
+    },
     log: (line) => console.error(`[collab] ${line}`),
   });
+  // Shared todos: the todo store opened first, so the service is built on it now that chat exists.
+  const tasksChat = peopleChat;
+  const taskThread = (conv: string, root: string) =>
+    collabStore.chatThread(conv, root).map((r) => ({
+      id: r.id,
+      from: r.sender,
+      at: r.at,
+      text: r.text,
+      ...(r.quiet === true ? { quiet: true } : {}),
+      ...(r.deleted === true ? { deleted: true } : {}),
+    }));
+  peopleTasks = todos.attachTasks({
+    create: (store) =>
+      createTasksService({
+        store,
+        self: () => collab.selfLogin(),
+        send: ({ conv, text, thread, allowPrunedRoot }) =>
+          tasksChat.send({ conv, text, thread, ...(allowPrunedRoot ? { allowPrunedRoot } : {}) }),
+        thread: (conv, root) => taskThread(conv, root),
+        conversation: (conv) => collabStore.conversation(conv),
+        reachable: (login) => collabStore.contact(login)?.state === "active",
+        readable: (key, vars) => MESSAGES.taskLine(key, vars, PRIMARY_LANGUAGE),
+        // "Do not disturb" and Busy decide whether it shows (alertPolicy); the Activity line is
+        // written by `activity` below, so the alert does not log it a second time.
+        loud: ({ kind, conv, root, by, title }) => {
+          const previews = config.collab?.messagePreviews !== false;
+          notifyAlert(
+            {
+              kind: "message",
+              title: "Jarvis",
+              body: MESSAGES.taskAlert(kind, by, previews ? title : "", PRIMARY_LANGUAGE),
+              conv,
+              thread: root,
+              login: by,
+            },
+            MESSAGES.taskAlert(kind, by, "", PRIMARY_LANGUAGE),
+          );
+        },
+        activity: ({ conv, root, by, text, quiet }) => {
+          try {
+            activity.record({
+              kind: "task",
+              title: MESSAGES.taskActivityTitle(by, PRIMARY_LANGUAGE),
+              body: text,
+              conv,
+              thread: root,
+              login: by,
+              // Only assigned / done / owner news counts as unread.
+              ...(quiet ? { read: true } : {}),
+            });
+          } catch (error) {
+            console.error(`[collab] activity log: ${errorMessage(error)}`);
+          }
+        },
+        changed: (conv) => {
+          broadcast.send("chat:update", { conv });
+          broadcast.send("todos:changed", null);
+        },
+        log: (line) => console.error(`[collab] ${line}`),
+      }),
+    self: () => collab.selfLogin(),
+    conversations: () =>
+      tasksChat.list().map((c) => ({
+        id: c.id,
+        ...(c.title === undefined ? {} : { title: c.title }),
+        members: c.members,
+        unreachable: c.unreachable,
+      })),
+    thread: (conv, root) => taskThread(conv, root),
+    message: (conv, id) => {
+      const m = collabStore.chatMessage(conv, id);
+      return m === undefined
+        ? undefined
+        : { text: m.text, ...(m.deleted ? { deleted: true } : {}) };
+    },
+    reply: ({ conv, root, text }) =>
+      tasksChat.send({ conv, text, thread: root, allowPrunedRoot: true }),
+  });
+  // PR review threads: tracked PRs are polled through the local `gh` (never the real GitHub in
+  // tests); a turn that becomes mine is a notification that opens the thread.
+  const prsChat = peopleChat;
+  peoplePrs = createPrsService({
+    store: collabStore,
+    self: () => collab.selfLogin(),
+    now: () => Date.now(),
+    gh: createGhPrState({ gh: (args, cwd) => runGh(args, cwd) }),
+    gate: ghGate,
+    push: (update) => broadcast.send("chat:update", update),
+    send: ({ conv, text, thread }) => prsChat.send({ conv, text, thread }),
+    // 2-minute polls while I am around, 10 minutes when away or appearing offline.
+    active: () => {
+      const s = statusRef?.wire().status;
+      return s !== "away" && s !== "offline";
+    },
+    turnToMe: ({ conv, root, repo, number, title, by }) => {
+      const previews = config.collab?.messagePreviews !== false;
+      const what = `${repo} #${number}`;
+      notifyAlert(
+        {
+          kind: "message",
+          title: "Jarvis",
+          body:
+            previews && title !== "" ? `Your turn on ${what}: ${title}` : `Your turn on ${what}`,
+          conv,
+          thread: root,
+          // The marker's sender: such a line is already in the chat unread (see the store).
+          ...(by === undefined ? {} : { login: by }),
+        },
+        remoteAccess.pushSettings().includeProjectNames
+          ? `Your turn on ${what}`
+          : "Your turn on a PR review",
+        { kind: "pr", title: `Your turn on ${what}`, body: title },
+      );
+    },
+    log: (line) => console.error(`[collab] ${line}`),
+  });
+  const prsTimer = setInterval(() => {
+    void peoplePrs?.tick().catch(() => undefined);
+  }, 30_000);
+  prsTimer.unref?.();
   // Scheduled messages ("Send later"): due ones go out on this tick.
   const scheduledTimer = setInterval(() => {
     void peopleChat?.tick().catch(() => undefined);
@@ -3386,9 +3634,13 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     push: (update) => broadcast.send("chat:update", update),
     // The file's label ("🎤 Voice message", "📎 name") only with message previews on.
     notify: (login, info) => notifyChat(login, info, "file"),
-    announce: (conv, attachment) => {
-      peopleChat
-        ?.send({ conv, text: attachmentLine(attachment) })
+    announce: (conv, attachment, thread) => {
+      const text = attachmentLine(attachment);
+      const post = (t: string | undefined) =>
+        peopleChat?.send({ conv, text, ...(t === undefined ? {} : { thread: t }) });
+      // A thread deleted since the paste: the file already went, so its message goes to the feed.
+      post(thread)
+        ?.catch((e: unknown) => (thread === undefined ? Promise.reject(e) : post(undefined)))
         .catch((e: unknown) => console.error(`[collab] attachment message: ${errorMessage(e)}`));
     },
     log: (line) => console.error(`[collab] ${line}`),
@@ -3864,7 +4116,14 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   const chatPrefs = {
     previews: (): boolean => config.collab?.messagePreviews !== false,
     sounds: (): boolean => config.collab?.notificationSounds !== false,
-    async set(input: { previews?: boolean; sounds?: boolean }): Promise<boolean> {
+    volume: (): number => config.collab?.soundVolume ?? DEFAULT_SOUND_VOLUME,
+    timeFormat: (): "auto" | "12h" | "24h" => config.collab?.timeFormat ?? "auto",
+    async set(input: {
+      previews?: boolean;
+      sounds?: boolean;
+      volume?: number;
+      timeFormat?: "auto" | "12h" | "24h";
+    }): Promise<boolean> {
       const written = await writeConfig((current) => {
         const next: Record<string, unknown> = { ...(current.collab ?? {}) };
         // Only `false` is stored: absent means on.
@@ -3875,6 +4134,15 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
           if (on === true) delete next[k];
           else if (on === false) next[k] = false;
         }
+        // The default volume and the automatic time format are stored as absence.
+        if (input.volume !== undefined) {
+          if (input.volume === DEFAULT_SOUND_VOLUME) delete next["soundVolume"];
+          else next["soundVolume"] = input.volume;
+        }
+        if (input.timeFormat !== undefined) {
+          if (input.timeFormat === "auto") delete next["timeFormat"];
+          else next["timeFormat"] = input.timeFormat;
+        }
         return {
           ...current,
           collab:
@@ -3883,6 +4151,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
               : (next as NonNullable<typeof current.collab>),
         };
       });
+      // Previews off: what the log already quotes goes too.
+      if (written.ok && input.previews === false) activity.purgePreviews();
       return written.ok;
     },
   };
@@ -3900,6 +4170,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         },
       },
       dir: join(homedir(), ".config/jarvis/phone-avatars"),
+      log: (line) => console.error(`[collab] ${line}`),
     }),
     self: () => collab.selfLogin(),
     contacts: () => collabStore.contacts(),
@@ -3947,6 +4218,9 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     }).translate,
     status,
     peopleChat,
+    peoplePrs,
+    peopleTasks,
+    activity,
     peopleFiles,
     setup,
     orchestrator,
@@ -4045,6 +4319,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // Phase 1: remote:openWebClient's system browser (dispatch.ts).
     openExternal: (url) => host.openExternal(url),
     reviews,
+    todos,
     awake,
     tailnetPeers,
     claudeView,
@@ -4564,6 +4839,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       await tailscaleRelay.close();
       clearInterval(discoveryTimer);
       clearInterval(scheduledTimer);
+      clearInterval(prsTimer);
       await collab.stop();
       roomsAgents?.close();
       roomsRemoteRef.close();

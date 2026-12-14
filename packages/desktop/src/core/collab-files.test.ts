@@ -64,7 +64,7 @@ type Person = {
   notified: string[];
   pushes: number;
   previews: string[];
-  announced: { conv: string; name: string; sha256: string }[];
+  announced: { conv: string; name: string; sha256: string; thread?: string }[];
 };
 type End = PeerLink & {
   closed: boolean;
@@ -109,7 +109,7 @@ async function person(login: string, opts: Opts = {}): Promise<Person> {
     notified: [] as string[],
     pushes: 0,
     previews: [] as string[],
-    announced: [] as { conv: string; name: string; sha256: string }[],
+    announced: [] as { conv: string; name: string; sha256: string; thread?: string }[],
   } as Person;
   p.chat = createChatService({
     store,
@@ -139,7 +139,8 @@ async function person(login: string, opts: Opts = {}): Promise<Person> {
       p.notified.push(l);
       if (info) p.previews.push(info.preview);
     },
-    announce: (conv, a) => p.announced.push({ conv, ...a }),
+    announce: (conv, a, thread) =>
+      p.announced.push({ conv, ...a, ...(thread === undefined ? {} : { thread }) }),
     ...opts,
   });
   p.chat.setFiles(p.files);
@@ -843,6 +844,14 @@ describe("collab-files: recorded clips (beta 2)", () => {
     });
     expect(fake.xfers).toHaveLength(1);
     expect(await a.files.media({ xfer: fake.xfers[0] as string })).toBeUndefined();
+  });
+
+  it("pasted bytes announced with a thread land in that thread; without one, in the feed", async () => {
+    const { a, conv } = await pair();
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), randomBytes(200)]);
+    await a.files.offerBytes({ conv, name: "pasted.png", bytes: png });
+    await a.files.offerBytes({ conv, name: "pasted2.png", bytes: png, thread: "m1" });
+    expect(a.announced.map((x) => x.thread)).toEqual([undefined, "m1"]);
   });
 
   it("a phone's file keeps a safe name and stays a file; over 25 MiB is refused", async () => {

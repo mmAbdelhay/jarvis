@@ -6,8 +6,8 @@ import type { CallHistoryRow } from "./call-store";
 import { type MissedCallState, missedCallState } from "./inbox-model";
 import type { PeopleSections } from "./people-model";
 
-export type PeopleSegment = "chats" | "calls" | "groups";
-export const PEOPLE_SEGMENTS: readonly PeopleSegment[] = ["chats", "calls", "groups"];
+export type PeopleSegment = "chats" | "calls" | "groups" | "threads";
+export const PEOPLE_SEGMENTS: readonly PeopleSegment[] = ["chats", "calls", "groups", "threads"];
 
 /** What a segment's badge counts: unread chats, unread groups, missed calls waiting in the Inbox. */
 export function segmentBadges(input: {
@@ -15,11 +15,14 @@ export function segmentBadges(input: {
   history: readonly CallHistoryRow[];
   dismissed: readonly string[];
   now: number;
+  /** Threads I am in; their unread replies make the Threads badge. */
+  threads?: readonly { unread: number }[];
 }): Record<PeopleSegment, number> {
   const dismissed = new Set(input.dismissed);
   return {
     chats: input.sections.direct.reduce((n, r) => n + r.unread, 0),
     groups: input.sections.groups.reduce((n, r) => n + r.unread, 0),
+    threads: (input.threads ?? []).reduce((n, r) => n + r.unread, 0),
     calls: input.history.filter((r) => missedCallState(r, dismissed, input.now) === "in-inbox")
       .length,
   };

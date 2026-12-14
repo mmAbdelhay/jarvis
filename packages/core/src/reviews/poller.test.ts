@@ -176,6 +176,46 @@ describe("review poller", () => {
     await t.poller.pollNow();
     expect(t.gh.listPrs).toHaveBeenCalledTimes(2);
   });
+  it("shares its rate limit through the gate, and waits while the gate is blocked", async () => {
+    let blocked = 0;
+    const gate = { blockedUntil: () => blocked, block: vi.fn((u: number) => (blocked = u)) };
+    const t = setup();
+    const p = createReviewPoller({
+      gh: t.gh,
+      store: t.store,
+      config: () => t.cfg,
+      repos: () => [pr.repo],
+      now: () => 100,
+      onEvent: () => {},
+      schedule: () => () => {},
+      gate,
+    });
+    vi.mocked(t.gh.listComments).mockResolvedValue({ kind: "rate-limited", retryAt: 500 });
+    await p.pollNow();
+    expect(gate.block).toHaveBeenCalledWith(500);
+    const calls = vi.mocked(t.gh.listPrs).mock.calls.length;
+    const seen: ReviewEvent[] = [];
+    const q = createReviewPoller({
+      gh: t.gh,
+      store: t.store,
+      config: () => t.cfg,
+      repos: () => [pr.repo],
+      now: () => 100,
+      onEvent: (e) => seen.push(e),
+      schedule: () => () => {},
+      gate,
+    });
+    await q.pollNow();
+    expect(seen).toEqual([
+      {
+        kind: "repo-error",
+        repo: "GitHub",
+        message: expect.stringContaining("GitHub rate limit, retrying at"),
+      },
+    ]);
+    await p.pollNow();
+    expect(vi.mocked(t.gh.listPrs).mock.calls.length).toBe(calls);
+  });
   it("coalesces overlapping ticks", async () => {
     const t = setup();
     let release!: () => void;

@@ -321,6 +321,10 @@ export type JarvisConfig = {
     messagePreviews?: false;
     /** "Notification sounds" (beta 5): the message sound. Absent: on; only `false` is stored. */
     notificationSounds?: false;
+    /** "Notification volume", 0..100, of the message sound. Absent: 80 (only other values are stored). */
+    soundVolume?: number;
+    /** "Time format" of chat timestamps. Absent: automatic (the system's own); only a choice is stored. */
+    timeFormat?: ChatTimeFormat;
   };
   /** The `reviews:` section (PR comments into terminal sessions). Always
    *  set by parseConfig; optional only because Settings drafts from an
@@ -558,6 +562,11 @@ export function collabGithubClientId(
   return collab?.githubClientId ?? opts.builtIn;
 }
 
+/** "Time format" for chat timestamps; absent in the config means automatic. */
+export type ChatTimeFormat = "12h" | "24h";
+/** The message sound's volume when none is stored. */
+export const DEFAULT_SOUND_VOLUME = 80;
+
 /** The `collab:` section as parseConfig reads it; undefined when it says nothing. */
 export function parseCollabSection(raw: unknown): JarvisConfig["collab"] {
   return parseCollab(raw).collab;
@@ -578,6 +587,8 @@ function parseCollab(raw: unknown): {
     giphyKey?: string;
     messagePreviews?: false;
     notificationSounds?: false;
+    soundVolume?: number;
+    timeFormat?: ChatTimeFormat;
   };
 } {
   if (typeof raw !== "object" || raw === null) return {};
@@ -604,6 +615,19 @@ function parseCollab(raw: unknown): {
     tailscalePort !== undefined;
   const noPreviews = section["messagePreviews"] === false;
   const noSounds = section["notificationSounds"] === false;
+  const rawVolume = section["soundVolume"];
+  const soundVolume =
+    typeof rawVolume === "number" &&
+    Number.isInteger(rawVolume) &&
+    rawVolume >= 0 &&
+    rawVolume <= 100 &&
+    rawVolume !== DEFAULT_SOUND_VOLUME
+      ? rawVolume
+      : undefined;
+  const timeFormat =
+    section["timeFormat"] === "12h" || section["timeFormat"] === "24h"
+      ? section["timeFormat"]
+      : undefined;
   if (
     id === undefined &&
     !allowGuard &&
@@ -611,7 +635,9 @@ function parseCollab(raw: unknown): {
     !connection &&
     giphyKey === undefined &&
     !noPreviews &&
-    !noSounds
+    !noSounds &&
+    soundVolume === undefined &&
+    timeFormat === undefined
   ) {
     return {};
   }
@@ -626,6 +652,8 @@ function parseCollab(raw: unknown): {
       ...(giphyKey === undefined ? {} : { giphyKey }),
       ...(noPreviews ? { messagePreviews: false as const } : {}),
       ...(noSounds ? { notificationSounds: false as const } : {}),
+      ...(soundVolume === undefined ? {} : { soundVolume }),
+      ...(timeFormat === undefined ? {} : { timeFormat }),
       ...(network === undefined ? {} : { network }),
       ...(relayUrl === undefined ? {} : { relayUrl }),
       ...(rendezvous === undefined ? {} : { rendezvousUrl: rendezvous }),

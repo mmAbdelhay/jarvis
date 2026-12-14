@@ -25,6 +25,9 @@ export const PUSH_KINDS = [
   "review-comment",
   "review-queued",
   "review-requested",
+  // A people-chat message (relay pushes only: the laptop says "chat" so the phone's "Sound for
+  // chat messages" switch can silence it in the foreground). Carries nothing else.
+  "chat",
   // A device joined over Tailscale with the owner password. Generic: never
   // the device's name.
   "device-joined",
@@ -58,7 +61,14 @@ export type PushData = {
   // The target's own device id, which is how a phone holding many machines
   // tells which one sent this. An older laptop sends none.
   device?: string;
+  // A chat push: the conversation and, for a thread reply, the thread's first message, so a tap
+  // opens it. Opaque ids; an older phone's parser drops them.
+  conv?: string;
+  thread?: string;
 };
+
+/** A chat id (conversation or message): the same shape the laptop's chat ids have. */
+export const CHAT_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 export type PushRegistration = { token: string; platform: PushPlatform; language: PushLanguage };
 
@@ -145,8 +155,18 @@ export function parsePushData(value: unknown): PushData | undefined {
     device = deviceRaw;
   }
 
+  const convRaw = raw["conv"];
+  const threadRaw = raw["thread"];
+  const chatId = (v: unknown): string | undefined =>
+    typeof v === "string" && CHAT_ID_PATTERN.test(v) ? v : undefined;
+  // Only a chat push carries them; a bad id is dropped, never a reason to refuse the push.
+  const conv = kind === "chat" ? chatId(convRaw) : undefined;
+  const thread = conv !== undefined ? chatId(threadRaw) : undefined;
+
   return {
     kind,
+    ...(conv !== undefined ? { conv } : {}),
+    ...(thread !== undefined ? { thread } : {}),
     ...(sessionId !== undefined ? { sessionId } : {}),
     ...(project !== undefined ? { project } : {}),
     ...(pr !== undefined ? { pr } : {}),

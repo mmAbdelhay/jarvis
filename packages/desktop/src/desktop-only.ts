@@ -188,7 +188,10 @@ export type DesktopOnlyDeps = {
     translate(input: unknown): Promise<TranslateResult>;
   };
   /** Beta 5: native collaboration alerts (desktop-alerts.ts). */
-  alerts?: { setViewing(conv: string | undefined): void; test(): boolean };
+  alerts?: {
+    setViewing(conv: string | undefined, thread?: string): void;
+    test(): Promise<{ supported: boolean; failed?: string; unconfirmed?: true }>;
+  };
   /** Beta 2: the microphone/camera arm for a chat voice message or video clip. */
   clipMedia?: { arm(kinds: MediaKinds): Promise<boolean> };
   /** Tailnet machines: other machines' web clients over this window
@@ -222,7 +225,7 @@ export type DesktopOnlyDeps = {
   /** My GitHub photo as a data: URL (collab-avatar.ts, bound to the signed-in status in main). */
   myAvatar: () => Promise<string | undefined>;
   /** A contact's photo by GitHub login (collab-avatar.ts avatarUrlForLogin); undefined if not a login. */
-  avatarFor: (login: string) => Promise<string | undefined>;
+  avatarFor: (login: string, force?: boolean) => Promise<string | undefined>;
   /** The welcome screen's repository finder (projects-scan.ts, bound to the real filesystem in main). */
   scanProjects: () => Promise<ProjectScan>;
 };
@@ -421,9 +424,9 @@ export function registerDesktopOnly(deps: DesktopOnlyDeps): void {
   // No arguments: whose photo is main's to know (the signed-in status), never the caller's.
   deps.handle("collab:myAvatar", () => deps.myAvatar().catch(() => undefined));
   deps.handle("collab:avatarFor", async (_event, input) => {
-    const login = (input as { login?: unknown } | null | undefined)?.login;
+    const { login, force } = (input ?? {}) as { login?: unknown; force?: unknown };
     if (typeof login !== "string" || login.length > 40) return undefined;
-    return deps.avatarFor(login).catch(() => undefined);
+    return deps.avatarFor(login, force === true).catch(() => undefined);
   });
   deps.handle("background:setEnabled", async (_event, enabled): Promise<ChangeResult> => {
     if (typeof enabled !== "boolean") {
@@ -450,10 +453,17 @@ export function registerDesktopOnly(deps: DesktopOnlyDeps): void {
   // Beta 5: which conversation this window shows (a message alert for it is skipped while the
   // window has focus), and Settings' "Send a test notification".
   deps.handle("chat:viewing", (_event, input) => {
-    const conv = (input as { conv?: unknown } | null | undefined)?.conv;
-    deps.alerts?.setViewing(typeof conv === "string" && conv.length <= 64 ? conv : undefined);
+    const o = (input ?? {}) as { conv?: unknown; thread?: unknown };
+    const ok = (v: unknown): v is string => typeof v === "string" && v.length <= 64;
+    deps.alerts?.setViewing(
+      ok(o.conv) ? o.conv : undefined,
+      ok(o.conv) && ok(o.thread) ? o.thread : undefined,
+    );
   });
-  deps.handle("collab:testNotification", () => ({ supported: deps.alerts?.test() ?? false }));
+  deps.handle(
+    "collab:testNotification",
+    async () => (await deps.alerts?.test()) ?? { supported: false },
+  );
   deps.handle("call:screenSources", () => deps.callMedia.sources());
   // Beta 2 captions. Arguments are checked in call-translate.ts; the model's files and URLs are
   // fixed in whisper-model.ts, so no renderer value ever names a path or a host.

@@ -10,7 +10,10 @@
 //   - a small size (s=64) is asked for.
 // The answer is cached per avatarUrl in memory and on disk under userData, so the photo shows
 // offline and is not refetched on every window load. Any failure is `undefined`: the renderer then
-// keeps the tinted initials, which is all a missing photo should cost.
+// keeps the tinted initials, which is all a missing photo should cost. The body must really be an
+// image (content-type image/* and its magic bytes): a proxy's HTML block page is a failure and is
+// never cached. A failure through the system proxy is retried once on a direct connection, and
+// logged once per photo with the reason.
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 
@@ -18,6 +21,11 @@ export const AVATAR_HOSTS: readonly string[] = ["avatars.githubusercontent.com"]
 export const MAX_AVATAR_BYTES = 256 * 1024;
 export const AVATAR_TIMEOUT_MS = 5000;
 export const AVATAR_SIZE = 64;
+/** After a failed fetch a photo is not asked for again for this long, doubling per failure. */
+export const AVATAR_BACKOFF_MS = 10 * 60_000;
+/** A focus or network-return retry skips the backoff at most this often per photo. */
+const FORCE_GAP_MS = 60_000;
+export const AVATAR_BACKOFF_MAX_MS = 60 * 60_000;
 const MAX_REDIRECTS = 3;
 const ALLOWED_TYPES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/webp"]);
 
@@ -49,11 +57,20 @@ export type AvatarCacheDeps = {
    *  its avatar from. Unset in a real run. */
   testOrigin?: string;
   timeoutMs?: number;
+  /** Retried once when `fetch` fails (a corporate proxy's block page, a PAC that hangs): the same
+   *  request on a connection that skips the proxy. Only ever used for the allowlisted hosts. */
+  directFetch?: AvatarFetch;
+  /** One line per failed login, once per run: why the photo did not load. */
+  log?: (message: string) => void;
+  /** Test seam for the failure backoff clock. */
+  now?: () => number;
 };
 
 export type AvatarCache = {
   /** The photo at `avatarUrl` as a data: URL, or undefined. */
-  get(avatarUrl: string): Promise<string | undefined>;
+  /** `force`: the window came back or the network returned; skips the failure backoff, at most
+   *  once a minute per photo. */
+  get(avatarUrl: string, force?: boolean): Promise<string | undefined>;
 };
 
 /** A GitHub login as GitHub allows one: 1–39 letters, digits and single inner hyphens. */
@@ -115,41 +132,83 @@ function isAvatarDataUrl(value: string): boolean {
   return /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(value);
 }
 
-async function download(deps: AvatarCacheDeps, first: string): Promise<string | undefined> {
+/** The image type the bytes really are, by magic number; undefined for anything else (a proxy's
+ *  HTML block page above all). */
+function sniffImage(bytes: Buffer): "image/png" | "image/jpeg" | "image/webp" | undefined {
+  if (bytes.length >= 4 && bytes.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])))
+    return "image/png";
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff)
+    return "image/jpeg";
+  if (
+    bytes.length >= 12 &&
+    bytes.subarray(0, 4).toString("latin1") === "RIFF" &&
+    bytes.subarray(8, 12).toString("latin1") === "WEBP"
+  )
+    return "image/webp";
+  return undefined;
+}
+
+type Downloaded = { dataUrl: string } | { reason: string };
+
+async function download(
+  deps: AvatarCacheDeps,
+  doFetch: AvatarFetch,
+  first: string,
+): Promise<Downloaded> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), deps.timeoutMs ?? AVATAR_TIMEOUT_MS);
   try {
     let url = first;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-      const response = await deps.fetch(url, { redirect: "manual", signal: controller.signal });
+      const response = await doFetch(url, { redirect: "manual", signal: controller.signal });
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get("location");
-        if (location === null) return undefined;
+        if (location === null) return { reason: `status ${response.status} without location` };
         let next: string;
         try {
           next = new URL(location, url).toString();
         } catch {
-          return undefined;
+          return { reason: `status ${response.status} with a bad location` };
         }
         // Only to a host this would have fetched in the first place.
         const allowed = avatarRequestUrl(next, deps.testOrigin);
-        if (allowed === undefined) return undefined;
+        if (allowed === undefined) {
+          return { reason: `status ${response.status} redirect off the allowlist` };
+        }
         url = allowed;
         continue;
       }
-      if (!response.ok) return undefined;
       const type = mediaType(response.headers.get("content-type"));
-      if (!ALLOWED_TYPES.has(type)) return undefined;
+      if (!response.ok)
+        return { reason: `status ${response.status}, content-type ${type || "none"}` };
+      if (!type.startsWith("image/")) {
+        return {
+          reason: `status ${response.status}, content-type ${type || "none"} (not an image)`,
+        };
+      }
+      if (!ALLOWED_TYPES.has(type)) return { reason: `content-type ${type} is not allowed` };
       const declared = Number(response.headers.get("content-length") ?? Number.NaN);
-      if (Number.isFinite(declared) && declared > MAX_AVATAR_BYTES) return undefined;
+      if (Number.isFinite(declared) && declared > MAX_AVATAR_BYTES) {
+        return { reason: `declared size ${declared} over the cap` };
+      }
       const bytes = Buffer.from(await response.arrayBuffer());
-      if (bytes.byteLength === 0 || bytes.byteLength > MAX_AVATAR_BYTES) return undefined;
-      return `data:${type};base64,${bytes.toString("base64")}`;
+      if (bytes.byteLength === 0 || bytes.byteLength > MAX_AVATAR_BYTES) {
+        return { reason: `body of ${bytes.byteLength} bytes` };
+      }
+      const sniffed = sniffImage(bytes);
+      if (sniffed === undefined)
+        return { reason: `content-type ${type} but the body is not an image` };
+      return { dataUrl: `data:${sniffed};base64,${bytes.toString("base64")}` };
     }
-    return undefined;
-  } catch {
+    return { reason: "too many redirects" };
+  } catch (error) {
     // Offline, timed out, refused.
-    return undefined;
+    return {
+      reason:
+        error instanceof Error
+          ? `${error.name}: ${error.message.slice(0, 120)}`.replace(/[\r\n]+/g, " ")
+          : "fetch failed",
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -167,7 +226,10 @@ export function createAvatarCache(deps: AvatarCacheDeps): AvatarCache {
   const readDisk = async (avatarUrl: string): Promise<string | undefined> => {
     try {
       const text = (await deps.files.read(fileFor(avatarUrl))).trim();
-      return isAvatarDataUrl(text) ? text : undefined;
+      if (!isAvatarDataUrl(text)) return undefined;
+      // Written before the bytes were checked? A block page labelled as an image is not a photo.
+      const bytes = Buffer.from(text.slice(text.indexOf(",") + 1), "base64");
+      return sniffImage(bytes) === undefined ? undefined : text;
     } catch {
       return undefined;
     }
@@ -182,11 +244,45 @@ export function createAvatarCache(deps: AvatarCacheDeps): AvatarCache {
     }
   };
 
+  /** Logged once per URL per run, so a blocked network is one line per contact, not a stream. */
+  const logged = new Set<string>();
+  /** Photos that failed: no new request before `until`; the wait doubles per failure. */
+  const backoff = new Map<string, { until: number; delay: number }>();
+  const clock = deps.now ?? Date.now;
+  const forcedAt = new Map<string, number>();
+
+  const fetchImage = async (avatarUrl: string, request: string): Promise<string | undefined> => {
+    const first = await download(deps, deps.fetch, request);
+    if ("dataUrl" in first) {
+      backoff.delete(avatarUrl);
+      return first.dataUrl;
+    }
+    let reason = first.reason;
+    if (deps.directFetch !== undefined) {
+      const second = await download(deps, deps.directFetch, request);
+      if ("dataUrl" in second) {
+        backoff.delete(avatarUrl);
+        return second.dataUrl;
+      }
+      reason = `${reason}; direct retry: ${second.reason}`;
+    }
+    const delay = Math.min(
+      (backoff.get(avatarUrl)?.delay ?? AVATAR_BACKOFF_MS / 2) * 2,
+      AVATAR_BACKOFF_MAX_MS,
+    );
+    backoff.set(avatarUrl, { until: clock() + delay, delay });
+    if (!logged.has(avatarUrl)) {
+      logged.add(avatarUrl);
+      deps.log?.(`avatar not loaded (${new URL(avatarUrl).pathname}): ${reason}`);
+    }
+    return undefined;
+  };
+
   const refresh = (avatarUrl: string, request: string): Promise<string | undefined> => {
     const running = inFlight.get(avatarUrl);
     if (running !== undefined) return running;
     refreshed.add(avatarUrl);
-    const work = download(deps, request)
+    const work = fetchImage(avatarUrl, request)
       .then(async (dataUrl) => {
         if (dataUrl !== undefined) {
           memory.set(avatarUrl, dataUrl);
@@ -200,7 +296,7 @@ export function createAvatarCache(deps: AvatarCacheDeps): AvatarCache {
   };
 
   return {
-    async get(avatarUrl) {
+    async get(avatarUrl, force) {
       if (typeof avatarUrl !== "string" || avatarUrl.length > 2048) return undefined;
       const request = avatarRequestUrl(avatarUrl, deps.testOrigin);
       if (request === undefined) return undefined;
@@ -216,6 +312,12 @@ export function createAvatarCache(deps: AvatarCacheDeps): AvatarCache {
         if (!refreshed.has(avatarUrl)) void refresh(avatarUrl, request);
         return onDisk;
       }
+      // A photo that just failed is not asked for again until its backoff is over.
+      if (force === true && clock() - (forcedAt.get(avatarUrl) ?? -Infinity) >= FORCE_GAP_MS) {
+        forcedAt.set(avatarUrl, clock());
+        backoff.delete(avatarUrl);
+      }
+      if ((backoff.get(avatarUrl)?.until ?? 0) > clock()) return undefined;
       return refresh(avatarUrl, request);
     },
   };

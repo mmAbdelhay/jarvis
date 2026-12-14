@@ -90,6 +90,8 @@ export type ScopeRouting = {
     pathname: string;
     /** The tree on screen belongs to a machine being left. */
     switching: boolean;
+    /** The device-owner check passed for offline todos (offline-todos-unlock.ts). */
+    offlineTodosUnlocked?: boolean;
   }): boolean;
   shouldConnect(pathname: string): boolean;
 };
@@ -108,13 +110,13 @@ export function createScopeRouting(): ScopeRouting {
       // /unlock can't block every later one.
       if (state !== "locked") unlockPushPending = false;
     },
-    shouldPushUnlock({ state, auth, pathname, switching }) {
+    shouldPushUnlock({ state, auth, pathname, switching, offlineTodosUnlocked }) {
       if (pathname === "/unlock") {
         unlockPushPending = false;
         return false;
       }
       if (unlockPushPending || switching) return false;
-      if (!shouldShowUnlock(state, auth, pathname)) return false;
+      if (!shouldShowUnlock(state, auth, pathname, offlineTodosUnlocked === true)) return false;
       unlockPushPending = true;
       return true;
     },

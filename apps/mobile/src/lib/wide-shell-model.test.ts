@@ -10,7 +10,16 @@ import {
   sidebarMode,
   waitingCountOf,
   wideNavItems,
+  showWideSidebar,
 } from "./wide-shell-model";
+
+describe("showWideSidebar", () => {
+  it("is hidden while offline todos are unlocked from the lock screen", () => {
+    expect(showWideSidebar({ wide: true, offlineTodosUnlocked: false })).toBe(true);
+    expect(showWideSidebar({ wide: true, offlineTodosUnlocked: true })).toBe(false);
+    expect(showWideSidebar({ wide: false, offlineTodosUnlocked: false })).toBe(false);
+  });
+});
 
 describe("wideNavItems", () => {
   it("lists the desktop order with routes", () => {
@@ -96,10 +105,13 @@ describe("sidebarMode", () => {
 });
 
 describe("navBadge", () => {
-  it("shows a number only for sessions above zero", () => {
+  it("shows a number for sessions above zero, and on People what waits there", () => {
     expect(navBadge("sessions", 2)).toBe(2);
     expect(navBadge("sessions", 0)).toBeUndefined();
     expect(navBadge("history", 3)).toBeUndefined();
+    expect(navBadge("people", 0, 7)).toBe(7);
+    expect(navBadge("people", 4)).toBeUndefined();
+    expect(navBadge("people", 0, 0)).toBeUndefined();
   });
 });
 
