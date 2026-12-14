@@ -11,7 +11,10 @@ This page explains how Jarvis is split into a **core** that does the work and **
 
 Everything that is not a window is built by one function, `createCore`: the table of handlers, agent sessions and ptys, the Editor/Database/Cluster sidecars, the Workspace's tab state, the notifier, the remote bridge, and collaboration. The core imports no Electron, and a test enforces it. That is why the same core can run in two hosts.
 
-<!-- diagram: core-two-hosts | Two boxes side by side. Left: Electron app (window, view reconciler, preload) with a CoreClient that is either in-process (createCore inside) or a socket client. Right: jarvisd (createCore + remote bridge + web listener) behind a local control socket. An arrow labelled "control socket (local)" joins the socket client to jarvisd. -->
+![Diagram: the Electron app's CoreClient runs the core in-process or talks over a local control socket to jarvisd, which runs the core, the remote bridge and the web listener.](../media/diagrams/core-two-hosts.svg)
+
+<details>
+<summary>Text version</summary>
 
 ```text
    Electron app                               jarvisd
@@ -25,6 +28,8 @@ Everything that is not a window is built by one function, `createCore`: the tabl
    │ the core (in-process)    │
    └──────────────────────────┘
 ```
+
+</details>
 
 | | Electron app | `jarvisd` |
 |---|---|---|

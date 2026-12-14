@@ -32,7 +32,10 @@ jarvis-task-snap:<base64url JSON>
 
 A generic rule hides every `jarvis-<name>:` line from bubbles and message previews. Someone on an older Jarvis sees only the readable line, such as "✅ Gaber marked 'Fix login' done", never raw markers, and cannot work on the point.
 
-<!-- diagram: shared-todo-sync | Two lanes: Owner's laptop (authoritative copy, version v) and Member's laptop (mirror). Member edits -> sends op -> owner applies, bumps v -> owner sends set/snapshot (coalesced ~1s) listing applied op ids -> member's mirror takes it if v is higher and clears "waiting". A dashed arrow shows resync request when the member sees a gap. -->
+![Diagram: a member sends an op to the owner, who applies it and returns a versioned set; a gap triggers a resync request and a full snapshot.](../media/diagrams/shared-todo-sync.svg)
+
+<details>
+<summary>Text version</summary>
 
 ```text
    member (mirror)                              owner (authoritative, v=7)
@@ -44,6 +47,8 @@ A generic rule hides every `jarvis-<name>:` line from bubbles and message previe
         │── resync: "I have v=6" ────────────────────►│ (if a gap was seen)
         │◄── full snapshot v=8 ───────────────────────│
 ```
+
+</details>
 
 ## The owner rule
 

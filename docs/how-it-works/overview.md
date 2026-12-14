@@ -11,7 +11,10 @@ This section explains the mechanisms underneath Jarvis: what runs where, how two
 
 Jarvis is one program with a few layers and no server of its own.
 
-<!-- diagram: overview-big-picture | Boxes: Window (Electron main + renderer) and jarvisd (background daemon) both host the Core; Core connects down to Platform (processes, ptys, sqlite, git, files); Core connects sideways to the Remote bridge (phone, browser, TLS) and to PeerLinks (WebRTC to other people's Jarvis). A small Rendezvous relay sits between two PeerLinks for signalling only; GitHub sits to the side for identity. -->
+![Diagram: the Core, hosted by the Jarvis window or jarvisd, connects to the platform, the remote bridge and PeerLinks; a rendezvous relay carries signalling only and GitHub supplies identity.](../media/diagrams/overview-big-picture.svg)
+
+<details>
+<summary>Text version</summary>
 
 ```text
                     ┌───────────────────────────────────────────┐
@@ -29,6 +32,8 @@ Jarvis is one program with a few layers and no server of its own.
                                                    │   relay    │   sees no content)
                                                    └────────────┘
 ```
+
+</details>
 
 - **Everything that is not a window is one core.** It owns your agent sessions, terminals, todos and collaboration state. It runs inside the Jarvis window or, if you turn on background mode, in a headless daemon that keeps going when the window closes. See [Core and hosts](core-and-hosts.md).
 - **Your identity is a keypair, vouched for by GitHub.** Each install makes an Ed25519 key and publishes the public half to your GitHub account. Other people check your key there. See [Identity and trust](identity-and-trust.md).

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" role="img" aria-labelledby="t d"><title id="t">The core and its two hosts</title><desc id="d">The Electron app holds a CoreClient that is either in-process or a socket client. jarvisd runs the core with the remote bridge and a web listener behind a local control socket.</desc><style>text{font-family:-apple-system, "Segoe UI", Inter, sans-serif}@media (prefers-reduced-motion: no-preference){.flow{animation:dash 1.4s linear infinite}@keyframes dash{to{stroke-dashoffset:-24}}}</style><defs><marker id="a-5f8cff" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#5f8cff"/></marker><marker id="a-a070ff" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#a070ff"/></marker><marker id="a-25c488" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#25c488"/></marker><marker id="a-7f8bad" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#7f8bad"/></marker><marker id="a-e5707a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#e5707a"/></marker></defs>
+<rect x="20" y="20" width="330" height="260" rx="12" fill="#5f8cff" fill-opacity="0.05" stroke="#5f8cff" stroke-width="1.8"/>
+<text x="185.0" y="46" text-anchor="middle" fill="#5f8cff" font-size="14" font-weight="700">Electron app</text>
+<text x="185" y="68" text-anchor="middle" fill="#7f8bad" font-size="13" font-weight="400">window · tab views · preload</text>
+<rect x="60" y="90" width="250" height="56" rx="12" fill="#5f8cff" fill-opacity="0.12" stroke="#5f8cff" stroke-width="1.8"/>
+<text x="185.0" y="114" text-anchor="middle" fill="#5f8cff" font-size="14" font-weight="700">CoreClient</text>
+<text x="185.0" y="131" text-anchor="middle" fill="#7f8bad" font-size="12.5">one of two modes</text>
+<rect x="40" y="180" width="140" height="70" rx="12" fill="#7f8bad" fill-opacity="0.07" stroke="#7f8bad" stroke-width="1.8"/>
+<text x="110.0" y="211" text-anchor="middle" fill="#7f8bad" font-size="14" font-weight="700">in-process</text>
+<text x="110.0" y="228" text-anchor="middle" fill="#7f8bad" font-size="12.5">createCore inside</text>
+<rect x="200" y="180" width="130" height="70" rx="12" fill="#7f8bad" fill-opacity="0.07" stroke="#7f8bad" stroke-width="1.8"/>
+<text x="265.0" y="211" text-anchor="middle" fill="#7f8bad" font-size="14" font-weight="700">socket client</text>
+<text x="265.0" y="228" text-anchor="middle" fill="#7f8bad" font-size="12.5">talks to jarvisd</text>
+<path d="M130 146 L110 180" fill="none" stroke="#7f8bad" stroke-width="2" marker-end="url(#a-7f8bad)"/>
+<path d="M240 146 L265 180" fill="none" stroke="#7f8bad" stroke-width="2" marker-end="url(#a-7f8bad)"/>
+<rect x="470" y="20" width="270" height="260" rx="12" fill="#a070ff" fill-opacity="0.05" stroke="#a070ff" stroke-width="1.8"/>
+<text x="605.0" y="46" text-anchor="middle" fill="#a070ff" font-size="14" font-weight="700">jarvisd</text>
+<text x="605" y="68" text-anchor="middle" fill="#7f8bad" font-size="13" font-weight="400">background daemon</text>
+<rect x="500" y="90" width="210" height="56" rx="12" fill="#a070ff" fill-opacity="0.12" stroke="#a070ff" stroke-width="1.8"/>
+<text x="605.0" y="114" text-anchor="middle" fill="#a070ff" font-size="14" font-weight="700">the core</text>
+<text x="605.0" y="131" text-anchor="middle" fill="#7f8bad" font-size="12.5">createCore</text>
+<rect x="490" y="170" width="110" height="50" rx="12" fill="#25c488" fill-opacity="0.07" stroke="#25c488" stroke-width="1.8"/>
+<text x="545.0" y="200.0" text-anchor="middle" fill="#25c488" font-size="13" font-weight="700">Remote bridge</text>
+<rect x="610" y="170" width="110" height="50" rx="12" fill="#25c488" fill-opacity="0.07" stroke="#25c488" stroke-width="1.8"/>
+<text x="665.0" y="200.0" text-anchor="middle" fill="#25c488" font-size="13" font-weight="700">Web listener</text>
+<path d="M560 146 L545 170" fill="none" stroke="#25c488" stroke-width="2" marker-end="url(#a-25c488)"/>
+<path d="M650 146 L665 170" fill="none" stroke="#25c488" stroke-width="2" marker-end="url(#a-25c488)"/>
+<path d="M330 215 L470 215" fill="none" stroke="#5f8cff" stroke-width="2" stroke-dasharray="6 6" marker-end="url(#a-5f8cff)" class="flow"/>
+<text x="410" y="195" text-anchor="middle" fill="#5f8cff" font-size="13" font-weight="400">control socket</text>
+<text x="410" y="236" text-anchor="middle" fill="#5f8cff" font-size="13" font-weight="400">(local)</text>
+</svg>

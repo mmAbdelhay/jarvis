@@ -19,7 +19,10 @@ Jarvis is built for **one person on one machine**. It has no server, no accounts
 
 One thing is deliberately **not** a boundary: agents run as you. Every session is a real process with your environment and credentials, and Jarvis adds no sandbox of its own. The model below is about who may *ask* your agents to do things.
 
-<!-- diagram: security-boundaries | Concentric zones: innermost "your laptop: core, agents, files"; around it "paired phone / browser (device token + owner login)"; around it "contacts (signed, approved, role-gated)"; outermost "relay, GitHub, network (untrusted for content)". Arrows show what may cross each ring. -->
+![Diagram: nested trust zones, from your laptop outward to the paired phone or browser, contacts, and the untrusted network, relay and GitHub.](../media/diagrams/security-boundaries.svg)
+
+<details>
+<summary>Text version</summary>
 
 ```text
  ┌──────────────────────────────────────────────────────────────┐
@@ -35,6 +38,8 @@ One thing is deliberately **not** a boundary: agents run as you. Every session i
  │  └────────────────────────────────────────────────────────┘  │
  └──────────────────────────────────────────────────────────────┘
 ```
+
+</details>
 
 ## What is protected against what
 

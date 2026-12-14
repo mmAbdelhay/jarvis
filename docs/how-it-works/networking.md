@@ -11,7 +11,10 @@ This page explains how two people's Jarvis installs find each other and open an 
 
 Two parties need to reach each other through home routers and firewalls, and neither runs a server. Jarvis solves that the way a video call does: a lightweight relay passes a few setup messages, then the two machines talk **directly** over WebRTC. The relay is never in the data path.
 
-<!-- diagram: networking-handshake | Sequence: Alice's Jarvis sends a signed "offer" envelope to Bob's mailbox through a relay; Bob's Jarvis verifies it against GitHub and replies with a signed "answer"; both exchange signed ICE candidates; then a direct DTLS-encrypted DataChannel opens between them, labelled ctl, chat, file, call, pl:<mailbox>. The relay is drawn off to the side, outside the final channel. -->
+![Diagram: Alice and Bob exchange a signed offer, answer and ICE candidates through a relay, then open a direct DTLS-encrypted link with labelled DataChannels.](../media/diagrams/networking-handshake.svg)
+
+<details>
+<summary>Text version</summary>
 
 ```text
    Alice                      relay                       Bob
@@ -21,6 +24,8 @@ Two parties need to reach each other through home routers and firewalls, and nei
      │                                                    │
      │════════ direct, DTLS-encrypted DataChannels ═══════│
 ```
+
+</details>
 
 ## PeerLink: one authenticated WebRTC link per contact
 

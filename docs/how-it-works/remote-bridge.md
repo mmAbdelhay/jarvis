@@ -15,13 +15,18 @@ An optional **idle auto-disable** closes the listener after a set number of minu
 
 ## Four layers, each failing closed
 
-<!-- diagram: remote-bridge-layers | A request path left to right: phone/browser -> TLS 1.3 -> origin check -> device token (pairing) -> owner login (locked until password/passkey) -> dispatch table with remote policy. Each box has a "refused" arrow downward. -->
+![Diagram: a request passes TLS 1.3, the origin check, the device token, the owner login and the remote-policy handler table; each layer can refuse it.](../media/diagrams/remote-bridge-layers.svg)
+
+<details>
+<summary>Text version</summary>
 
 ```text
  device ──TLS 1.3──► origin check ──► device token ──► owner login ──► handler table
                      (who may       (which device)   (is the owner    (remote-policy
                       upgrade)                        holding it)      checked)
 ```
+
+</details>
 
 1. **Transport and origin.** TLS 1.3, then an exact `Origin` check on the WebSocket upgrade.
 2. **Device token.** Pairing says *which device* is talking; every connection presents its token first.

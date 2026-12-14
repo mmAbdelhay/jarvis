@@ -11,7 +11,10 @@ This page explains the life of a people-chat message: how it is signed, how it w
 
 Chat goes directly from one laptop to the other over the encrypted `chat` DataChannel of their PeerLink. No server stores your messages. That has one consequence that shapes everything below: if the other person's laptop is off, **your laptop** is the only place the message exists until they come back.
 
-<!-- diagram: chat-delivery-flow | Flowchart: compose -> sign with device key -> store in local conversation + outbox (collab.db) -> link open? yes: send on chat channel; no: wait -> receiver verifies signature + membership -> stores -> sends "delivered" receipt -> sender removes the outbox entry. Later "read" receipt follows. A retry loop with growing delay runs from the outbox. -->
+![Diagram: a chat message is signed, saved with an outbox entry, sent when the link is open, verified and stored by the receiver, and cleared from the outbox by a delivered receipt.](../media/diagrams/chat-delivery-flow.svg)
+
+<details>
+<summary>Text version</summary>
 
 ```text
  compose ─► sign ─► save locally + outbox ─► link open? ─yes─► send on `chat`
@@ -21,6 +24,8 @@ Chat goes directly from one laptop to the other over the encrypted `chat` DataCh
                                                                       │
                   outbox entry removed ◄──── "delivered" receipt ◄────┘
 ```
+
+</details>
 
 ## What a message is
 

@@ -11,7 +11,10 @@ This page explains how two Jarvis installs decide to trust each other with no ac
 
 Jarvis has no user database. Your identity is a **GitHub login**, and the proof that a message came from you is a signature by a **device key** that your GitHub account publicly lists. Anyone can fetch that list from GitHub and check a signature themselves. Jarvis never asks anyone to trust a relay or a Jarvis-run server to vouch for you.
 
-<!-- diagram: identity-chain | Left to right: GitHub login -> public SSH signing key listed on GitHub -> device key (private, on your laptop) -> signed invite / signed signalling envelope / signed chat message -> verified by the other person against GitHub's key list. -->
+![Diagram: a GitHub login lists a public signing key; the matching private device key signs invites, signalling envelopes and chat messages, which the other person checks against GitHub.](../media/diagrams/identity-chain.svg)
+
+<details>
+<summary>Text version</summary>
 
 ```text
   your GitHub login ──lists──► public signing key ◄──pair── device-key.pem (private,
@@ -20,6 +23,8 @@ Jarvis has no user database. Your identity is a **GitHub login**, and the proof 
                                       ▼
    invite · signalling envelope · chat message   ──signature checked──►  accepted / dropped
 ```
+
+</details>
 
 ## Signing in: GitHub device flow
 

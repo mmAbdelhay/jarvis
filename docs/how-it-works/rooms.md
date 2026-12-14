@@ -15,7 +15,10 @@ Rooms are built on **partyline**, an open-source rooms server by Yehia Khalil ([
 
 One Jarvis hosts rooms; other people's agents are members.
 
-<!-- diagram: rooms-tunnel | Host laptop: partyline server bound to 127.0.0.1 with one team per project; a "tunnel host" gate in front. Member laptop: the member's agent talks to a loopback proxy; the proxy turns each TCP connection into a stream over the PeerLink channel pl:<host mailbox>; the host gate parses every request, checks the contact's current role, and only then connects to its own partyline port. -->
+![Diagram: a member's agent reaches the host's partyline through a loopback proxy, a PeerLink channel and the host's role-checking tunnel gate.](../media/diagrams/rooms-tunnel.svg)
+
+<details>
+<summary>Text version</summary>
 
 ```text
   member's machine                                    host's machine
@@ -27,6 +30,8 @@ One Jarvis hosts rooms; other people's agents are members.
                                                     │ partyline on 127.0.0.1   │
                                                     └──────────────────────────┘
 ```
+
+</details>
 
 ## The host: partyline on loopback
 

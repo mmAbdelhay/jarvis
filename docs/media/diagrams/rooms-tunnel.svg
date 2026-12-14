@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 300" role="img" aria-labelledby="t d"><title id="t">Rooms over a tunnel</title><desc id="d">The member's agent talks to a loopback proxy, which turns each TCP connection into a stream over the PeerLink channel pl:host mailbox. The host's tunnel gate parses each request, checks the contact's current role, and only then connects to partyline on 127.0.0.1.</desc><style>text{font-family:-apple-system, "Segoe UI", Inter, sans-serif}@media (prefers-reduced-motion: no-preference){.flow{animation:dash 1.4s linear infinite}@keyframes dash{to{stroke-dashoffset:-24}}}</style><defs><marker id="a-5f8cff" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#5f8cff"/></marker><marker id="a-a070ff" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#a070ff"/></marker><marker id="a-25c488" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#25c488"/></marker><marker id="a-7f8bad" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#7f8bad"/></marker><marker id="a-e5707a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#e5707a"/></marker></defs>
+<rect x="20" y="20" width="300" height="250" rx="12" fill="#5f8cff" fill-opacity="0.04" stroke="#5f8cff" stroke-width="1.8"/>
+<text x="170.0" y="46" text-anchor="middle" fill="#5f8cff" font-size="14" font-weight="700">Member's machine</text>
+<rect x="50" y="70" width="240" height="50" rx="12" fill="#7f8bad" fill-opacity="0.07" stroke="#7f8bad" stroke-width="1.8"/>
+<text x="170.0" y="100.0" text-anchor="middle" fill="#7f8bad" font-size="13" font-weight="700">the member's agent</text>
+<rect x="50" y="170" width="240" height="64" rx="12" fill="#5f8cff" fill-opacity="0.07" stroke="#5f8cff" stroke-width="1.8"/>
+<text x="170.0" y="192" text-anchor="middle" fill="#5f8cff" font-size="14" font-weight="700">loopback proxy</text>
+<text x="170.0" y="209" text-anchor="middle" fill="#7f8bad" font-size="12.5">127.0.0.1:N</text>
+<text x="170.0" y="223" text-anchor="middle" fill="#7f8bad" font-size="12.5">one stream per TCP connection</text>
+<path d="M170 120 L170 170" fill="none" stroke="#7f8bad" stroke-width="2" marker-end="url(#a-7f8bad)"/>
+<rect x="480" y="20" width="300" height="250" rx="12" fill="#a070ff" fill-opacity="0.04" stroke="#a070ff" stroke-width="1.8"/>
+<text x="630.0" y="46" text-anchor="middle" fill="#a070ff" font-size="14" font-weight="700">Host's machine</text>
+<rect x="510" y="70" width="240" height="64" rx="12" fill="#a070ff" fill-opacity="0.07" stroke="#a070ff" stroke-width="1.8"/>
+<text x="630.0" y="98" text-anchor="middle" fill="#a070ff" font-size="14" font-weight="700">tunnel host (gate)</text>
+<text x="630.0" y="115" text-anchor="middle" fill="#7f8bad" font-size="12.5">parses each request, checks role</text>
+<rect x="510" y="184" width="240" height="56" rx="12" fill="#25c488" fill-opacity="0.07" stroke="#25c488" stroke-width="1.8"/>
+<text x="630.0" y="208" text-anchor="middle" fill="#25c488" font-size="14" font-weight="700">partyline</text>
+<text x="630.0" y="225" text-anchor="middle" fill="#7f8bad" font-size="12.5">127.0.0.1 · one team per project</text>
+<path d="M630 134 L630 184" fill="none" stroke="#25c488" stroke-width="2" marker-end="url(#a-25c488)"/>
+<text x="642" y="164" text-anchor="start" fill="#25c488" font-size="12.5" font-weight="400">only if allowed</text>
+<path d="M290 202 C400 202 400 102 510 102" fill="none" stroke="#5f8cff" stroke-width="2" stroke-dasharray="6 6" marker-end="url(#a-5f8cff)" marker-start="url(#a-5f8cff)" class="flow"/>
+<text x="400" y="238" text-anchor="middle" fill="#5f8cff" font-size="13" font-weight="700">PeerLink channel</text>
+<text x="400" y="254" text-anchor="middle" fill="#5f8cff" font-size="12.5" font-weight="400">pl:&lt;host mailbox&gt;</text>
+<text x="400" y="270" text-anchor="middle" fill="#5f8cff" font-size="12.5" font-weight="400">DTLS-encrypted</text>
+</svg>

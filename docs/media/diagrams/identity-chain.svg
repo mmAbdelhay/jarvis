@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 300" role="img" aria-labelledby="t d"><title id="t">Identity chain</title><desc id="d">A GitHub login lists a public signing key. The matching private device key stays on your laptop and signs invites, signalling envelopes and chat messages. The other person checks each signature against the key list on GitHub.</desc><style>text{font-family:-apple-system, "Segoe UI", Inter, sans-serif}@media (prefers-reduced-motion: no-preference){.flow{animation:dash 1.4s linear infinite}@keyframes dash{to{stroke-dashoffset:-24}}}</style><defs><marker id="a-5f8cff" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#5f8cff"/></marker><marker id="a-a070ff" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#a070ff"/></marker><marker id="a-25c488" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#25c488"/></marker><marker id="a-7f8bad" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#7f8bad"/></marker><marker id="a-e5707a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#e5707a"/></marker></defs>
+<rect x="20" y="40" width="150" height="70" rx="12" fill="#7f8bad" fill-opacity="0.07" stroke="#7f8bad" stroke-width="1.8"/>
+<text x="95.0" y="71" text-anchor="middle" fill="#7f8bad" font-size="14" font-weight="700">GitHub login</text>
+<text x="95.0" y="88" text-anchor="middle" fill="#7f8bad" font-size="12.5">your account</text>
+<rect x="230" y="40" width="170" height="70" rx="12" fill="#5f8cff" fill-opacity="0.07" stroke="#5f8cff" stroke-width="1.8"/>
+<text x="315.0" y="71" text-anchor="middle" fill="#5f8cff" font-size="14" font-weight="700">Public signing key</text>
+<text x="315.0" y="88" text-anchor="middle" fill="#7f8bad" font-size="12.5">listed on GitHub</text>
+<rect x="460" y="40" width="170" height="70" rx="12" fill="#a070ff" fill-opacity="0.07" stroke="#a070ff" stroke-width="1.8"/>
+<text x="545.0" y="71" text-anchor="middle" fill="#a070ff" font-size="14" font-weight="700">Device key</text>
+<text x="545.0" y="88" text-anchor="middle" fill="#7f8bad" font-size="12.5">private, stays on your laptop</text>
+<path d="M170 75 L230 75" fill="none" stroke="#7f8bad" stroke-width="2" marker-end="url(#a-7f8bad)"/>
+<text x="200" y="66" text-anchor="middle" fill="#7f8bad" font-size="12.5" font-weight="400">lists</text>
+<path d="M460 75 L400 75" fill="none" stroke="#a070ff" stroke-width="2" marker-end="url(#a-a070ff)"/>
+<text x="430" y="66" text-anchor="middle" fill="#7f8bad" font-size="12.5" font-weight="400">pairs</text>
+<rect x="60" y="170" width="330" height="52" rx="12" fill="#a070ff" fill-opacity="0.1" stroke="#a070ff" stroke-width="1.8"/>
+<text x="225.0" y="192" text-anchor="middle" fill="#a070ff" font-size="13" font-weight="700">Signed by your device key</text>
+<text x="225.0" y="209" text-anchor="middle" fill="#7f8bad" font-size="12.5">invite · signalling envelope · chat message</text>
+<path d="M545 110 C545 140 390 140 300 170" fill="none" stroke="#a070ff" stroke-width="2" marker-end="url(#a-a070ff)"/>
+<text x="560" y="150" text-anchor="start" fill="#a070ff" font-size="12.5" font-weight="400">signs</text>
+<rect x="560" y="170" width="200" height="52" rx="12" fill="#25c488" fill-opacity="0.07" stroke="#25c488" stroke-width="1.8"/>
+<text x="660.0" y="192" text-anchor="middle" fill="#25c488" font-size="14" font-weight="700">The other person</text>
+<text x="660.0" y="209" text-anchor="middle" fill="#7f8bad" font-size="12.5">checks the signature</text>
+<path d="M390 196 L560 196" fill="none" stroke="#25c488" stroke-width="2" marker-end="url(#a-25c488)"/>
+<path d="M315 40 C315 18 700 18 700 40 L700 170" fill="none" stroke="#5f8cff" stroke-width="2" stroke-dasharray="6 6" marker-end="url(#a-5f8cff)"/>
+<text x="500" y="12" text-anchor="middle" fill="#5f8cff" font-size="12.5" font-weight="400">fetched by the other side to verify</text>
+<rect x="560" y="250" width="200" height="36" rx="12" fill="#25c488" fill-opacity="0.1" stroke="#25c488" stroke-width="1.8"/>
+<text x="660.0" y="273.0" text-anchor="middle" fill="#25c488" font-size="13" font-weight="700">accepted, or dropped</text>
+<path d="M660 222 L660 250" fill="none" stroke="#25c488" stroke-width="2" marker-end="url(#a-25c488)"/>
+</svg>
