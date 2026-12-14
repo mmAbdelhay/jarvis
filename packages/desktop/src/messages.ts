@@ -1532,6 +1532,11 @@ export const MESSAGES = {
   // same split as editorUnavailable above.
   databaseUnavailable: (language: "ar" | "en"): string =>
     language === "ar" ? "تعذّر فتح قاعدة البيانات." : "Could not open the database browser.",
+  // The Tracker's store would not open (a corrupt or newer tracker.db, a
+  // folder in its place): every Tracker call rejects with this, the store's
+  // own error after it. The rest of Jarvis keeps working.
+  trackerUnavailable: (language: "ar" | "en"): string =>
+    language === "ar" ? "تعذّر على المتتبّع فتح بياناته." : "The Tracker could not open its data.",
   // Shown when a headlamp-server instance fails to start or become ready
   // for a Cluster tab. Covers "the binary is not installed", "it never
   // began listening" and "the context is gone from the kubeconfig" alike:

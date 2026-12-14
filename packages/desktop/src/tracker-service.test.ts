@@ -1,0 +1,517 @@
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
+import type { RepositorySyncRun, SyncSchedulerTimer } from "@jarvis/core/tracker";
+import { TrackerService, trackerDataDirectory } from "@jarvis/platform/tracker";
+import { MESSAGES } from "./messages.js";
+import {
+  openTrackerService,
+  TRACKER_METHODS,
+  TrackerUnavailableError,
+  type OpenedTracker,
+  type TrackerMethod,
+  TRACKER_STOP_TIMEOUT_MILLISECONDS,
+} from "./tracker-service.js";
+
+// Opens a real sqlite file in one case; on the Windows runner that can pass 5 s.
+vi.setConfig({ testTimeout: 30_000 });
+
+/** A timer that fires only when the test says so. */
+const createManualTimer = () => {
+  const pending = new Map<number, () => void>();
+  const delays = new Map<number, number>();
+  let next = 0;
+  const timer: SyncSchedulerTimer = {
+    set: (action, delayMilliseconds) => {
+      next += 1;
+      pending.set(next, action);
+      delays.set(next, delayMilliseconds);
+      return next;
+    },
+    clear: (handle) => {
+      pending.delete(handle as number);
+    },
+  };
+  /** Fires the pending timers set with this delay. */
+  const fire = (delayMilliseconds: number) => {
+    for (const [handle, action] of [...pending]) {
+      if (delays.get(handle) !== delayMilliseconds) continue;
+      pending.delete(handle);
+      action();
+    }
+  };
+  return { timer, pending, fire };
+};
+
+const deferred = <T>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+};
+
+/** Lets the scheduler's chained awaits run. */
+const settle = async () => {
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
+};
+
+const REPO = { id: "r1", label: "jarvis", owner: "me", name: "jarvis" };
+const RUN = { repositoryId: "r1", outcome: "success" } as unknown as RepositorySyncRun;
+
+/** The calls the handle and scheduler make, recorded; everything else is not reached. */
+const createFakeService = (initialRepos: unknown[] = []) => {
+  const repos = [...initialRepos];
+  const calls: string[] = [];
+  let sync: () => Promise<RepositorySyncRun[]> = () => Promise.resolve([]);
+  const service = {
+    listRepositories: vi.fn(async () => {
+      calls.push("listRepositories");
+      return repos;
+    }),
+    addRepository: vi.fn(async (input: unknown) => {
+      calls.push("addRepository");
+      repos.push(input);
+      return input;
+    }),
+    updateSettings: vi.fn(async () => {
+      calls.push("updateSettings");
+      return { syncIntervalMinutes: 3 };
+    }),
+    removeAccountProfile: vi.fn(async () => {
+      calls.push("removeAccountProfile");
+      throw new Error("in use");
+    }),
+    getSettings: vi.fn(async () => ({ syncIntervalMinutes: 3 })),
+    // The direct syncs and the access check may write rows and then reject.
+    syncRepositoryMirror: vi.fn(async () => {
+      throw new Error("fetch failed");
+    }),
+    syncAllMirrors: vi.fn(async () => {
+      throw new Error("fetch failed");
+    }),
+    syncRepository: vi.fn(async () => {
+      throw new Error("github down");
+    }),
+    checkRepositoryAccess: vi.fn(async () => {
+      throw new Error("no access");
+    }),
+    syncAllRepositories: vi.fn(() => {
+      calls.push("syncAllRepositories");
+      return sync();
+    }),
+    close: vi.fn(() => {
+      calls.push("close");
+    }),
+  };
+  return {
+    service,
+    calls,
+    setSync: (next: () => Promise<RepositorySyncRun[]>) => {
+      sync = next;
+    },
+    opened: service as unknown as OpenedTracker,
+  };
+};
+
+const openWith = (fake: ReturnType<typeof createFakeService>, timer: SyncSchedulerTimer) =>
+  openTrackerService({
+    platform: "linux",
+    home: "/nowhere",
+    open: () => Promise.resolve(fake.opened),
+    timer,
+    log: () => undefined,
+  });
+
+describe("TRACKER_METHODS", () => {
+  it("lists every public TrackerService method but close, each once", () => {
+    // A method Task 7 (or a later phase) adds must be listed as a read or a write.
+    expectTypeOf<Exclude<keyof TrackerService, TrackerMethod | "close">>().toEqualTypeOf<never>();
+    expect(new Set(TRACKER_METHODS).size).toBe(TRACKER_METHODS.length);
+  });
+});
+
+describe("openTrackerService when the store won't open", () => {
+  let home: string;
+
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "tracker-handle-"));
+  });
+
+  afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it("returns an unavailable handle when the db path is a directory, every call rejecting", async () => {
+    const dataDirectory = trackerDataDirectory(home);
+    mkdirSync(join(dataDirectory, "tracker.db"), { recursive: true });
+    const underlying = await TrackerService.open({ platform: "linux", dataDirectory }).then(
+      (service) => {
+        service.close();
+        throw new Error("expected the store to refuse a directory");
+      },
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+    const logged: string[] = [];
+
+    const handle = await openTrackerService({
+      platform: "linux",
+      home,
+      log: (line) => logged.push(line),
+    });
+
+    expect(handle.available).toBe(false);
+    expect(logged.join("\n")).toContain(underlying);
+    const service = handle.service as unknown as Record<string, () => Promise<unknown>>;
+    for (const method of TRACKER_METHODS) {
+      const failure = await service[method]?.().then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      expect(failure, method).toBeInstanceOf(TrackerUnavailableError);
+      expect((failure as Error).message).toBe(`${MESSAGES.trackerUnavailable("en")} ${underlying}`);
+    }
+    const cycle = await handle.refresh();
+    expect(cycle).toMatchObject({ outcome: "failed", results: [] });
+    expect(cycle.message).toContain(underlying);
+    expect(typeof handle.onChanged(() => undefined)).toBe("function");
+    await expect(handle.dispose()).resolves.toBeUndefined();
+  });
+
+  it("uses the given language and the open function's error", async () => {
+    const handle = await openTrackerService({
+      platform: "linux",
+      home,
+      language: "ar",
+      open: () => Promise.reject(new Error("newer schema")),
+      log: () => undefined,
+    });
+
+    await expect(handle.service.listRepositories()).rejects.toThrow(
+      `${MESSAGES.trackerUnavailable("ar")} newer schema`,
+    );
+  });
+});
+
+describe("openTrackerService with the store open", () => {
+  it("opens the store in the tracker folder of the given home, for the given platform", async () => {
+    const fake = createFakeService();
+    const open = vi.fn(() => Promise.resolve(fake.opened));
+
+    const handle = await openTrackerService({
+      platform: "darwin",
+      home: "/home/someone",
+      open,
+      timer: createManualTimer().timer,
+    });
+
+    expect(handle.available).toBe(true);
+    expect(open).toHaveBeenCalledWith(
+      expect.objectContaining({
+        platform: "darwin",
+        dataDirectory: trackerDataDirectory("/home/someone"),
+      }),
+    );
+    await handle.dispose();
+  });
+
+  it("does not start the scheduler while there are no repos", async () => {
+    const fake = createFakeService();
+    const { timer, pending } = createManualTimer();
+
+    const handle = await openWith(fake, timer);
+    await settle();
+
+    expect(fake.service.syncAllRepositories).not.toHaveBeenCalled();
+    expect(pending.size).toBe(0);
+    await expect(handle.refresh()).resolves.toMatchObject({ outcome: "not-running" });
+    expect(fake.service.syncAllRepositories).not.toHaveBeenCalled();
+    await handle.dispose();
+  });
+
+  it("starts the scheduler after open when a repo exists", async () => {
+    const fake = createFakeService([REPO]);
+    const { timer, pending } = createManualTimer();
+
+    const handle = await openWith(fake, timer);
+    await settle();
+
+    expect(fake.service.syncAllRepositories).toHaveBeenCalledTimes(1);
+    // The next cycle waits on the timer.
+    expect(pending.size).toBe(1);
+    await handle.dispose();
+  });
+
+  it("starts the scheduler the first time a repo is added through the handle", async () => {
+    const fake = createFakeService();
+    const { timer } = createManualTimer();
+    const handle = await openWith(fake, timer);
+
+    await handle.service.addRepository(REPO as never);
+    await settle();
+
+    expect(fake.service.syncAllRepositories).toHaveBeenCalledTimes(1);
+    await expect(handle.refresh()).resolves.toMatchObject({ outcome: "completed" });
+    expect(fake.service.syncAllRepositories).toHaveBeenCalledTimes(2);
+    // A second repo doesn't start a second loop.
+    await handle.service.addRepository({ ...REPO, id: "r2" } as never);
+    await settle();
+    expect(fake.service.syncAllRepositories).toHaveBeenCalledTimes(2);
+    await handle.dispose();
+  });
+
+  it("tells listeners after a successful write, not after a read or a failed write", async () => {
+    const fake = createFakeService();
+    const handle = await openWith(fake, createManualTimer().timer);
+    const listener = vi.fn();
+    const unsubscribe = handle.onChanged(listener);
+
+    await handle.service.updateSettings({ syncIntervalMinutes: 5 });
+    expect(listener).toHaveBeenCalledTimes(1);
+    await handle.service.listRepositories();
+    expect(listener).toHaveBeenCalledTimes(1);
+    await expect(handle.service.removeAccountProfile("p1")).rejects.toThrow("in use");
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    unsubscribe();
+    await handle.service.updateSettings({ syncIntervalMinutes: 6 });
+    expect(listener).toHaveBeenCalledTimes(1);
+    await handle.dispose();
+  });
+
+  it("tells listeners after each finished cycle with results", async () => {
+    const fake = createFakeService([REPO]);
+    const running = deferred<RepositorySyncRun[]>();
+    fake.setSync(() => running.promise);
+    const listener = vi.fn();
+    const handle = await openWith(fake, createManualTimer().timer);
+    handle.onChanged(listener);
+    await settle();
+    expect(listener).not.toHaveBeenCalled();
+
+    running.resolve([RUN]);
+    await settle();
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    fake.setSync(() => Promise.resolve([RUN]));
+    await handle.refresh();
+    expect(listener).toHaveBeenCalledTimes(2);
+    await handle.dispose();
+  });
+
+  it("does not tell listeners after a cycle with no results", async () => {
+    // The last repo removed, or every repo disabled: the loop keeps running over nothing.
+    const fake = createFakeService([REPO]);
+    const listener = vi.fn();
+    const handle = await openWith(fake, createManualTimer().timer);
+    handle.onChanged(listener);
+    await settle();
+    expect(fake.service.syncAllRepositories).toHaveBeenCalledTimes(1);
+
+    await handle.refresh();
+    expect(fake.service.syncAllRepositories).toHaveBeenCalledTimes(2);
+    expect(listener).not.toHaveBeenCalled();
+    await handle.dispose();
+  });
+
+  it("tells listeners after a cycle that threw", async () => {
+    const fake = createFakeService([REPO]);
+    const running = deferred<RepositorySyncRun[]>();
+    fake.setSync(() => running.promise.then(() => Promise.reject(new Error("db locked"))));
+    const listener = vi.fn();
+    const handle = await openWith(fake, createManualTimer().timer);
+    handle.onChanged(listener);
+    await settle();
+    expect(listener).not.toHaveBeenCalled();
+
+    running.resolve([]);
+    await settle();
+    expect(fake.service.syncAllRepositories).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledTimes(1);
+    await handle.dispose();
+  });
+
+  it.each([
+    ["syncRepositoryMirror", ["r1"]],
+    ["syncAllMirrors", []],
+    ["syncRepository", ["r1"]],
+    ["checkRepositoryAccess", [{}]],
+  ] as const)("tells listeners after %s even when it rejects", async (method, args) => {
+    const fake = createFakeService();
+    const handle = await openWith(fake, createManualTimer().timer);
+    const listener = vi.fn();
+    handle.onChanged(listener);
+
+    const call = handle.service[method] as (...input: unknown[]) => Promise<unknown>;
+    await expect(call(...args)).rejects.toThrow();
+    expect(listener).toHaveBeenCalledTimes(1);
+    await handle.dispose();
+  });
+
+  it("tells listeners after a direct syncAllRepositories that rejects", async () => {
+    const fake = createFakeService();
+    fake.setSync(() => Promise.reject(new Error("db locked")));
+    const handle = await openWith(fake, createManualTimer().timer);
+    const listener = vi.fn();
+    handle.onChanged(listener);
+
+    await expect(handle.service.syncAllRepositories()).rejects.toThrow("db locked");
+    expect(listener).toHaveBeenCalledTimes(1);
+    await handle.dispose();
+  });
+
+  it("starts the scheduler when the repos can't be read at open", async () => {
+    const fake = createFakeService([REPO]);
+    fake.service.listRepositories.mockRejectedValueOnce(new Error("disk error"));
+    const { timer, pending } = createManualTimer();
+    const logged: string[] = [];
+    const handle = await openTrackerService({
+      platform: "linux",
+      home: "/nowhere",
+      open: () => Promise.resolve(fake.opened),
+      timer,
+      log: (line) => logged.push(line),
+    });
+    await settle();
+
+    expect(handle.available).toBe(true);
+    expect(logged.join("\n")).toContain("disk error");
+    expect(fake.service.syncAllRepositories).toHaveBeenCalledTimes(1);
+    expect(pending.size).toBe(1);
+    await expect(handle.refresh()).resolves.toMatchObject({ outcome: "completed" });
+    await handle.dispose();
+  });
+
+  it("calls no listener after dispose", async () => {
+    const fake = createFakeService([REPO]);
+    const handle = await openWith(fake, createManualTimer().timer);
+    await settle();
+    const listener = vi.fn();
+    handle.onChanged(listener);
+    await handle.dispose();
+
+    await handle.service.updateSettings({ syncIntervalMinutes: 5 });
+    await expect(handle.service.syncRepository("r1" as never)).rejects.toThrow();
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("dispose twice closes once", async () => {
+    const fake = createFakeService();
+    const handle = await openWith(fake, createManualTimer().timer);
+
+    await Promise.all([handle.dispose(), handle.dispose()]);
+    await handle.dispose();
+    expect(fake.service.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("dispose resolves when close throws", async () => {
+    const fake = createFakeService();
+    fake.service.close.mockImplementationOnce(() => {
+      throw new Error("busy");
+    });
+    const logged: string[] = [];
+    const handle = await openTrackerService({
+      platform: "linux",
+      home: "/nowhere",
+      open: () => Promise.resolve(fake.opened),
+      timer: createManualTimer().timer,
+      log: (line) => logged.push(line),
+    });
+
+    await expect(handle.dispose()).resolves.toBeUndefined();
+    expect(logged.join("\n")).toContain("busy");
+  });
+
+  it("dispose resolves and closes when the scheduler's stop rejects", async () => {
+    const fake = createFakeService();
+    const { timer, pending } = createManualTimer();
+    const logged: string[] = [];
+    const handle = await openTrackerService({
+      platform: "linux",
+      home: "/nowhere",
+      open: () => Promise.resolve(fake.opened),
+      timer,
+      createScheduler: () => ({
+        start: () => undefined,
+        requestRefresh: () => Promise.resolve({ outcome: "not-running", results: [] }),
+        lastCycle: () => undefined,
+        stop: () => Promise.reject(new Error("stuck")),
+      }),
+      log: (line) => logged.push(line),
+    });
+
+    await expect(handle.dispose()).resolves.toBeUndefined();
+    expect(fake.service.close).toHaveBeenCalledTimes(1);
+    expect(logged.join("\n")).toContain("stuck");
+    expect(pending.size).toBe(0);
+  });
+
+  it("dispose waits for the running cycle, then closes the service", async () => {
+    const fake = createFakeService([REPO]);
+    const running = deferred<RepositorySyncRun[]>();
+    fake.setSync(() => running.promise);
+    const { timer, pending } = createManualTimer();
+    const handle = await openWith(fake, timer);
+    await settle();
+    expect(fake.service.syncAllRepositories).toHaveBeenCalledTimes(1);
+    const signal = fake.service.syncAllRepositories.mock.calls[0] as unknown as [
+      { signal: AbortSignal },
+    ];
+
+    let disposed = false;
+    const disposing = handle.dispose().then(() => {
+      disposed = true;
+    });
+    await settle();
+
+    // The scheduler asked the cycle to stop, and waits for it.
+    expect(signal[0].signal.aborted).toBe(true);
+    expect(disposed).toBe(false);
+    expect(fake.service.close).not.toHaveBeenCalled();
+
+    running.resolve([]);
+    await disposing;
+    expect(fake.service.close).toHaveBeenCalledTimes(1);
+    expect(fake.calls.at(-1)).toBe("close");
+    expect(pending.size).toBe(0);
+    // Twice is harmless.
+    await handle.dispose();
+    expect(fake.service.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("dispose closes the service after the stop bound when the cycle never stops", async () => {
+    const fake = createFakeService([REPO]);
+    const { timer, pending, fire } = createManualTimer();
+    const stop = vi.fn(() => new Promise<void>(() => undefined));
+    const logged: string[] = [];
+    const handle = await openTrackerService({
+      platform: "linux",
+      home: "/nowhere",
+      open: () => Promise.resolve(fake.opened),
+      timer,
+      createScheduler: () => ({
+        start: () => undefined,
+        requestRefresh: () => Promise.resolve({ outcome: "not-running", results: [] }),
+        lastCycle: () => undefined,
+        stop,
+      }),
+      log: (line) => logged.push(line),
+    });
+
+    let disposed = false;
+    const disposing = handle.dispose().then(() => {
+      disposed = true;
+    });
+    await settle();
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(disposed).toBe(false);
+    expect(fake.service.close).not.toHaveBeenCalled();
+
+    fire(TRACKER_STOP_TIMEOUT_MILLISECONDS);
+    await disposing;
+    expect(fake.service.close).toHaveBeenCalledTimes(1);
+    expect(logged.join("\n")).toContain("did not stop in time");
+    expect(pending.size).toBe(0);
+  });
+});

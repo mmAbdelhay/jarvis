@@ -64,6 +64,7 @@ describe("MESSAGES", () => {
       MESSAGES.officePreviewScreen,
       MESSAGES.unknownAgent,
       MESSAGES.cannotEditLiveSessionState,
+      MESSAGES.trackerUnavailable,
     ];
     for (const message of unary) expect(message("ar")).not.toBe(message("en"));
     expect(MESSAGES.officeHandTitle("x", "ar")).not.toBe(MESSAGES.officeHandTitle("x", "en"));
