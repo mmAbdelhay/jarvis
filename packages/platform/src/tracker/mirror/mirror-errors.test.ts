@@ -111,7 +111,7 @@ describe("classifyFetchError", () => {
     const error = classifyFetchError(gitError);
     expect(error.kind).toBe("ssh-denied");
     expect(error.message).toContain("can't reach");
-    expect(error.message).toContain("tracker repo check");
+    expect(error.message).toContain("run the repo check again in Settings → Tracker");
     expect(error.gitError).toBe(gitError);
   });
 

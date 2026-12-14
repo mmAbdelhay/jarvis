@@ -7,6 +7,7 @@ import {
   ConflictError,
   EnvironmentBranchUnreadableError,
   SettingsValidationError,
+  StoreNotFoundError,
   toConflictError,
 } from "./errors.js";
 
@@ -100,5 +101,13 @@ describe("ChangeSetUnavailableError", () => {
     expect(error.message).toBe(
       String.raw`No change set for branch "feature/\u007fx\u009b[2J": no-boundary.`,
     );
+  });
+});
+
+describe("StoreNotFoundError", () => {
+  it("names the missing store's path", () => {
+    const error = new StoreNotFoundError("/data/tracker.db");
+    expect(error.message).toBe("No tracker store at /data/tracker.db.");
+    expect(error.path).toBe("/data/tracker.db");
   });
 });

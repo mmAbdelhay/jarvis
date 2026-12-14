@@ -32,3 +32,4 @@ export * from "./store/database.js";
 export * from "./store/data-directory.js";
 export * from "./store/migration-runner.js";
 export * from "./store/migrations/index.js";
+export * from "./tracker-service.js";

@@ -56,7 +56,7 @@ export class StoreNotFoundError extends Error {
   readonly path: string;
 
   constructor(path: string) {
-    super(`No PR Tracker store at ${path}.`);
+    super(`No tracker store at ${path}.`);
     this.name = "StoreNotFoundError";
     this.path = path;
   }

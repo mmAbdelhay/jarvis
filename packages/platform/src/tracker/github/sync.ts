@@ -926,7 +926,7 @@ const accountProblem = (
   },
   reason: string,
 ): RepositorySyncAccountProblem => {
-  const message = `${reason} Check the repo's account with \`tracker repo check\`.`;
+  const message = `${reason} Check the repo's account: run the repo check again in Settings → Tracker.`;
   recordSyncFailure(run.database, run.repositoryId, {
     at: run.now(),
     kind: "account-problem",

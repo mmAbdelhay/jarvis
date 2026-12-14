@@ -32,7 +32,7 @@ describe("app settings store", () => {
       },
       patchIdOverlapThreshold: 0.8,
       mcpEnabled: false,
-      mcpPort: 47_821,
+      mcpPort: 47_831,
       mcpOrganise: false,
       startAtLogin: false,
       keepRunningInTray: true,
@@ -138,7 +138,7 @@ describe("app settings store", () => {
       ["openWorkspaceId", "7"],
       ["mcpPort", "80"],
       ["mcpPort", "70000"],
-      ["mcpPort", '"47821"'],
+      ["mcpPort", '"47831"'],
     ])("%s stored as %s", (key, value) => {
       storeRaw("staleAfterDays", "14");
       storeRaw(key, value);

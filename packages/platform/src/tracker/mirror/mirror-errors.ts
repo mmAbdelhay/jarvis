@@ -93,7 +93,7 @@ export const classifyFetchError = (error: GitError): MirrorError => {
     return new MirrorError(
       "ssh-denied",
       error,
-      "The SSH key for this repo's remote can't reach it: SSH refused the key, or the key's account can't see the repo. Check the repo's account with `tracker repo check`.",
+      "The SSH key for this repo's remote can't reach it: SSH refused the key, or the key's account can't see the repo. Check the repo's account: run the repo check again in Settings → Tracker.",
     );
   }
   const collisions = findCaseCollisions(error.stderr);

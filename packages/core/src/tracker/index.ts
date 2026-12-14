@@ -6,3 +6,4 @@ export * from "./remote-url.js";
 export * from "./rollups.js";
 export * from "./schemas.js";
 export * from "./ipc-types.js";
+export * from "./sync-scheduler.js";

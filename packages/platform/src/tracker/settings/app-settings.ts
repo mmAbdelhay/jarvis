@@ -2,11 +2,11 @@ import type { DatabaseSync } from "node:sqlite";
 
 import type { AppSettings } from "@jarvis/core/tracker";
 
-import { appSettingsSchema } from "@jarvis/core/tracker";
+import { appSettingsSchema, DEFAULT_SYNC_INTERVAL_MINUTES } from "@jarvis/core/tracker";
 import { inTransaction } from "./transaction.js";
 
 export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = Object.freeze<AppSettings>({
-  syncIntervalMinutes: 3,
+  syncIntervalMinutes: DEFAULT_SYNC_INTERVAL_MINUTES,
   branchExclusions: [],
   staleAfterDays: 30,
   doneAfterDays: 14,
@@ -21,7 +21,7 @@ export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = Object.freeze<AppSett
   },
   patchIdOverlapThreshold: 0.8,
   mcpEnabled: false,
-  mcpPort: 47_821,
+  mcpPort: 47_831, // PR Tracker uses 47_821, so both can run (design D6).
   mcpOrganise: false,
   startAtLogin: false,
   keepRunningInTray: true,
