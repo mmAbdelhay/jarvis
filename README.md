@@ -2,30 +2,15 @@
 
 # Jarvis
 
-A desktop workspace for running coding agents by voice, and for doing the work
-around them without leaving it: the project's files, its databases, a shell in
-it, and its APIs.
+**Your coding agents. Your team. One app.**
 
-Jarvis is a single Electron app over a pnpm workspace. It runs on macOS,
-Linux and Windows. It speaks Arabic and English, and it is built for one person on one
-machine — there is no server, no account, and nothing leaves the laptop that
-was not already going to, apart from a daily
-[update check](docs/guide/updates.md) to GitHub and, if you use
-collaboration, signalling through a relay you choose. It opens maximised.
+Jarvis is a desktop app for running coding agents such as Claude Code and Codex in real terminals, one per session, with a Dashboard that shows what every agent is doing. Around them sits a Workspace for the project: an editor, a database client, a shell, an API client and a cluster browser. You can talk to it in Arabic or English, take it with you on a phone app that pairs with your laptop, and keep your own work in Todos. When you want company, it adds people: chat, calls, agent rooms, shared todos and PR threads, connected directly between machines.
 
-Everything in the Workspace belongs to a project, except the **Personal**
-browser, which belongs to none: somewhere to keep tabs that are not work,
-with its own logins and its own bookmarks.
+There is no Jarvis account and no central server. Collaboration signs in with GitHub, and two installs find each other through a small relay you choose, which only passes signed connection messages; after that, data flows directly between the two machines. See the [FAQ](docs/start/faq.md#is-there-a-server-do-i-need-an-account) for what leaves your machine.
 
-```
-⌥Space            talk to the brain, or to the session you are looking at
-Dashboard         what every agent is doing, and what the machine is doing
-Changes           the working tree, staged and committed from here
-Session           one agent's real terminal
-Workspace         a browser, an editor, a database client, a shell, an API client, a cluster browser
-Settings          everything jarvis.yaml holds, edited in place
-```
+**Website: [mmabdelhay.github.io/jarvis](https://mmabdelhay.github.io/jarvis/)**
 
+<!-- shot: readme-dashboard -->
 <p align="center">
   <img src="./docs/media/dashboard.png" width="100%" alt="The Dashboard: machine load on the left, the JARVIS core with orbiting agents and threads down to the project cards in the middle, provider capacity on the right, sessions and the conversation below.">
 </p>
@@ -33,6 +18,19 @@ Settings          everything jarvis.yaml holds, edited in place
 <p align="center">
   <sub>The Dashboard. Project names, provider accounts and capacity figures are blurred — everything else is the running app.</sub>
 </p>
+
+## Download
+
+Every build is on the **[latest release](https://github.com/mmAbdelhay/jarvis/releases/latest)**, with a `SHA256SUMS` file for the checksums. The current release is 0.3.0.
+
+| Platform | File | Notes |
+|---|---|---|
+| macOS | `Jarvis-<version>-arm64.dmg` | Apple Silicon only. Not signed by an identified developer, so the first launch needs **Open Anyway** in System Settings → Privacy & Security. |
+| Linux | `Jarvis-<version>.AppImage` | x64 only. `chmod +x` and run it. Ubuntu 22.04 and later need `libfuse2`. |
+| Android | `jarvis-mobile-<version>.apk` | The phone app. Install it, then pair from Settings → Remote access on the desktop. |
+| Windows | no download | CI builds and tests Windows on every change, but there is no Windows file in the release. Run it [from source](#or-run-it-from-source). |
+
+Step by step, including the first-run wizard: **[Install](docs/start/install.md)**.
 
 ## What it does
 
@@ -47,6 +45,7 @@ the projects and sessions that actually exist, so "افتح متجر أكمي" r
 project keyed `acme`. Speak to a session instead and the words go to that
 agent's stdin.
 
+<!-- shot: readme-session -->
 <p align="center">
   <img src="./docs/media/session.png" width="100%" alt="The Session route: a searchable table of every session across every project, with its agent, its state and when it was last active.">
 </p>
@@ -76,6 +75,7 @@ editor, its tables in a database client, its endpoints in an API client, its
 cluster in a browser, and a shell rooted where the project is — each as an
 ordinary tab beside the others.
 
+<!-- shot: readme-workspace-editor -->
 <p align="center">
   <img src="./docs/media/workspace-editor.png" width="100%" alt="The Workspace with the Editor tab open: code-server running inside Jarvis, showing the project's file tree and a TypeScript source file.">
 </p>
@@ -95,6 +95,7 @@ When Claude Code writes a plan, it opens beside the terminal: edit a section in
 place, pin comments to it, and send them all back as one message
 ([the plan panel](docs/guide/workspace-tabs.md#the-plan-panel)).
 
+<!-- shot: readme-terminal -->
 <p align="center">
   <img src="./docs/media/terminal.png" width="100%" alt="The Terminal tab: each command and its output as an addressable block with its own timing and working directory, a file sidebar on the left, and a row of chips naming the directory, branch and uncommitted count.">
 </p>
@@ -188,21 +189,28 @@ tools each Workspace tab needs.
 
 ## Documentation
 
-All of it is also a site, with search across every page:
-**[mmabdelhay.github.io/jarvis](https://mmabdelhay.github.io/jarvis/)**. The same
-files, rendered — so the links below work whether you read them here or there.
+All of it is also a site, with search across every page: **[mmabdelhay.github.io/jarvis](https://mmabdelhay.github.io/jarvis/)**. The same files, rendered, so the links below work here or there.
 
-**Using it**
+**Start here**
 
-- [Setup](SETUP.md) — a new machine, start to finish
-- [Installation](docs/guide/installation.md) — prerequisites, first run, what each optional tool unlocks
-- [Configuration](docs/guide/configuration.md) — every key of `jarvis.yaml`, with worked examples
-- [The routes](docs/guide/routes.md) — Dashboard, Changes, Session, Workspace, Settings
-- [Workspace tabs](docs/guide/workspace-tabs.md) — browser, Editor, Database, Terminal, API
-- [The API client](docs/guide/api-client.md) — collections, environments, scripts, auth, cookies
-- [Remote access](docs/guide/remote-access.md) — pairing the phone app, Tailscale, certificates, the audit log
-- [Background daemon](docs/guide/background-daemon.md) — keep Jarvis running after the app quits, the `jarvisd` command
-- [Troubleshooting](docs/guide/troubleshooting.md) — what breaks, and what it means
+- [What is Jarvis](docs/start/what-is-jarvis.md)
+- [Install](docs/start/install.md)
+- [Your first 30 minutes](docs/start/first-30-minutes.md)
+- [FAQ](docs/start/faq.md)
+
+**Guide**
+
+- [Dashboard](docs/guide/dashboard.md), [Agents and sessions](docs/guide/agents-and-sessions.md), [Voice](docs/guide/voice.md), [Terminal](docs/guide/terminal.md), [Changes](docs/guide/changes.md), [Todos](docs/guide/todos.md)
+- [The routes](docs/guide/routes.md), [Workspace tabs](docs/guide/workspace-tabs.md), [The API client](docs/guide/api-client.md)
+- People: [Collaboration overview](docs/guide/collaboration.md), [People and chat](docs/guide/people-and-chat.md), [Calls](docs/guide/calls.md), [Rooms](docs/guide/rooms.md), [Shared todos and PR threads](docs/guide/shared-todos-and-pr-threads.md)
+- Phone and remote: [Phone app](docs/guide/phone-app.md), [Remote access](docs/guide/remote-access.md), [Phone notifications](docs/guide/phone-notifications.md)
+- Running it: [Setup](SETUP.md), [Installation details](docs/guide/installation.md), [Configuration](docs/guide/configuration.md), [Background daemon](docs/guide/background-daemon.md), [Updates](docs/guide/updates.md), [Troubleshooting](docs/guide/troubleshooting.md)
+
+**How it works**
+
+- [Overview](docs/how-it-works/overview.md), [Core and hosts](docs/how-it-works/core-and-hosts.md), [Identity and trust](docs/how-it-works/identity-and-trust.md), [Networking](docs/how-it-works/networking.md)
+- [Chat delivery](docs/how-it-works/chat-delivery.md), [Shared-todo sync](docs/how-it-works/shared-todo-sync.md), [Rooms](docs/how-it-works/rooms.md), [Remote bridge](docs/how-it-works/remote-bridge.md)
+- [Where data lives](docs/how-it-works/where-data-lives.md), [Security model](docs/how-it-works/security-model.md)
 
 **Working on it**
 
@@ -256,9 +264,7 @@ and read by a fresh reviewer before the next begins.
 
 ## What it exposes
 
-Jarvis is built for one person on one machine, and most of it touches no
-network at all. Seven things are worth knowing before you run it somewhere
-shared.
+Most of Jarvis touches no network. Collaboration is the exception: it signs in with GitHub and uses a relay you choose to connect two installs, then talks directly between them (see [Security](SECURITY.md)). Seven things are worth knowing before you run it somewhere shared.
 
 **The Database tab is reachable from your network while it is open.**
 DbGate always listens on `0.0.0.0` and offers no bind-address option, so an
