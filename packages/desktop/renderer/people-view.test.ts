@@ -2116,7 +2116,9 @@ describe("people: the Calls page", () => {
     expect(text[3]).toContain("Outgoing · declined");
     expect(text[3]).toContain("—");
     const days = [...root.querySelectorAll(".calls-day")].map((d) => d.textContent);
-    expect(days[0]).toBe("Today");
+    // The newest call (c2) started 30 minutes before NOW: just after midnight that was yesterday.
+    const newest = new Date(NOW - 1_800_000);
+    expect(days[0]).toBe(newest.toDateString() === new Date().toDateString() ? "Today" : "Yesterday");
   });
 
   it("filters: Missed (with its count), Incoming, Outgoing, Video", async () => {
