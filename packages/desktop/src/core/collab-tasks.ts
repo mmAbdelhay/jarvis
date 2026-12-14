@@ -380,27 +380,31 @@ export function createTasksService(deps: TasksDeps): TasksService {
   };
   const attempts = new Map<string, number>();
 
-  /** Posts the pending batch as one set (v+1; v moves only once the send resolved). Nothing to
-   *  say = nothing posted. A failed send keeps the batch for the next tick, three tries at most. */
-  const flushNow = async (taskId: string): Promise<void> => {
-    timers.get(taskId)?.();
-    timers.delete(taskId);
+  type Prepared = {
+    share: PointShare;
+    cur: TaskSnapshot;
+    v: number;
+    taken: string[];
+    text: string;
+  };
+
+  /** The set that would be posted now, or undefined when there is nothing to say. */
+  const prepareSet = (taskId: string): Prepared | undefined => {
     const share = store.shareByTask(taskId);
-    if (share?.role !== "owner" || share.state !== "active") return;
+    if (share?.role !== "owner" || share.state !== "active") return undefined;
     const cur = buildSnap(share);
-    if (!cur) return;
+    if (!cur) return undefined;
     const prev = posted.get(taskId) ?? cur;
     const fields = diffFields(prev, cur);
     const taken = (batch.get(taskId) ?? []).slice(-100);
-    if (fields === undefined && taken.length === 0) return;
+    if (fields === undefined && taken.length === 0) return undefined;
     const v = share.v + 1;
     const { key, vars } =
       fields === undefined
         ? { key: "dropped" as const, vars: { title: cur.title } }
         : describe(prev, cur);
-    let sent: { text: string; used: string[] };
     try {
-      sent = fit(
+      const sent = fit(
         (applied) =>
           formatTaskMessage({
             readable: line(key, { who: share.owner, ...vars }),
@@ -409,16 +413,40 @@ export function createTasksService(deps: TasksDeps): TasksService {
           }),
         taken,
       );
+      return { share, cur, v, taken, text: sent.text };
     } catch (e) {
       // Never wedge: later edits must diff against what the owner has now, or the over-cap field
       // would ride along in every later set and fail the same way.
       log(`set for ${taskId} does not fit, dropped: ${String(e)}`);
       batch.delete(taskId);
       posted.set(taskId, cur);
-      return;
+      return undefined;
     }
+  };
+
+  /** A set went out: v moves, what it said is no longer pending. */
+  const commitSet = (taskId: string, p: Prepared): void => {
+    attempts.delete(taskId);
+    batch.set(
+      taskId,
+      (batch.get(taskId) ?? []).filter((id) => !p.taken.includes(id)),
+    );
+    remember(taskId, p.taken);
+    const fresh = store.shareByTask(taskId) ?? p.share;
+    store.putShare({ ...fresh, v: p.v, lastSnapAt: now() });
+    posted.set(taskId, { ...p.cur, v: p.v });
+    deps.changed(p.share.conv);
+  };
+
+  /** Posts the pending batch as one set (v+1; v moves only once the send resolved). Nothing to
+   *  say = nothing posted. A failed send keeps the batch for the next tick, three tries at most. */
+  const flushNow = async (taskId: string): Promise<void> => {
+    timers.get(taskId)?.();
+    timers.delete(taskId);
+    const p = prepareSet(taskId);
+    if (!p) return;
     try {
-      await send({ conv: share.conv, text: sent.text, thread: share.root });
+      await send({ conv: p.share.conv, text: p.text, thread: p.share.root });
     } catch (e) {
       const n = (attempts.get(taskId) ?? 0) + 1;
       log(`send for ${taskId} failed (${n}/${SEND_ATTEMPTS}): ${String(e)}`);
@@ -431,16 +459,20 @@ export function createTasksService(deps: TasksDeps): TasksService {
       }
       return;
     }
-    attempts.delete(taskId);
-    batch.set(
-      taskId,
-      (batch.get(taskId) ?? []).filter((id) => !taken.includes(id)),
+    commitSet(taskId, p);
+  };
+
+  /** At quit: the pending set goes out without waiting for the send (the store is about to close,
+   *  so v moves first). A lost send leaves mirrors with a gap, which they resync from. */
+  const flushAtQuit = (taskId: string): void => {
+    timers.get(taskId)?.();
+    timers.delete(taskId);
+    const p = prepareSet(taskId);
+    if (!p) return;
+    commitSet(taskId, p);
+    send({ conv: p.share.conv, text: p.text, thread: p.share.root }).catch((e) =>
+      log(`last set for ${taskId} not sent: ${String(e)}`),
     );
-    remember(taskId, taken);
-    const fresh = store.shareByTask(taskId) ?? share;
-    store.putShare({ ...fresh, v, lastSnapAt: now() });
-    posted.set(taskId, { ...cur, v });
-    deps.changed(share.conv);
   };
 
   /** Posts a full snapshot of my copy (v+1) with `extra` markers; the share moves on success. */
@@ -901,11 +933,27 @@ export function createTasksService(deps: TasksDeps): TasksService {
       .map(viewOf)
       .filter((v): v is TaskView => v !== undefined);
 
-  // Rebuild what was last posted for every task I own, so later edits diff against it.
+  // Rebuild what was last posted for every task I own, so later edits diff against it. A point
+  // (or sub-task) edited after the last post was never sent (quit, crash): one full snapshot says
+  // what it is now, since the rebuilt `posted` would hide that difference from every later set.
+  const startup: (() => void)[] = [];
   for (const s of store.shares()) {
     if (s.role !== "owner" || s.state !== "active") continue;
+    const p = store.point(s.pointId);
     const snap = buildSnap(s);
     if (snap) posted.set(s.taskId, snap);
+    if (!p) continue;
+    const since = s.lastSnapAt ?? 0;
+    if (![p, ...childrenOf(p)].some((x) => x.updatedAt > since)) continue;
+    startup.push(
+      setTimer(() => {
+        const cur = store.shareByTask(s.taskId);
+        if (cur?.role !== "owner" || cur.state !== "active") return;
+        postFull(cur, "resync", {}, {}).catch((e) =>
+          log(`snapshot after restart for ${s.taskId} failed: ${String(e)}`),
+        );
+      }, COALESCE_MS),
+    );
   }
 
   return {
@@ -934,6 +982,16 @@ export function createTasksService(deps: TasksDeps): TasksService {
             : v.waiting === filter,
       ),
     dispose: () => {
+      for (const cancel of startup) cancel();
+      startup.length = 0;
+      // Edits still inside the coalescing window go out now (best effort), not into the void.
+      for (const taskId of new Set([...timers.keys(), ...batch.keys()])) {
+        try {
+          flushAtQuit(taskId);
+        } catch (e) {
+          log(`flush at quit for ${taskId} failed: ${String(e)}`);
+        }
+      }
       for (const cancel of timers.values()) cancel();
       timers.clear();
     },

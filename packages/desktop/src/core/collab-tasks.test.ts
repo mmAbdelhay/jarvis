@@ -83,7 +83,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function makeSvc(): TasksService {
+function makeSvc(clock: () => number = () => Date.now()): TasksService {
   return createTasksService({
     store,
     self: () => selfLogin,
@@ -108,7 +108,7 @@ function makeSvc(): TasksService {
     loud: (e) => loud.push({ kind: e.kind, by: e.by }),
     activity: (e) => activity.push({ by: e.by, text: e.text, quiet: e.quiet }),
     changed: () => {},
-    now: () => Date.now(),
+    now: clock,
   });
 }
 
@@ -1328,5 +1328,78 @@ describe("a pruned thread root", () => {
     failSends = 99;
     await expect(svc.unshare({ pointId })).rejects.toThrow("offline");
     expect(store.share(pointId)?.state).toBe("active");
+  });
+});
+
+describe("quit and restart", () => {
+  it("an edit still inside the coalescing window goes out when the service is disposed", async () => {
+    const { pointId, taskId } = await shared();
+    store.updatePoint(pointId, { status: "done" });
+    svc.ownerEdited(pointId);
+    svc.dispose();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(lastSet()).toMatchObject({ v: 2, fields: { status: "done" } });
+    expect(store.shareByTask(taskId)?.v).toBe(2);
+    // After the restart nothing more is said: the edit is not posted twice.
+    const count = msgs.length;
+    svc = makeSvc();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(msgs).toHaveLength(count);
+  });
+
+  it("a member's op applied just before quit is listed in the set posted at quit", async () => {
+    const { taskId, root, pointId } = await shared({}, ["a"]);
+    const sub = store.points().find((p) => p.parentId === pointId) as { id: string };
+    deliver("bob", opMsg(op({ opId: "late", subtask: sub.id, status: "done" })), root, taskId);
+    svc.dispose();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(lastSet()?.applied).toEqual(["late"]);
+  });
+
+  it("an edit that was never posted (crash) is announced once by a full snapshot after restart", async () => {
+    let t = 500;
+    svc.dispose();
+    svc = makeSvc(() => t);
+    const { pointId, taskId } = await shared();
+    // Edited after the last post, then the app died before the set went out.
+    store.updatePoint(pointId, { title: "Edited before the crash" });
+    svc.dispose();
+    const before = msgs.length;
+    svc = makeSvc(() => t);
+    expect(msgs).toHaveLength(before);
+    t = 1_000_000;
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(msgs).toHaveLength(before + 1);
+    const snap = parsed(msgs.at(-1) as Msg).snap;
+    expect(snap).toMatchObject({ v: 2, title: "Edited before the crash" });
+    expect(store.shareByTask(taskId)?.v).toBe(2);
+    // Posted: a later restart has nothing to add.
+    svc.dispose();
+    svc = makeSvc(() => t);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(msgs).toHaveLength(before + 1);
+  });
+
+  it("a sub-task edited after the last post counts too", async () => {
+    let t = 500;
+    svc.dispose();
+    svc = makeSvc(() => t);
+    const { pointId } = await shared({}, ["a"]);
+    const sub = store.points().find((p) => p.parentId === pointId) as { id: string };
+    store.updatePoint(sub.id, { status: "done" });
+    svc.dispose();
+    svc = makeSvc(() => t);
+    t = 1_000_000;
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(parsed(msgs.at(-1) as Msg).snap?.subtasks[0]?.status).toBe("done");
+  });
+
+  it("no snapshot at start when nothing changed since the last post", async () => {
+    await shared({}, ["a"]);
+    svc.dispose();
+    const count = msgs.length;
+    svc = makeSvc();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(msgs).toHaveLength(count);
   });
 });
