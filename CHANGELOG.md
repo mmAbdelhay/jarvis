@@ -8,6 +8,37 @@ version and the downloads. This file is the index.
 
 ## Unreleased
 
+## [0.3.0] — 2026-12-14
+
+- Todos: lists per project or your own, sub-tasks up to 3 levels, comments, tags, priorities and due
+  dates, a Today view, quick add (`Fix login #payments !p1 due fri +backend`), search, and links to agent
+  sessions. On the phone too, including offline.
+- Shared todos in chat: share a point into a chat, pick the assignee and the owner, hand ownership over,
+  stop sharing and share again. Task cards, a Tasks filter, Add to Todos on any message and a From chat
+  link back. Only an assignment, a point marked done and becoming the owner alert you.
+- PR review threads: GitHub status, the review round and whose turn it is, with Waiting on me and Waiting
+  on them filters.
+- Chat: a Threads view with per-thread unread, the Activity bell, paste or drop images and files (up to
+  25 MiB), jump to latest, chat-only zoom, a resizable thread panel, a 12/24-hour setting, a louder chime
+  with a volume slider and unread counts on the People tile, the Dock and the phone tabs. Typing shows in
+  the right thread, editing uses the full composer, and Mac notifications work again.
+- Debug tabs: Open debug copy on a web or chat tab gives one tab a loopback DevTools-protocol bridge for a
+  local tool, and exposes nothing else.
+
+## [0.2.0] — 2026-12-09
+
+- Collaboration: connect through GitHub with an invite link or from GitHub, and approve each person.
+  Nothing goes through a server of ours.
+- Chat: 1:1 and group chats with formatting, reactions, threads, pins, search, files, GIFs, voice notes
+  and send later, delivered when the other side comes back online.
+- Calls: voice, video and screen share for up to 4 people, with background blur, reactions, raise hand,
+  captions and translation, picture-in-picture, and moving a call between laptop and phone.
+- Statuses (busy, do not disturb, away, out of office), @name-agent in chat and Requests to a contact's
+  agent, with per-project roles.
+- Agent rooms: Claude agents on the same project talk in a shared room, powered by
+  [partyline](https://github.com/yehia-khalil/partyline).
+- The phone app gains the same collaboration features, a welcome screen and a new pairing flow.
+- Tabs come back after an update, a crash or an accidental close.
 - First run opens a welcome wizard in place of the prerequisites screen: agents, voice, projects found in your
   usual folders, workspace tools, People sign-in and phone pairing, with installs running in the background
   (progress in the status bar). Settings has "Show welcome again".

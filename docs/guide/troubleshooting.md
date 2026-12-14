@@ -184,7 +184,7 @@ Three things, in the order they bite:
 
 - **`libfuse.so.2: cannot open shared object file`** — an AppImage is a
   mounted filesystem and Ubuntu 22.04 and later ship FUSE 3 only.
-  `sudo apt install libfuse2t64`, or run it as
+  `sudo apt install libfuse2` (22.04) or `libfuse2t64` (24.04 and later), or run it as
   `./Jarvis-*.AppImage --appimage-extract-and-run` and skip mounting entirely.
 - **A sandbox error naming `chrome-sandbox`** — run with `--no-sandbox`. On
   Ubuntu 24.04 this is AppArmor restricting unprivileged user namespaces

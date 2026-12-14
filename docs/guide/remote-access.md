@@ -1,7 +1,13 @@
 # Remote access
 
+**Which setup do I want?**
+
+- Phone and laptop on the same Wi-Fi: do nothing special. Turn remote access on and pair (path 2 below).
+- Reach the laptop from anywhere: put both on Tailscale and pick **Tailscale** under **reachable on**.
+- Editor, Database and Cluster tabs on the phone: Tailscale plus a real certificate from `tailscale cert`, and the sidecar proxy switched on (path 1 below). A **sidecar** is a helper tool Jarvis runs beside the app, such as code-server (Editor), DbGate (Database) or Headlamp (Cluster); the **sidecar proxy** is how the phone reaches them through the bridge.
+
 The mobile remote bridge lets a paired phone reach this laptop over a local
-connection — see the root README's "What it exposes" for what the bridge is,
+connection — see [What the bridge exposes](../../README.md) in the README for what the bridge is,
 when it listens, and what a paired phone can do on this machine. This page
 covers the phone side: pairing, the owner login every paired device signs in
 with, what the phone app can see, what happens when a pairing ends, and the
@@ -30,15 +36,14 @@ is set up at the moment you pair, not on any separate switch:
    combination where those three tabs work.
 2. **Bare LAN, pinned.** No configured certificate, or one without a DNS
    name. The laptop serves its self-signed certificate; the phone pins its
-   exact fingerprint, the same as every pairing before this milestone. The
+   exact fingerprint, the same as every older pairing. The
    confirm step says "pins …" rather than naming a trust store, and the
    phone's record carries no name. The Dashboard and its projects, metrics
    and sessions work as before; the sidecars screen shows its three rows
    disabled with a hint to connect over Tailscale with a real certificate,
    and the phone never asks the laptop for one.
 3. **Nothing.** `remote.enabled` is `false`, or nothing is paired and no
-   pairing window is open — no socket listens at all (see "What it exposes"
-   in the root README).
+   pairing window is open — no socket listens at all (see the README's "What it exposes").
 
 A pairing's trust mode is fixed at pairing time and does not change
 afterwards; a laptop that moves from path 2 to path 1 (or the reverse)
@@ -51,7 +56,7 @@ connection drops and reconnects, and every open sidecar tab's handle is
 cleared, so open sidecar tabs need reopening.
 
 <p align="center">
-  <img src="../media/settings-remote.png" width="100%" alt="Settings → Remote access: the bridge switch, Tailscale or Local Wi-Fi bind picker, sidecar proxy with an issued certificate, push toggles and the paired-devices list. Addresses, the tailnet name and the device name are blurred.">
+  <img src="../media/shots/settings-remote-access.webp" width="100%" alt="Settings → Remote access: the bridge switch, Tailscale or Local Wi-Fi bind picker, sidecar proxy with an issued certificate, push toggles and the paired-devices list. Addresses are placeholders.">
 </p>
 
 ## The `tailscale cert` walkthrough
@@ -134,7 +139,7 @@ key-authenticated `/s/<handle>/…` request gets its connection closed with
 no response at all (the `/rpc` and `/pair` upgrades are unaffected — they
 are answered as before), the same "no banner to an unauthenticated peer"
 rule the rest of the bridge already follows. A handle lives at most 24
-hours and at most 8 at a time per device (see the root README) — but that
+hours and at most 8 at a time per device (see the README) — but that
 bound is on *new* requests only: neither the 24-hour expiry nor an eviction
 (publishing a 9th handle for the same device retires its oldest) cuts a
 connection already open on the affected handle; only revoking the device or

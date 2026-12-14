@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 380" role="img" aria-labelledby="t d"><title id="t">Shared todo sync</title><desc id="d">The member sends an op to the owner, who applies it and bumps the version. The owner sends back a set listing the applied op ids, coalesced to about one second, and the member's mirror takes it if its version is higher. A dashed resync request fetches a full snapshot when the member sees a gap.</desc><style>text{font-family:-apple-system, "Segoe UI", Inter, sans-serif}@media (prefers-reduced-motion: no-preference){.flow{animation:dash 1.4s linear infinite}@keyframes dash{to{stroke-dashoffset:-24}}}</style><defs><marker id="a-5f8cff" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#5f8cff"/></marker><marker id="a-a070ff" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#a070ff"/></marker><marker id="a-25c488" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#25c488"/></marker><marker id="a-7f8bad" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#7f8bad"/></marker><marker id="a-e5707a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#e5707a"/></marker></defs>
+<rect x="60" y="16" width="200" height="52" rx="12" fill="#5f8cff" fill-opacity="0.1" stroke="#5f8cff" stroke-width="1.8"/>
+<text x="160.0" y="38" text-anchor="middle" fill="#5f8cff" font-size="14" font-weight="700">Member</text>
+<text x="160.0" y="55" text-anchor="middle" fill="#7f8bad" font-size="12.5">mirror</text>
+<path d="M160 68 L160 350" stroke="#5f8cff" stroke-width="1.5" stroke-dasharray="3 5" opacity="0.7"/>
+<rect x="520" y="16" width="200" height="52" rx="12" fill="#a070ff" fill-opacity="0.1" stroke="#a070ff" stroke-width="1.8"/>
+<text x="620.0" y="38" text-anchor="middle" fill="#a070ff" font-size="14" font-weight="700">Owner</text>
+<text x="620.0" y="55" text-anchor="middle" fill="#7f8bad" font-size="12.5">authoritative copy</text>
+<path d="M620 68 L620 350" stroke="#a070ff" stroke-width="1.5" stroke-dasharray="3 5" opacity="0.7"/>
+<path d="M160 105 L620 105" fill="none" stroke="#5f8cff" stroke-width="2" marker-end="url(#a-5f8cff)"/>
+<text x="390" y="97" text-anchor="middle" fill="#5f8cff" font-size="13" font-weight="400">op: set status=doing, opId=a1</text>
+<text x="172" y="125" text-anchor="start" fill="#7f8bad" font-size="12.5" font-weight="400">shows waiting</text>
+<text x="608" y="125" text-anchor="end" fill="#a070ff" font-size="12.5" font-weight="400">applies it, v 7 to v 8</text>
+<path d="M620 170 L160 170" fill="none" stroke="#a070ff" stroke-width="2" marker-end="url(#a-a070ff)"/>
+<text x="390" y="162" text-anchor="middle" fill="#a070ff" font-size="13" font-weight="400">set v=8, applied=[a1] (coalesced, about 1 s)</text>
+<text x="172" y="194" text-anchor="start" fill="#25c488" font-size="12.5" font-weight="400">v 8 is higher: take it</text>
+<text x="172" y="210" text-anchor="start" fill="#25c488" font-size="12.5" font-weight="400">and clear waiting</text>
+<path d="M160 255 L620 255" fill="none" stroke="#7f8bad" stroke-width="2" stroke-dasharray="6 6" marker-end="url(#a-7f8bad)"/>
+<text x="390" y="247" text-anchor="middle" fill="#7f8bad" font-size="13" font-weight="400">resync: I have v=6 (a gap was seen)</text>
+<path d="M620 310 L160 310" fill="none" stroke="#a070ff" stroke-width="2" stroke-dasharray="6 6" marker-end="url(#a-a070ff)"/>
+<text x="390" y="302" text-anchor="middle" fill="#a070ff" font-size="13" font-weight="400">full snapshot v=8</text>
+</svg>

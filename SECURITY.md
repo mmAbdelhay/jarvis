@@ -21,10 +21,11 @@ the next release rather than as a patch to an older one.
 
 ## What is in scope
 
-Jarvis is a desktop app for one person on one machine. It has no server, no
-accounts, and no multi-tenancy — so the interesting boundary is not "other
-users of Jarvis" but "other machines on your network" and "content a Workspace
-tab loads".
+Jarvis is a desktop app for one person on one machine. It has no Jarvis
+server, no accounts, and no multi-tenancy. The boundaries that matter are
+"other machines on your network", "content a Workspace tab loads", and, once
+you use collaboration or the phone app, your contacts, the signalling relays
+(yours or a contact's) and your paired devices.
 
 In scope, roughly:
 
@@ -41,7 +42,8 @@ In scope, roughly:
 - The shell integrations installed into bash, zsh and PowerShell.
 - The mobile remote bridge (`remote:` in `jarvis.yaml`, `~/.config/jarvis/remote/`).
   In scope: anything that makes it listen while `remote.enabled` is off, or
-  while enabled with zero paired devices and no pairing window open; anything
+  while enabled with zero paired devices, no pairing window open and tailnet
+  join off (join by owner password keeps it listening with zero devices); anything
   that pairs a device without the on-screen confirmation naming it; anything
   that authenticates a connection without a valid device token (tokens do
   not expire — see "a paired device is you" below on why revoking a lost
@@ -167,8 +169,10 @@ What Collaboration keeps on this machine, and what it sends out:
 
 - **Stored locally**, under `~/.config/jarvis/collab/`: the device private key
   (`device-key.pem`) and the GitHub access token (`github-token.json`), both
-  written atomically with mode 0600, plus `~/.config/jarvis/collab.db` (beside `jarvis.yaml`) with your contacts and
-  the invites you issued. There is no client secret anywhere; the OAuth App's
+  written atomically with mode 0600, plus `~/.config/jarvis/collab.db` (beside `jarvis.yaml`) with your contacts,
+  the invites you issued, chat messages and the outbox, receipts, call history,
+  room tokens, the activity log and GitHub caches (see
+  [Where data lives](docs/how-it-works/where-data-lives.md)). There is no client secret anywhere; the OAuth App's
   client id is the built-in Jarvis GitHub app's, or `collab.githubClientId` in `jarvis.yaml` if you set your own. The optional
   `collab.githubApiBase` / `collab.githubLoginBase` keys exist for tests; pointing them elsewhere makes that
   Jarvis trust another server for identity checks, the same trust level as editing `jarvis.yaml`. The test-only
@@ -189,7 +193,7 @@ What Collaboration keeps on this machine, and what it sends out:
 - **Revoking**: deleting the key under GitHub, Settings, SSH and GPG keys,
   Signing keys makes that device's invites stop verifying within about 10
   minutes (or after restarting the checking Jarvis). See the
-  [Collaboration guide](docs/guide/collaboration.md).
+  [People and chat guide](docs/guide/people-and-chat.md#revoking-a-device).
 
 ### What the rendezvous sees
 
@@ -514,12 +518,47 @@ send is treated as untrusted:
   contact's text; an offer to share is announced at most once per contact
   every 30 seconds. Cards live in memory only.
 
+### Shared todos and PR threads
+
+A todo shared into a chat, and a PR thread, travel as ordinary signed chat
+messages: a readable first line (what an older Jarvis shows) followed by
+`jarvis-task*` or PR marker lines, which the hide rule keeps out of bubbles
+and previews. They get no channel of their own, so they inherit the chat
+checks above (sender signature, contact at the other end of the link, rate
+limits). In addition:
+
+- **Only the owner's snapshot counts.** Every shared task has exactly one
+  owner, the latest accepted owner marker; a snapshot or update from anyone
+  else is ignored, and versions only go up. Members send operations, and the
+  owner's laptop validates and applies them.
+- **Only members, only in the right thread.** A marker is accepted only from a
+  member of that conversation, in the thread whose root has the matching task
+  id.
+- **Sizes are checked before decoding.** A message is at most 12 288 bytes and
+  the encoded payload at most 12 000, then the content is re-validated (title
+  200 characters, notes 2 000, at most 30 sub-tasks of up to 200 characters, one
+  level). Nothing is truncated silently; an oversized point is not shared.
+- **Hide rule and noise rule.** Marker lines never render as text. Only three
+  events notify (assigned to you, a point you own marked done, made owner);
+  every other task message is a quiet line.
+- **Resync is rate-limited.** The owner answers at most one resync per task per
+  60 seconds.
+
+In scope: a task state taken from a non-owner or non-member, a marker accepted
+past its caps, and marker text shown in a bubble or notification.
+
 ### People chat and file transfer between contacts
 
 Any **active contact** can chat with you. Roles gate project actions, not
 talking. Chat goes directly between the two laptops over the encrypted
-PeerLink. There is no server and no relay. A message to someone offline waits
-in the sender's `collab.db` outbox until both are online. What is checked:
+PeerLink. No server stores messages: each person's signalling relay (their
+home relay, a contact's, or a previous home) only sets up the link, and TURN,
+when configured, can carry the already encrypted DataChannel. Every message,
+operation and read receipt goes through the sender's `collab.db` outbox, which
+flushes only while the home relay is connected, so a message to someone offline
+or sent while your relay is down waits there until both are reachable. Only
+immediate replies (delivered receipts, acknowledgements, typing) go out over a
+live link meanwhile. What is checked:
 
 - **Who sent it**: a message (`chat` label) is signed by the sender's device key
   over `jarvis-chat-v1`, the conversation, its id, its time and its text. It is
@@ -716,7 +755,8 @@ rendezvous. What is checked and what is exposed:
   and a paired phone ("Move to phone", "Join here"). Only this identity's own
   devices can take a call over: the request (`call:handoff`) is accepted from the
   laptop window, or from a bridge device whose authenticated, owner-unlocked
-  connection to the laptop is up right now (what its delegation cert grants);
+  connection to the laptop is up right now (its authenticated bridge connection; there is no delegation certificate, see
+  Known limits);
   nothing a contact sends can start it. The remote side is told with a `handoff`
   frame that arrives on that contact's own authenticated PeerLink, so it can only
   come from that member's login, and the replacement leg's offer/answer is still
@@ -809,8 +849,9 @@ one or a stranger.
   `powerMonitor`) every 30 s and passes only that number to the core
   (`status:activity`, desktop-only); it is never sent to contacts, only the
   resulting "Away".
-- **Desktop only**: `status:get`, `status:set` and `status:activity` are never a
-  phone's, and `status:update` is not forwarded to phones.
+- **Desktop only**: `status:activity` is never a phone's, and `status:update`
+  is not forwarded to phones. `status:get` and `status:set` are remote-legal: a
+  paired phone can read and change your status.
 
 ## What a paired phone can do with collaboration
 
@@ -871,11 +912,26 @@ these collaboration channels are open to it:
   line never holds the text). Plus the pushed `chat:update`, a refetch hint
   carrying only a conversation id. Creating a group (`chat:createGroup`) and
   offering a file (`files:offer`, which takes a path on the laptop) stay on the
-  laptop. So do the beta 2 channels (`chat:react`, `chat:edit`,
-  `chat:delete`, `chat:pin`, `chat:typing`, `chat:markUnread`,
-  `chat:schedule`, `chat:scheduled`, `chat:cancelScheduled`, the GIF channels,
-  `collab:setGiphyKey`, `files:offerClip`, `files:media`, `chat:armClip`) and
-  the `chat:typingUpdate` push. `chat:send` takes an optional `thread`.
+  laptop. The beta 2 channels are mostly remote-legal now: `chat:react`,
+  `chat:edit`, `chat:delete`, `chat:pin`, `chat:typing`, `chat:schedule`,
+  `chat:scheduled`, `chat:cancelScheduled`, `chat:gifStatus`,
+  `chat:gifSearch`, `files:media`, `chat:threads`, `chat:markThreadsRead`,
+  `chat:markThreadRead`, `chat:prThreads`, `chat:taskThreads`, `chat:prTrack`,
+  `chat:prSetState`, `chat:offlineCall`, `collab:photo`, `collab:activity`,
+  `collab:activityRead` and the `inbox:*` channels, plus the
+  `chat:typingUpdate` push. A phone can also send a text Request to a contact's
+  agent (`chat:sendToAgent`, rate-limited, audited, it waits on a card at the
+  contact) and offer a file it uploaded (`files:offerUpload`). Among others these
+  stay on the laptop: `chat:createGroup`, `files:pick`, `files:offer`,
+  `chat:markUnread`, `chat:gifMedia`, `collab:setGiphyKey`, `chat:prefs`,
+  `chat:setPrefs`, `chat:viewing`, `collab:notifyOnline`,
+  `collab:testNotification`, `files:offerClip`, `files:offerData` and
+  `chat:armClip`. This list is a summary: the authoritative one is
+  `packages/desktop/src/remote-policy.ts`, and any channel not marked remote
+  there is unreachable from a phone. `chat:send` takes an optional
+  `thread`. A phone can also accept an invite (`collab:acceptInvite`, which
+  sends a contact request), start a 1:1 call and hand a call off
+  (`call:start`, `call:handoff`).
 - **Working together**: `work:cards`, `work:body` and `work:viewing` (read,
   rate-limited, never audited), the pushed `work:update` (light: no message,
   reply or diff bodies, which are fetched one card at a time with
@@ -885,8 +941,9 @@ these collaboration channels are open to it:
   always audited; `work:sendReply` carries the reply revision the owner read). A phone
   applies a proposed edit only exactly as the contact sent it: dispatch refuses
   an `editedDiff` from a remote origin. Messaging a contact's agent
-  (`work:sendMessage`), proposing an edit (`work:proposeEdit`) and starting a
-  share (`work:shareStart`) stay on the laptop.
+  with `work:sendMessage`, proposing an edit (`work:proposeEdit`) and starting a
+  share (`work:shareStart`) stay on the laptop; the phone's route to a contact's
+  agent is `chat:sendToAgent`, above.
 - **Calls**: `call:start` (1:1 only from a phone), `call:accept`,
   `call:decline`, `call:hangup` and `call:setDnd` (mutations, always
   audited), `call:signal` and `call:state` (the call's own SDP/ICE and media

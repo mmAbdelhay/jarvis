@@ -89,6 +89,22 @@
       // assertions that were in shipping code are gone.
       "includes": ["**/*.test.ts"],
       "linter": { "rules": { "style": { "noNonNullAssertion": "off" } } }
+    },
+    {
+      // Biome reads only a Vue file's <script>, never its <template>, so every
+      // import and binding the template uses looks unused to it.
+      "includes": ["**/*.vue"],
+      "linter": {
+        "rules": {
+          "correctness": { "noUnusedImports": "off", "noUnusedVariables": "off" }
+        }
+      }
+    },
+    {
+      // The reduced-motion rule has to beat the per-element animation rules
+      // above it, whatever their specificity: that is what !important is for.
+      "includes": [".vitepress/theme/landing.css"],
+      "linter": { "rules": { "complexity": { "noImportantStyles": "off" } } }
     }
   ]
 }

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 300" role="img" aria-labelledby="t d"><title id="t">Remote bridge layers</title><desc id="d">A request from a phone or browser passes TLS 1.3, an origin check, a device token, the owner login and then the dispatch table with remote policy. Each layer can refuse the request.</desc><style>text{font-family:-apple-system, "Segoe UI", Inter, sans-serif}@media (prefers-reduced-motion: no-preference){.flow{animation:dash 1.4s linear infinite}@keyframes dash{to{stroke-dashoffset:-24}}}</style><defs><marker id="a-5f8cff" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#5f8cff"/></marker><marker id="a-a070ff" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#a070ff"/></marker><marker id="a-25c488" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#25c488"/></marker><marker id="a-7f8bad" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#7f8bad"/></marker><marker id="a-e5707a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#e5707a"/></marker></defs>
+<rect x="20" y="40" width="128" height="80" rx="12" fill="#7f8bad" fill-opacity="0.07" stroke="#7f8bad" stroke-width="1.8"/>
+<text x="84.0" y="76" text-anchor="middle" fill="#7f8bad" font-size="13" font-weight="700">Device</text>
+<text x="84.0" y="93" text-anchor="middle" fill="#7f8bad" font-size="12.5">phone or browser</text>
+<path d="M148 80 L170 80" fill="none" stroke="#7f8bad" stroke-width="2" marker-end="url(#a-7f8bad)"/>
+<rect x="170" y="40" width="128" height="80" rx="12" fill="#5f8cff" fill-opacity="0.07" stroke="#5f8cff" stroke-width="1.8"/>
+<text x="234.0" y="76" text-anchor="middle" fill="#5f8cff" font-size="13" font-weight="700">TLS 1.3</text>
+<text x="234.0" y="93" text-anchor="middle" fill="#7f8bad" font-size="12.5">transport</text>
+<path d="M298 80 L320 80" fill="none" stroke="#5f8cff" stroke-width="2" marker-end="url(#a-5f8cff)"/>
+<path d="M234.0 120 L234.0 190" fill="none" stroke="#e5707a" stroke-width="2" stroke-dasharray="6 6" marker-end="url(#a-e5707a)"/>
+<text x="234.0" y="208" text-anchor="middle" fill="#e5707a" font-size="13" font-weight="400">refused</text>
+<rect x="320" y="40" width="128" height="80" rx="12" fill="#5f8cff" fill-opacity="0.07" stroke="#5f8cff" stroke-width="1.8"/>
+<text x="384.0" y="70" text-anchor="middle" fill="#5f8cff" font-size="13" font-weight="700">Origin check</text>
+<text x="384.0" y="87" text-anchor="middle" fill="#7f8bad" font-size="12.5">who may</text>
+<text x="384.0" y="101" text-anchor="middle" fill="#7f8bad" font-size="12.5">upgrade</text>
+<path d="M448 80 L470 80" fill="none" stroke="#5f8cff" stroke-width="2" marker-end="url(#a-5f8cff)"/>
+<path d="M384.0 120 L384.0 190" fill="none" stroke="#e5707a" stroke-width="2" stroke-dasharray="6 6" marker-end="url(#a-e5707a)"/>
+<text x="384.0" y="208" text-anchor="middle" fill="#e5707a" font-size="13" font-weight="400">refused</text>
+<rect x="470" y="40" width="128" height="80" rx="12" fill="#a070ff" fill-opacity="0.07" stroke="#a070ff" stroke-width="1.8"/>
+<text x="534.0" y="76" text-anchor="middle" fill="#a070ff" font-size="13" font-weight="700">Device token</text>
+<text x="534.0" y="93" text-anchor="middle" fill="#7f8bad" font-size="12.5">which device</text>
+<path d="M598 80 L620 80" fill="none" stroke="#a070ff" stroke-width="2" marker-end="url(#a-a070ff)"/>
+<path d="M534.0 120 L534.0 190" fill="none" stroke="#e5707a" stroke-width="2" stroke-dasharray="6 6" marker-end="url(#a-e5707a)"/>
+<text x="534.0" y="208" text-anchor="middle" fill="#e5707a" font-size="13" font-weight="400">refused</text>
+<rect x="620" y="40" width="128" height="80" rx="12" fill="#a070ff" fill-opacity="0.07" stroke="#a070ff" stroke-width="1.8"/>
+<text x="684.0" y="70" text-anchor="middle" fill="#a070ff" font-size="13" font-weight="700">Owner login</text>
+<text x="684.0" y="87" text-anchor="middle" fill="#7f8bad" font-size="12.5">locked until</text>
+<text x="684.0" y="101" text-anchor="middle" fill="#7f8bad" font-size="12.5">signed in</text>
+<path d="M748 80 L770 80" fill="none" stroke="#a070ff" stroke-width="2" marker-end="url(#a-a070ff)"/>
+<path d="M684.0 120 L684.0 190" fill="none" stroke="#e5707a" stroke-width="2" stroke-dasharray="6 6" marker-end="url(#a-e5707a)"/>
+<text x="684.0" y="208" text-anchor="middle" fill="#e5707a" font-size="13" font-weight="400">refused</text>
+<rect x="770" y="40" width="128" height="80" rx="12" fill="#25c488" fill-opacity="0.07" stroke="#25c488" stroke-width="1.8"/>
+<text x="834.0" y="70" text-anchor="middle" fill="#25c488" font-size="13" font-weight="700">Handler table</text>
+<text x="834.0" y="87" text-anchor="middle" fill="#7f8bad" font-size="12.5">remote policy</text>
+<text x="834.0" y="101" text-anchor="middle" fill="#7f8bad" font-size="12.5">checked</text>
+<path d="M834.0 120 L834.0 190" fill="none" stroke="#e5707a" stroke-width="2" stroke-dasharray="6 6" marker-end="url(#a-e5707a)"/>
+<text x="834.0" y="208" text-anchor="middle" fill="#e5707a" font-size="13" font-weight="400">refused</text>
+<text x="460" y="260" text-anchor="middle" fill="#7f8bad" font-size="13" font-weight="400">Desktop-only handlers are not in the bridge's reach at all.</text>
+</svg>
