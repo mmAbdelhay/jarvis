@@ -9,7 +9,7 @@ Short answers to the questions people ask before and just after installing Jarvi
 
 ## What does Jarvis cost?
 
-Jarvis is free and open source under the MIT licence. What costs money is the agents it runs: each coding agent uses your own subscription or API account with its provider. Jarvis adds no charge on top. The brain, which answers when you talk to it, is also an agent session on one of your accounts, so its turns count against that account. Jarvis reads each account's remaining capacity without making a billed query. See [Dashboard](../guide/dashboard.md).
+Jarvis is free and open source under the MIT licence. What costs money is the agents it runs: each coding agent uses your own subscription or API account with its provider. Jarvis adds no charge on top. The brain, which answers when you talk to it, is also an agent session on one of your accounts, so its turns count against that account. Jarvis reads each account's remaining capacity without making a billed query, unless you ask for a fresh reading, which is a real API query per account. See [Dashboard](../guide/dashboard.md).
 
 ## Which agents does it support?
 
@@ -17,11 +17,11 @@ Jarvis runs any command-line coding agent you list under **Settings → Agents**
 
 ## Does Jarvis install the agents?
 
-The welcome wizard can install Claude Code or Codex for you; you still sign in to it yourself, and a Codex installed there must be added in **Settings → Agents**. For any other agent, install it yourself. Jarvis shows the agent it cannot find until you do. Jarvis can install the optional tools around the agents (voice, Editor, Database and so on), and only when you press the button. See [Install](install.md).
+The welcome wizard can install Claude Code or Codex for you; you still sign in to it yourself, and a Codex installed there must be added in **Settings → Agents** (see [Adding another agent](../guide/agents-and-sessions.md#adding-another-agent)). For any other agent, install it yourself. Jarvis shows the agent it cannot find until you do. Jarvis can install the optional tools around the agents (voice, Editor, Database and so on), and only when you press the button. See [Install](install.md).
 
 ## Is there a server? Do I need an account?
 
-No server and no account. Jarvis is built for one person on one machine. The one thing that involves other machines is collaboration. For that you sign in with GitHub, and two installs find each other through a small relay that only passes signed connection messages. You choose the relay in Settings (there is no default): the recommended one is deployed into your own free Cloudflare account. You can use a relay on your Tailscale network or one your team runs instead. After the connection, data flows directly between the two machines. See [People and chat](../guide/people-and-chat.md).
+No Jarvis server and no Jarvis account. Jarvis is built for one person on one machine, and everything except collaboration works with nothing but the app. Collaboration needs a GitHub account, plus a **relay** that you choose in **Settings → Collaboration** (there is no default): a free Cloudflare account that Jarvis deploys a small relay into (recommended), Tailscale, or one your team runs. The relay only passes signed setup messages. After that, messages, files and calls go directly between the two machines. A separate TURN relay carries them only when no direct path works. Each person sets up their own relay. See [The relay](what-is-jarvis.md#the-relay) and [People and chat](../guide/people-and-chat.md#how-people-reach-you).
 
 ## What leaves my machine?
 
@@ -99,8 +99,12 @@ Yes: **Settings → Show welcome again**. See [Install](install.md#the-welcome-w
 
 ## What does my colleague need to connect with me?
 
-A GitHub account and Jarvis. You send them an invite link, or connect through GitHub if they follow you. You approve each person, and both of you should be on the same Jarvis version. See [People and chat](../guide/people-and-chat.md).
+A GitHub account, Jarvis, and a relay of their own (see above). You send them an invite link, or connect through GitHub if they follow you. You approve each person, and both of you should be on the same Jarvis version. See [People and chat](../guide/people-and-chat.md).
 
 ## Is it safe to turn on phone access?
 
 It is off by default. With it on, a device must be paired with an on-screen confirmation naming it, and then sign in with your owner password before it can see anything. You can revoke a device at any time. See [Remote access](../guide/remote-access.md#owner-login) and [SECURITY.md](../../SECURITY.md).
+
+## Next
+
+[Your first 30 minutes](first-30-minutes.md).

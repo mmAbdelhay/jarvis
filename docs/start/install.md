@@ -7,11 +7,11 @@ description: Install Jarvis on macOS, Linux, Windows, Android or from source, th
 
 This page takes you from nothing to a running Jarvis: which file to download for your operating system, what to do when the system objects, and what each step of the welcome wizard asks you. It is for someone setting up a fresh machine. For the full list of prerequisites and optional tools, see [Installation](../guide/installation.md).
 
-Every build is on the [releases page](https://github.com/mmAbdelhay/jarvis/releases). Each release has a `SHA256SUMS` file listing the checksum of every download.
+Every build is on the [releases page](https://github.com/mmAbdelhay/jarvis/releases). Each release has a `SHA256SUMS` file listing the checksum of every download. To check one, run `shasum -a 256 -c SHA256SUMS` in the folder with the files (on Linux, `sha256sum -c SHA256SUMS`); it reports a failure for any file that does not match, and a "No such file" line for each file you did not download.
 
 ## What the release offers
 
-The current release is 0.3.0. Its files are:
+At the time of writing the current release is 0.3.0. Its files are:
 
 | File | For |
 |---|---|
@@ -66,7 +66,7 @@ Jarvis has a companion phone app. It is optional.
 1. Download `jarvis-mobile-<version>.apk` from the releases page onto the phone, open it, and allow the install. It is not on a store.
 2. Pair it from the laptop in **Settings → Remote access**. [Your first 30 minutes](first-30-minutes.md#step-7-pair-the-phone) walks through it.
 
-iOS has no prebuilt app. It is built from source with EAS; `apps/mobile/README.md` has the steps. The phone app does not update itself: install each new APK over the old one.
+iOS has no prebuilt app. It is built from source with EAS; [`apps/mobile/README.md`](https://github.com/mmAbdelhay/jarvis/blob/master/apps/mobile/README.md) has the steps. The phone app does not update itself: install each new APK over the old one.
 
 ## From source
 
@@ -87,7 +87,7 @@ The longer walk-through, with the optional tools, is [SETUP.md](../../SETUP.md).
 
 ## First run
 
-On first launch Jarvis writes `~/.config/jarvis/jarvis.yaml` with one agent and an empty brain, and opens maximised. You do not write a config file first.
+On first launch Jarvis writes `~/.config/jarvis/jarvis.yaml` with one agent and an empty brain, and opens maximised. You do not write a config file first. (From a source checkout the same thing happens.)
 
 ## The welcome wizard
 
@@ -98,17 +98,17 @@ On a first run, a welcome wizard opens over the app. It takes about two minutes 
 | Step | What it does |
 |---|---|
 | **Welcome** | A greeting. Press **Get started**. |
-| **1 · Agents** | Lists the coding agents Jarvis found on this computer, with **Install** for a missing Claude Code or Codex (you still sign in to it yourself; a Codex installed here must be added in **Settings → Agents**). |
-| **2 · Voice** | Press the talk shortcut anywhere to talk, and the stop shortcut to stop. Speech stays on this computer: recognition and voices run locally. Allow the microphone if the system asks. Speech tools install in the background, and a sample voice plays once installed. |
+| **1 · Agents** | Lists the coding agents Jarvis found on this computer, with **Install** for a missing Claude Code or Codex (you still sign in to it yourself; a Codex installed here is not added to your config, so add it in **Settings → Agents**, see [Agents and sessions](../guide/agents-and-sessions.md#adding-another-agent)). |
+| **2 · Voice** | Press ⌥Space anywhere to talk (Alt+Space on Linux and Windows), and ⌥⇧Space to stop. Speech stays on this computer: recognition and voices run locally. Allow the microphone if the system asks. Speech tools install in the background, and a sample voice plays once installed. |
 | **3 · Projects** | Scans the usual folders for git projects and lists them. Tick the ones to add, or drop a folder, or choose one. Each gets its own agents, terminals and tabs. The button reads **Add N projects**. |
 | **4 · Workspace** | Tools to open as tabs next to your agents (Editor, Database and so on). Tick what you want and **Install**. They install in the background while you carry on. Nothing installs until you press the button, and a command that needs root is shown to copy, never run. |
-| **5 · People** | **Continue with GitHub** shows a code. Enter it on GitHub and approve. This is optional and can be done later in People. Jarvis asks for your public profile and one signing key. |
+| **5 · People** | **Continue with GitHub** shows a code. Enter it on GitHub and approve. This is optional and can be done later in People. Jarvis asks for your public profile and one signing key. It does not set up a relay: you choose that afterwards in **Settings → Collaboration → How people reach you**, and people features do not work until you do. See [The relay](what-is-jarvis.md#the-relay). |
 | **6 · Phone** | Turns on phone access. You choose an owner password of at least 12 characters, then a QR code appears for the phone to scan. Optional. |
 | **Done** | Summarises what was set up. Anything still installing finishes in the background. Press **Open Jarvis**. |
 
 If the pairing link points only at this computer (`localhost`), the Phone step says so, because a phone cannot reach it. Pick a network address in **Settings → Remote access**, under **reachable on**. See [Remote access](../guide/remote-access.md).
 
-To run the wizard again, use **Settings → Show welcome again**. The old setup screen, listing every optional tool, is behind **Settings → Tools…**.
+To run the wizard again, use **Settings → Show welcome again**. A screen listing every optional tool, with what each unlocks, is behind **Settings → Tools…**.
 
 ## Updating
 

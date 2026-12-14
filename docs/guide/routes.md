@@ -1,11 +1,11 @@
 # The routes
 
-Six, along the top: Dashboard, People, Changes, Session, Workspace and Settings. Only one is visible at a time, and the Workspace's hosted
+Eight, along the top: Dashboard, People, Changes, Reviews, Todos, Session, Workspace and Settings. Only one is visible at a time, and the Workspace's hosted
 pages are native views floating over the window — which is why leaving that
 route explicitly hides them rather than merely covering them up.
 
-Jarvis opens **full screen**: it is the surface you work from, not a panel
-beside something else. Leaving full screen restores it to 1440×900.
+Jarvis opens **maximised**: it is the surface you work from, not a panel
+beside something else. Un-maximising restores it to 1440×900.
 
 ## Dashboard
 
@@ -110,6 +110,14 @@ switched off, so a remote that needs credentials it does not have says so at
 once instead of hanging. Credential helpers and SSH keys you already use work
 as they do in your terminal.
 
+## Reviews
+
+The pull requests Jarvis watches for you, the ones you opened and the ones waiting for your review. A card opens its PR thread. See [Shared todos and PR threads](shared-todos-and-pr-threads.md#pr-review-threads).
+
+## Todos
+
+Your tasks, one list per project or your own, linked to sessions and shareable into a chat. See [Todos](todos.md).
+
 ## Session
 
 One agent's real terminal, under a pty. Every byte the agent writes goes to
@@ -164,3 +172,7 @@ is shown.
 last asked GitHub for a newer one, and — when there is one — its notes and an
 **Install update** button. [Updates](updates.md) covers what it checks, when,
 and what installing does.
+
+## Next
+
+[Workspace tabs](workspace-tabs.md).

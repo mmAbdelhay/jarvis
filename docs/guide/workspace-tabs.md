@@ -1,8 +1,8 @@
 # Workspace tabs
 
 The Workspace is a browser whose tabs are not all web pages. Each tab belongs
-to a project — or to the personal browser, which is a project in every respect
-but the one that matters — and its kind decides what chrome makes sense around
+to a project — or to the **Personal** browser, which behaves like a project
+but belongs to none of yours, so it has no folder, terminal or agents — and its kind decides what chrome makes sense around
 it.
 
 | Kind | What it is | Address bar & bookmarks |

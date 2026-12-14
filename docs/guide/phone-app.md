@@ -61,7 +61,7 @@ Settings are in two scopes, **This device** and **The laptop**. Sections: Genera
 
 ## Notifications
 
-Turn them on in **Settings → Notifications**, and on the laptop in Settings → Remote access → push notifications. Without a Firebase build, the phone shows notifications while the app is open or connected in the background (new messages, incoming calls with **Accept** and **Decline**, missed calls, requests). **Stay connected in the background** (on by default on Android) keeps a quiet "Jarvis is connected" notification so that works when you leave the app. A notification states only what kind of thing happened; it never carries terminal output. Full detail, including battery settings and closed-app push: [Phone notifications](./phone-notifications.md).
+Turn them on in **Settings → Notifications**, and on the laptop in Settings → Remote access → push notifications. Without a Firebase build (the release APK has none; Firebase is the service closed-app push needs), the phone shows notifications while the app is open or connected in the background (new messages, incoming calls with **Accept** and **Decline**, missed calls, requests). **Stay connected in the background** (on by default on Android) keeps a quiet "Jarvis is connected" notification so that works when you leave the app. A notification states only what kind of thing happened; it never carries terminal output. Full detail, including battery settings and closed-app push: [Phone notifications](./phone-notifications.md).
 
 ## Wide layout
 

@@ -23,6 +23,87 @@ Device Flow** ticked; do not generate a client secret). Restart Jarvis
 afterwards: the client id is read once at startup. This is optional and
 advanced.
 
+## How people reach you
+
+Two Jarvis installs find each other through a small **relay**. It only passes
+signed connection messages between mailboxes (a mailbox is your address on a relay: where messages for you wait until your Jarvis collects them); the data itself then flows
+directly between the two machines over encrypted WebRTC. A separate TURN relay (the "call fallback" below) carries that traffic only when no direct path works. Each person has their own
+**home relay**. Your invites carry it, and Jarvis reaches each contact through
+the contact's relay, so nobody has to share a server. Choose the method in
+**Settings → Collaboration**:
+
+- **Cloudflare relay** (recommended; no method is chosen until you pick one). Jarvis deploys a small relay
+  into your own free Cloudflare account. Create an access key, which is a Cloudflare API token (the page links
+  to Cloudflare's token page, `dash.cloudflare.com/profile/api-tokens`, with the
+  permissions prefilled and the name "Jarvis relay"), and
+  paste it once. Jarvis uses it for that one setup and then forgets it: it is
+  never saved. To enable the call fallback (TURN), also add **Realtime: Edit**
+  to the key by hand; without it the relay works and the page says "Call
+  fallback: off". Removing the relay asks for a key again. A brand-new
+  workers.dev address can take a minute or two to appear; Jarvis waits for it
+  before testing. If the test still fails, **Try again** re-runs only the
+  connection test (no key needed). "Your Mac can't look up the new address
+  yet" means the Mac's DNS cache still says the name does not exist: wait a
+  few minutes or flush DNS.
+- **Tailscale.** Jarvis runs the relay on this computer's Tailscale address, port
+  8787, reachable only over Tailscale. Share only this computer with each person
+  you want to connect. Add the recommended access rule to your tailnet policy
+  (Tailscale → Access controls); **Copy** it from Settings. It uses the
+  `grants` syntax and this computer's Tailscale IP:
+
+  ```jsonc
+  // inside "grants": you keep full access; shared people reach only Jarvis on <this computer>
+  {"src": ["autogroup:member"], "dst": ["*"], "ip": ["*"]},
+  {"src": ["autogroup:shared"], "dst": ["<this computer's Tailscale IP>"], "ip": ["tcp:8787", "udp:*"]},
+  ```
+
+  These go inside `"grants": [ ... ]` and replace the default allow-all grant
+  `{"src": ["*"], "dst": ["*"], "ip": ["*"]}`, which otherwise also lets
+  shared people reach every port. Without the rule, people you share this computer
+  with can reach every app on it that listens on the network, not just the
+  relay.
+- **Custom relay.** Paste the URL of a relay your team runs
+  (`wss://…/v1/mailbox`; `ws://` only on a LAN or tailnet). To host one, see
+  `packages/rendezvous/README.md`.
+
+The page shows the state as Connected, Connecting or Offline, or "Another
+Jarvis took over" (see below). Changing the
+method takes effect at once, with no restart. Your contacts are told your new
+relay, and keep reaching you through the old one for 10 minutes meanwhile.
+
+### Requests and delivery
+
+Asking to connect with a pasted invite sends a contact request to its owner, who sees it in the **Inbox** (on the laptop, and on a paired phone in its own Inbox) and approves or declines it.
+A request or answer that cannot be delivered yet (the other person is offline)
+is kept and retried with a growing delay, up to 30 minutes between tries, and
+given up after 7 days. If someone's invite was already used by another person
+or has expired, their device never gets an answer: the invite owner's Jarvis
+ignores strangers who do not hold a live invite, so that request simply stays
+"pending" on their side until it is given up.
+
+**One device per login.** A mailbox belongs to one device key, and each
+computer makes its own key. If you sign in to Jarvis on a second computer, it
+has a key your contacts do not recognise: they keep the key they verified for
+you, so signaling from the new computer is dropped (with a note in the log).
+Only if the same key runs twice (for example a copied `device-key.pem`) does
+the newer connection take the mailbox, and the older one shows "Another Jarvis
+took over" and stops reconnecting. To move your identity, copy
+`collab/device-key.pem` (see [Where data lives](../how-it-works/where-data-lives.md)).
+
+## Roles
+
+A contact's role on a project says what they may ask for. You set it per project on the contact's profile in **People**. Roles are ordered, each including the one before:
+
+| Role | Adds |
+|---|---|
+| `viewer` | See what you share view-only |
+| `chat` | Receive live-edit invitations from them |
+| `agent-chat` | Message your agent (on approval) and join the project's rooms |
+| `propose-edits` | Propose a diff you can approve |
+| `live-edit` | Take part in live co-editing |
+
+Chat and calls are open to every active contact, whatever their role. See [Security model: Roles](../how-it-works/security-model.md#roles).
+
 ## Where things are
 
 | What | Where |
@@ -404,78 +485,6 @@ fetches it from GIPHY the same way, so GIPHY sees their IP address too. Your
 messages themselves never go through GIPHY. With no key, nothing is searched,
 but GIFs other people send still show.
 
-## How people reach you
-
-Two Jarvis installs find each other through a small **relay**. It only passes
-signed connection messages between mailboxes; the data itself then flows
-directly between the two machines over WebRTC. Each person has their own
-**home relay**. Your invites carry it, and Jarvis reaches each contact through
-the contact's relay, so nobody has to share a server. Choose the method in
-**Settings → Collaboration**:
-
-- **Cloudflare relay** (recommended; no method is chosen until you pick one). Jarvis deploys a small relay
-  into your own free Cloudflare account. Create an access key (the page links
-  to Cloudflare with the permissions prefilled, named "Jarvis relay"), and
-  paste it once. Jarvis uses it for that one setup and then forgets it: it is
-  never saved. To enable the call fallback (TURN), also add **Realtime: Edit**
-  to the key by hand; without it the relay works and the page says "Call
-  fallback: off". Removing the relay asks for a key again. A brand-new
-  workers.dev address can take a minute or two to appear; Jarvis waits for it
-  before testing. If the test still fails, **Try again** re-runs only the
-  connection test (no key needed). "Your Mac can't look up the new address
-  yet" means the Mac's DNS cache still says the name does not exist: wait a
-  few minutes or flush DNS.
-- **Tailscale.** Jarvis runs the relay on this Mac's Tailscale address, port
-  8787, reachable only over Tailscale. Share only this Mac with each person
-  you want to connect. Add the recommended access rule to your tailnet policy
-  (Tailscale → Access controls); **Copy** it from Settings. It uses the
-  `grants` syntax and this Mac's Tailscale IP:
-
-  ```jsonc
-  // inside "grants": you keep full access; shared people reach only Jarvis on <this Mac>
-  {"src": ["autogroup:member"], "dst": ["*"], "ip": ["*"]},
-  {"src": ["autogroup:shared"], "dst": ["<this Mac's Tailscale IP>"], "ip": ["tcp:8787", "udp:*"]},
-  ```
-
-  These go inside `"grants": [ ... ]` and replace the default allow-all grant
-  `{"src": ["*"], "dst": ["*"], "ip": ["*"]}`, which otherwise also lets
-  shared people reach every port. Without the rule, people you share this Mac
-  with can reach every app on it that listens on the network, not just the
-  relay.
-- **Custom relay.** Paste the URL of a relay your team runs
-  (`wss://…/v1/mailbox`; `ws://` only on a LAN or tailnet). To host one, see
-  `packages/rendezvous/README.md`.
-
-The page shows the state as Connected, Connecting or Offline, or "Another
-Jarvis took over" (see below). Changing the
-method takes effect at once, with no restart. Your contacts are told your new
-relay, and keep reaching you through the old one for 10 minutes meanwhile.
-
-### Upgrading from beta 1
-
-Both people must run beta 2. After switching, existing contacts keep working
-through the old relay for 10 minutes. If a contact was added on beta 1 and you
-cannot reach each other once both have set up relays, re-invite them.
-
-### Requests and delivery
-
-Asking to connect with a pasted invite sends a contact request to its owner, who sees it in the **Inbox** (on the laptop, and on a paired phone in its own Inbox) and approves or declines it.
-A request or answer that cannot be delivered yet (the other person is offline)
-is kept and retried with a growing delay, up to 30 minutes between tries, and
-given up after 7 days. If someone's invite was already used by another person
-or has expired, their device never gets an answer: the invite owner's Jarvis
-ignores strangers who do not hold a live invite, so that request simply stays
-"pending" on their side until it is given up.
-
-**One device per login.** A mailbox belongs to one device key, and each
-computer makes its own key. If you sign in to Jarvis on a second computer, it
-has a key your contacts do not recognise: they keep the key they verified for
-you, so signaling from the new computer is dropped (with a note in the log).
-Only if the same key runs twice (for example a copied `device-key.pem`) does
-the newer connection take the mailbox, and the older one shows "Another Jarvis
-took over" and stops reconnecting. To move your identity, copy
-`collab/device-key.pem` (see [Where data lives](../how-it-works/where-data-lives.md)).
-
 ## What is published to GitHub
 
 Signing in asks for two permissions, `read:user` and `write:ssh_signing_key`.
@@ -528,8 +537,8 @@ unreachable or rate limiting at that moment, the remembered key is kept.
 
 ## Not yet
 
-Some things appear in the design boards but have no backend, so the app leaves
-them out rather than showing a dead button:
+These are planned and not built yet, so the app leaves them out rather than
+showing a dead button:
 
 - room join requests ("@sara asked to join")
 - "Ask my agent" in a room, "New task" and room "Invite"

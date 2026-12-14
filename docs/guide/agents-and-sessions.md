@@ -15,6 +15,10 @@ Agents are the `agents:` section of `jarvis.yaml`, edited in Settings. Each has 
 
 Each agent is a real process under a real pty, not an API call. What the agent draws is what the Session route shows, which is why slash commands, permission prompts and plan mode all work.
 
+## Adding another agent
+
+The first-run config lists only `claude`. Installing another agent program, even from the welcome wizard, does not add it to `jarvis.yaml`, so Jarvis does not know it exists until you do. For Codex, open **Settings → Agents**, add an agent with the command `codex` and the vendor `openai`, and press **Test**. Add a `configDir` if the agent uses a separate account folder. A second Claude account is the same, with vendor `anthropic` and its own `configDir`. Then say which agent you want, or add a routing rule.
+
 ## Start a session
 
 On the desktop you ask Jarvis, by voice or by typing in the Conversation box on the [Dashboard](./dashboard.md):
@@ -23,7 +27,7 @@ On the desktop you ask Jarvis, by voice or by typing in the Conversation box on 
 2. Jarvis starts the session in that project and types your instruction into the agent once it is ready.
 3. To give the session its own git branch and checkout, say so ("open acme in a separate worktree"). See [Worktrees](#worktrees).
 
-You can also pick an agent explicitly in what you say. From the phone, **New session** on the Dashboard does the same (see [Phone app](./phone-app.md)). A shell you start yourself in a [Terminal tab](./terminal.md) can also run an agent: such a session shows up too, marked "in Jarvis terminal".
+You can also pick an agent explicitly in what you say. From the phone, **New session** on the Dashboard does the same (see [Phone app](./phone-app.md)). A shell you start yourself in a [Terminal tab](./terminal.md) can also run an agent: such a session shows up too, marked "in Jarvis terminal". This is also the fallback when the brain is not answering.
 
 ## Session states
 

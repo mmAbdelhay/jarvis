@@ -28,7 +28,7 @@ Memory and disk are `total - available`, the same figure `df` and Activity Monit
 
 Each row is one configured account (an agent in `jarvis.yaml`). It shows whether the account is reachable and how much capacity is left. Every figure is read for free, never from a billed query:
 
-- **Claude accounts** use the snapshot the status-line hook writes (`scripts/claude-usage-snapshot.sh`, see [Setup](../../SETUP.md#5-optional-tools)).
+- **Claude accounts** use the snapshot the status-line hook writes. Claude Code lets you set a **status line**, a command it runs to draw one line at the bottom of its screen and hands the current usage figures to. The hook is a small script, `scripts/claude-usage-snapshot.sh` in the Jarvis repository, that saves those figures for the Dashboard. The welcome wizard does not install it: download the script from the repository, add it to the account's `settings.json` as described in [Setup](../../SETUP.md#5-optional-tools), and open Claude Code once. Until then the row says "no usage reading yet".
 - **Codex** uses the rate limits it records in its own session logs.
 - **Copilot** uses GitHub's quota endpoint through the signed-in `gh`. Its premium requests reset monthly, so its reset shows as a day.
 
@@ -77,3 +77,7 @@ On Windows, if another app holds Alt+Space, Jarvis uses Ctrl+Shift+Space to star
 - **The card for a project is missing.** Only projects in `jarvis.yaml` have cards. Add one in Settings, see [Configuration](./configuration.md).
 - **Pressing the microphone does nothing.** See [Voice](./voice.md#troubleshooting).
 - **A project shows a Room chip you did not expect.** A contact joined or you created a room. See [Rooms](./rooms.md).
+
+## Next
+
+[Agents and sessions](./agents-and-sessions.md).
