@@ -1319,7 +1319,8 @@ describe("people chat, Slack-style (beta 2)", () => {
     const reply = side.querySelector(".people-input") as HTMLTextAreaElement;
     key(reply, "Enter");
     await flush();
-    await new Promise((r) => setTimeout(r, 20));
+    // Reading the file is async; under a loaded run 20 ms was not always enough.
+    await vi.waitFor(() => expect(api.filesOfferData).toHaveBeenCalled(), { timeout: 2000 });
     expect(api.filesOfferData).toHaveBeenCalledTimes(1);
     expect(api.filesOfferData).toHaveBeenCalledWith(
       expect.objectContaining({ conv: "d1", name: "t.txt", thread: "p1" }),
