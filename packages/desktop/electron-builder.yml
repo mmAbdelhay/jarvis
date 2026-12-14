@@ -68,6 +68,9 @@ files:
   # materialises into the archive) and so escape the globs above.
   - "!**/node_modules/@jarvis/*/dist/**/*.test.js"
   - "!**/node_modules/@jarvis/*/dist/**/*.d.ts"
+  # Test kits (e.g. @jarvis/platform's tracker/__fixtures__: fixture git
+  # repos and a fake GitHub server) compile into dist/ but only tests use them.
+  - "!**/node_modules/@jarvis/*/dist/**/__fixtures__/**"
   # The probe client is a manual-pass CLI tool (scripts/remote-probe.mjs),
   # never imported by main.ts — shipping it in the bundle would be dead
   # weight with no runtime path that ever loads it.
@@ -244,6 +247,7 @@ mac:
     - "!dist/renderer/**/*.ts"
     - "!**/node_modules/@jarvis/*/dist/**/*.test.js"
     - "!**/node_modules/@jarvis/*/dist/**/*.d.ts"
+    - "!**/node_modules/@jarvis/*/dist/**/__fixtures__/**"
     - "!**/node_modules/@jarvis/remote/dist/probe-client.*"
     - "!**/node_modules/@jarvis/remote/scripts/**"
     - "!**/node_modules/@jarvis/remote/src/**"
@@ -304,6 +308,7 @@ win:
     - "!dist/renderer/**/*.ts"
     - "!**/node_modules/@jarvis/*/dist/**/*.test.js"
     - "!**/node_modules/@jarvis/*/dist/**/*.d.ts"
+    - "!**/node_modules/@jarvis/*/dist/**/__fixtures__/**"
     - "!**/node_modules/@jarvis/remote/dist/probe-client.*"
     - "!**/node_modules/@jarvis/remote/scripts/**"
     - "!**/node_modules/@jarvis/remote/src/**"
@@ -360,6 +365,7 @@ linux:
     - "!dist/renderer/**/*.ts"
     - "!**/node_modules/@jarvis/*/dist/**/*.test.js"
     - "!**/node_modules/@jarvis/*/dist/**/*.d.ts"
+    - "!**/node_modules/@jarvis/*/dist/**/__fixtures__/**"
     - "!**/node_modules/@jarvis/remote/dist/probe-client.*"
     - "!**/node_modules/@jarvis/remote/scripts/**"
     - "!**/node_modules/@jarvis/remote/src/**"

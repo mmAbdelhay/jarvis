@@ -85,6 +85,23 @@ describe("electron-builder.yml", () => {
     expect(c.files).toContain("!**/node_modules/@jarvis/remote/src/**");
   });
 
+  it("keeps the workspace packages' compiled test kits out of the bundle", async () => {
+    // @jarvis/platform's tracker/__fixtures__ (fixture git repos, a fake
+    // GitHub HTTP server) compiles into dist/ like everything else, but only
+    // tests import it. The shared list carries the exclusion and the
+    // shared-prefix test above carries it into every platform's own list.
+    const c = (await config()) as unknown as {
+      files: string[];
+      mac: { files: string[] };
+      win: { files: string[] };
+      linux: { files: string[] };
+    };
+    const glob = "!**/node_modules/@jarvis/*/dist/**/__fixtures__/**";
+    for (const files of [c.files, c.mac.files, c.win.files, c.linux.files]) {
+      expect(files).toContain(glob);
+    }
+  });
+
   it("ships the renderer's runtime assets, both copies of vendor included", async () => {
     // index.html is loaded from the source tree, not from dist, so renderer/
     // is a runtime asset. A missing vendor file is not a crash — it is a
