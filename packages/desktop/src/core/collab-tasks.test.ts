@@ -40,6 +40,9 @@ let members: string[];
 let selfLogin: string;
 let logs: string[];
 let failSends: number;
+let prunedRoots: Set<string>;
+let sendErrorText: string;
+let sendFlags: (boolean | undefined)[];
 
 const parsed = (m: Msg): TaskMessage => parseTaskMessage(m.text) as TaskMessage;
 const sentBySelf = (): Msg[] => msgs.filter((m) => m.from === selfLogin);
@@ -67,6 +70,9 @@ beforeEach(() => {
   selfLogin = "alice";
   logs = [];
   failSends = 0;
+  prunedRoots = new Set();
+  sendErrorText = "offline";
+  sendFlags = [];
   svc = makeSvc();
 });
 
@@ -82,10 +88,14 @@ function makeSvc(): TasksService {
     store,
     self: () => selfLogin,
     log: (l) => logs.push(l),
-    send: async ({ conv, text, thread }) => {
+    send: async ({ conv, text, thread, allowPrunedRoot }) => {
+      sendFlags.push(allowPrunedRoot);
+      if (thread !== undefined && prunedRoots.has(thread) && allowPrunedRoot !== true) {
+        throw new Error("No such thread");
+      }
       if (failSends > 0) {
         failSends--;
-        throw new Error("offline");
+        throw new Error(sendErrorText);
       }
       const id = `m${++seq}`.padEnd(22, "x");
       msgs.push({ id, from: selfLogin, at: seq, text, ...(thread ? { thread } : {}) });
@@ -1215,5 +1225,45 @@ describe("without a tasks service", () => {
       handled: false,
       quiet: false,
     });
+  });
+});
+
+describe("a pruned thread root", () => {
+  it("owner posts still go out, by the root id", async () => {
+    const { pointId, taskId, root } = await shared();
+    prunedRoots.add(root);
+    msgs = msgs.filter((m) => m.id !== root);
+    store.updatePoint(pointId, { title: "After prune" });
+    svc.ownerEdited(pointId);
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(lastSet()).toMatchObject({ v: 2, fields: { title: "After prune" } });
+    expect(store.shareByTask(taskId)?.v).toBe(2);
+    expect(sendFlags.at(-1)).toBe(true);
+    // The root post itself is not a reply and carries no flag.
+    expect(sendFlags[0]).toBeUndefined();
+  });
+
+  it("unshare works when the root is pruned", async () => {
+    const { pointId, root } = await shared();
+    prunedRoots.add(root);
+    await svc.unshare({ pointId });
+    expect(store.share(pointId)?.state).toBe("unshared");
+    expect(parsed(sentBySelf().at(-1) as Msg).unshared).toBe(true);
+  });
+
+  it("unshare still archives locally when the conversation itself is gone", async () => {
+    const { pointId } = await shared();
+    failSends = 99;
+    sendErrorText = "No such conversation";
+    await svc.unshare({ pointId });
+    expect(store.share(pointId)?.state).toBe("unshared");
+    expect(logs.some((l) => /unshare/.test(l))).toBe(true);
+  });
+
+  it("unshare keeps the share active when the send fails for another reason", async () => {
+    const { pointId } = await shared();
+    failSends = 99;
+    await expect(svc.unshare({ pointId })).rejects.toThrow("offline");
+    expect(store.share(pointId)?.state).toBe("active");
   });
 });

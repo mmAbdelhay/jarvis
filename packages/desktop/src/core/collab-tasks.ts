@@ -76,6 +76,8 @@ export type TasksDeps = {
     conv: string;
     text: string;
     thread?: string;
+    /** The thread root may be gone from the chat log (pruned): reply by its id anyway. */
+    allowPrunedRoot?: boolean;
   }) => Promise<{ conv: string; id: string }>;
   thread: (
     conv: string,
@@ -348,6 +350,10 @@ export function createTasksService(deps: TasksDeps): TasksService {
 
   const log = (line: string): void => (deps.log ?? console.warn)(`tasks: ${line}`);
 
+  /** Every reply into a task thread goes by the root's id: a pruned root must not strand the task. */
+  const send: TasksDeps["send"] = (i) =>
+    deps.send(i.thread === undefined ? i : { ...i, allowPrunedRoot: true });
+
   /** Formats a message with as many `applied` ids as fit: the oldest are dropped first, and if
    *  even none fit it is built without. Throws only when the message itself is too big. */
   const fit = (build: (applied: string[] | undefined) => string, ids: string[]) => {
@@ -412,7 +418,7 @@ export function createTasksService(deps: TasksDeps): TasksService {
       return;
     }
     try {
-      await deps.send({ conv: share.conv, text: sent.text, thread: share.root });
+      await send({ conv: share.conv, text: sent.text, thread: share.root });
     } catch (e) {
       const n = (attempts.get(taskId) ?? 0) + 1;
       log(`send for ${taskId} failed (${n}/${SEND_ATTEMPTS}): ${String(e)}`);
@@ -463,7 +469,7 @@ export function createTasksService(deps: TasksDeps): TasksService {
         }),
       recent.get(s.taskId) ?? [],
     );
-    await deps.send({ conv: s.conv, text, thread: s.root });
+    await send({ conv: s.conv, text, thread: s.root });
     const next = { ...(store.shareByTask(s.taskId) ?? fresh), v, lastSnapAt: now() };
     store.putShare(next);
     deps.changed(s.conv);
@@ -526,7 +532,7 @@ export function createTasksService(deps: TasksDeps): TasksService {
       owner,
       snap,
     });
-    const sent = await deps.send({ conv: i.conv, text });
+    const sent = await send({ conv: i.conv, text });
     const role = owner === me ? "owner" : "mirror";
     store.putShare({
       pointId: p.id,
@@ -576,7 +582,13 @@ export function createTasksService(deps: TasksDeps): TasksService {
       taskId: s.taskId,
       unshared: true,
     });
-    await deps.send({ conv: s.conv, text, thread: s.root });
+    try {
+      await send({ conv: s.conv, text, thread: s.root });
+    } catch (e) {
+      // The conversation is gone: nobody is left to tell, and the task must still be stoppable.
+      if (!(e instanceof Error) || !/No such conversation/.test(e.message)) throw e;
+      log(`unshare for ${s.taskId}: conversation is gone, archived without a message`);
+    }
     const fresh = store.shareByTask(s.taskId) ?? s;
     store.putShare({ ...fresh, state: "unshared" });
     posted.delete(s.taskId);
@@ -776,7 +788,7 @@ export function createTasksService(deps: TasksDeps): TasksService {
     store,
     selfLogin,
     members,
-    send: deps.send,
+    send,
     changed: deps.changed,
     log,
     now,

@@ -3515,7 +3515,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       createTasksService({
         store,
         self: () => collab.selfLogin(),
-        send: ({ conv, text, thread }) => tasksChat.send({ conv, text, thread }),
+        send: ({ conv, text, thread, allowPrunedRoot }) =>
+          tasksChat.send({ conv, text, thread, ...(allowPrunedRoot ? { allowPrunedRoot } : {}) }),
         thread: (conv, root) => taskThread(conv, root),
         conversation: (conv) => collabStore.conversation(conv),
         reachable: (login) => collabStore.contact(login)?.state === "active",
@@ -3573,7 +3574,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         ? undefined
         : { text: m.text, ...(m.deleted ? { deleted: true } : {}) };
     },
-    reply: ({ conv, root, text }) => tasksChat.send({ conv, text, thread: root }),
+    reply: ({ conv, root, text }) =>
+      tasksChat.send({ conv, text, thread: root, allowPrunedRoot: true }),
   });
   // PR review threads: tracked PRs are polled through the local `gh` (never the real GitHub in
   // tests); a turn that becomes mine is a notification that opens the thread.

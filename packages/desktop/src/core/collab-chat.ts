@@ -228,6 +228,9 @@ export type ChatService = {
     to?: string;
     text: string;
     thread?: string;
+    /** Only the shared-todos service: reply into `thread` even when its first message has been
+     *  pruned from the log (the thread signature needs only the id). Every other check stays. */
+    allowPrunedRoot?: boolean;
   }): Promise<{ conv: string; id: string }>;
   /** Marks the main feed read; replies in threads stay unread until `markThreadRead`. */
   /** Reads the conversation. `scope: "main"` reads the main chat only (threads keep their own
@@ -998,11 +1001,18 @@ export function createChatService(deps: ChatDeps): ChatService {
   };
 
   /** The thread a reply joins: an existing message of `conv`, flattened to its thread's root. */
-  function threadRoot(conv: string, parent: string | undefined): string | undefined {
+  function threadRoot(
+    conv: string,
+    parent: string | undefined,
+    allowPruned = false,
+  ): string | undefined {
     if (parent === undefined) return undefined;
     if (typeof parent !== "string" || !ID_RE.test(parent)) throw new Error("No such thread");
     const p = store.chatMessage(conv, parent);
-    if (!p) throw new Error("No such thread");
+    if (!p) {
+      if (allowPruned) return parent;
+      throw new Error("No such thread");
+    }
     return p.thread ?? p.id;
   }
 
@@ -1377,11 +1387,11 @@ export function createChatService(deps: ChatDeps): ChatService {
         .slice(0, Math.max(1, Math.min(200, Math.floor(limit ?? 200))));
     },
 
-    async send({ conv: convId, to, text, thread }) {
+    async send({ conv: convId, to, text, thread, allowPrunedRoot }) {
       const self = requireSelf();
       checkText(text);
       const conv = targetConv(self, convId, to);
-      const root = threadRoot(conv.id, thread);
+      const root = threadRoot(conv.id, thread, allowPrunedRoot === true);
       const sent = await sendNow(self, conv, text, root);
       // Answering in a thread means I have seen it.
       if (root !== undefined) {

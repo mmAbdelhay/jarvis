@@ -1539,6 +1539,31 @@ describe("collab-chat: shared task lines", () => {
     expect(view?.text).toBe(text);
   });
 
+  it("allowPrunedRoot lets the tasks service reply to a thread id whose root is gone", async () => {
+    const { a, b } = await pair();
+    const root = await a.chat.send({ to: "bob", text: "plain" });
+    const gone = "G".repeat(22);
+    await expect(a.chat.send({ conv: root.conv, text: "x", thread: gone })).rejects.toThrow(
+      /No such thread/,
+    );
+    const sent = await a.chat.send({
+      conv: root.conv,
+      text: "reply",
+      thread: gone,
+      allowPrunedRoot: true,
+    });
+    expect(a.store.chatMessage(root.conv, sent.id)?.thread).toBe(gone);
+    await flush(a, [b]);
+    expect(b.store.chatMessage(root.conv, sent.id)?.thread).toBe(gone);
+    // Every other check stays: the conversation must exist and the id must be well formed.
+    await expect(
+      a.chat.send({ conv: "nope".padEnd(22, "x"), text: "x", thread: gone, allowPrunedRoot: true }),
+    ).rejects.toThrow(/No such conversation/);
+    await expect(
+      a.chat.send({ conv: root.conv, text: "x", thread: "short", allowPrunedRoot: true }),
+    ).rejects.toThrow(/No such thread/);
+  });
+
   it("a throwing tasks hook never blocks the message", async () => {
     const { a, b } = await pair();
     b.tasks = {
