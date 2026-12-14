@@ -24,13 +24,13 @@ function play() {
         </div>
         <div class="tour-txt">
           <div class="eyebrow">The tour</div>
-          <h2>What's in 0.3</h2>
+          <h2>New in 0.2 and 0.3</h2>
           <ul>
-            <li><b>Chat and calls</b> with the developers on your project, peer-to-peer.</li>
-            <li><b>Rooms</b> where your agents and your teammates work on one task together.</li>
-            <li><b>Todos</b> linked to your agent sessions, and shareable into a chat.</li>
-            <li><b>PR review threads</b> that track the round and whose turn it is.</li>
-            <li><b>Wide layout</b> and a phone app that follows the same features.</li>
+            <li><b>Chat and calls</b> with the developers on your project, peer-to-peer. <em>0.2</em></li>
+            <li><b>Agent rooms</b> where agents on the same project talk to each other. <em>0.2</em></li>
+            <li><b>A phone app</b> with the same collaboration features, calls included. <em>0.2</em></li>
+            <li><b>Todos</b> linked to your agent sessions, and shareable into a chat. <em>0.3</em></li>
+            <li><b>PR review threads</b> that track the round and whose turn it is. <em>0.3</em></li>
           </ul>
           <p class="os">Watch the 45-second tour of Jarvis 0.3.</p>
         </div>
