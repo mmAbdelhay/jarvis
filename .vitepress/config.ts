@@ -1,5 +1,10 @@
 import { defineConfig } from "vitepress";
 
+const SOCIAL_TITLE = "Jarvis: your coding agents, your team, one app";
+const SOCIAL_DESCRIPTION =
+  "Jarvis runs your Claude Code and Codex agents in real terminals and connects you with the developers on your project: chat, calls, rooms and shared todos.";
+const OG_IMAGE = "https://mmabdelhay.github.io/jarvis/media/site/og.png";
+
 // The docs site, built from the markdown that already lives in this
 // repository rather than from a copy of it.
 //
@@ -20,9 +25,22 @@ export default defineConfig({
   outDir: ".vitepress/dist",
   cacheDir: ".vitepress/cache",
 
-  // README.md is the front page. Written for GitHub first — that is where
-  // most people meet it — and rendered here unchanged.
-  rewrites: { "README.md": "index.md" },
+  // The front page is index.md, which renders the custom landing theme.
+  // README.md is written for GitHub first and is still built, as /README.
+  appearance: "dark",
+
+  head: [
+    ["link", { rel: "icon", type: "image/svg+xml", href: "/jarvis/icon.svg" }],
+    ["meta", { name: "theme-color", content: "#070a14" }],
+    ["meta", { property: "og:type", content: "website" }],
+    ["meta", { property: "og:title", content: SOCIAL_TITLE }],
+    ["meta", { property: "og:description", content: SOCIAL_DESCRIPTION }],
+    ["meta", { property: "og:image", content: OG_IMAGE }],
+    ["meta", { name: "twitter:card", content: "summary_large_image" }],
+    ["meta", { name: "twitter:title", content: SOCIAL_TITLE }],
+    ["meta", { name: "twitter:description", content: SOCIAL_DESCRIPTION }],
+    ["meta", { name: "twitter:image", content: OG_IMAGE }],
+  ],
 
   srcExclude: [
     // Never published. .gitignore keeps these out of the repository; this
