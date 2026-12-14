@@ -1,0 +1,114 @@
+---
+title: Your first 30 minutes
+description: A hands-on tutorial that takes you from an empty Jarvis to an agent, a commit, a todo, a paired phone and a shared task.
+---
+
+# Your first 30 minutes
+
+This tutorial walks you through the everyday loop in nine steps: add a project, start an agent, talk to it, open a Workspace tab, commit, track the work as a todo, pair your phone, invite a colleague and share a task. It is for someone who has just [installed Jarvis](install.md) and finished the welcome wizard. Each step ends with a checkpoint, so you know it worked before you move on. Steps 7 to 9 are optional.
+
+You need a coding-agent command-line tool such as `claude` installed and signed in, and a git project on disk that you do not mind an agent reading.
+
+## Step 1: Add a project
+
+If you added projects in the welcome wizard, skip to the checkpoint.
+
+1. Open **Settings** and go to **Projects**.
+2. Press **+ Add project**. Give it a short name (`acme`) and press **Browse…** to pick its folder.
+3. Settings writes the change when you leave the field. If a **Restart Jarvis** button appears, press it.
+
+<!-- shot: first-30-add-project | Settings, Projects section, with one project row (name and folder path) and the + Add project button -->
+
+**Checkpoint.** Open the **Dashboard**. Your project is a card in the centre, with small buttons to open a terminal, editor, browser or Docker tab in it.
+
+## Step 2: Start an agent and watch it on the Dashboard
+
+Jarvis starts agents when you ask the brain to. On the Dashboard, type into the box at the bottom, which says "Type, or press ⌥Space to talk":
+
+```text
+start claude on acme and ask it to list the top-level files and say what each is for
+```
+
+Use your own project name and agent. The brain resolves the project and the agent against what is configured, starts the session, and gives the agent its first instruction.
+
+<!-- shot: first-30-dashboard-session | Dashboard with one running session listed under Sessions and the project card showing it running -->
+
+**Checkpoint.** The **Sessions** card lists a new row with the agent, the project and its state. When the agent stops to ask permission, the row shows its question with one button per option. Answer it there, or open the **Session** route and answer in the terminal. See [Dashboard](../guide/dashboard.md) and [Agents and sessions](../guide/agents-and-sessions.md).
+
+## Step 3: Talk with ⌥Space
+
+Press **⌥Space** from anywhere and say "what is running?". Press **⌥⇧Space** to stop listening.
+
+- On Linux and Windows the talk key is Alt+Space (on Windows Jarvis uses Ctrl+Shift+Space instead if another app holds Alt+Space, and says so at startup). On Linux under Wayland no app can register a global shortcut, and Jarvis says so at startup. The microphone button beside the box works everywhere.
+- Voice needs Whisper and a model, which the welcome wizard's Voice step installs. Without them the box above still works. See [Voice](../guide/voice.md).
+- Open the **Session** route and click your session. Now ⌥Space talks to that session: the words go to the agent's input. A badge in the corner says so.
+
+**Checkpoint.** You see what you said, and Jarvis's answer, in the Dashboard's conversation panel. On the Session route, what you said reaches the agent.
+
+## Step 4: Open a Workspace tab
+
+1. On the Dashboard, press the terminal button on your project's card.
+2. Jarvis opens a Terminal tab in that project's folder. The tab strip is per project.
+3. Press the browser button on the project card to open a web page tab beside it. Try the editor button too, if you installed code-server.
+
+**Checkpoint.** You have two tabs side by side in one project: a shell in the project folder and a web page. Each command in the terminal is a block you can collapse or copy. See [Workspace tabs](../guide/workspace-tabs.md) and [Terminal](../guide/terminal.md).
+
+## Step 5: Review and commit in Changes
+
+Let the agent change a file first (ask it to add a line to the README), then:
+
+1. Open **Changes**. It shows the working tree of the session's project.
+2. Click a file to see its diff, side by side or unified.
+3. Stage what you want, write a **Commit message…** and press **Commit**.
+
+<!-- shot: first-30-changes-commit | Changes route with a file list on the left, a side-by-side diff, and the commit message box and Commit button -->
+
+**Checkpoint.** The file list empties and `git log` in your Terminal tab shows the new commit. **Push** and **Pull request** are in the row above the diff, when you want them. See [Changes](../guide/changes.md).
+
+## Step 6: Add a todo and link it to the session
+
+1. Open the **Session** route and click your session.
+2. Press **Add to todo**. Choose **New point from this session**. Jarvis creates a point in the project's list, titled from the session's summary and linked to it. The same menu has **Link a session** options for a point that already exists.
+3. Open **Todos**. Find the point. You can also quick-add one with a line like `Fix login #payments !p1 due fri`.
+
+<!-- shot: first-30-todos-linked | Todos page with a point that shows its linked session -->
+
+**Checkpoint.** The point is in Todos, and the **Add to todo** menu on the session says "Linked to:" with its title. See [Todos](../guide/todos.md).
+
+## Step 7: Pair the phone
+
+1. On the laptop, open **Settings → Remote access**. Set an **Owner account** password of at least 12 characters. The bridge stays off without one.
+2. Turn on **allow remote access**. Under **reachable on**, pick **Local Wi-Fi** or **Tailscale** so the phone can reach the laptop. Press **Restart Jarvis** if Settings shows it.
+3. Install `jarvis-mobile-<version>.apk` on the phone. Under **Pair a device** the laptop shows a QR code and a link. Scan the QR code with the app, or paste the link. **New code** makes a fresh one if it expires.
+4. The phone shows the host and the last 4 characters of the certificate's fingerprint. Check they match the laptop, approve there, then approve the laptop's own confirmation dialog.
+5. Sign in on the phone with the owner password.
+
+<!-- shot: first-30-remote-pairing | Settings, Remote access, with the QR code and fingerprint tail beside the bridge switch -->
+
+**Checkpoint.** The phone's Dashboard shows your projects, live CPU and memory, and your session. Tap the session to see its terminal. See [Phone app](../guide/phone-app.md) and [Remote access](../guide/remote-access.md#owner-login).
+
+## Step 8: Sign in to People and invite a colleague
+
+1. Open **Settings → Collaboration** and press **Sign in with GitHub**. Enter the code it shows at `github.com/login/device` and approve.
+2. Open **People → Add person** and go to the **Invite link** tab. Choose how long the link lasts (1 hour, 1 day or 7 days) and create it.
+3. Send the link to your colleague. They paste it into their Jarvis, which checks it against your public GitHub account, then press **Ask to connect**.
+4. You get the request in the **Inbox** (the bell in the top bar). Approve it.
+
+**Checkpoint.** Your colleague shows up in the People list with a presence dot, and a chat thread opens. Send "hello". See [People and chat](../guide/people-and-chat.md). Your colleague needs the same Jarvis version.
+
+## Step 9: Share a todo into the chat
+
+1. In **Todos**, open your point and choose **Share with…**.
+2. Pick the conversation with your colleague. Optionally pick an assignee, and who owns the point (you, by default).
+
+**Checkpoint.** The chat shows the point as a task card with its status and sub-tasks, and your colleague sees it in their own Todos, marked "from" you. See [Shared todos and PR threads](../guide/shared-todos-and-pr-threads.md).
+
+## Where to go next
+
+- [Agents and sessions](../guide/agents-and-sessions.md): routing, worktrees, resuming.
+- [Workspace tabs](../guide/workspace-tabs.md): Editor, Database, Cluster, Docker and API.
+- [Rooms](../guide/rooms.md): let your agents talk to a colleague's.
+- [Calls](../guide/calls.md): voice, video and screen share.
+- [Background daemon](../guide/background-daemon.md): keep agents running after you quit.
+- [Configuration](../guide/configuration.md): every key of `jarvis.yaml`.
+- [FAQ](faq.md) and [Troubleshooting](../guide/troubleshooting.md).

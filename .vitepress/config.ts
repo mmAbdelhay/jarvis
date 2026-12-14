@@ -72,34 +72,94 @@ export default defineConfig({
 
   themeConfig: {
     nav: [
-      { text: "Guide", link: "/docs/guide/installation" },
+      { text: "Start here", link: "/docs/start/what-is-jarvis" },
+      { text: "Guide", link: "/docs/guide/dashboard" },
+      { text: "How it works", link: "/docs/how-it-works/overview" },
       { text: "Develop", link: "/docs/develop/architecture" },
       { text: "Changelog", link: "/CHANGELOG" },
       {
         text: "Download",
-        link: "https://github.com/mmAbdelhay/jarvis/releases",
+        link: "https://github.com/mmAbdelhay/jarvis/releases/latest",
       },
     ],
 
     sidebar: [
       {
-        text: "Using it",
+        text: "Start here",
         items: [
-          { text: "Setup on a new machine", link: "/SETUP" },
-          { text: "Installation", link: "/docs/guide/installation" },
-          { text: "Configuration", link: "/docs/guide/configuration" },
-          { text: "The routes", link: "/docs/guide/routes" },
+          { text: "What is Jarvis", link: "/docs/start/what-is-jarvis" },
+          { text: "Install", link: "/docs/start/install" },
+          { text: "Your first 30 minutes", link: "/docs/start/first-30-minutes" },
+          { text: "FAQ", link: "/docs/start/faq" },
+        ],
+      },
+      {
+        text: "Your agents",
+        items: [
+          { text: "Dashboard", link: "/docs/guide/dashboard" },
+          { text: "Agents and sessions", link: "/docs/guide/agents-and-sessions" },
+          { text: "Voice", link: "/docs/guide/voice" },
+          { text: "Terminal", link: "/docs/guide/terminal" },
+          { text: "Changes", link: "/docs/guide/changes" },
+          { text: "Todos", link: "/docs/guide/todos" },
+        ],
+      },
+      {
+        text: "The Workspace",
+        items: [
           { text: "Workspace tabs", link: "/docs/guide/workspace-tabs" },
           { text: "The API client", link: "/docs/guide/api-client" },
+          { text: "The routes", link: "/docs/guide/routes" },
+        ],
+      },
+      {
+        text: "People",
+        items: [
+          { text: "Collaboration overview", link: "/docs/guide/collaboration" },
+          { text: "People and chat", link: "/docs/guide/people-and-chat" },
+          { text: "Calls", link: "/docs/guide/calls" },
+          { text: "Rooms", link: "/docs/guide/rooms" },
+          { text: "Shared todos and PR threads", link: "/docs/guide/shared-todos-and-pr-threads" },
+        ],
+      },
+      {
+        text: "Phone and remote",
+        items: [
+          { text: "Phone app", link: "/docs/guide/phone-app" },
           { text: "Remote access", link: "/docs/guide/remote-access" },
-          { text: "Collaboration", link: "/docs/guide/collaboration" },
+          { text: "Phone notifications", link: "/docs/guide/phone-notifications" },
+        ],
+      },
+      {
+        text: "Running Jarvis",
+        items: [
+          { text: "Setup on a new machine", link: "/SETUP" },
+          { text: "Installation details", link: "/docs/guide/installation" },
+          { text: "Configuration", link: "/docs/guide/configuration" },
           { text: "Background daemon", link: "/docs/guide/background-daemon" },
           { text: "Updates", link: "/docs/guide/updates" },
           { text: "Troubleshooting", link: "/docs/guide/troubleshooting" },
         ],
       },
       {
+        text: "How it works",
+        collapsed: false,
+        items: [
+          { text: "Overview", link: "/docs/how-it-works/overview" },
+          { text: "Core and hosts", link: "/docs/how-it-works/core-and-hosts" },
+          { text: "Identity and trust", link: "/docs/how-it-works/identity-and-trust" },
+          { text: "Networking", link: "/docs/how-it-works/networking" },
+          { text: "Chat delivery", link: "/docs/how-it-works/chat-delivery" },
+          { text: "Shared-todo sync", link: "/docs/how-it-works/shared-todo-sync" },
+          { text: "Rooms", link: "/docs/how-it-works/rooms" },
+          { text: "Remote bridge", link: "/docs/how-it-works/remote-bridge" },
+          { text: "Where data lives", link: "/docs/how-it-works/where-data-lives" },
+          { text: "Security model", link: "/docs/how-it-works/security-model" },
+        ],
+      },
+      {
         text: "Working on it",
+        collapsed: true,
         items: [
           { text: "Architecture", link: "/docs/develop/architecture" },
           { text: "Conventions", link: "/docs/develop/conventions" },
