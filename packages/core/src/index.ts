@@ -44,3 +44,4 @@ export * from "./plans/index.js";
 export * from "./reviews/index.js";
 export * from "./todos/index.js";
 export * from "./workspace/persist.js";
+export type * as tracker from "./tracker/index.js";

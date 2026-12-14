@@ -4,6 +4,9 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   resolve: {
     alias: {
+      "@jarvis/core/tracker": fileURLToPath(
+        new URL("./packages/core/src/tracker/index.ts", import.meta.url),
+      ),
       "@jarvis/core": fileURLToPath(new URL("./packages/core/src/index.ts", import.meta.url)),
       "@jarvis/partyline-host": fileURLToPath(
         new URL("./packages/partyline-host/src/index.ts", import.meta.url),
