@@ -2089,7 +2089,10 @@ describe("collab-peer: chat outbox", () => {
     expect(b.store.outbox()).toEqual([]);
   });
 
-  it("a message queued just as an outbox pass ends is sent at once, not after the back-off", async () => {
+  // A stress test of the outbox: many sends a few microtasks apart all arrive in order. It does not
+  // reproduce the lost flush wake-up by itself (the timing it needs is not reachable from here);
+  // the shared-todos e2e (daemon/shared-todos.e2e.test.ts) is the real regression coverage of it.
+  it("outbox stress: sends a few microtasks apart all arrive, in order, without waiting for the back-off", async () => {
     const net = new Net();
     const a = await withChat(net, "alice");
     const b = await withChat(net, "bob");
