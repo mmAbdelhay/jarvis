@@ -45,6 +45,8 @@ import {
 } from "@jarvis/core";
 import type { DockerConfig, PlanCommentStore, PlanFiles, SnippetLanguage } from "@jarvis/platform";
 import type { TodoService } from "./todo-service.js";
+import type { TrackerHandle } from "./tracker-service.js";
+import { createTrackerHandlers } from "./tracker-ipc.js";
 import { isWithin } from "@jarvis/platform";
 import { randomInt } from "node:crypto";
 import type { AgentAttachResult } from "./agent-attach.js";
@@ -632,6 +634,10 @@ export type DispatchDeps = {
     | "fromMessage"
     | "shareTargets"
   >;
+  // Tracker (Task 9): tracker-service.ts's openTrackerService handle, built
+  // once in compose.ts. Narrowed to the service and the scheduler's refresh —
+  // never onChanged (compose.ts wires it to the broadcaster) nor dispose.
+  tracker: Pick<TrackerHandle, "service" | "refresh">;
   // Keep awake (Task 18): keep-awake.ts's createKeepAwake, built once in
   // compose.ts — narrowed to the two calls its channels make.
   awake: Pick<KeepAwake, "status" | "set">;
@@ -1062,6 +1068,11 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     if (pane === undefined || pane.exited) throw new Error(`${channel}: invalid paneKey`);
     return pane.paneKey;
   }
+
+  // Tracker: every tracker:* argument is parsed with the core zod schemas in
+  // tracker-ipc.ts, and every answer is a TrackerResult — a refusal is data,
+  // never a throw. Each entry below passes on exactly its own arguments.
+  const tracker = createTrackerHandlers(deps.tracker);
 
   const tailnetSwitch = createTailnetSwitch({
     language: deps.language,
@@ -3165,6 +3176,46 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       }
       await deps.openExternal(url);
     },
+
+    "tracker:getSettings": () => tracker.getSettings(),
+    "tracker:updateSettings": ([partial]) => tracker.updateSettings(partial),
+    "tracker:listAccountProfiles": () => tracker.listAccountProfiles(),
+    "tracker:findAccountProfile": ([label]) => tracker.findAccountProfile(label),
+    "tracker:addAccountProfile": ([input]) => tracker.addAccountProfile(input),
+    "tracker:updateAccountProfile": ([id, changes]) => tracker.updateAccountProfile(id, changes),
+    "tracker:removeAccountProfile": ([id]) => tracker.removeAccountProfile(id),
+    "tracker:listGhAccounts": () => tracker.listGhAccounts(),
+    "tracker:setProfileToken": ([id, token]) => tracker.setProfileToken(id, token),
+    "tracker:clearProfileToken": ([id]) => tracker.clearProfileToken(id),
+    "tracker:hasProfileToken": ([id]) => tracker.hasProfileToken(id),
+    "tracker:checkRepositoryAccess": ([id]) => tracker.checkRepositoryAccess(id),
+    "tracker:getRepositoryAccessCheck": ([id]) => tracker.getRepositoryAccessCheck(id),
+    "tracker:disableRepository": ([id]) => tracker.disableRepository(id),
+    "tracker:listRepositories": () => tracker.listRepositories(),
+    "tracker:findRepository": ([reference]) => tracker.findRepository(reference),
+    "tracker:addRepository": ([input]) => tracker.addRepository(input),
+    "tracker:updateRepository": ([id, changes]) => tracker.updateRepository(id, changes),
+    "tracker:setRepositoryEnvironments": ([id, mapping]) =>
+      tracker.setRepositoryEnvironments(id, mapping),
+    "tracker:removeRepository": ([id]) => tracker.removeRepository(id),
+    "tracker:getMirrorStatus": ([id]) => tracker.getMirrorStatus(id),
+    "tracker:listRepositoryBranches": ([id]) => tracker.listRepositoryBranches(id),
+    "tracker:getSyncStatus": ([id]) => tracker.getSyncStatus(id),
+    "tracker:getAllSyncStatus": () => tracker.getAllSyncStatus(),
+    "tracker:listPullRequests": ([id, filter]) => tracker.listPullRequests(id, filter),
+    "tracker:listWorkspaces": () => tracker.listWorkspaces(),
+    "tracker:getDefaultWorkspaceId": () => tracker.getDefaultWorkspaceId(),
+    "tracker:createWorkspace": ([name]) => tracker.createWorkspace(name),
+    "tracker:renameWorkspace": ([id, name]) => tracker.renameWorkspace(id, name),
+    "tracker:getWorkspaceContents": ([id]) => tracker.getWorkspaceContents(id),
+    "tracker:deleteWorkspace": ([id]) => tracker.deleteWorkspace(id),
+    "tracker:resolveWorkspace": ([scope]) => tracker.resolveWorkspace(scope),
+    "tracker:listEnvironments": ([workspaceId]) => tracker.listEnvironments(workspaceId),
+    "tracker:updateEnvironments": ([list, workspaceId]) =>
+      tracker.updateEnvironments(list, workspaceId),
+    "tracker:renameEnvironment": ([from, to, workspaceId]) =>
+      tracker.renameEnvironment(from, to, workspaceId),
+    "tracker:refresh": () => tracker.refresh(),
 
     "todos:snapshot": () => deps.todos.snapshot(),
     "todos:detail": ([idArg]) => deps.todos.detail(todoId("todos:detail", "id", idArg)),

@@ -65,6 +65,9 @@ export type PushChannels = IpcChannels & {
   // Todos: any change to lists, points, comments or links. No payload; the
   // renderer and a paired phone re-read todosSnapshot on receipt.
   "todos:changed": null;
+  // Tracker (Task 9): any write or finished sync cycle. No payload; the window re-reads what it
+  // shows. Desktop-only (D10).
+  "tracker:changed": null;
   // Keep awake (Task 18): the whole status, after it changes — small, and
   // nothing in it is private; the renderer and a paired phone redraw from it.
   "awake:changed": AwakeStatus;
@@ -386,6 +389,43 @@ export const INVOKE_CHANNELS = {
   todosUnshare: "todos:unshare",
   todosFromMessage: "todos:fromMessage",
   todosShareTargets: "todos:shareTargets",
+  // Tracker (Task 9): one channel per TrackerService method, all desktop-only (D10).
+  trackerGetSettings: "tracker:getSettings",
+  trackerUpdateSettings: "tracker:updateSettings",
+  trackerListAccountProfiles: "tracker:listAccountProfiles",
+  trackerFindAccountProfile: "tracker:findAccountProfile",
+  trackerAddAccountProfile: "tracker:addAccountProfile",
+  trackerUpdateAccountProfile: "tracker:updateAccountProfile",
+  trackerRemoveAccountProfile: "tracker:removeAccountProfile",
+  trackerListGhAccounts: "tracker:listGhAccounts",
+  trackerSetProfileToken: "tracker:setProfileToken",
+  trackerClearProfileToken: "tracker:clearProfileToken",
+  trackerHasProfileToken: "tracker:hasProfileToken",
+  trackerCheckRepositoryAccess: "tracker:checkRepositoryAccess",
+  trackerGetRepositoryAccessCheck: "tracker:getRepositoryAccessCheck",
+  trackerDisableRepository: "tracker:disableRepository",
+  trackerListRepositories: "tracker:listRepositories",
+  trackerFindRepository: "tracker:findRepository",
+  trackerAddRepository: "tracker:addRepository",
+  trackerUpdateRepository: "tracker:updateRepository",
+  trackerSetRepositoryEnvironments: "tracker:setRepositoryEnvironments",
+  trackerRemoveRepository: "tracker:removeRepository",
+  trackerGetMirrorStatus: "tracker:getMirrorStatus",
+  trackerListRepositoryBranches: "tracker:listRepositoryBranches",
+  trackerGetSyncStatus: "tracker:getSyncStatus",
+  trackerGetAllSyncStatus: "tracker:getAllSyncStatus",
+  trackerListPullRequests: "tracker:listPullRequests",
+  trackerListWorkspaces: "tracker:listWorkspaces",
+  trackerGetDefaultWorkspaceId: "tracker:getDefaultWorkspaceId",
+  trackerCreateWorkspace: "tracker:createWorkspace",
+  trackerRenameWorkspace: "tracker:renameWorkspace",
+  trackerGetWorkspaceContents: "tracker:getWorkspaceContents",
+  trackerDeleteWorkspace: "tracker:deleteWorkspace",
+  trackerResolveWorkspace: "tracker:resolveWorkspace",
+  trackerListEnvironments: "tracker:listEnvironments",
+  trackerUpdateEnvironments: "tracker:updateEnvironments",
+  trackerRenameEnvironment: "tracker:renameEnvironment",
+  trackerRefresh: "tracker:refresh",
   // Keep awake (Task 18, keep-awake.ts): both remote-legal — a phone may
   // read it and flip it; idleSeconds changes only through Settings' save.
   awakeStatus: "awake:status",
@@ -624,6 +664,7 @@ export const PUSH_CHANNELS = {
   onPlansChanged: "plans:changed",
   onReviewsChanged: "reviews:changed",
   onTodosChanged: "todos:changed",
+  onTrackerChanged: "tracker:changed",
   onAwakeChanged: "awake:changed",
   onTabPlans: "workspace:tabPlans",
   onUpdateState: "update:state",

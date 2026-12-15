@@ -2059,7 +2059,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // are cleared by reviews.dispose() at shutdown.
   reviews.onChanged((prKey) => broadcast.send("reviews:changed", prKey));
   todos.onChanged(() => broadcast.send("todos:changed", null));
-  // Task 9: tracker.onChanged(() => broadcast.send("tracker:changed", null));
+  tracker.onChanged(() => broadcast.send("tracker:changed", null));
   reviews.onNotify((event) => notifier.review(event));
 
   // Keep awake (Task 18): the core decides when the machine must stay
@@ -4337,6 +4337,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     openExternal: (url) => host.openExternal(url),
     reviews,
     todos,
+    tracker,
     awake,
     tailnetPeers,
     claudeView,

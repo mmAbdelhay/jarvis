@@ -34,6 +34,8 @@ const DESKTOP_ONLY = new Set([
   "popout:handover",
   "popout:focusPane",
   "screenshot:result",
+  // D10: the Tracker is desktop-only, its change notice too.
+  "tracker:changed",
   // status:update is forwarded to a phone (latest-only), so it is not listed here.
 ]);
 

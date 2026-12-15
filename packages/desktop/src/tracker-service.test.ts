@@ -2,7 +2,11 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
-import type { RepositorySyncRun, SyncSchedulerTimer } from "@jarvis/core/tracker";
+import {
+  type RepositorySyncRun,
+  ServiceClosedError,
+  type SyncSchedulerTimer,
+} from "@jarvis/core/tracker";
 import { TrackerService, trackerDataDirectory } from "@jarvis/platform/tracker";
 import { MESSAGES } from "./messages.js";
 import {
@@ -227,6 +231,34 @@ describe("openTrackerService with the store open", () => {
     expect(pending.size).toBe(0);
     await expect(handle.refresh()).resolves.toMatchObject({ outcome: "not-running" });
     expect(fake.service.syncAllRepositories).not.toHaveBeenCalled();
+    await handle.dispose();
+  });
+
+  // D8 idle is not the end: a refresh before the first repo synced nothing, and isn't `stopped`.
+  it("answers a refresh after dispose has begun as stopped, without asking the scheduler", async () => {
+    const fake = createFakeService();
+    const handle = await openWith(fake, createManualTimer().timer);
+
+    const disposing = handle.dispose();
+
+    await expect(handle.refresh()).resolves.toEqual({ outcome: "stopped", results: [] });
+    await disposing;
+    await expect(handle.refresh()).resolves.toEqual({ outcome: "stopped", results: [] });
+    expect(fake.service.syncAllRepositories).not.toHaveBeenCalled();
+  });
+
+  it("answers a refresh as stopped once a closed store has ended the scheduler's loop", async () => {
+    const fake = createFakeService([REPO]);
+    const { timer } = createManualTimer();
+    const handle = await openWith(fake, timer);
+    await settle();
+    expect(fake.service.syncAllRepositories).toHaveBeenCalledTimes(1);
+
+    fake.setSync(() => Promise.reject(new ServiceClosedError()));
+    // The cycle that meets the closed store, then every refresh after it.
+    await expect(handle.refresh()).resolves.toEqual({ outcome: "stopped", results: [] });
+    await expect(handle.refresh()).resolves.toEqual({ outcome: "stopped", results: [] });
+    expect(fake.service.syncAllRepositories).toHaveBeenCalledTimes(2);
     await handle.dispose();
   });
 

@@ -105,10 +105,19 @@ export type TrackerApi = Pick<TrackerService, TrackerMethod>;
 /** What `open` gives back: the API plus `close`, which only the handle calls. */
 export type OpenedTracker = TrackerApi & Pick<TrackerService, "close">;
 
+/**
+ * The scheduler has stopped for good: dispose() began, or a closed store (ServiceClosedError)
+ * ended its loop. Unlike `not-running` before the first repo (D8), no later call will sync.
+ */
+export type StoppedSyncCycle = { outcome: "stopped"; results: []; message?: string };
+
+/** What the handle's refresh answers: the scheduler's cycle, or `stopped`. */
+export type TrackerCycle = SyncCycle | StoppedSyncCycle;
+
 export type TrackerHandle = {
   service: TrackerApi;
   /** Runs a sync cycle now or joins the running one; never rejects. */
-  refresh(): Promise<SyncCycle>;
+  refresh(): Promise<TrackerCycle>;
   /**
    * After each cycle that synced a repo or threw, each successful write, and each direct sync or
    * access check however it ended; never after dispose(). Returns the unsubscribe.
@@ -227,9 +236,14 @@ export const openTrackerService = async (deps: OpenTrackerDeps): Promise<Tracker
     timer,
     onError: (error) => log(`tracker: background sync failed: ${errorMessage(error)}`),
   });
+  // Once started, a `not-running` cycle can only mean the scheduler has stopped for good.
+  let schedulerStarted = false;
   const startScheduler = (): void => {
-    if (!disposed) scheduler.start();
+    if (disposed) return;
+    schedulerStarted = true;
+    scheduler.start();
   };
+  const stopped = (): StoppedSyncCycle => ({ outcome: "stopped", results: [] });
 
   const service: Record<string, unknown> = {};
   for (const method of TRACKER_READ_METHODS) {
@@ -268,7 +282,11 @@ export const openTrackerService = async (deps: OpenTrackerDeps): Promise<Tracker
   let disposing: Promise<void> | undefined;
   return {
     service: service as unknown as TrackerApi,
-    refresh: () => scheduler.requestRefresh(),
+    refresh: async () => {
+      if (disposed) return stopped();
+      const cycle = await scheduler.requestRefresh();
+      return cycle.outcome === "not-running" && (schedulerStarted || disposed) ? stopped() : cycle;
+    },
     onChanged: (listener) => {
       listeners.add(listener);
       return () => {
