@@ -30,6 +30,7 @@ import { MESSAGES } from "../../src/messages.js";
 import { createModal } from "../collab-modal.js";
 import type { TrackerViewApi } from "../tracker-view.js";
 import { el, ltr } from "./dom.js";
+import { call } from "./ipc.js";
 import { createEnvironments } from "./feature-environments.js";
 import { createHeader } from "./feature-header.js";
 import type { UnassignedState } from "./feature-link-form.js";
@@ -80,18 +81,6 @@ export type FeatureApi = Pick<
 >;
 
 const SKELETONS = ["tracker-skeleton--title", "tracker-skeleton--block", "tracker-skeleton--tall"];
-
-/** A bridge call that rejected (IPC itself failed) reads as a failed TrackerResult. */
-async function call<T>(run: () => Promise<TrackerResult<T>>): Promise<TrackerResult<T>> {
-  try {
-    return await run();
-  } catch (caught) {
-    return {
-      ok: false,
-      error: { kind: "other", message: caught instanceof Error ? caught.message : String(caught) },
-    };
-  }
-}
 
 const branchOf = (suggestion: OpenSuggestion): string =>
   JSON.stringify([suggestion.repositoryId, suggestion.branchName]);

@@ -10,9 +10,15 @@ import type {
 } from "@jarvis/core/tracker";
 import { MESSAGES } from "../../src/messages.js";
 import type { TrackerViewApi } from "../tracker-view.js";
+import { createAttentionScreen } from "./attention.js";
+import { createCleanupScreen } from "./cleanup.js";
+import { createCompareScreen } from "./compare.js";
 import { el } from "./dom.js";
 import { createFeatureScreen } from "./feature.js";
 import { createMatrixScreen } from "./matrix.js";
+import type { CompareQuery } from "./lib/compare/compare-display.js";
+import type { SortingState } from "./table.js";
+import { createUnassignedScreen } from "./unassigned.js";
 
 /** The rail's entries, in PT's order (catalog §4.1 Left navigation). */
 export type RailScreen =
@@ -32,8 +38,33 @@ export const RAIL_SCREENS: readonly RailScreen[] = [
   "approvals",
 ];
 
-/** PT's routes: a rail screen, or `/feature/:ref`, which keeps Matrix lit. */
-export type TrackerRoute = { screen: RailScreen } | { screen: "feature"; ref: string };
+/**
+ * PT `/unassigned?repo=<id>&branch=<name>`: the branch a Needs attention jump asks Unassigned to
+ * highlight, scroll to and focus.
+ */
+export type BranchHighlight = { repositoryId: string; branchName: string };
+
+/**
+ * PT's routes: a rail screen, or `/feature/:ref`, which keeps Matrix lit. Unassigned's highlight
+ * and Compare's query are PT's address query (`?repo=&branch=`, `?a&b&kind&repo&text`). Cleanup's
+ * sort was PT's cleanup store, which a workspace switch left alone: the route carries it here so
+ * the screen made after a switch starts from it.
+ */
+export type TrackerRoute =
+  | { screen: Exclude<RailScreen, "unassigned" | "compare" | "cleanup"> }
+  | { screen: "unassigned"; highlight?: BranchHighlight }
+  | { screen: "compare"; query?: Partial<CompareQuery> }
+  | { screen: "cleanup"; sorting?: SortingState }
+  | { screen: "feature"; ref: string };
+
+/** A move to a rail screen with its query: Unassigned's highlight, Compare's picks and filters. */
+export type NavigateQuery = {
+  highlight?: BranchHighlight;
+  query?: Partial<CompareQuery>;
+};
+
+/** The Settings → Tracker part a screen can open at (settings-tracker.ts's parts). */
+export type TrackerSettingsSection = "environments";
 
 export type ScreenName = TrackerRoute["screen"];
 
@@ -57,8 +88,20 @@ export type ScreenContext = {
   language: "ar" | "en";
   /** Opens a feature's page (a matrix row, a status cell, an attention item). */
   openFeature(ref: string): void;
-  /** Moves to another rail screen. */
-  navigate(screen: RailScreen): void;
+  /**
+   * Moves to another rail screen. `highlight` is Unassigned's query (PT `?repo=&branch=`, a Needs
+   * attention jump); a move without one clears it, as PT's plain `/unassigned` did. `query` is
+   * Compare's (PT `/compare?a=…`); a move without one finds Compare's last query again.
+   */
+  navigate(screen: RailScreen, query?: NavigateQuery): void;
+  /**
+   * PT router.replace: a screen's query changed (Compare's picks and filters, Cleanup's sort).
+   * The view keeps it for that screen, so it survives a workspace switch, and route() reports it
+   * while that screen shows; nothing is mounted or read again.
+   */
+  replaceRoute(route: TrackerRoute): void;
+  /** Opens Jarvis Settings on its Tracker section, at `section` when given. */
+  openSettings(section?: TrackerSettingsSection): void;
   /**
    * The feature page's write moved its address from a branch or PR ref to the feature's id (PT
    * router.replace): the view keeps the same screen, now under that id.
@@ -85,6 +128,11 @@ export type TrackerScreen = {
    * (PT remounted it there): it keeps its filters, sort and open rows, and reads again.
    */
   reload?(): void | Promise<void>;
+  /**
+   * The route moved to this kept screen again (a rail click, a jump with a query): its route,
+   * before any reload. A new screen gets its route from the factory instead.
+   */
+  show?(route: TrackerRoute): void;
   /** The screen is dropped (a workspace switch, another feature ref): stop what it runs. */
   dispose?(): void;
 };
@@ -109,10 +157,10 @@ export const placeholderScreen: ScreenFactory = (context, route) => {
 /** Each screen's module; the later P3 tasks replace these placeholders one by one. */
 export const DEFAULT_SCREENS: Record<ScreenName, ScreenFactory> = {
   matrix: createMatrixScreen,
-  attention: placeholderScreen,
-  unassigned: placeholderScreen,
-  compare: placeholderScreen,
-  cleanup: placeholderScreen,
+  attention: createAttentionScreen,
+  unassigned: createUnassignedScreen,
+  compare: createCompareScreen,
+  cleanup: createCleanupScreen,
   approvals: placeholderScreen,
   feature: createFeatureScreen,
 };

@@ -164,6 +164,8 @@ async function mountMatrix(over: Partial<FakeApi> = {}, language: "ar" | "en" = 
       openFeature,
       navigate: vi.fn(),
       replaceFeatureRef: vi.fn(),
+      replaceRoute: vi.fn(),
+      openSettings: vi.fn(),
       settings: () => view.state.snapshot,
       settingsError: () => view.state.error,
       reloadSettings: reload,

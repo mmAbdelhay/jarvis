@@ -21,11 +21,11 @@ import type {
   Repository,
   RepositoryEnvironmentStatus,
   TrackerError,
-  TrackerResult,
 } from "@jarvis/core/tracker";
 import { MESSAGES } from "../../src/messages.js";
 import type { TrackerViewApi } from "../tracker-view.js";
 import { el, ltr } from "./dom.js";
+import { call, sameError } from "./ipc.js";
 import { createEmptyState, createErrorState } from "./feedback.js";
 import { icon } from "./icons.js";
 import {
@@ -78,18 +78,6 @@ const SKELETON_LINES = 5;
 
 type RepoBox = { label: HTMLLabelElement; box: HTMLInputElement; name: HTMLElement };
 
-/** A bridge call that rejected (IPC itself failed) reads as a failed TrackerResult. */
-async function call<T>(run: () => Promise<TrackerResult<T>>): Promise<TrackerResult<T>> {
-  try {
-    return await run();
-  } catch (caught) {
-    return {
-      ok: false,
-      error: { kind: "other", message: caught instanceof Error ? caught.message : String(caught) },
-    };
-  }
-}
-
 /** Key order differs between filters built in different places (PT matrix-store sameFilter). */
 function sameFilter(left: MatrixFilter, right: MatrixFilter): boolean {
   const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
@@ -100,9 +88,6 @@ function sameFilter(left: MatrixFilter, right: MatrixFilter): boolean {
 
 /** FSI … PDI: a name from git or GitHub can't reorder the text around it (an Arabic label). */
 const isolate = (text: string): string => `\u2068${text}\u2069`;
-
-const sameError = (left: TrackerError | undefined, right: TrackerError | undefined): boolean =>
-  left?.kind === right?.kind && left?.message === right?.message;
 
 const cellFor = (row: MatrixRow, environment: string): FeatureEnvironmentStatus | undefined =>
   row.status?.environments.find((cell) => cell.environment === environment);

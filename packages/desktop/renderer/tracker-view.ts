@@ -7,11 +7,13 @@ import {
   DEFAULT_SCREENS,
   RAIL_SCREENS,
   type RailScreen,
+  type NavigateQuery,
   type ScreenContext,
   type ScreenFactory,
   type ScreenName,
   type TrackerRoute,
   type TrackerScreen,
+  type TrackerSettingsSection,
   type TrackerSettingsSnapshot,
 } from "./tracker/screens.js";
 import { currentView } from "./views.js";
@@ -50,13 +52,18 @@ export type TrackerViewApi = Pick<
   | "trackerSetHold"
   | "trackerReleaseHold"
   | "trackerListUnassigned"
+  // Needs attention and Unassigned (tracker/attention.ts, tracker/unassigned.ts).
+  | "trackerCreateFeature"
+  // Compare and Cleanup (tracker/compare.ts, tracker/cleanup.ts).
+  | "trackerCompareEnvironments"
+  | "trackerListCleanup"
   | "onTrackerChanged"
 >;
 
 export type TrackerViewDeps = {
   api: TrackerViewApi;
-  /** Opens Jarvis Settings on its Tracker section. */
-  openSettings(): void;
+  /** Opens Jarvis Settings on its Tracker section, at `section` when a screen asks for one. */
+  openSettings(section?: TrackerSettingsSection): void;
   /** Whether the route is on screen: the 60 s poll skips its tick otherwise. Default: views.ts. */
   isShown?(): boolean;
   language?: "ar" | "en";
@@ -140,6 +147,11 @@ async function call<T>(run: () => Promise<Result<T>>): Promise<Result<T>> {
       error: { kind: "other", message: caught instanceof Error ? caught.message : String(caught) },
     };
   }
+}
+
+/** A route's copy, its query too, so no caller can change the view's. */
+function cloneRoute(route: TrackerRoute): TrackerRoute {
+  return structuredClone(route);
 }
 
 export function initTracker(deps: TrackerViewDeps): TrackerView {
@@ -584,7 +596,14 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
     api,
     language,
     openFeature: (ref) => showRoute({ screen: "feature", ref }),
-    navigate: (screen) => showRoute({ screen }),
+    navigate: (screen, query = {}) => showRoute(railRoute(screen, query)),
+    replaceRoute: (next) => {
+      if (next.screen !== "compare" && next.screen !== "cleanup") return;
+      lastRoutes.set(next.screen, cloneRoute(next));
+      // A late write after the user left (a search that paused) never moves the route back.
+      if (route.screen === next.screen) route = cloneRoute(next);
+    },
+    openSettings: (section) => deps.openSettings(section),
     replaceFeatureRef: (ref) => {
       // The same page, under its id now: kept, not made again (PT router.replace).
       if (featureScreen === undefined) return;
@@ -596,6 +615,28 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
     settingsError: () => settingsError,
     reloadSettings: () => reload(),
   };
+  /**
+   * Compare's query and Cleanup's sort as their screens last wrote them (PT's address and cleanup
+   * store): a plain rail move and the screen made after a workspace switch start from them.
+   */
+  const lastRoutes = new Map<"compare" | "cleanup", TrackerRoute>();
+  function railRoute(screen: RailScreen, query: NavigateQuery): TrackerRoute {
+    if (screen === "unassigned") {
+      return query.highlight === undefined
+        ? { screen }
+        : { screen, highlight: { ...query.highlight } };
+    }
+    if (screen === "compare" && query.query !== undefined) {
+      const next: TrackerRoute = { screen, query: { ...query.query } };
+      lastRoutes.set(screen, cloneRoute(next));
+      return next;
+    }
+    if (screen === "compare" || screen === "cleanup") {
+      const last = lastRoutes.get(screen);
+      return last === undefined ? { screen } : cloneRoute(last);
+    }
+    return { screen };
+  }
   /** One per rail screen ever shown, and the last feature page; kept off screen for their state. */
   const railScreens = new Map<RailScreen, TrackerScreen>();
   let featureScreen: { ref: string; screen: TrackerScreen } | undefined;
@@ -638,6 +679,8 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
           ? featureScreen.screen
           : undefined
         : railScreens.get(next.screen);
+    // A kept screen takes its route's query (Unassigned's highlight) before it reads again.
+    if (kept !== undefined && !disposed) kept.show?.(next);
     renderBody();
     if (kept !== undefined && previous.screen !== next.screen && !disposed) void kept.reload?.();
   }
@@ -700,7 +743,7 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
   for (const name of RAIL_SCREENS) {
     const item = el("button", "tracker-rail-item", T.section(name));
     item.type = "button";
-    item.addEventListener("click", () => showRoute({ screen: name }));
+    item.addEventListener("click", () => showRoute(railRoute(name, {})));
     railItems.set(name, item);
     railList.append(item);
   }
@@ -771,6 +814,6 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
   return {
     refresh: reload,
     showFeature: (ref) => showRoute({ screen: "feature", ref }),
-    route: () => ({ ...route }),
+    route: () => cloneRoute(route),
   };
 }

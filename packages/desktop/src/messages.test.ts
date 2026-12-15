@@ -1456,3 +1456,190 @@ describe("Tracker screen tables", () => {
     expect(E.tryAgain).toBe("Try again");
   });
 });
+
+// The Compare and Cleanup screens (renderer/tracker/compare.ts, cleanup.ts; P3 T5): same rule as
+// the Tracker screen tables above, every entry filled in with a sample of its own.
+describe("Tracker compare and cleanup tables", () => {
+  const SAMPLES: Record<string, unknown[]> = {
+    gone: ["staging"],
+    hint: ["uat", "master"],
+    environmentGone: ["staging"],
+    repoGone: ["acme/web"],
+    sectionTitle: ["inANotB", "uat", "master"],
+    sectionEmpty: ["heldOrNotTargeted", "uat", "master"],
+    sectionCount: [3],
+    bothSides: ["uat", "master"],
+    noMatchTitle: ["Portal UI"],
+    reasonLabel: ["inactive"],
+    reasonDescription: ["merged-everywhere"],
+    idleDays: [45],
+    count: [12],
+    pullRequestNumbers: [[12, 14]],
+    fromIt: ["#12"],
+    intoIt: ["#14"],
+  };
+  const tables = {
+    trackerCompareUi: MESSAGES.trackerCompareUi,
+    trackerCleanupUi: MESSAGES.trackerCleanupUi,
+  };
+  const cases = Object.entries(tables).flatMap(([name, table]) =>
+    Object.keys(table("en")).map((key) => [name, key] as const),
+  );
+
+  it.each(cases)("%s.%s has a distinct Arabic and English form", (name, key) => {
+    const table = tables[name as keyof typeof tables];
+    const read = (language: "ar" | "en"): string => {
+      const entry = (table(language) as Record<string, unknown>)[key];
+      return String(
+        typeof entry === "function"
+          ? (entry as (...args: unknown[]) => unknown)(...(SAMPLES[key] ?? ["x", "y"]))
+          : entry,
+      );
+    };
+    expect(read("en")).not.toBe("");
+    expect(read("ar")).not.toBe("");
+    expect(read("ar")).not.toBe(read("en"));
+  });
+
+  it("words every compare section apart in both languages", () => {
+    for (const language of ["ar", "en"] as const) {
+      const C = MESSAGES.trackerCompareUi(language);
+      const titles = (["inANotB", "inBNotA", "heldOrNotTargeted", "unknown"] as const).map(
+        (section) => C.sectionTitle(section, "uat", "master"),
+      );
+      expect(new Set(titles).size).toBe(4);
+    }
+  });
+
+  it("isolates names in Arabic and keeps PR Tracker's English", () => {
+    const iso = (text: string): string => `⁨${text}⁩`;
+    const A = MESSAGES.trackerCompareUi("ar");
+    expect(A.sectionTitle("inANotB", "uat", "master")).toBe(
+      `في ${iso("uat")}، وليس في ${iso("master")}`,
+    );
+    expect(A.environmentGone("staging")).toContain(iso("staging"));
+    expect(MESSAGES.trackerCleanupUi("ar").noMatchTitle("Portal UI")).toContain(iso("Portal UI"));
+    const C = MESSAGES.trackerCompareUi("en");
+    expect(C.hint("uat", "master")).toBe(
+      "What reaches master if uat is promoted, and what master has that uat doesn’t.",
+    );
+    expect(C.environmentGone(undefined)).toBe("The environment no longer exists");
+    expect(MESSAGES.trackerCleanupUi("en").noMatchTitle("Portal UI")).toBe(
+      "No stale branches in Portal UI",
+    );
+  });
+
+  it("writes Arabic counts in Arabic digits", () => {
+    expect(MESSAGES.trackerCompareUi("ar").sectionCount(12)).toBe("(١٢)");
+    const L = MESSAGES.trackerCleanupUi("ar");
+    expect(L.idleDays(11)).toBe("١١ يومًا");
+    expect(L.count(7)).toBe("٧");
+    expect(L.pullRequestNumbers([3])).toBe("#٣");
+  });
+});
+
+// Needs attention and Unassigned (renderer/tracker/attention.ts, unassigned.ts; P3 T4): every
+// entry has both lanes and they differ; counts in Arabic digits; names isolated in Arabic.
+describe("Tracker attention and unassigned tables", () => {
+  const SAMPLES: Record<string, unknown[]> = {
+    groupCount: [3],
+    total: [3],
+    selected: [3],
+    joinHint: [3],
+    linkedAll: [3, "F-0001"],
+    linkedNone: [2, "F-0001"],
+    linkedSome: [1, 3, 2, "F-0001"],
+    outcome: ["backend", "feature/a", null],
+    createFailed: ["boom", true],
+    linkSubmit: [3],
+  };
+  const tables = {
+    trackerAttentionScreenUi: MESSAGES.trackerAttentionScreenUi,
+    trackerUnassignedUi: MESSAGES.trackerUnassignedUi,
+  };
+  const cases = Object.entries(tables).flatMap(([name, table]) =>
+    Object.keys(table("en")).map((key) => [name, key] as const),
+  );
+
+  it.each(cases)("%s.%s has a distinct Arabic and English form", (name, key) => {
+    const table = tables[name as keyof typeof tables];
+    const read = (language: "ar" | "en"): string => {
+      const entry = (table(language) as Record<string, unknown>)[key];
+      return String(
+        typeof entry === "function"
+          ? (entry as (...args: unknown[]) => unknown)(...(SAMPLES[key] ?? ["x", "y"]))
+          : entry,
+      );
+    };
+    expect(read("en")).not.toBe("");
+    expect(read("ar")).not.toBe("");
+    expect(read("ar")).not.toBe(read("en"));
+  });
+
+  it("keeps PR Tracker's English", () => {
+    const U = MESSAGES.trackerUnassignedUi("en");
+    expect(U.joinHint(1)).toBe(
+      "The branch joins as main branches; other roles are set on the feature's page.",
+    );
+    expect(U.joinHint(2)).toBe(
+      "The 2 branches join as main branches; other roles are set on the feature's page.",
+    );
+    expect(U.linkSubmit(1)).toBe("Link 1 branch");
+    expect(U.linkSubmit(4)).toBe("Link 4 branches");
+    expect(MESSAGES.trackerAttentionScreenUi("en").showInUnassigned("feature/x")).toBe(
+      "Show feature/x in Unassigned",
+    );
+  });
+
+  it("writes Arabic counts in Arabic digits", () => {
+    const U = MESSAGES.trackerUnassignedUi("ar");
+    for (const text of [
+      U.total(12),
+      U.selected(12),
+      U.linkSubmit(12),
+      U.linkedSome(4, 12, 8, "F"),
+      MESSAGES.trackerAttentionScreenUi("ar").groupCount(12),
+    ]) {
+      expect(text).not.toMatch(/[0-9]/);
+    }
+    expect(U.selected(12)).toContain("١٢");
+  });
+
+  it("counts the branches in Arabic with the singular, dual, plural and accusative forms", () => {
+    const U = MESSAGES.trackerUnassignedUi("ar");
+    const rest = "؛ تُضبط الأدوار الأخرى في صفحة الميزة.";
+    expect(U.joinHint(1)).toBe(`ينضم الفرع فرعًا رئيسيًا${rest}`);
+    expect(U.joinHint(2)).toBe(`ينضم الفرعان فرعين رئيسيين${rest}`);
+    expect(U.joinHint(3)).toBe(`ينضم ٣ فروع فروعًا رئيسية${rest}`);
+    expect(U.joinHint(11)).toBe(`ينضم ١١ فرعًا فروعًا رئيسية${rest}`);
+    const iso = (text: string): string => `⁨${text}⁩`;
+    expect(U.linkedAll(1, "F-1")).toBe(`رُبط فرع واحد بـ ${iso("F-1")}.`);
+    expect(U.linkedAll(2, "F-1")).toBe(`رُبط فرعان بـ ${iso("F-1")}.`);
+    expect(U.linkedAll(3, "F-1")).toBe(`رُبطت ٣ فروع بـ ${iso("F-1")}.`);
+    expect(U.linkedAll(11, "F-1")).toBe(`رُبطت ١١ فرعًا بـ ${iso("F-1")}.`);
+  });
+
+  it("names Unassigned one way in Arabic: the rail, the title and the jump", () => {
+    const term = "غير المُسندة";
+    expect(MESSAGES.trackerRouteUi("ar").section("unassigned")).toBe(term);
+    expect(MESSAGES.trackerUnassignedUi("ar").title).toBe(term);
+    expect(MESSAGES.trackerAttentionScreenUi("ar").unassignedLink).toBe(term);
+    expect(MESSAGES.trackerAttentionScreenUi("ar").showInUnassigned("x")).toContain(term);
+  });
+
+  it("isolates each branch, repo and feature id in Arabic sentences", () => {
+    const iso = (text: string): string => `⁨${text}⁩`;
+    const U = MESSAGES.trackerUnassignedUi("ar");
+    expect(U.selectBranch("backend", "feature/x")).toBe(
+      `حدّد ${iso("backend")} ${iso("feature/x")}`,
+    );
+    expect(U.waitForSuggestion("feature/x")).toContain(iso("feature/x"));
+    expect(U.created("F-0042")).toContain(iso("F-0042"));
+    expect(U.outcome("backend", "feature/x", null)).toBe(
+      `${iso("backend")} ${iso("feature/x")}: رُبط`,
+    );
+    expect(MESSAGES.trackerAttentionScreenUi("ar").showInUnassigned("feature/x")).toContain(
+      iso("feature/x"),
+    );
+  });
+});

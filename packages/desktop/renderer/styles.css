@@ -10534,3 +10534,136 @@ button.todos-tw:hover { color: var(--text); }
 .tracker-feature-dialog-title { margin: 0; font-size: 15px; font-weight: 700; color: var(--text); }
 .tracker-feature-dialog-body p { margin: 0 0 var(--s2); font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
 .tracker-feature-dialog .tracker-feature-actions { justify-content: flex-end; }
+
+/* Tracker: compare + cleanup (P3 T5; PT views/compare/compare-view.vue, components/compare/**,
+   views/cleanup/cleanup-view.vue, components/cleanup/cleanup-table.vue). Read only: the delete
+   and restore parts of Cleanup are P4. */
+.tracker-compare,
+.tracker-cleanup { display: flex; flex-direction: column; gap: var(--s4); }
+.tracker-compare .tracker-pane-title,
+.tracker-cleanup .tracker-pane-title { margin: 0; }
+.tracker-compare-upper,
+.tracker-compare-lower,
+.tracker-compare-failed,
+.tracker-compare-shown { display: flex; flex-direction: column; gap: var(--s4); }
+.tracker-compare-lower:empty { display: none; }
+.tracker-compare-failed { align-items: flex-start; }
+.tracker-compare-failed > div:first-child { align-self: stretch; }
+.tracker-compare-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s3); }
+.tracker-compare-picker { min-width: 8rem; }
+.tracker-compare-search { width: 14rem; }
+.tracker-btn--icon { justify-content: center; width: 32px; padding: 0; }
+.tracker-compare-hint,
+.tracker-cleanup-hint { margin: 0; font-size: 13px; color: var(--text-muted); }
+.tracker-compare-status,
+.tracker-cleanup-status { margin: 0; font-size: 13px; color: var(--text-muted); }
+.tracker-compare-status:empty,
+.tracker-cleanup-status:empty { display: none; }
+.tracker-compare-same { margin: 0; font-size: 13px; color: var(--bad-text); }
+.tracker-compare-loading,
+.tracker-cleanup-loading { display: flex; flex-direction: column; gap: var(--s2); }
+.tracker-compare-skeleton { height: 40px; }
+.tracker-compare-sections { display: flex; flex-direction: column; gap: var(--s5); }
+.tracker-compare-sections--dim { opacity: 0.6; }
+.tracker-compare-section { display: flex; flex-direction: column; gap: var(--s2); }
+.tracker-compare-section-heading { display: flex; align-items: baseline; gap: var(--s2); margin: 0; font-size: 14px; font-weight: 600; color: var(--text); }
+.tracker-compare-section-count { font-size: 13px; font-weight: 400; color: var(--text-muted); }
+.tracker-compare-section-empty { margin: 0; font-size: 13px; color: var(--text-muted); }
+.tracker-compare-section-table { overflow-x: auto; }
+/* Fixed widths, the same in every section, so the columns line up between the tables. */
+.tracker-compare-table { width: 100%; min-width: 0; table-layout: fixed; }
+.tracker-compare-col-id { width: 6rem; }
+.tracker-compare-col-kind { width: 7rem; }
+.tracker-compare-col-env { width: 12rem; }
+.tracker-compare-col-side { width: 10rem; }
+.tracker-compare-table th { overflow: hidden; text-overflow: ellipsis; }
+.tracker-compare-truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tracker-compare-env-cell,
+.tracker-compare-side-cell { white-space: normal; }
+.tracker-compare-id,
+.tracker-cleanup-feature { font-family: var(--font-mono); font-size: 12px; color: var(--accent-text); text-decoration: none; text-underline-offset: 4px; }
+.tracker-compare-id:hover,
+.tracker-cleanup-feature:hover { text-decoration: underline; }
+.tracker-compare-id:focus-visible,
+.tracker-cleanup-feature:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tracker-cleanup-repo { width: 14rem; }
+.tracker-cleanup-content { display: flex; flex-direction: column; gap: var(--s3); }
+.tracker-cleanup-rows { overflow-x: auto; }
+/* No min-width: max-content here: the table fits the pane and the long text columns wrap. */
+.tracker-cleanup-table { width: 100%; min-width: 0; }
+.tracker-cleanup-table td { vertical-align: top; }
+.tracker-cleanup-branch { font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; }
+.tracker-cleanup-reasons { display: inline-flex; flex-wrap: wrap; gap: var(--s1); }
+.tracker-cleanup-nowrap { white-space: nowrap; }
+.tracker-cleanup-small { font-size: 12px; }
+.tracker-cleanup-line { display: block; }
+.tracker-cleanup-muted { color: var(--text-muted); }
+.tracker-cleanup-detail { min-width: 12rem; max-width: 28rem; font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; white-space: normal; }
+
+/* Tracker: attention + unassigned (P3 T4; PT views/attention, views/unassigned,
+   components/attention/**, components/unassigned/**). Logical properties throughout, so both
+   screens mirror in Arabic; names stay left to right (bdi dir=ltr). */
+.tracker-attention,
+.tracker-unassigned { display: flex; flex-direction: column; gap: var(--s4); }
+.tracker-attention-title:focus-visible,
+.tracker-unassigned-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tracker-attention-orphaned:empty { display: none; }
+.tracker-attention-orphaned-list,
+.tracker-unassigned-orphaned { display: flex; flex-direction: column; gap: var(--s1); margin: 0; padding-inline-start: var(--s4); font-size: 13px; color: var(--bad-text); }
+.tracker-attention-groups { display: flex; flex-direction: column; gap: var(--s5); }
+.tracker-attention-group { display: flex; flex-direction: column; gap: var(--s2); }
+.tracker-attention-group-title { display: flex; align-items: baseline; gap: var(--s2); margin: 0; font-size: 16px; font-weight: 600; color: var(--text); }
+.tracker-attention-group-count { font-size: 13px; font-weight: 400; color: var(--text-muted); }
+.tracker-attention-items,
+.tracker-unassigned-list { display: flex; flex-direction: column; gap: var(--s2); margin: 0; padding: 0; list-style: none; }
+.tracker-attention-item,
+.tracker-unassigned-row { display: flex; flex-direction: column; gap: var(--s1); padding: var(--s3); border: 1px solid var(--hairline); border-radius: 10px; font-size: 13px; color: var(--text-secondary); }
+.tracker-attention-item-top { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s1) var(--s3); }
+.tracker-attention-detail { flex: 1; min-width: 0; margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.tracker-attention-jump { display: inline-flex; flex-shrink: 0; align-items: center; gap: var(--s1); color: var(--info-text); text-decoration: none; text-underline-offset: 4px; }
+.tracker-attention-jump:hover { text-decoration: underline; }
+.tracker-attention-jump:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
+.tracker-attention-jump-icon:dir(rtl) { transform: scaleX(-1); }
+.tracker-attention-place,
+.tracker-attention-facts,
+.tracker-unassigned-facts { display: flex; flex-wrap: wrap; gap: 0 var(--s2); margin: 0; font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
+.tracker-attention-branch,
+.tracker-unassigned-branch,
+.tracker-unassigned-sha { font-family: var(--font-mono); overflow-wrap: anywhere; }
+.tracker-attention-suggestions,
+.tracker-unassigned-suggestions { display: flex; flex-direction: column; gap: var(--s2); padding-block-start: var(--s1); }
+.tracker-attention-loading,
+.tracker-unassigned-loading { display: flex; flex-direction: column; gap: var(--s2); }
+.tracker-attention-skeleton { height: 48px; }
+.tracker-unassigned-skeleton { height: 64px; }
+.tracker-suggestion { display: flex; flex-direction: column; gap: var(--s1); }
+.tracker-suggestion--card { padding: var(--s2); border: 1px solid var(--hairline-soft); border-radius: 8px; }
+.tracker-suggestion-where { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.tracker-suggestion-evidence { display: flex; flex-wrap: wrap; gap: 0 var(--s2); margin: 0; font-size: 12px; color: var(--text-muted); }
+.tracker-suggestion-detail { overflow-wrap: anywhere; }
+.tracker-suggestion-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.tracker-unassigned-subtitle { margin: 0; font-size: 13px; color: var(--text-muted); }
+.tracker-unassigned-results { display: flex; flex-direction: column; gap: var(--s1); font-size: 13px; }
+.tracker-unassigned-results:empty { display: none; }
+.tracker-unassigned-announcement { margin: 0; font-weight: 500; color: var(--text); }
+.tracker-unassigned-outcomes { display: flex; flex-direction: column; gap: 2px; margin: 0; padding-inline-start: var(--s4); color: var(--text-muted); }
+.tracker-unassigned-outcome--failed { color: var(--bad-text); }
+.tracker-unassigned-list-block { display: flex; flex-direction: column; gap: var(--s3); }
+.tracker-unassigned-select-all { display: flex; align-items: center; gap: var(--s3); padding-inline: var(--s3); font-size: 13px; color: var(--text); }
+.tracker-unassigned-row--highlighted { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.tracker-unassigned-row-label { display: flex; align-items: baseline; gap: var(--s3); cursor: pointer; }
+.tracker-unassigned-check { flex-shrink: 0; align-self: center; }
+.tracker-unassigned-names { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s2); min-width: 0; }
+.tracker-unassigned-repo { color: var(--text-secondary); }
+.tracker-unassigned-branch { font-weight: 500; color: var(--text); }
+.tracker-unassigned-row-body,
+.tracker-unassigned-suggestions { padding-inline-start: calc(var(--s3) + 16px + var(--s1)); }
+.tracker-unassigned-row-body { display: flex; flex-direction: column; gap: var(--s1); }
+.tracker-unassigned-none { margin: 0; font-size: 12px; color: var(--text-muted); }
+.tracker-unassigned-bar { position: sticky; top: 0; z-index: 10; display: flex; flex-direction: column; gap: var(--s3); padding: var(--s3); border: 1px solid var(--hairline); border-radius: 10px; background: var(--surface-alt); }
+.tracker-unassigned-bar-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.tracker-unassigned-bar-count { margin: 0; margin-inline-end: auto; font-size: 13px; font-weight: 500; color: var(--text); }
+.tracker-unassigned-panel-slot:empty { display: none; }
+.tracker-unassigned-panel { display: flex; flex-direction: column; gap: var(--s3); max-width: 42rem; }
+.tracker-unassigned-options { max-height: 16rem; overflow: auto; }
+.tracker-btn--secondary { border-color: var(--border); background: var(--selected); }

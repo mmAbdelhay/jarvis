@@ -157,6 +157,20 @@ function fakeApi(over: Partial<State> = {}) {
     trackerSetHold: vi.fn<TrackerViewApi["trackerSetHold"]>(async () => unstubbed()),
     trackerReleaseHold: vi.fn<TrackerViewApi["trackerReleaseHold"]>(async () => unstubbed()),
     trackerListUnassigned: vi.fn<TrackerViewApi["trackerListUnassigned"]>(async () => ok([])),
+    trackerCreateFeature: vi.fn<TrackerViewApi["trackerCreateFeature"]>(async () => unstubbed()),
+    // The Compare and Cleanup screens' reads: nothing to compare, nothing stale.
+    trackerCompareEnvironments: vi.fn<TrackerViewApi["trackerCompareEnvironments"]>(
+      async (environmentA, environmentB) =>
+        ok({
+          environmentA,
+          environmentB,
+          inANotB: [],
+          inBNotA: [],
+          heldOrNotTargeted: [],
+          unknown: [],
+        }),
+    ),
+    trackerListCleanup: vi.fn<TrackerViewApi["trackerListCleanup"]>(async () => ok([])),
     onTrackerChanged: vi.fn<TrackerViewApi["onTrackerChanged"]>((cb) => {
       changed = cb;
     }),
@@ -213,7 +227,19 @@ afterEach(() => {
 describe("Tracker route — shell", () => {
   it("draws the title, PT's six rail entries with placeholders and the settings link", async () => {
     const api = fakeApi();
-    const { openSettings } = await start(api);
+    // Every screen as the placeholder, so this checks the shell alone (the real screens are
+    // checked under "Tracker route — screens").
+    const { openSettings } = await start(api, vi.fn(), () => true, {
+      screens: {
+        matrix: placeholderScreen,
+        attention: placeholderScreen,
+        unassigned: placeholderScreen,
+        compare: placeholderScreen,
+        cleanup: placeholderScreen,
+        approvals: placeholderScreen,
+        feature: placeholderScreen,
+      },
+    });
 
     expect(text("tracker-title")).toBe(T.title);
     const entries = [...$("tracker-rail").querySelectorAll(".tracker-rail-item")];
@@ -234,6 +260,7 @@ describe("Tracker route — shell", () => {
     expect(entries[3]?.getAttribute("aria-current")).toBe("true");
     expect(entries[0]?.hasAttribute("aria-current")).toBe(false);
     expect(text("tracker-pane")).toContain(T.section("compare"));
+    expect(text("tracker-pane")).toContain(T.comingLater);
 
     const link = $("tracker-rail").querySelector(".tracker-settings-link") as HTMLElement;
     expect(link.textContent).toBe(T.settingsLink);
@@ -859,7 +886,7 @@ describe("Tracker route — screens", () => {
       element.className = "fake-screen";
       element.dataset.screen = route.screen === "feature" ? `feature:${route.ref}` : route.screen;
       element.append(document.createElement("input"));
-      const screen = { element, reload: vi.fn(), dispose: vi.fn() };
+      const screen = { element, reload: vi.fn(), show: vi.fn(), dispose: vi.fn() };
       made.push({ route, context, screen });
       return screen;
     };
@@ -974,6 +1001,112 @@ describe("Tracker route — screens", () => {
     expect(shown()).toBe("unassigned");
     expect(lit()).toEqual([2]);
     expect(context.language).toBe("en");
+  });
+
+  it("keeps Unassigned's highlight in the route and hands it to the kept screen", async () => {
+    const { made, screens } = fakeScreens();
+    const { view } = await start(fakeApi(), vi.fn(), () => true, { screens });
+    const context = made[0]?.context as ScreenContext;
+    const highlight = { repositoryId: "r1", branchName: "feature/lonely" };
+
+    // PT `/unassigned?repo=r1&branch=feature/lonely`: a new screen gets it from the factory.
+    context.navigate("unassigned", { highlight });
+    expect(shown()).toBe("unassigned");
+    expect(view.route()).toEqual({ screen: "unassigned", highlight });
+    const unassigned = made.find((each) => each.route.screen === "unassigned");
+    expect(unassigned?.route).toEqual({ screen: "unassigned", highlight });
+
+    // The rail's plain `/unassigned` drops it; the kept screen is told before it reads again.
+    railItem(0).click();
+    railItem(2).click();
+    expect(view.route()).toEqual({ screen: "unassigned" });
+    expect(unassigned?.screen.show).toHaveBeenLastCalledWith({ screen: "unassigned" });
+    expect(unassigned?.screen.reload).toHaveBeenCalledTimes(1);
+    const show = unassigned?.screen.show as ReturnType<typeof vi.fn>;
+    expect(show.mock.invocationCallOrder.at(-1)).toBeLessThan(
+      unassigned?.screen.reload.mock.invocationCallOrder.at(-1) ?? 0,
+    );
+
+    // Another jump while Unassigned shows: the new highlight, no extra read.
+    context.navigate("unassigned", { highlight });
+    expect(unassigned?.screen.show).toHaveBeenLastCalledWith({ screen: "unassigned", highlight });
+    expect(unassigned?.screen.reload).toHaveBeenCalledTimes(1);
+    expect(made.filter((each) => each.route.screen === "unassigned")).toHaveLength(1);
+
+    // A highlight means nothing elsewhere: another screen's route carries none.
+    context.navigate("cleanup", { highlight });
+    expect(view.route()).toEqual({ screen: "cleanup" });
+  });
+
+  it("keeps Compare's query in the route, through a visit and a workspace switch", async () => {
+    const { made, screens } = fakeScreens();
+    const api = fakeApi({ workspaces: ok([WS_MAIN, WS_SHOP]) });
+    const { view } = await start(api, vi.fn(), () => true, { screens });
+    const context = made[0]?.context as ScreenContext;
+
+    // PT `/compare?a=dev`: a new screen gets the query from the factory.
+    context.navigate("compare", { query: { a: "dev" } });
+    expect(view.route()).toEqual({ screen: "compare", query: { a: "dev" } });
+    expect(made.at(-1)?.route).toEqual({ screen: "compare", query: { a: "dev" } });
+
+    // A pick (PT router.replace): the route reports it, nothing is mounted again.
+    const query = { a: "uat", b: "master", kind: "hotfix" as const };
+    context.replaceRoute({ screen: "compare", query });
+    expect(view.route()).toEqual({ screen: "compare", query });
+    expect(made).toHaveLength(2);
+
+    // The rail's plain `/compare` comes back to the same query; the kept screen is told.
+    railItem(0).click();
+    expect(view.route()).toEqual({ screen: "matrix" });
+    railItem(3).click();
+    expect(view.route()).toEqual({ screen: "compare", query });
+    expect(made[1]?.screen.show).toHaveBeenLastCalledWith({ screen: "compare", query });
+
+    // A late write while another screen shows leaves the route there, but is kept for Compare.
+    railItem(0).click();
+    context.replaceRoute({ screen: "compare", query: { ...query, text: "cart" } });
+    expect(view.route()).toEqual({ screen: "matrix" });
+
+    // A workspace switch drops the screens; the new Compare starts from the same query.
+    const select = $("tracker-workspace") as HTMLSelectElement;
+    select.value = WS_SHOP.id;
+    select.dispatchEvent(new Event("change"));
+    await flush();
+    railItem(3).click();
+    expect(made.at(-1)?.route).toEqual({ screen: "compare", query: { ...query, text: "cart" } });
+    expect(view.route()).toEqual({ screen: "compare", query: { ...query, text: "cart" } });
+  });
+
+  it("keeps Cleanup's sort in the route, so a workspace switch keeps it", async () => {
+    const { made, screens } = fakeScreens();
+    const api = fakeApi({ workspaces: ok([WS_MAIN, WS_SHOP]) });
+    const { view } = await start(api, vi.fn(), () => true, { screens });
+    const context = made[0]?.context as ScreenContext;
+    railItem(4).click();
+    const sorting = [{ id: "lastCommit", desc: true }];
+
+    context.replaceRoute({ screen: "cleanup", sorting });
+    expect(view.route()).toEqual({ screen: "cleanup", sorting });
+
+    const select = $("tracker-workspace") as HTMLSelectElement;
+    select.value = WS_SHOP.id;
+    select.dispatchEvent(new Event("change"));
+    await flush();
+
+    expect(made.at(-1)?.route).toEqual({ screen: "cleanup", sorting });
+    expect(made.filter((each) => each.route.screen === "cleanup")).toHaveLength(2);
+  });
+
+  it("opens Settings → Tracker, at a section a screen asks for", async () => {
+    const { made, screens } = fakeScreens();
+    const openSettings = vi.fn();
+    await start(fakeApi(), openSettings, () => true, { screens });
+    const context = made[0]?.context as ScreenContext;
+
+    context.openSettings("environments");
+    context.openSettings();
+
+    expect(openSettings.mock.calls).toEqual([["environments"], [undefined]]);
   });
 
   it("reloads every mounted screen when the view reloads", async () => {
@@ -1166,9 +1299,22 @@ describe("Tracker route — screens", () => {
   it("shows placeholders until a screen lands, and the feature page once it has", async () => {
     const { view } = await start(fakeApi());
     expect(text("tracker-pane")).toContain(T.section("matrix"));
-    railItem(1).click();
-    expect(text("tracker-pane")).toContain(T.section("attention"));
+    // Approvals stays a placeholder until P4; the P3 screens have landed.
+    railItem(5).click();
+    expect(text("tracker-pane")).toContain(T.section("approvals"));
     expect(text("tracker-pane")).toContain(T.comingLater);
+    railItem(1).click();
+    expect(text("tracker-pane")).toContain(MESSAGES.trackerAttentionScreenUi("en").title);
+    expect(text("tracker-pane")).not.toContain(T.comingLater);
+    railItem(2).click();
+    expect(text("tracker-pane")).toContain(MESSAGES.trackerUnassignedUi("en").title);
+    expect(text("tracker-pane")).not.toContain(T.comingLater);
+    railItem(3).click();
+    expect(text("tracker-pane")).toContain(MESSAGES.trackerCompareUi("en").title);
+    expect(text("tracker-pane")).not.toContain(T.comingLater);
+    railItem(4).click();
+    expect(text("tracker-pane")).toContain(MESSAGES.trackerCleanupUi("en").title);
+    expect(text("tracker-pane")).not.toContain(T.comingLater);
     view.showFeature("F-0042");
     await flush();
     // P3 T3: the real feature page, here with the fake's "no feature" answer.

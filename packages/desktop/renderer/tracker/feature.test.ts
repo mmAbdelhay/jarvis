@@ -193,6 +193,8 @@ async function mountFeature(
     settingsError: () => view.state.error,
     reloadSettings,
     replaceFeatureRef: vi.fn(),
+    replaceRoute: vi.fn(),
+    openSettings: vi.fn(),
   };
   raw = createFeatureScreen(context, { screen: "feature", ref: reference });
   mounted = { ...raw, context };

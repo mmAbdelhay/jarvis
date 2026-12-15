@@ -37,6 +37,8 @@ const ICONS = {
   // The matrix filter bar.
   search: [["circle", { cx: "11", cy: "11", r: "8" }], p("m21 21-4.3-4.3")],
   "filter-x": [p("M13.013 3H2l8 9.46V19l4 2v-8.54l.9-1.055"), p("m22 3-5 5"), p("m17 3 5 5")],
+  // Compare's swap button (PT ArrowLeftRight).
+  "arrow-left-right": [p("M8 3 4 7l4 4"), p("M4 7h16"), p("m16 21 4-4-4-4"), p("M20 17H4")],
   // The feature page (PT feature-view.vue, components/feature/**).
   "arrow-left": [p("m12 19-7-7 7-7"), p("M19 12H5")],
   pencil: [
@@ -69,6 +71,15 @@ const ICONS = {
     p("m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"),
     p("M12 9v4"),
     p("M12 17h.01"),
+  ],
+  // Needs attention and Unassigned (PT components/attention/**, components/unassigned/**).
+  "arrow-right": [p("M5 12h14"), p("m12 5 7 7-7 7")],
+  "folder-plus": [
+    p("M12 10v6"),
+    p("M9 13h6"),
+    p(
+      "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
+    ),
   ],
 } as const satisfies Record<string, readonly Shape[]>;
 

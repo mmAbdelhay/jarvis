@@ -3460,7 +3460,7 @@ export const MESSAGES = {
     const sections: Record<Section, [string, string]> = {
       matrix: ["Matrix", "المصفوفة"],
       attention: ["Needs attention", "يحتاج إلى انتباه"],
-      unassigned: ["Unassigned", "غير مُسندة"],
+      unassigned: ["Unassigned", "غير المُسندة"],
       compare: ["Compare", "مقارنة"],
       cleanup: ["Cleanup", "التنظيف"],
       approvals: ["Approvals", "الموافقات"],
@@ -4176,7 +4176,7 @@ export const MESSAGES = {
           ? `يغادر ${isolateName(branch)} في ${isolateName(repository)} الميزة ${isolateName(featureId)}. يتذكّر المتتبّع ذلك ولن يربط هذا الفرع بهذه الميزة تلقائيًا مجددًا؛ وربطه هنا يدويًا يلغي ذلك.`
           : `${branch} in ${repository} leaves ${featureId}. The tracker remembers this and won't link this branch to this feature automatically again; linking it here by hand undoes that.`,
       unlinkUnassigned: ar
-        ? "ثم يبقى في «غير مُسندة» حتى تضعه، ما لم يكن لميزة أخرى دليل قوي عليه."
+        ? "ثم يبقى في «غير المُسندة» حتى تضعه، ما لم يكن لميزة أخرى دليل قوي عليه."
         : "It then stays on Unassigned until you place it, unless another feature has strong evidence for it.",
       unlinkGitHub: ar
         ? "لا شيء يتغيّر على GitHub: يبقى الفرع وطلبات دمجه كما هي."
@@ -4356,6 +4356,315 @@ export const MESSAGES = {
           : `No ${environment} in this repo`,
       unknownActivity: ar ? "غير معروف" : "Unknown",
       legend: ar ? "دليل الرموز" : "Legend",
+    };
+  },
+  // The Needs attention screen (renderer/tracker/attention.ts; PR Tracker port P3 T4). English is
+  // PR Tracker's own (PT views/attention/attention-view.vue, components/attention/**). The rank
+  // headings, facts and suggestion sentences are trackerAttentionUi's (lib/attention).
+  trackerAttentionScreenUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      title: ar ? "يحتاج إلى انتباه" : "Needs attention",
+      loading: ar ? "جارٍ تحميل ما يحتاج إلى انتباه" : "Loading what needs attention",
+      loadFailed: ar ? "تعذّر تحميل ما يحتاج إلى انتباه" : "Could not load what needs attention",
+      reloadFailed: ar
+        ? "تعذّرت إعادة تحميل ما يحتاج إلى انتباه؛ تُعرض آخر قائمة حُمّلت"
+        : "Could not reload what needs attention; showing the last list loaded",
+      emptyTitle: ar ? "لا شيء يحتاج إلى انتباه" : "Nothing needs attention",
+      emptyText: ar
+        ? "لا مشكلات ولا اقتراحات ولا فجوات الآن."
+        : "No problems, suggestions or gaps right now.",
+      /** A group's item count beside its heading. */
+      groupCount: (count: number): string => (ar ? arabicDigits(count) : String(count)),
+      unassignedLink: ar ? "غير المُسندة" : "Unassigned",
+      showInUnassigned: (branch: string): string =>
+        ar ? `اعرض ${isolateName(branch)} في غير المُسندة` : `Show ${branch} in Unassigned`,
+      cleanupLink: ar ? "التنظيف" : "Cleanup",
+      showCleanup: ar ? "اعرض الفروع الراكدة في التنظيف" : "Show the stale branches in Cleanup",
+      /** A suggestion card: "Link into F-0001 as main" (the rest is describeSuggestion's). */
+      linkSuggestion: (where: string): string => (ar ? `اربط ${where}` : `Link ${where}`),
+      accept: ar ? "اقبل" : "Accept",
+      dismiss: ar ? "ارفض" : "Dismiss",
+      accepted: ar ? "قُبل الاقتراح." : "Suggestion accepted.",
+      dismissed: ar ? "رُفض الاقتراح." : "Suggestion dismissed.",
+    };
+  },
+  // The Unassigned screen (renderer/tracker/unassigned.ts and lib/unassigned; PR Tracker port P3
+  // T4). English is PR Tracker's own (PT views/unassigned/unassigned-view.vue,
+  // components/unassigned/**, lib/unassigned/unassigned-display.ts,
+  // composables/unassigned/use-unassigned-selection.ts).
+  trackerUnassignedUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    /** "1 branch", "3 branches" as a sentence's subject or object. */
+    const branches = (count: number): string =>
+      ar
+        ? arabicCounted(count, "فرع واحد", "فرعان", "فروع", "فرعًا")
+        : count === 1
+          ? "1 branch"
+          : `${count} branches`;
+    const repositoryMissing = ar
+      ? "مستودعه غير محمّل؛ حدّث وحاول مجددًا."
+      : "its repository isn't loaded; refresh and try again.";
+    const reloadedNote = ar ? " أُعيد تحميل القائمة." : " The list was reloaded.";
+    return {
+      title: ar ? "غير المُسندة" : "Unassigned",
+      subtitle: ar
+        ? "فروع متتبَّعة ليست في أي ميزة. حدّد بعضها لتنشئ منها ميزة أو لتربطها بميزة."
+        : "Tracked branches in no feature. Select some to create a feature from them or link them to one.",
+      loading: ar ? "جارٍ تحميل الفروع غير المُسندة" : "Loading the unassigned branches",
+      loadFailed: ar ? "تعذّر تحميل الفروع غير المُسندة" : "Could not load the unassigned branches",
+      reloadFailed: ar
+        ? "تعذّرت إعادة تحميل الفروع غير المُسندة؛ تُعرض آخر قائمة حُمّلت"
+        : "Could not reload the unassigned branches; showing the last list loaded",
+      emptyTitle: ar ? "كل فرع في ميزة" : "Every branch is in a feature",
+      emptyText: ar
+        ? "تظهر الفروع الجديدة هنا بعد المزامنة إلى أن تُجمَّع."
+        : "New branches show up here after a sync until they're grouped.",
+      selectAll: ar ? "حدّد الكل" : "Select all",
+      total: (count: number): string => (ar ? `(${arabicDigits(count)})` : `(${count})`),
+      selectBranch: (repository: string, branch: string): string =>
+        ar
+          ? `حدّد ${isolateName(repository)} ${isolateName(branch)}`
+          : `Select ${repository} ${branch}`,
+      fromAttention: ar ? "(من «يحتاج إلى انتباه»)" : "(from Needs attention)",
+      head: ar ? "الرأس" : "Head",
+      firstSeen: (when: string): string => (ar ? `أول ظهور ${when}` : `First seen ${when}`),
+      lastSeen: (when: string): string => (ar ? `آخر ظهور ${when}` : `Last seen ${when}`),
+      selectionLabel: ar ? "الفروع المحدّدة" : "Selected branches",
+      selected: (count: number): string =>
+        ar ? `المحدّد: ${arabicDigits(count)}` : `${count} selected`,
+      createFeature: ar ? "أنشئ ميزة" : "Create feature",
+      linkToFeature: ar ? "اربط بميزة" : "Link to a feature",
+      createLabel: ar
+        ? "أنشئ ميزة من الفروع المحدّدة"
+        : "Create a feature from the selected branches",
+      titleLabel: ar ? "العنوان" : "Title",
+      enterTitle: ar ? "أدخل عنوانًا." : "Enter a title.",
+      kindLabel: ar ? "النوع" : "Kind",
+      joinHint: (count: number): string =>
+        ar
+          ? `${
+              count === 1
+                ? "ينضم الفرع فرعًا رئيسيًا"
+                : count === 2
+                  ? "ينضم الفرعان فرعين رئيسيين"
+                  : `ينضم ${branches(count)} فروعًا رئيسية`
+            }؛ تُضبط الأدوار الأخرى في صفحة الميزة.`
+          : `The ${count === 1 ? "branch joins" : `${count} branches join`} as main branches; other roles are set on the feature's page.`,
+      cancel: ar ? "إلغاء" : "Cancel",
+      waitForSuggestion: (branch: string): string =>
+        ar
+          ? `انتظر حتى ينتهي الاقتراح على ${isolateName(branch)}.`
+          : `Wait for the suggestion on ${branch} to finish.`,
+      createRepositoryMissing: (branch: string): string =>
+        ar
+          ? `تعذّر إنشاء الميزة: لـ ${isolateName(branch)}، ${repositoryMissing}`
+          : `Couldn't create the feature: for ${branch}, ${repositoryMissing}`,
+      createClosed: ar
+        ? "تعذّر إنشاء الميزة: المتتبّع مغلق."
+        : "Couldn't create the feature: the tracker is closed.",
+      createFailed: (message: string, reloaded: boolean): string =>
+        ar
+          ? `تعذّر إنشاء الميزة: ${message}${reloaded ? reloadedNote : ""}`
+          : `Couldn't create the feature: ${message}${reloaded ? reloadedNote : ""}`,
+      created: (featureId: string): string =>
+        ar ? `أُنشئت ${isolateName(featureId)}.` : `Created ${featureId}.`,
+      linkRepositoryMissing: ar
+        ? `تعذّر الربط: ${repositoryMissing}`
+        : `Couldn't link: ${repositoryMissing}`,
+      linkClosed: ar ? "تعذّر الربط: المتتبّع مغلق." : "Couldn't link: the tracker is closed.",
+      linkFailed: (message: string): string =>
+        ar ? `تعذّر الربط: ${message}` : `Couldn't link: ${message}`,
+      linkedAll: (count: number, featureId: string): string =>
+        ar
+          ? // A plural that isn't of people takes the feminine verb: رُبطت ٣ فروع.
+            `${count >= 3 ? "رُبطت" : "رُبط"} ${branches(count)} بـ ${isolateName(featureId)}.`
+          : `Linked ${branches(count)} to ${featureId}.`,
+      linkedNone: (failed: number, featureId: string): string =>
+        ar
+          ? `لم يُربط شيء بـ ${isolateName(featureId)}: فشل ${branches(failed)}.`
+          : `Nothing was linked to ${featureId}: ${branches(failed)} failed.`,
+      linkedSome: (linked: number, total: number, failed: number, featureId: string): string =>
+        ar
+          ? `رُبط ${arabicDigits(linked)} من ${branches(total)} بـ ${isolateName(featureId)}؛ فشل ${arabicDigits(failed)}.`
+          : `Linked ${linked} of ${branches(total)} to ${featureId}; ${failed} failed.`,
+      outcome: (repository: string, branch: string, error: string | null): string =>
+        ar
+          ? `${isolateName(repository)} ${isolateName(branch)}: ${error ?? "رُبط"}`
+          : `${repository} ${branch}: ${error ?? "linked"}`,
+      pickerLabel: ar ? "اربط الفروع المحدّدة بميزة" : "Link the selected branches to a feature",
+      search: ar ? "ابحث عن ميزة بمعرّفها أو عنوانها" : "Find a feature by id or title",
+      featuresFailed: ar ? "تعذّر تحميل الميزات" : "Could not load the features",
+      featuresLoading: ar ? "جارٍ تحميل الميزات" : "Loading the features",
+      noActiveFeatures: ar ? "لا توجد ميزات نشطة." : "There are no active features.",
+      noFeatureMatches: ar ? "لا ميزة تطابق." : "No feature matches.",
+      activeFeatures: ar ? "الميزات النشطة" : "Active features",
+      linkHint: ar
+        ? "يُربط كل فرع فرعًا رئيسيًا؛ تُضبط الأدوار الأخرى في صفحة الميزة."
+        : "Each branch is linked as a main branch; other roles are set on the feature's page.",
+      linkSubmit: (count: number): string =>
+        ar ? `اربط ${branches(count)}` : `Link ${branches(count)}`,
+    };
+  },
+  // The Compare screen (renderer/tracker/compare.ts; PR Tracker port P3 T5). English is PR
+  // Tracker's own (PT views/compare/compare-view.vue, components/compare/**,
+  // lib/compare/compare-display.ts); the Settings path is Jarvis's.
+  trackerCompareUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    type Section = "inANotB" | "inBNotA" | "heldOrNotTargeted" | "unknown";
+    const name = (text: string): string => (ar ? isolateName(text) : text);
+    return {
+      title: ar ? "مقارنة البيئات" : "Environment compare",
+      settingsFailed: ar ? "تعذّر تحميل الإعدادات" : "Couldn't load the settings",
+      tooFewTitle: ar ? "تحتاج المقارنة إلى بيئتين" : "Compare needs two environments",
+      tooFewText: ar
+        ? "أضف بيئة أخرى في الإعدادات ← المتتبّع ← البيئات لتقارن بينهما."
+        : "Add another environment under Settings → Tracker → Environments to compare them.",
+      openEnvironments: ar
+        ? "افتح الإعدادات ← المتتبّع ← البيئات"
+        : "Open Settings → Tracker → Environments",
+      environmentA: ar ? "البيئة أ" : "Environment A",
+      environmentB: ar ? "البيئة ب" : "Environment B",
+      gone: (environment: string): string =>
+        ar ? `${name(environment)} (لم تعد موجودة)` : `${environment} (gone)`,
+      swap: ar ? "بدّل البيئتين" : "Swap the environments",
+      kind: ar ? "النوع" : "Kind",
+      anyKind: ar ? "أي نوع" : "Any kind",
+      repo: ar ? "المستودع" : "Repo",
+      anyRepo: ar ? "أي مستودع" : "Any repo",
+      search: ar ? "بحث" : "Search",
+      searchPlaceholder: ar ? "المعرّف أو العنوان أو الفرع" : "ID, title or branch",
+      hint: (a: string, b: string): string =>
+        ar
+          ? `ما يصل إلى ${name(b)} إذا رُقّيت ${name(a)}، وما في ${name(b)} وليس في ${name(a)}.`
+          : `What reaches ${b} if ${a} is promoted, and what ${b} has that ${a} doesn’t.`,
+      updating: ar ? "جارٍ التحديث…" : "Updating…",
+      samePicks: ar ? "اختر بيئتين مختلفتين." : "Pick two different environments.",
+      compareFailed: ar ? "تعذّرت مقارنة البيئتين" : "Could not compare the environments",
+      environmentGone: (id: string | undefined): string =>
+        ar
+          ? `لم تعد البيئة${id === undefined ? "" : ` «${name(id)}»`} موجودة`
+          : `The environment${id === undefined ? "" : ` “${id}”`} no longer exists`,
+      repoGone: (id: string | undefined): string =>
+        ar
+          ? `لم يعد المستودع${id === undefined ? "" : ` «${name(id)}»`} متتبَّعًا`
+          : `The repo${id === undefined ? "" : ` “${id}”`} is no longer tracked`,
+      useDefaults: ar ? "قارن آخر بيئتين" : "Compare the last two environments",
+      allRepos: ar ? "قارن كل المستودعات" : "Compare all repos",
+      reloadFailed: ar
+        ? "تعذّرت إعادة تحميل المقارنة؛ تُعرض آخر مقارنة محمّلة"
+        : "Could not reload the comparison; showing the last one loaded",
+      loading: ar ? "جارٍ تحميل المقارنة" : "Loading the comparison",
+      sectionTitle: (section: Section, a: string, b: string): string => {
+        switch (section) {
+          case "inANotB":
+            return ar ? `في ${name(a)}، وليس في ${name(b)}` : `In ${a}, not in ${b}`;
+          case "inBNotA":
+            return ar ? `في ${name(b)}، وليس في ${name(a)}` : `In ${b}, not in ${a}`;
+          case "heldOrNotTargeted":
+            return ar ? "محجوزة أو غير مستهدفة" : "Held or not targeted";
+          case "unknown":
+            return ar ? "تعذّر الحكم" : "Couldn’t tell";
+        }
+      },
+      sectionEmpty: (section: Section, a: string, b: string): string => {
+        switch (section) {
+          case "inANotB":
+            return ar
+              ? `لا شيء في ${name(a)} غائب عن ${name(b)}.`
+              : `Nothing in ${a} is missing from ${b}.`;
+          case "inBNotA":
+            return ar
+              ? `لا شيء في ${name(b)} غائب عن ${name(a)}.`
+              : `Nothing in ${b} is missing from ${a}.`;
+          case "heldOrNotTargeted":
+            return ar
+              ? "لا ميزة محجوزة أو مستبعدة عمدًا."
+              : "No feature is held or left out on purpose.";
+          case "unknown":
+            return ar ? "أمكن الحكم على كل ميزة." : "Every feature could be told.";
+        }
+      },
+      sectionCount: (count: number): string => `(${ar ? arabicDigits(count) : count})`,
+      bothSides: (a: string, b: string): string =>
+        ar ? `${name(a)} و${name(b)}` : `${a} and ${b}`,
+      columnId: ar ? "المعرّف" : "ID",
+      columnKind: ar ? "النوع" : "Kind",
+      columnTitle: ar ? "العنوان" : "Title",
+      sideHeld: ar ? "مُستبعدة في" : "Set aside on",
+      sideUnknown: ar ? "مجهولة في" : "Unknown on",
+    };
+  },
+  // The Cleanup screen, read only (renderer/tracker/cleanup.ts; PR Tracker port P3 T5). English
+  // is PR Tracker's own (PT views/cleanup/cleanup-view.vue, components/cleanup/cleanup-table.vue,
+  // lib/cleanup/cleanup-display.ts). Deleting and restoring branches are P4.
+  trackerCleanupUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    const digits = (n: number): string => (ar ? arabicDigits(n) : String(n));
+    return {
+      title: ar ? "التنظيف" : "Cleanup",
+      // P4: PT's hint goes on "Branches merged everywhere start ticked; deleting them on GitHub
+      // always asks first, and each can be restored from the activity log." once deleting lands.
+      hint: ar
+        ? "الفروع المتتبَّعة التي تبدو قديمة: مدموجة في كل مكان، أو خاملة بلا طلب سحب مفتوح."
+        : "Tracked branches that look stale: merged everywhere, or idle with no open PR.",
+      settingsFailed: ar ? "تعذّر تحميل الإعدادات" : "Couldn't load the settings",
+      repo: ar ? "المستودع" : "Repo",
+      allRepos: ar ? "كل المستودعات" : "All repos",
+      updating: ar ? "جارٍ التحديث…" : "Updating…",
+      reloadFailed: ar
+        ? "تعذّرت إعادة تحميل الفروع القديمة؛ تُعرض آخر قائمة محمّلة"
+        : "Could not reload the stale branches; showing the last list loaded",
+      loadFailed: ar ? "تعذّر تحميل الفروع القديمة" : "Could not load the stale branches",
+      loading: ar ? "جارٍ تحميل الفروع القديمة" : "Loading the stale branches",
+      noMatchTitle: (repo: string): string =>
+        ar ? `لا فروع قديمة في ${isolateName(repo)}` : `No stale branches in ${repo}`,
+      noMatchText: ar ? "اختر مستودعًا آخر، أو كل المستودعات." : "Pick another repo, or all repos.",
+      emptyTitle: ar ? "لا فروع قديمة" : "No stale branches",
+      emptyText: ar
+        ? "تظهر الفروع هنا متى دُمجت في كل مكان أو خملت أكثر من حد القِدم."
+        : "Branches show up here once they're merged everywhere or idle past the stale threshold.",
+      columnRepo: ar ? "المستودع" : "Repo",
+      columnBranch: ar ? "الفرع" : "Branch",
+      columnReasons: ar ? "الأسباب" : "Reasons",
+      columnIdle: ar ? "الخمول" : "Idle",
+      columnLastCommit: ar ? "آخر إيداع" : "Last commit",
+      columnLastAuthor: ar ? "آخر مؤلف" : "Last author",
+      columnUnmerged: ar ? "غير المدموج" : "Unmerged",
+      columnOpenPrs: ar ? "طلبات السحب المفتوحة" : "Open PRs",
+      columnFeature: ar ? "الميزة" : "Feature",
+      columnDetail: ar ? "التفاصيل" : "Detail",
+      reasonLabel: (reason: Tracker.CleanupReason): string =>
+        reason === "merged-everywhere"
+          ? ar
+            ? "مدموج في كل مكان"
+            : "Merged everywhere"
+          : ar
+            ? "خامل"
+            : "Inactive",
+      reasonDescription: (reason: Tracker.CleanupReason): string =>
+        reason === "merged-everywhere"
+          ? ar
+            ? "كل تغييراته موجودة في كل فرع بيئة في مستودعه"
+            : "All of its changes are in every environment branch of its repo"
+          : ar
+            ? "لا نشاط إيداع أو طلب سحب منذ حد القِدم، ولا طلب سحب مفتوح منه أو إليه، وليس جزءًا من ميزة نشطة لم تبلغ بعد إحدى بيئاتها المستهدفة"
+            : "No commit or PR activity past the stale threshold, no open PR from or into it, and not part of an active feature that has yet to reach one of its target environments",
+      unknown: ar ? "غير معروف" : "unknown",
+      idleDays: (days: number): string => {
+        if (!ar) return days === 1 ? "1 day" : `${days} days`;
+        return days === 0 ? "٠ يوم" : arabicCounted(days, "يوم واحد", "يومان", "أيام", "يومًا");
+      },
+      count: (n: number): string => digits(n),
+      pullRequestNumbers: (numbers: readonly number[]): string =>
+        numbers.length === 0
+          ? ar
+            ? "لا شيء"
+            : "none"
+          : numbers.map((number) => `#${digits(number)}`).join(ar ? "، " : ", "),
+      fromIt: (list: string): string => (ar ? `منه: ${list}` : `From it: ${list}`),
+      intoIt: (list: string): string => (ar ? `إليه: ${list}` : `Into it: ${list}`),
+      noFeature: ar ? "لا شيء" : "none",
     };
   },
   collabSettingsUi: (language: "ar" | "en") => {

@@ -475,10 +475,26 @@ function reportViewing(): void {
   }
 }
 
-/** Jarvis Settings, scrolled to its Tracker section (the Tracker route's links; cf. openCollabSettings). */
-function openTrackerSettings(): void {
+/**
+ * Jarvis Settings, scrolled to its Tracker section (the Tracker route's links; cf.
+ * openCollabSettings), and to one of its parts when asked (Compare's "Open Settings → Tracker →
+ * Environments"): that part's heading takes focus, so a screen reader lands there too.
+ */
+function openTrackerSettings(section?: "environments"): void {
   document.getElementById("nav-settings")?.click();
   document.getElementById("settings-nav-tracker")?.click();
+  if (section === undefined) return;
+  const reveal = (): boolean => {
+    const part = document.querySelector<HTMLElement>(
+      `#settings-tracker [data-tracker-part="${section}"]`,
+    );
+    if (part === null) return false;
+    part.scrollIntoView?.({ block: "start" });
+    part.querySelector<HTMLElement>(".settings-tracker-h")?.focus({ preventScroll: true });
+    return true;
+  };
+  // Settings may draw the Tracker section only once it has shown.
+  if (!reveal()) requestAnimationFrame(() => void reveal());
 }
 
 function wireNav(): void {
