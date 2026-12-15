@@ -3822,6 +3822,73 @@ export const MESSAGES = {
       tryAgain: ar ? "حاول مجددًا" : "Try again",
     };
   },
+  // The Matrix screen (renderer/tracker/matrix.ts; PR Tracker port P3 T2). English is PR
+  // Tracker's own (PT views/matrix/matrix-view.vue, components/matrix/**), Settings paths are
+  // Jarvis's.
+  trackerMatrixUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      title: ar ? "مصفوفة الميزات × البيئات" : "Feature × environment matrix",
+      settingsFailed: ar ? "تعذّر تحميل الإعدادات" : "Couldn't load the settings",
+      filterLabel: ar ? "تصفية المصفوفة" : "Filter the matrix",
+      search: ar ? "بحث" : "Search",
+      searchPlaceholder: ar ? "المعرّف أو العنوان أو الفرع" : "Id, title or branch",
+      repos: ar ? "المستودعات" : "Repos",
+      noRepositories: ar ? "لا شيء" : "None",
+      kind: ar ? "النوع" : "Kind",
+      anyKind: ar ? "أي نوع" : "Any kind",
+      state: ar ? "الحالة" : "State",
+      anyState: ar ? "النشطة والمنجزة" : "Active and done",
+      environmentStatus: ar ? "حالة البيئة" : "Environment status",
+      anyStatus: ar ? "أي حالة" : "Any status",
+      attentionOnly: ar ? "ما يحتاج إلى انتباه فقط" : "Needs attention only",
+      attentionUnavailable: ar ? "قائمة الانتباه غير محمّلة" : "The attention list isn't loaded",
+      clearFilters: ar ? "مسح عوامل التصفية" : "Clear filters",
+      updating: ar ? "جارٍ التحديث…" : "Updating…",
+      refreshingAsOf: (asOf: string): string =>
+        ar
+          ? `جارٍ التحديث… تُعرض المصفوفة كما كانت في ${asOf}`
+          : `Refreshing… showing the matrix as of ${asOf}`,
+      showingAsOf: (asOf: string): string =>
+        ar ? `تُعرض المصفوفة كما كانت في ${asOf}` : `Showing the matrix as of ${asOf}`,
+      reloadFailed: ar
+        ? "تعذّرت إعادة تحميل المصفوفة؛ تُعرض آخر الصفوف المحمّلة"
+        : "Could not reload the matrix; showing the last rows loaded",
+      loadFailed: ar ? "تعذّر تحميل المصفوفة" : "Could not load the matrix",
+      loading: ar ? "جارٍ تحميل المصفوفة" : "Loading the matrix",
+      noMatchTitle: ar ? "لا ميزات تطابق عوامل التصفية هذه" : "No features match these filters",
+      noMatchText: ar
+        ? "غيّر عوامل التصفية أو امسحها لترى المزيد."
+        : "Change or clear the filters to see more.",
+      noReposTitle: ar ? "لا مستودعات بعد" : "No repositories yet",
+      noReposText: ar
+        ? "أضف مستودعًا في الإعدادات ← المتتبّع وشغّل اختبار الاتصال؛ بعد المزامنة تظهر ميزاته هنا."
+        : "Add a repository under Settings → Tracker and run Test connection; after a sync its features show up here.",
+      noFeaturesTitle: ar ? "لا ميزات بعد" : "No features yet",
+      noFeaturesText: ar
+        ? "لم يُزامَن شيء في الميزات بعد. استخدم «تحديث» لتشغيل مزامنة."
+        : "Nothing has synced into features yet. Use Refresh to run a sync.",
+      columnExpand: ar ? "توسيع" : "Expand",
+      columnId: ar ? "المعرّف" : "ID",
+      columnKind: ar ? "النوع" : "Kind",
+      columnTitle: ar ? "العنوان" : "Title",
+      columnRepos: ar ? "المستودعات" : "Repos",
+      columnLastActivity: ar ? "آخر نشاط" : "Last activity",
+      expandRepos: (featureId: string, open: boolean): string =>
+        ar
+          ? `${open ? "أخفِ" : "اعرض"} مستودعات ${isolateName(featureId)}`
+          : `${open ? "Hide" : "Show"} the repos of ${featureId}`,
+      guessed: ar ? "(تخمين)" : "(guessed)",
+      guessedTitle: ar ? "خُمّن من الفرع الأساسي" : "Guessed from the base branch",
+      notComputed: ar ? "لم تُحسب" : "Not computed",
+      noPart: (environment: string): string =>
+        ar
+          ? `لا توجد ${isolateName(environment)} في هذا المستودع`
+          : `No ${environment} in this repo`,
+      unknownActivity: ar ? "غير معروف" : "Unknown",
+      legend: ar ? "دليل الرموز" : "Legend",
+    };
+  },
   collabSettingsUi: (language: "ar" | "en") => {
     const ar = language === "ar";
     return {

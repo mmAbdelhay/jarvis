@@ -93,6 +93,80 @@ describe("the table's headers", () => {
     expect(header("repos").hasAttribute("aria-sort")).toBe(false);
     expect(header("repos").querySelector("button")).toBeNull();
   });
+
+  it("takes a node as a header, in a sort button too", () => {
+    const name = (text: string): HTMLElement => {
+      const node = document.createElement("bdi");
+      node.dir = "ltr";
+      node.textContent = text;
+      return node;
+    };
+    mount({
+      columns: [
+        { id: "plain", header: name("plain"), cell: (row) => row.id },
+        { id: "hidden", header: name("hidden"), headerHidden: true, cell: (row) => row.id },
+        {
+          id: "sorted",
+          header: name("sorted"),
+          cell: (row) => row.id,
+          sort: { value: (row) => row.id },
+        },
+      ],
+    }).setRows(ROWS);
+
+    expect(header("plain").querySelector('bdi[dir="ltr"]')?.textContent).toBe("plain");
+    expect(header("hidden").querySelector('.sr-only bdi[dir="ltr"]')?.textContent).toBe("hidden");
+    expect(sortButton("sorted").querySelector('bdi[dir="ltr"]')?.textContent).toBe("sorted");
+  });
+});
+
+describe("focus across tables", () => {
+  it("says where focus is, by row and column id, and puts it there in another table", () => {
+    const first = mount();
+    first.setRows(ROWS);
+    expandButton("F-1")?.click();
+    const link = (row: Row): HTMLElement => {
+      const a = document.createElement("a");
+      a.href = "#";
+      a.textContent = row.title;
+      return a;
+    };
+    const columns: TableColumn<Row, string>[] = [
+      { id: "title", header: "Title", cell: link },
+      { id: "id", header: "ID", cell: (row) => row.id },
+    ];
+    expect(first.focusSpot()).toBeNull();
+
+    // A cell control: its row and column, whatever the column's place.
+    const titleCell = rowNode("F-10").querySelectorAll("td")[2] as HTMLElement;
+    const focusable = document.createElement("button");
+    titleCell.append(focusable);
+    focusable.focus();
+    const spot = first.focusSpot();
+    expect(spot).toMatchObject({ row: "F-10", column: "title" });
+
+    first.element.remove();
+    const second = mount({ columns });
+    second.setRows(ROWS);
+    expect(second.restoreFocus(spot)).toBe(true);
+    expect(document.activeElement?.textContent).toBe("beta");
+    expect(second.restoreFocus({ row: "F-404", column: "title", index: 0 })).toBe(false);
+    expect(second.restoreFocus(null)).toBe(false);
+  });
+
+  it("says a focused sort button by its column", () => {
+    const table = mount();
+    table.setRows(ROWS);
+    sortButton("title").focus();
+    const spot = table.focusSpot();
+    expect(spot).toMatchObject({ column: "title" });
+    expect(spot).not.toHaveProperty("row");
+
+    table.element.remove();
+    const other = mount();
+    expect(other.restoreFocus(spot)).toBe(true);
+    expect(document.activeElement).toBe(sortButton("title"));
+  });
 });
 
 describe("sorting", () => {
@@ -378,6 +452,44 @@ describe("sub-rows", () => {
     const sub = document.querySelector("tr.tracker-table-subrow");
     expect(rowNode("F-10").nextElementSibling).toBe(sub);
     expect(table.expanded().has("F-10")).toBe(true);
+  });
+
+  it("decorates each new sub-row with its sub and row", () => {
+    mount({
+      expanded: ["F-1"],
+      decorateSubRow: (tr, repo, row) => {
+        tr.dataset.repo = `${row.id}:${repo}`;
+      },
+    }).setRows(ROWS);
+
+    expect(
+      [...document.querySelectorAll<HTMLElement>("tr.tracker-table-subrow")].map(
+        (tr) => tr.dataset.repo,
+      ),
+    ).toEqual(["F-1:a", "F-1:b"]);
+  });
+});
+
+describe("letting go of rows", () => {
+  it("reports each row and sub-row node it drops for good, and none it keeps", () => {
+    const onDrop = vi.fn();
+    const table = mount({ expanded: ["F-1"], onDrop });
+    table.setRows(ROWS);
+    const kept = rowNode("F-10");
+    const changed = rowNode("F-1");
+    const subs = [...document.querySelectorAll("tr.tracker-table-subrow")];
+
+    table.setRows([ROWS[0] as Row, { ...(ROWS[2] as Row), title: "Gamma" }]);
+    // F-1 rebuilt (with its open sub-rows), F-2 gone; F-10 untouched.
+    expect(onDrop.mock.calls.map(([tr]) => tr)).toEqual([changed, ...subs, expect.anything()]);
+    expect(onDrop.mock.calls.map(([tr]) => tr)).not.toContain(kept);
+    onDrop.mockClear();
+
+    (expandButton("F-1") as HTMLButtonElement).click();
+    expect(onDrop).toHaveBeenCalledTimes(2);
+    expect(onDrop.mock.calls.every(([tr]) => tr.classList.contains("tracker-table-subrow"))).toBe(
+      true,
+    );
   });
 });
 

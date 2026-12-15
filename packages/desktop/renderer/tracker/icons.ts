@@ -34,6 +34,9 @@ const ICONS = {
     ),
   ],
   "circle-alert": [circle, p("M12 8v4"), p("M12 16h.01")],
+  // The matrix filter bar.
+  search: [["circle", { cx: "11", cy: "11", r: "8" }], p("m21 21-4.3-4.3")],
+  "filter-x": [p("M13.013 3H2l8 9.46V19l4 2v-8.54l.9-1.055"), p("m22 3-5 5"), p("m17 3 5 5")],
 } as const satisfies Record<string, readonly Shape[]>;
 
 export type TrackerIcon = keyof typeof ICONS;

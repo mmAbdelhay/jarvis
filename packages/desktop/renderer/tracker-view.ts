@@ -12,6 +12,7 @@ import {
   type ScreenName,
   type TrackerRoute,
   type TrackerScreen,
+  type TrackerSettingsSnapshot,
 } from "./tracker/screens.js";
 import { currentView } from "./views.js";
 
@@ -32,6 +33,11 @@ export type TrackerViewApi = Pick<
   | "trackerListRepositories"
   | "trackerCountNeedsAttention"
   | "trackerRefresh"
+  // The screens' reads (tracker/*.ts).
+  | "trackerListEnvironments"
+  | "trackerListNeedsAttention"
+  | "trackerGetMatrix"
+  | "trackerGetMatrixSnapshot"
   | "onTrackerChanged"
 >;
 
@@ -48,8 +54,9 @@ export type TrackerViewDeps = {
 
 export type TrackerView = {
   /**
-   * Re-reads the sync status, workspaces, settings, repositories and attention count (never a
-   * sync), then has every mounted screen read again.
+   * Re-reads the sync status, workspaces, settings, repositories, the open workspace's
+   * environments and the attention count (never a sync), then has every mounted screen read
+   * again: the screens take the settings from it (ScreenContext.settings()).
    */
   refresh(): Promise<void>;
   /** PT `/feature/:ref`: the feature's page, with Matrix still lit in the rail. */
@@ -156,6 +163,9 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
   let attentionError: string | undefined;
   /** False until the first read of the repositories settled: no screen mounts before that. */
   let restLoaded = false;
+  /** What the screens read as the settings (screens.ts TrackerSettingsSnapshot). */
+  let snapshot: TrackerSettingsSnapshot | undefined;
+  let settingsError: Tracker.TrackerError | undefined;
   let route: TrackerRoute = { screen: "matrix" };
   /**
    * False until the route is first on screen (the Tracker tile, or a feature shown from
@@ -281,6 +291,19 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
       call(() => api.trackerListRepositories()),
       call(() => api.trackerCountNeedsAttention()),
     ]);
+    // The screens' settings: the open workspace's environments, once that workspace is known.
+    const open =
+      listed.ok && read.ok
+        ? (listed.value.find(({ id }) => id === read.value.openWorkspaceId) ?? listed.value[0])
+        : undefined;
+    const envs =
+      listed.ok && read.ok
+        ? await call(() =>
+            open === undefined
+              ? api.trackerListEnvironments()
+              : api.trackerListEnvironments(open.id),
+          )
+        : undefined;
     if (seq !== restSeq) return;
     restLoaded = true;
     if (listed.ok) workspaces = listed.value;
@@ -288,6 +311,22 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
     if (repos.ok) repositories = repos.value;
     const failure = [listed, read, repos].find((result) => !result.ok);
     loadError = failure === undefined || failure.ok ? undefined : failure.error.message;
+    // Taken whole or not at all, so a screen never mixes one read's repos with another's scope.
+    const settingsFailure = [listed, read, repos, envs].find(
+      (result) => result !== undefined && !result.ok,
+    );
+    if (settingsFailure !== undefined && !settingsFailure.ok) {
+      settingsError = settingsFailure.error;
+    } else if (listed.ok && read.ok && repos.ok && envs?.ok) {
+      settingsError = undefined;
+      snapshot = {
+        settings: read.value,
+        workspaces: listed.value,
+        openWorkspaceId: open?.id,
+        repositories: repos.value,
+        environments: envs.value,
+      };
+    }
     if (counts.ok) {
       attentionCount = counts.value.reduce((total, each) => total + each.count, 0);
       attentionError = undefined;
@@ -534,6 +573,9 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
     language,
     openFeature: (ref) => showRoute({ screen: "feature", ref }),
     navigate: (screen) => showRoute({ screen }),
+    settings: () => snapshot,
+    settingsError: () => settingsError,
+    reloadSettings: () => reload(),
   };
   /** One per rail screen ever shown, and the last feature page; kept off screen for their state. */
   const railScreens = new Map<RailScreen, TrackerScreen>();
@@ -566,9 +608,13 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
   }
 
   function showRoute(next: TrackerRoute): void {
+    const previous = route;
     route = next;
     everShown = true;
+    // PT remounted a rail screen shown again: this one is kept, so it only reads again.
+    const kept = next.screen === "feature" ? undefined : railScreens.get(next.screen);
     renderBody();
+    if (kept !== undefined && previous.screen !== next.screen && !disposed) void kept.reload?.();
   }
 
   const railItems = new Map<RailScreen, HTMLButtonElement>();

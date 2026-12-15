@@ -1330,12 +1330,17 @@ describe("Tracker screen tables", () => {
     roleCopy: ["uat", "feature/x"],
     roleStack: ["feature/base"],
     errorTitle: ["service-closed"],
+    refreshingAsOf: ["3 Nov 2026"],
+    showingAsOf: ["3 Nov 2026"],
+    expandRepos: ["F-0001", true],
+    noPart: ["uat"],
   };
   const tables = {
     trackerStatusUi: MESSAGES.trackerStatusUi,
     trackerAttentionUi: MESSAGES.trackerAttentionUi,
     trackerFeatureUi: MESSAGES.trackerFeatureUi,
     trackerScreenUi: MESSAGES.trackerScreenUi,
+    trackerMatrixUi: MESSAGES.trackerMatrixUi,
   };
   const cases = Object.entries(tables).flatMap(([name, table]) =>
     Object.keys(table("en")).map((key) => [name, key] as const),

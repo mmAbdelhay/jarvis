@@ -15,7 +15,8 @@ export type SortValue = number | string | undefined;
 
 export type TableColumn<Row, Sub = never> = {
   id: string;
-  header: string;
+  /** Text, or a node (a name that must read left to right); a table puts it in once. */
+  header: string | Node;
   /** The header is for screen readers only (PT's "Expand"). */
   headerHidden?: boolean;
   className?: string;
@@ -42,6 +43,13 @@ export type TableOptions<Row, Sub = never> = {
   className?: string;
   /** Called with each new row node (data attributes, classes). */
   decorateRow?(tr: HTMLTableRowElement, row: Row): void;
+  /** Called with each new sub-row node. */
+  decorateSubRow?(tr: HTMLTableRowElement, sub: Sub, row: Row): void;
+  /**
+   * Called with each row or sub-row node the table lets go of for good (a changed row rebuilt, a
+   * row gone, sub-rows closed), so what its cells hold (listeners) can be released.
+   */
+  onDrop?(tr: HTMLTableRowElement): void;
   /** Kept by the caller so it outlives the table; changes come back through the callback. */
   sorting?: SortingState;
   onSortingChange?(sorting: SortingState): void;
@@ -52,8 +60,25 @@ export type TableOptions<Row, Sub = never> = {
   empty?(): Node | string;
 };
 
+/**
+ * Where focus is in a table, by ids, so it can be put on the same control in another table
+ * built over the same rows (new columns). No `row`: the column's sort button.
+ */
+export type TableFocus = {
+  row?: string;
+  /** A sub-row's place under its row; undefined for the row itself. */
+  sub?: number;
+  column: string;
+  key?: string;
+  index: number;
+};
+
 export type Table<Row> = {
   readonly element: HTMLTableElement;
+  /** Where focus is inside the table, or null when it is elsewhere. */
+  focusSpot(): TableFocus | null;
+  /** Puts focus on that spot's control, if this table has it; true when it did. */
+  restoreFocus(spot: TableFocus | null): boolean;
   setRows(rows: readonly Row[]): void;
   /** An error row above the rows, which stay; null takes it away. */
   setError(content: Node | null): void;
@@ -183,10 +208,16 @@ function compareBasic(left: string | number, right: string | number): number {
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-function fill(td: HTMLTableCellElement, content: Node | string | null): void {
+function fill(td: HTMLElement, content: Node | string | null): void {
   if (content === null) return;
   if (typeof content === "string") setText(td, content);
   else td.append(content);
+}
+
+function headerNode(header: string | Node, className?: string): HTMLElement {
+  const span = el("span", className);
+  fill(span, header);
+  return span;
 }
 
 type Drawn<Row> = { key: string; row: Row; tr: HTMLTableRowElement; subs: HTMLTableRowElement[] };
@@ -217,18 +248,18 @@ export function createTable<Row, Sub = never>(options: TableOptions<Row, Sub>): 
     th.scope = "col";
     th.dataset.column = column.id;
     if (column.headerHidden) {
-      th.append(el("span", "sr-only", column.header));
+      th.append(headerNode(column.header, "sr-only"));
     } else if (column.sort !== undefined) {
       const button = el("button", "tracker-table-sort");
       button.type = "button";
       const arrow = el("span", "tracker-table-sort-arrow");
       const priority = el("span", "tracker-table-sort-priority sr-only");
-      button.append(el("span", undefined, column.header), arrow);
+      button.append(headerNode(column.header), arrow);
       button.addEventListener("click", (event) => toggleSort(column, event.shiftKey));
       th.append(button);
       sortHeaders.set(column.id, { th, arrow, priority });
     } else {
-      setText(th, column.header);
+      fill(th, column.header);
     }
     headerRow.append(th);
   }
@@ -353,6 +384,7 @@ export function createTable<Row, Sub = never>(options: TableOptions<Row, Sub>): 
         if (column.expander === undefined) fill(td, column.subCell?.(sub, row) ?? null);
         tr.append(td);
       }
+      options.decorateSubRow?.(tr, sub, row);
       return tr;
     });
   }
@@ -372,20 +404,17 @@ export function createTable<Row, Sub = never>(options: TableOptions<Row, Sub>): 
   let emptyKey: string | undefined;
 
   /** Where focus is inside a row, so the same control can take it when the row is rebuilt. */
-  type FocusSpot = {
-    row: string;
-    /** A sub-row's place under its row; undefined for the row itself. */
-    sub?: number;
-    column: number;
-    key?: string;
-    index: number;
-  };
-
-  function focusSpot(focused: HTMLElement): FocusSpot | null {
+  function focusSpot(focused: HTMLElement): TableFocus | null {
+    const th = focused.closest("th");
+    if (th !== null && thead.contains(th) && th.dataset.column !== undefined) {
+      return { column: th.dataset.column, index: 0 };
+    }
     const tr = focused.closest("tr");
     const td = focused.closest("td");
     if (tr === null || td === null || !tbody.contains(tr)) return null;
-    const column = [...tr.cells].indexOf(td);
+    // Every column draws one cell, in order.
+    const column = columns[[...tr.cells].indexOf(td)]?.id;
+    if (column === undefined) return null;
     const key = focused.closest<HTMLElement>("[data-focus-key]")?.dataset.focusKey;
     const index = [...td.querySelectorAll(FOCUSABLE)].indexOf(focused);
     if (tr.dataset.rowId !== undefined) {
@@ -398,10 +427,15 @@ export function createTable<Row, Sub = never>(options: TableOptions<Row, Sub>): 
     return { row: parent, sub, column, index, ...(key === undefined ? {} : { key }) };
   }
 
-  function findSpot(spot: FocusSpot): HTMLElement | null {
+  function findSpot(spot: TableFocus): HTMLElement | null {
+    const place = columns.findIndex((column) => column.id === spot.column);
+    if (place === -1) return null;
+    if (spot.row === undefined) {
+      return sortHeaders.get(spot.column)?.th.querySelector("button") ?? null;
+    }
     const entry = drawn.get(spot.row);
     const tr = spot.sub === undefined ? entry?.tr : entry?.subs[spot.sub];
-    const td = tr?.cells[spot.column];
+    const td = tr?.cells[place];
     if (td === undefined) return null;
     if (spot.key !== undefined) {
       for (const each of td.querySelectorAll<HTMLElement>("[data-focus-key]")) {
@@ -411,6 +445,10 @@ export function createTable<Row, Sub = never>(options: TableOptions<Row, Sub>): 
       }
     }
     return td.querySelectorAll<HTMLElement>(FOCUSABLE)[spot.index] ?? null;
+  }
+
+  function drop(...nodes: HTMLTableRowElement[]): void {
+    if (options.onDrop !== undefined) for (const tr of nodes) options.onDrop(tr);
   }
 
   function renderBody(): void {
@@ -427,15 +465,24 @@ export function createTable<Row, Sub = never>(options: TableOptions<Row, Sub>): 
       const key = rowKey(row);
       let entry = drawn.get(id);
       if (entry === undefined || entry.key !== key) {
+        if (entry !== undefined) drop(entry.tr, ...entry.subs);
         entry = { key, row, tr: buildRow(row, id), subs: [] };
         drawn.set(id, entry);
       }
       const isOpen = open.has(id) && subRowsOf(entry.row).length > 0;
       if (isOpen && entry.subs.length === 0) entry.subs = buildSubRows(entry.row, id);
-      if (!isOpen) entry.subs = [];
+      if (!isOpen) {
+        drop(...entry.subs);
+        entry.subs = [];
+      }
       wanted.push(entry.tr, ...entry.subs);
     }
-    for (const id of [...drawn.keys()]) if (!seen.has(id)) drawn.delete(id);
+    for (const [id, entry] of [...drawn]) {
+      if (!seen.has(id)) {
+        drop(entry.tr, ...entry.subs);
+        drawn.delete(id);
+      }
+    }
 
     if (error !== null) {
       if (errorRow === undefined) errorRow = messageRow("tracker-table-error", error);
@@ -484,6 +531,16 @@ export function createTable<Row, Sub = never>(options: TableOptions<Row, Sub>): 
 
   return {
     element: table,
+    focusSpot() {
+      const focused = document.activeElement;
+      return focused instanceof HTMLElement && table.contains(focused) ? focusSpot(focused) : null;
+    },
+    restoreFocus(spot) {
+      const target = spot === null ? null : findSpot(spot);
+      if (target === null) return false;
+      target.focus();
+      return document.activeElement === target;
+    },
     setRows(next) {
       rows = next;
       renderBody();

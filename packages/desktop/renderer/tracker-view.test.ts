@@ -9,11 +9,13 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as Tracker from "@jarvis/core/tracker";
 import { MESSAGES } from "../src/messages.js";
-import type {
-  ScreenContext,
-  ScreenFactory,
-  TrackerRoute,
-  TrackerScreen,
+import { matrixRow } from "./tracker/__fixtures__/fake-tracker.js";
+import {
+  placeholderScreen,
+  type ScreenContext,
+  type ScreenFactory,
+  type TrackerRoute,
+  type TrackerScreen,
 } from "./tracker/screens.js";
 import {
   initTracker,
@@ -118,6 +120,17 @@ function fakeApi(over: Partial<State> = {}) {
     trackerRefresh: vi.fn<TrackerViewApi["trackerRefresh"]>(async () =>
       ok({ outcome: "synced" as const, runs: [] }),
     ),
+    // The Matrix screen's reads (most tests here mount the placeholder in its place).
+    trackerListEnvironments: vi.fn<TrackerViewApi["trackerListEnvironments"]>(async () =>
+      ok([{ name: "dev", order: 0 }]),
+    ),
+    trackerListNeedsAttention: vi.fn<TrackerViewApi["trackerListNeedsAttention"]>(async () =>
+      ok([]),
+    ),
+    trackerGetMatrix: vi.fn<TrackerViewApi["trackerGetMatrix"]>(async () => ok([])),
+    trackerGetMatrixSnapshot: vi.fn<TrackerViewApi["trackerGetMatrixSnapshot"]>(async () =>
+      ok(null),
+    ),
     onTrackerChanged: vi.fn<TrackerViewApi["onTrackerChanged"]>((cb) => {
       changed = cb;
     }),
@@ -138,7 +151,16 @@ async function start(
   isShown: () => boolean = () => true,
   over: Partial<TrackerViewDeps> = {},
 ) {
-  const view = initTracker({ api, openSettings, isShown, language: "en", ...over });
+  // The shell's own reads are counted below: the real Matrix screen (tracker/matrix.test.ts) reads
+  // too, so these tests mount the placeholder in its place unless they pass screens.
+  const view = initTracker({
+    api,
+    openSettings,
+    isShown,
+    language: "en",
+    screens: { matrix: placeholderScreen },
+    ...over,
+  });
   await view.refresh();
   await flush();
   return { view, openSettings };
@@ -988,12 +1010,12 @@ describe("Tracker route — screens", () => {
   });
 
   it("mounts and loads no screen until the route has been shown", async () => {
-    const trackerGetMatrix = vi.fn(async () => ok([]));
-    const api = Object.assign(fakeApi(), { trackerGetMatrix });
+    const api = fakeApi();
+    const { trackerGetMatrix } = api;
     const made: string[] = [];
     const matrix: ScreenFactory = (context) => {
       made.push("matrix");
-      void (context.api as typeof api).trackerGetMatrix();
+      void context.api.trackerGetMatrix();
       return { element: document.createElement("div"), reload: vi.fn() };
     };
     let shownNow = false;
@@ -1020,6 +1042,99 @@ describe("Tracker route — screens", () => {
     expect(made).toHaveLength(0);
     view.showFeature("F-0042");
     expect(shown()).toBe("feature:F-0042");
+  });
+
+  it("reloads a screen shown again from the rail, keeping it mounted", async () => {
+    const { made, screens } = fakeScreens();
+    await start(fakeApi(), vi.fn(), () => true, { screens });
+    railItem(1).click();
+    for (const each of made) each.screen.reload.mockClear();
+
+    // The shown screen's own entry again: nothing to do.
+    railItem(1).click();
+    expect(made[1]?.screen.reload).not.toHaveBeenCalled();
+
+    railItem(0).click();
+    expect(made[0]?.screen.reload).toHaveBeenCalledTimes(1);
+    expect(made[1]?.screen.reload).not.toHaveBeenCalled();
+    railItem(1).click();
+    expect(made[1]?.screen.reload).toHaveBeenCalledTimes(1);
+    expect(made).toHaveLength(2);
+  });
+
+  it("reloads Matrix shown from the rail after a feature's page", async () => {
+    const { made, screens } = fakeScreens();
+    const { view } = await start(fakeApi(), vi.fn(), () => true, { screens });
+    view.showFeature("F-0001");
+    made[0]?.screen.reload.mockClear();
+
+    railItem(0).click();
+
+    expect(made[0]?.screen.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("shares the settings it read with the screens: the open workspace's environments", async () => {
+    const { made, screens } = fakeScreens();
+    const shopRepo = repository({ id: "r2", workspaceId: WS_SHOP.id });
+    const api = fakeApi({
+      workspaces: ok([WS_MAIN, WS_SHOP]),
+      settings: ok({ openWorkspaceId: WS_SHOP.id } as Tracker.AppSettings),
+      repositories: ok([repository(), shopRepo]),
+    });
+    await start(api, vi.fn(), () => true, { screens });
+    const context = made[0]?.context as ScreenContext;
+
+    expect(api.trackerListEnvironments).toHaveBeenLastCalledWith(WS_SHOP.id);
+    expect(context.settings()).toEqual({
+      settings: { openWorkspaceId: WS_SHOP.id },
+      workspaces: [WS_MAIN, WS_SHOP],
+      openWorkspaceId: WS_SHOP.id,
+      repositories: [repository(), shopRepo],
+      environments: [{ name: "dev", order: 0 }],
+    });
+    expect(context.settingsError()).toBeUndefined();
+  });
+
+  it("opens the first workspace when none is saved", async () => {
+    const { made, screens } = fakeScreens();
+    await start(fakeApi({ workspaces: ok([WS_MAIN, WS_SHOP]) }), vi.fn(), () => true, {
+      screens,
+    });
+    expect(made[0]?.context.settings()?.openWorkspaceId).toBe(WS_MAIN.id);
+  });
+
+  it("has no settings for the screens until a read worked, then keeps the last good one", async () => {
+    const { made, screens } = fakeScreens();
+    const api = fakeApi({ repositories: fail("Settings are unreadable.") });
+    const { view } = await start(api, vi.fn(), () => true, { screens });
+    // The repos are unknown, not none: the screens mount and say the settings failed.
+    const context = made[0]?.context as ScreenContext;
+    expect(context.settings()).toBeUndefined();
+    expect(context.settingsError()).toEqual({ kind: "other", message: "Settings are unreadable." });
+
+    api.state.repositories = ok([repository()]);
+    await view.refresh();
+    expect(context.settings()?.repositories).toEqual([repository()]);
+    expect(context.settingsError()).toBeUndefined();
+
+    api.trackerListEnvironments.mockResolvedValue(fail("Environments are unreadable."));
+    await view.refresh();
+    expect(context.settings()?.environments).toEqual([{ name: "dev", order: 0 }]);
+    expect(context.settingsError()?.message).toBe("Environments are unreadable.");
+  });
+
+  it("reads the settings again for a screen's Try again, then reloads the screens", async () => {
+    const { made, screens } = fakeScreens();
+    const api = fakeApi();
+    await start(api, vi.fn(), () => true, { screens });
+    const context = made[0]?.context as ScreenContext;
+    const reads = api.trackerGetSettings.mock.calls.length;
+    made[0]?.screen.reload.mockClear();
+
+    await context.reloadSettings();
+
+    expect(api.trackerGetSettings.mock.calls.length).toBe(reads + 1);
+    expect(made[0]?.screen.reload).toHaveBeenCalledTimes(1);
   });
 
   it("shows placeholders until a screen lands, the feature one naming its ref", async () => {
@@ -1116,5 +1231,40 @@ describe("Tracker route — attention badge", () => {
     const view = initTracker({ api, openSettings: vi.fn(), isShown: () => true, language: "ar" });
     await view.refresh();
     expect(badge().textContent).toBe("عنصران يحتاجان إلى انتباه");
+  });
+});
+
+// P3 T2: the real Matrix screen in the view (tracker/matrix.test.ts covers the screen itself).
+describe("Tracker route — Matrix screen", () => {
+  it("is the default screen, and keeps its filter across a visit to a feature", async () => {
+    const api = fakeApi();
+    const { view } = await start(api, vi.fn(), () => true, { screens: {} });
+    await flush();
+    expect(text("tracker-pane")).toContain(MESSAGES.trackerMatrixUi("en").title);
+    expect(api.trackerGetMatrix).toHaveBeenLastCalledWith({ workspace: WS_MAIN.id });
+    const kind = $("tracker-pane").querySelector<HTMLSelectElement>('[data-testid="filter-kind"]');
+    if (kind === null) throw new Error("no kind filter");
+    kind.value = "bug";
+    kind.dispatchEvent(new Event("change"));
+    await flush();
+
+    view.showFeature("F-0001");
+    expect(kind.isConnected).toBe(false);
+    ($("tracker-rail").querySelector(".tracker-rail-item") as HTMLElement).click();
+
+    expect(kind.isConnected).toBe(true);
+    expect(kind.value).toBe("bug");
+    expect(api.trackerGetMatrix).toHaveBeenLastCalledWith({ kind: "bug", workspace: WS_MAIN.id });
+  });
+
+  it("opens a feature's page from a row's title", async () => {
+    const api = fakeApi();
+    api.trackerGetMatrix.mockResolvedValue(ok([matrixRow({ id: "F-0042", title: "Login" })]));
+    const { view } = await start(api, vi.fn(), () => true, { screens: {} });
+    await flush();
+
+    ($("tracker-pane").querySelector('[data-testid="feature-title"]') as HTMLElement).click();
+
+    expect(view.route()).toEqual({ screen: "feature", ref: "F-0042" });
   });
 });
