@@ -2,14 +2,26 @@ import type * as Tracker from "@jarvis/core/tracker";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { detectLanguage } from "./format.js";
+import { describeAttentionCount } from "./tracker/lib/attention/attention-display.js";
+import {
+  DEFAULT_SCREENS,
+  RAIL_SCREENS,
+  type RailScreen,
+  type ScreenContext,
+  type ScreenFactory,
+  type ScreenName,
+  type TrackerRoute,
+  type TrackerScreen,
+} from "./tracker/screens.js";
 import { currentView } from "./views.js";
 
 // The Tracker route (PR Tracker port, Task 11; design.md §5, D1, D12): PR Tracker's app shell —
 // the top bar (title, workspace switcher, Last sync with its per-repo tooltip, Refresh, error row,
-// sync problems), the left rail, and the first-run guide as the empty state with no repos. The
-// rail's screens arrive in later phases; each shows a placeholder until then. Approvals and
-// attention badges are P3/P4 and not drawn. Repo labels and core's messages come from the store
-// and GitHub: no innerHTML anywhere in this file — every string goes in through textContent.
+// sync problems, the attention badge), the left rail, and the first-run guide as the empty state
+// with no repos. Each rail entry mounts its screen module (tracker/screens.ts) into the pane; a
+// screen not landed yet is a placeholder. The approvals badge is P4 and not drawn. Repo labels and
+// core's messages come from the store and GitHub: no innerHTML anywhere in this file — every
+// string goes in through textContent.
 
 export type TrackerViewApi = Pick<
   RendererApi,
@@ -18,6 +30,7 @@ export type TrackerViewApi = Pick<
   | "trackerGetSettings"
   | "trackerUpdateSettings"
   | "trackerListRepositories"
+  | "trackerCountNeedsAttention"
   | "trackerRefresh"
   | "onTrackerChanged"
 >;
@@ -29,25 +42,25 @@ export type TrackerViewDeps = {
   /** Whether the route is on screen: the 60 s poll skips its tick otherwise. Default: views.ts. */
   isShown?(): boolean;
   language?: "ar" | "en";
+  /** Each screen's module; default tracker/screens.ts DEFAULT_SCREENS. Tests pass fakes. */
+  screens?: Partial<Record<ScreenName, ScreenFactory>>;
 };
 
 export type TrackerView = {
-  /** Re-reads the sync status, workspaces, settings and repositories (never a sync). */
+  /**
+   * Re-reads the sync status, workspaces, settings, repositories and attention count (never a
+   * sync), then has every mounted screen read again.
+   */
   refresh(): Promise<void>;
+  /** PT `/feature/:ref`: the feature's page, with Matrix still lit in the rail. */
+  showFeature(ref: string): void;
+  /** Where the route is: kept while the user is elsewhere in the app. */
+  route(): TrackerRoute;
 };
 
 /** How often the route re-reads the sync status, to notice syncs the scheduler ran (PT). */
 export const SYNC_POLL_INTERVAL_MS = 60_000;
 
-type Section = "matrix" | "attention" | "unassigned" | "compare" | "cleanup" | "approvals";
-const SECTIONS: readonly Section[] = [
-  "matrix",
-  "attention",
-  "unassigned",
-  "compare",
-  "cleanup",
-  "approvals",
-];
 const STEPS = ["profile", "repository", "connection", "environments", "sync"] as const;
 
 type Result<T> = Tracker.TrackerResult<T>;
@@ -137,7 +150,19 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
   let refreshRun: Promise<void> | undefined;
   let switching = false;
   let switchError: string | undefined;
-  let section: Section = "matrix";
+  /** Sum over every workspace (PT attention-store `count`, spec 025 scenario 5). */
+  let attentionCount = 0;
+  /** A failed count is unknown, never zero; it stays until the next read settles. */
+  let attentionError: string | undefined;
+  /** False until the first read of the repositories settled: no screen mounts before that. */
+  let restLoaded = false;
+  let route: TrackerRoute = { screen: "matrix" };
+  /**
+   * False until the route is first on screen (the Tracker tile, or a feature shown from
+   * elsewhere): app.ts's boot refresh, pushes and polls must not mount and load screens nobody
+   * has opened yet. After that the mounted screens stay, and only they reload.
+   */
+  let everShown = false;
   let disposed = false;
 
   // --- elements -------------------------------------------------------------------------------
@@ -149,6 +174,7 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
   const refreshButton = $("tracker-refresh") as HTMLButtonElement;
   const refreshLabel = $("tracker-refresh-label");
   const refreshIcon = $("tracker-refresh-icon");
+  const attentionBadge = $("tracker-attention") as HTMLAnchorElement;
   const errors = $("tracker-errors");
   const status = $("tracker-status");
   const empty = $("tracker-empty");
@@ -249,17 +275,25 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
   /** What a sync or a write can change beside the sync status. */
   async function loadRest(): Promise<void> {
     const seq = ++restSeq;
-    const [listed, read, repos] = await Promise.all([
+    const [listed, read, repos, counts] = await Promise.all([
       call(() => api.trackerListWorkspaces()),
       call(() => api.trackerGetSettings()),
       call(() => api.trackerListRepositories()),
+      call(() => api.trackerCountNeedsAttention()),
     ]);
     if (seq !== restSeq) return;
+    restLoaded = true;
     if (listed.ok) workspaces = listed.value;
     if (read.ok) settings = read.value;
     if (repos.ok) repositories = repos.value;
     const failure = [listed, read, repos].find((result) => !result.ok);
     loadError = failure === undefined || failure.ok ? undefined : failure.error.message;
+    if (counts.ok) {
+      attentionCount = counts.value.reduce((total, each) => total + each.count, 0);
+      attentionError = undefined;
+    } else {
+      attentionError = counts.error.message;
+    }
   }
 
   let reloading: Promise<void> | undefined;
@@ -274,11 +308,16 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
     }
     reloadsStarted += 1;
     reloading = (async () => {
+      // Screens mounted by this pass's render read on their own when they are made.
+      const before = [...mountedScreens()];
       do {
         again = false;
         await Promise.all([loadSync(), loadRest()]);
       } while (again && !disposed);
       render();
+      if (!disposed) {
+        for (const screen of before) if (mountedScreens().includes(screen)) void screen.reload?.();
+      }
     })().finally(() => {
       reloading = undefined;
     });
@@ -323,6 +362,10 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
       const ran = syncTimes() !== before;
       if (syncError === undefined && ran) await loadRest();
       if (ran || syncError !== errorBefore) render();
+      // PT reloadAfterSync: what the screens show may have changed with the sync.
+      if (syncError === undefined && ran && !disposed) {
+        for (const screen of mountedScreens()) void screen.reload?.();
+      }
     } finally {
       polling = false;
     }
@@ -343,6 +386,8 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
     );
     if (saved.ok) {
       settings = saved.value;
+      // PT keys the routed screen on the workspace: every screen loads the new one from scratch.
+      dropScreens();
       await reload();
     } else {
       switchError = T.switchFailed(saved.error.message);
@@ -423,6 +468,10 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
         [T.statusFailed, syncError],
         // A store that won't open fails every read alike: say it once, as the status error.
         [T.loadFailed, loadError === syncError ? undefined : loadError],
+        [
+          T.attentionFailed,
+          attentionError === syncError || attentionError === loadError ? undefined : attentionError,
+        ],
       ] as const
     ).filter((entry): entry is readonly [string, string] => entry[1] !== undefined);
     const key = JSON.stringify(shown);
@@ -478,26 +527,94 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
     status.replaceChildren(box);
   }
 
-  const railItems = new Map<Section, HTMLButtonElement>();
+  // --- screens --------------------------------------------------------------------------------
+  const factories: Record<ScreenName, ScreenFactory> = { ...DEFAULT_SCREENS, ...deps.screens };
+  const context: ScreenContext = {
+    api,
+    language,
+    openFeature: (ref) => showRoute({ screen: "feature", ref }),
+    navigate: (screen) => showRoute({ screen }),
+  };
+  /** One per rail screen ever shown, and the last feature page; kept off screen for their state. */
+  const railScreens = new Map<RailScreen, TrackerScreen>();
+  let featureScreen: { ref: string; screen: TrackerScreen } | undefined;
+  const mountedScreens = (): TrackerScreen[] => [
+    ...railScreens.values(),
+    ...(featureScreen === undefined ? [] : [featureScreen.screen]),
+  ];
+
+  function dropScreens(): void {
+    for (const screen of mountedScreens()) screen.dispose?.();
+    railScreens.clear();
+    featureScreen = undefined;
+  }
+
+  function screenFor(next: TrackerRoute): TrackerScreen {
+    if (next.screen === "feature") {
+      if (featureScreen?.ref !== next.ref) {
+        featureScreen?.screen.dispose?.();
+        featureScreen = { ref: next.ref, screen: factories.feature(context, next) };
+      }
+      return featureScreen.screen;
+    }
+    let screen = railScreens.get(next.screen);
+    if (screen === undefined) {
+      screen = factories[next.screen](context, next);
+      railScreens.set(next.screen, screen);
+    }
+    return screen;
+  }
+
+  function showRoute(next: TrackerRoute): void {
+    route = next;
+    everShown = true;
+    renderBody();
+  }
+
+  const railItems = new Map<RailScreen, HTMLButtonElement>();
   function renderBody(): void {
     const none = repositories !== undefined && repositories.length === 0;
     empty.hidden = !none;
     body.hidden = none;
+    // A feature's page keeps Matrix lit (PT app-navigation.vue).
+    const lit: RailScreen = route.screen === "feature" ? "matrix" : route.screen;
     for (const [name, item] of railItems) {
-      item.classList.toggle("tracker-rail-item--on", name === section);
-      if (name === section) item.setAttribute("aria-current", "true");
+      item.classList.toggle("tracker-rail-item--on", name === lit);
+      if (name === lit) item.setAttribute("aria-current", "true");
       else item.removeAttribute("aria-current");
     }
-    pane.replaceChildren(
-      el("h2", "tracker-pane-title", T.section(section)),
-      el("p", "tracker-pane-note", T.comingLater),
+    // The badge links to Needs attention: it is the current page while that shows.
+    if (route.screen === "attention") attentionBadge.setAttribute("aria-current", "page");
+    else attentionBadge.removeAttribute("aria-current");
+    if (!everShown && isShown()) everShown = true;
+    // Nothing mounts before the repos are known, nor behind the first-run guide, nor before the
+    // route was first shown.
+    if (!restLoaded || none || !everShown) return;
+    const element = screenFor(route).element;
+    if (pane.firstChild !== element || pane.childNodes.length !== 1) pane.replaceChildren(element);
+  }
+
+  function renderAttention(): void {
+    // A failed load is unknown, never zero (PT top-bar.vue).
+    const text = describeAttentionCount(
+      attentionError === undefined ? attentionCount : null,
+      language,
     );
+    if (attentionBadge.textContent !== text) attentionBadge.textContent = text;
+    const variant =
+      attentionError !== undefined ? "outline" : attentionCount > 0 ? "destructive" : "secondary";
+    for (const each of ["outline", "destructive", "secondary"]) {
+      attentionBadge.classList.toggle(`tracker-badge--${each}`, each === variant);
+    }
+    if (workspaces.length > 1) attentionBadge.title = T.acrossWorkspaces;
+    else attentionBadge.removeAttribute("title");
   }
 
   function render(): void {
     if (disposed) return;
     renderSwitcher();
     renderLastSync();
+    renderAttention();
     renderRefresh();
     renderErrors();
     renderProblems();
@@ -509,13 +626,10 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
   setText($("tracker-workspace-label"), T.workspace);
   rail.setAttribute("aria-label", T.railLabel);
   const railList = el("div", "tracker-rail-items");
-  for (const name of SECTIONS) {
+  for (const name of RAIL_SCREENS) {
     const item = el("button", "tracker-rail-item", T.section(name));
     item.type = "button";
-    item.addEventListener("click", () => {
-      section = name;
-      renderBody();
-    });
+    item.addEventListener("click", () => showRoute({ screen: name }));
     railItems.set(name, item);
     railList.append(item);
   }
@@ -548,6 +662,10 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
   // Listeners on the static skeleton are replaced, not stacked, on a second init.
   select.onchange = () => void switchTo(select.value);
   refreshButton.onclick = () => void runRefresh();
+  attentionBadge.onclick = (event) => {
+    event.preventDefault();
+    showRoute({ screen: "attention" });
+  };
 
   // The Last sync tooltip (WCAG 1.4.13): Escape hides it without moving the pointer or focus; it
   // comes back once both have left. Hover and focus themselves are CSS.
@@ -572,11 +690,16 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
   const timer = setInterval(() => void poll(), SYNC_POLL_INTERVAL_MS);
   stopPrevious = () => {
     disposed = true;
+    dropScreens();
     clearInterval(timer);
     document.removeEventListener("keydown", onKey);
     sync.removeEventListener("pointerleave", undismiss);
     sync.removeEventListener("focusout", undismiss);
   };
 
-  return { refresh: reload };
+  return {
+    refresh: reload,
+    showFeature: (ref) => showRoute({ screen: "feature", ref }),
+    route: () => ({ ...route }),
+  };
 }

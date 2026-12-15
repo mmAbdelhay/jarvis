@@ -33,6 +33,7 @@ import type { RemoteWebState } from "./remote-web.js";
 import type { RunningCounts, UpdateError } from "./updater.js";
 import type { AwakeStatus } from "./keep-awake.js";
 import type { TaskLoud } from "@jarvis/core";
+import type * as Tracker from "@jarvis/core/tracker";
 import type { TaskLineKey } from "./core/collab-tasks.js";
 
 export const PRIMARY_LANGUAGE = "en";
@@ -3540,6 +3541,285 @@ export const MESSAGES = {
         ? "بعد ذلك يزامن المتتبّع وحده كل بضع دقائق؛ وزر التحديث في الشريط العلوي يشغّل مزامنة في أي وقت."
         : "After this, the tracker syncs on its own every few minutes; the Refresh button in the top bar runs one any time.",
       openSettings: ar ? "افتح إعدادات المتتبّع" : "Open Tracker settings",
+      // The top bar's attention badge (PT top-bar.vue); its count is attention-display's.
+      acrossWorkspaces: ar ? "عبر كل مساحات العمل" : "Across every workspace",
+      attentionFailed: ar ? "تعذّر تحميل ما يحتاج إلى انتباه" : "Couldn't load what needs attention",
+      /** The feature page's placeholder heading until the feature screen (P3 T3) lands. */
+      featureTitle: (ref: string): string => (ar ? `الميزة ${ref}` : `Feature ${ref}`),
+    };
+  },
+  // Status words for the Tracker screens (renderer/tracker/lib/matrix/status-display.ts and the
+  // status cell; PR Tracker port P3). English is PR Tracker's own (PT lib/matrix/status-display.ts,
+  // components/matrix/cells/status-cell.vue).
+  trackerStatusUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    const statuses: Record<Tracker.EnvironmentStatus, [string, string, string, string]> = {
+      in: [
+        "In",
+        "موجودة",
+        "All of its changes are in the environment branch",
+        "كل تغييراتها في فرع البيئة",
+      ],
+      partial: [
+        "Partly in",
+        "موجودة جزئيًا",
+        "Some of its changes are in, some aren’t",
+        "بعض تغييراتها موجودة وبعضها لا",
+      ],
+      "pr-open": [
+        "PR open",
+        "طلب دمج مفتوح",
+        "Nothing is in yet; a PR into the environment is open",
+        "لا شيء موجود بعد؛ يوجد طلب دمج مفتوح إلى البيئة",
+      ],
+      "blocked-by-stack": [
+        "Blocked by stack",
+        "محجوبة بالمكدّس",
+        "Not in, and its stack isn’t merged together yet",
+        "غير موجودة، ولم يُدمج مكدّسها معًا بعد",
+      ],
+      missing: [
+        "Missing",
+        "مفقودة",
+        "Targeted, nothing in, no PR open",
+        "مستهدفة، ولا شيء موجود، ولا طلب دمج مفتوح",
+      ],
+      held: [
+        "Held",
+        "موقوفة",
+        "Not in, and on hold for this environment",
+        "غير موجودة، وموقوفة لهذه البيئة",
+      ],
+      "not-targeted": [
+        "Not targeted",
+        "غير مستهدفة",
+        "This environment isn’t one of its targets",
+        "هذه البيئة ليست من أهدافها",
+      ],
+      unknown: [
+        "Unknown",
+        "غير معروفة",
+        "Couldn’t be told, so never shown as in",
+        "تعذّر تحديدها، لذا لا تُعرض أبدًا على أنها موجودة",
+      ],
+    };
+    const flags: Record<Tracker.PrOpenFlag, [string, string, string, string]> = {
+      conflict: ["conflict", "تعارض", "The PR has a merge conflict", "في طلب الدمج تعارض دمج"],
+      "checks-failing": [
+        "checks failing",
+        "الفحوص فاشلة",
+        "The PR’s checks fail",
+        "فحوص طلب الدمج تفشل",
+      ],
+      "review-pending": [
+        "review pending",
+        "المراجعة معلّقة",
+        "Nobody reviewed it yet, or changes were requested",
+        "لم يراجعه أحد بعد، أو طُلبت تغييرات",
+      ],
+      draft: ["draft", "مسودة", "The PR is a draft", "طلب الدمج مسودة"],
+    };
+    const kinds: Record<Tracker.FeatureKind, [string, string]> = {
+      feature: ["Feature", "ميزة"],
+      bug: ["Bug", "خلل"],
+      hotfix: ["Hotfix", "إصلاح عاجل"],
+    };
+    const states: Record<Tracker.FeatureState, [string, string]> = {
+      active: ["Active", "نشطة"],
+      done: ["Done", "منجزة"],
+      archived: ["Archived", "مؤرشفة"],
+    };
+    const commits = (count: number): string =>
+      ar
+        ? count === 0
+          ? "لا إيداعات"
+          : arabicCounted(count, "إيداع واحد", "إيداعان", "إيداعات", "إيداعًا")
+        : count === 1
+          ? "1 commit"
+          : `${count} commits`;
+    return {
+      statusLabel: (status: Tracker.EnvironmentStatus): string => statuses[status][ar ? 1 : 0],
+      statusDescription: (status: Tracker.EnvironmentStatus): string =>
+        statuses[status][ar ? 3 : 2],
+      flagLabel: (flag: Tracker.PrOpenFlag): string => flags[flag][ar ? 1 : 0],
+      flagDescription: (flag: Tracker.PrOpenFlag): string => flags[flag][ar ? 3 : 2],
+      driftLabel: ar ? "انحراف" : "drift",
+      driftDescription: ar
+        ? "نسخة بيئة متأخرة عن الفرع الذي تنسخه"
+        : "An environment copy is behind the branch it copies",
+      kindLabel: (kind: Tracker.FeatureKind): string => kinds[kind][ar ? 1 : 0],
+      stateLabel: (state: Tracker.FeatureState): string => states[state][ar ? 1 : 0],
+      unreadable: (branch: string): string =>
+        ar ? `تعذّرت قراءة ${branch}` : `Couldn't read ${branch}`,
+      unreadableWithDetail: (branch: string, detail: string): string =>
+        ar ? `تعذّرت قراءة ${branch} (${detail})` : `Couldn't read ${branch} (${detail})`,
+      noCommits: (branch: string): string =>
+        ar ? `ليس لـ ${branch} إيداعات خاصة به` : `${branch} has no commits of its own`,
+      unknownCommits: (branch: string): string =>
+        ar ? `تعذّر تحديد بعض إيداعات ${branch}` : `Some commits of ${branch} can't be told`,
+      commits,
+      // The status cell (PT status-cell.vue): its aria-label words and its tooltip lines.
+      listSeparator: ar ? "، " : ", ",
+      copyDrift: ar ? "انحراف نسخة" : "copy drift",
+      held: ar ? "موقوفة" : "Held",
+      heldNote: (note: string): string => (ar ? `موقوفة: ${note}` : `Held: ${note}`),
+      // The verb first, so the Arabic count stays in the nominative it is written in.
+      missing: (count: number): string =>
+        ar ? `ينقص ${commits(count)}` : `${commits(count)} missing`,
+      behind: (copy: string, count: number, source: string | undefined): string =>
+        ar
+          ? `${copy} متأخر عن ${source ?? "مصدره"}، والفرق ${commits(count)}`
+          : `${copy} is ${commits(count)} behind ${source ?? "its source"}`,
+      leftOpen: ar ? "(تُرك مفتوحًا)" : "(left open)",
+      blockedReason: ar
+        ? "لم يُدمج مكدّسها معًا بعد؛ راجع الميزة."
+        : "Its stack isn't merged together yet; see the feature.",
+      noRepository: ar
+        ? "لا مستودع في هذه الميزة له هذه البيئة"
+        : "No repo of this feature has this environment",
+    };
+  },
+  // Needs attention words (renderer/tracker/lib/attention/attention-display.ts; PR Tracker port
+  // P3). English is PR Tracker's own (PT lib/attention/attention-display.ts).
+  trackerAttentionUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    const ranks: Record<number, [string, string]> = {
+      1: ["Partly in an environment", "موجودة جزئيًا في بيئة"],
+      2: ["PR problems", "مشكلات طلبات الدمج"],
+      3: ["Blocked by an incomplete stack", "محجوبة بمكدّس غير مكتمل"],
+      4: ["Copies behind their source", "نسخ متأخرة عن مصدرها"],
+      5: ["Repos out of the configured order", "مستودعات خارج الترتيب المضبوط"],
+      6: ["Couldn't be told", "تعذّر تحديدها"],
+      7: [
+        "In a later environment, missing from an earlier one",
+        "موجودة في بيئة لاحقة ومفقودة من بيئة سابقة",
+      ],
+      8: [
+        "Suggestions, unassigned branches, reused members and empty features",
+        "اقتراحات وفروع غير مُسندة وأعضاء أُعيد استخدامهم وميزات فارغة",
+      ],
+      9: ["Missing for too long", "مفقودة منذ مدة طويلة"],
+      10: ["Repos out of step", "مستودعات غير متّسقة"],
+      11: ["Ready for cleanup", "جاهزة للتنظيف"],
+    };
+    return {
+      count: (count: number | null): string => {
+        if (ar) {
+          if (count === null) return "– عناصر تحتاج إلى انتباه";
+          if (count === 0) return "لا عناصر تحتاج إلى انتباه";
+          if (count === 1) return "عنصر واحد يحتاج إلى انتباه";
+          if (count === 2) return "عنصران يحتاجان إلى انتباه";
+          return `${arabicCounted(count, "", "", "عناصر", "عنصرًا")} تحتاج إلى انتباه`;
+        }
+        if (count === null) return "– items need attention";
+        return count === 1 ? "1 item needs attention" : `${count} items need attention`;
+      },
+      rankHeading: (rank: number): string => {
+        const known = ranks[rank];
+        if (known !== undefined) return known[ar ? 1 : 0];
+        return ar ? `الرتبة ${arabicDigits(rank)}` : `Rank ${rank}`;
+      },
+      mergeOrder: (branches: readonly string[]): string =>
+        ar
+          ? `ترتيب الدمج: ${branches.map(isolateName).join(" ← ")}`
+          : `Merge order: ${branches.join(" → ")}`,
+      noSuggestions: ar ? "لا اقتراحات" : "No suggestions",
+      intoFeature: (featureId: string): string =>
+        ar ? `إلى ${isolateName(featureId)}` : `into ${featureId}`,
+      withBranch: (branch: string): string => (ar ? `مع ${isolateName(branch)}` : `with ${branch}`),
+      /** `role` comes lower-cased in English, as PT writes it mid-sentence. */
+      asRole: (target: string, role: string): string =>
+        // The target starts with an Arabic word but carries a name: isolated whole, it stays one
+        // run before the role.
+        ar ? `${isolateName(target)} بدور ${role}` : `${target} as ${role}`,
+      suggestionAction: (action: "accept" | "dismiss", branch: string, where: string): string =>
+        ar
+          ? `${action === "accept" ? "اقبل" : "ارفض"}: ${isolateName(branch)} ${where}`
+          : `${action === "accept" ? "Accept" : "Dismiss"}: ${branch} ${where}`,
+      suggestionGone: (reloaded: boolean): string =>
+        ar
+          ? reloaded
+            ? "اختفى هذا الاقتراح؛ أُعيد تحميل القائمة."
+            : "اختفى هذا الاقتراح."
+          : reloaded
+            ? "This suggestion is gone; the list was reloaded."
+            : "This suggestion is gone.",
+      suggestionClosed: (action: "accept" | "dismiss"): string =>
+        ar
+          ? `${action === "accept" ? "تعذّر القبول" : "تعذّر الرفض"}: المتتبّع مغلق.`
+          : `${action === "accept" ? "Couldn't accept" : "Couldn't dismiss"}: the tracker is closed.`,
+      suggestionFailed: (
+        action: "accept" | "dismiss",
+        message: string,
+        reloaded: boolean,
+      ): string =>
+        ar
+          ? `${action === "accept" ? "تعذّر القبول" : "تعذّر الرفض"}: ${message}${reloaded ? " أُعيد تحميل القائمة." : ""}`
+          : `${action === "accept" ? "Couldn't accept" : "Couldn't dismiss"}: ${message}${reloaded ? " The list was reloaded." : ""}`,
+    };
+  },
+  // Feature words shared by several Tracker screens (renderer/tracker/lib/feature/*; PR Tracker
+  // port P3). English is PR Tracker's own (PT lib/feature/evidence-display.ts, member-display.ts).
+  trackerFeatureUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    const evidence: Record<Tracker.EvidenceKind, [string, string]> = {
+      "cherry-pick-trailer": ["Cherry-pick trailer", "تذييل cherry-pick"],
+      "tracker-copy": ["Copy made by the tracker", "نسخة صنعها المتتبّع"],
+      "pr-base": ["PR based on a member", "طلب دمج مبني على عضو"],
+      "patch-id-overlap": ["Same changes (patch-id overlap)", "التغييرات نفسها (تطابق patch-id)"],
+      "env-suffix-name": ["Environment suffix in the name", "لاحقة بيئة في الاسم"],
+      "same-pr-title": ["Same PR title", "عنوان طلب الدمج نفسه"],
+      "pr-mention": ["PR mentions a member", "طلب دمج يذكر عضوًا"],
+      "forked-from-feature-branch": ["Forked from a member", "متفرّع من عضو"],
+      "same-author-files": ["Same author and files", "المؤلف والملفات أنفسهم"],
+      "cross-repo-pr-link": ["PR linked from another repo", "طلب دمج مرتبط من مستودع آخر"],
+      "cross-repo-branch-name": [
+        "Same branch name in another repo",
+        "اسم الفرع نفسه في مستودع آخر",
+      ],
+      "cross-repo-pr-title": [
+        "Same PR title in another repo",
+        "عنوان طلب الدمج نفسه في مستودع آخر",
+      ],
+      "cross-repo-author-time": [
+        "Same author and time in another repo",
+        "المؤلف والوقت أنفسهم في مستودع آخر",
+      ],
+      manual: ["Linked by hand", "رُبط يدويًا"],
+    };
+    const confidences: Record<Tracker.EvidenceConfidence, [string, string]> = {
+      strong: ["Strong", "قوي"],
+      medium: ["Medium", "متوسط"],
+      weak: ["Weak", "ضعيف"],
+    };
+    return {
+      evidenceKind: (kind: Tracker.EvidenceKind): string => evidence[kind][ar ? 1 : 0],
+      confidence: (confidence: Tracker.EvidenceConfidence): string =>
+        confidences[confidence][ar ? 1 : 0],
+      roleMain: ar ? "رئيسي" : "Main",
+      roleCopy: (environment: string | null, source: string | null): string =>
+        ar
+          ? `نسخة لـ ${environment === null ? "بيئة غير معروفة" : isolateName(environment)} من ${source === null ? "فرع غير معروف" : isolateName(source)}`
+          : `Copy for ${environment ?? "an unknown environment"} of ${source ?? "an unknown branch"}`,
+      roleStack: (parent: string | null): string =>
+        ar
+          ? `مكدّس على ${parent === null ? "أصل غير معروف" : isolateName(parent)}`
+          : `Stack on ${parent ?? "an unknown parent"}`,
+    };
+  },
+  // Shared blocks of the Tracker screens (renderer/tracker/feedback.ts, table.ts; PT §4.3).
+  trackerScreenUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    const titles: Record<Tracker.TrackerErrorKind, [string, string]> = {
+      "not-found": ["Not found", "غير موجود"],
+      conflict: ["Conflict", "تعارض"],
+      validation: ["Invalid request", "طلب غير صالح"],
+      "service-closed": ["The tracker is closed", "المتتبّع مغلق"],
+      other: ["Something went wrong", "حدث خطأ ما"],
+    };
+    return {
+      errorTitle: (kind: Tracker.TrackerErrorKind): string => titles[kind][ar ? 1 : 0],
+      tryAgain: ar ? "حاول مجددًا" : "Try again",
     };
   },
   collabSettingsUi: (language: "ar" | "en") => {
@@ -6948,6 +7228,15 @@ const WELCOME_TEXT = {
 } as const;
 
 export type WelcomeKey = keyof typeof WELCOME_TEXT;
+
+/**
+ * A name from git (a branch, an environment, a feature id) in an Arabic sentence, between FSI
+ * (U+2068) and PDI (U+2069): its LTR run is isolated, so the arrows and punctuation around it
+ * keep the sentence's direction instead of being pulled into the name's.
+ */
+function isolateName(name: string): string {
+  return `\u2068${name}\u2069`;
+}
 
 function arabicDigits(n: number): string {
   return String(n).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)] ?? d);

@@ -1245,6 +1245,7 @@ describe("trackerRouteUi", () => {
     stepTitle: ["connection"],
     stepDescription: ["environments"],
     failedSummary: [3, 5],
+    featureTitle: ["F-0042"],
   };
   const en = MESSAGES.trackerRouteUi("en") as Record<string, unknown>;
   const ar = MESSAGES.trackerRouteUi("ar") as Record<string, unknown>;
@@ -1299,5 +1300,107 @@ describe("trackerRouteUi", () => {
       expect(text).toContain("المتتبّع");
       expect(text).not.toContain("المتابعة");
     }
+  });
+});
+
+// The Tracker screens (renderer/tracker/**): every entry of each table has both lanes and they
+// differ, filled in with a sample for each argument. Tables keyed by a core enum are walked whole
+// by the lib tests beside them (status-display, attention-display, evidence-display).
+describe("Tracker screen tables", () => {
+  const SAMPLES: Record<string, unknown[]> = {
+    statusLabel: ["partial"],
+    statusDescription: ["missing"],
+    flagLabel: ["conflict"],
+    flagDescription: ["draft"],
+    kindLabel: ["hotfix"],
+    stateLabel: ["archived"],
+    commits: [3],
+    missing: [2],
+    behind: ["uat-copy", 2, "feature/x"],
+    count: [3],
+    rankHeading: [4],
+    mergeOrder: [["feature/a", "feature/b"]],
+    asRole: ["into F-0001", "main"],
+    suggestionAction: ["accept", "feature/x", "into F-0001 as main"],
+    suggestionGone: [true],
+    suggestionClosed: ["dismiss"],
+    suggestionFailed: ["accept", "boom", true],
+    evidenceKind: ["pr-base"],
+    confidence: ["weak"],
+    roleCopy: ["uat", "feature/x"],
+    roleStack: ["feature/base"],
+    errorTitle: ["service-closed"],
+  };
+  const tables = {
+    trackerStatusUi: MESSAGES.trackerStatusUi,
+    trackerAttentionUi: MESSAGES.trackerAttentionUi,
+    trackerFeatureUi: MESSAGES.trackerFeatureUi,
+    trackerScreenUi: MESSAGES.trackerScreenUi,
+  };
+  const cases = Object.entries(tables).flatMap(([name, table]) =>
+    Object.keys(table("en")).map((key) => [name, key] as const),
+  );
+
+  it.each(cases)("%s.%s has a distinct Arabic and English form", (name, key) => {
+    const table = tables[name as keyof typeof tables];
+    const read = (language: "ar" | "en"): string => {
+      const entry = (table(language) as Record<string, unknown>)[key];
+      return String(
+        typeof entry === "function"
+          ? (entry as (...args: unknown[]) => unknown)(...(SAMPLES[key] ?? ["x", "y"]))
+          : entry,
+      );
+    };
+    expect(read("en")).not.toBe("");
+    expect(read("ar")).not.toBe("");
+    expect(read("ar")).not.toBe(read("en"));
+  });
+
+  it("writes Arabic counts in Arabic digits", () => {
+    const T = MESSAGES.trackerStatusUi("ar");
+    expect(T.missing(5)).toContain("٥");
+    expect(T.behind("c", 12, undefined)).toContain("١٢");
+    expect(MESSAGES.trackerAttentionUi("ar").count(7)).not.toMatch(/[0-9]/);
+  });
+
+  // A branch name is LTR text in an RTL sentence: unisolated, "feature/a ← feature/b" reorders
+  // around the arrow. Each name goes in between U+2068 and U+2069 so the arrow and the
+  // punctuation take the Arabic direction; English stays PT's own, unwrapped.
+  it("isolates each branch name in Arabic attention sentences", () => {
+    const A = MESSAGES.trackerAttentionUi("ar");
+    const iso = (text: string): string => `\u2068${text}\u2069`;
+    expect(A.mergeOrder(["feature/a", "feature/b"])).toBe(
+      `ترتيب الدمج: ${iso("feature/a")} ← ${iso("feature/b")}`,
+    );
+    expect(A.withBranch("feature/x")).toBe(`مع ${iso("feature/x")}`);
+    expect(A.intoFeature("F-0001")).toBe(`إلى ${iso("F-0001")}`);
+    expect(A.asRole("مع feature/x", "رئيسي")).toBe(`${iso("مع feature/x")} بدور رئيسي`);
+    expect(A.suggestionAction("accept", "feature/x", "إلى F-0001")).toBe(
+      `اقبل: ${iso("feature/x")} إلى F-0001`,
+    );
+    const F = MESSAGES.trackerFeatureUi("ar");
+    expect(F.roleCopy("uat", "feature/x")).toBe(`نسخة لـ ${iso("uat")} من ${iso("feature/x")}`);
+    expect(F.roleStack("feature/base")).toBe(`مكدّس على ${iso("feature/base")}`);
+
+    const E = MESSAGES.trackerAttentionUi("en");
+    expect(E.mergeOrder(["feature/a", "feature/b"])).toBe("Merge order: feature/a → feature/b");
+    expect(E.suggestionAction("accept", "feature/x", "into F-0001 as main")).toBe(
+      "Accept: feature/x into F-0001 as main",
+    );
+    expect(E.asRole("into F-0001", "main")).toBe("into F-0001 as main");
+  });
+
+  it("keeps PR Tracker's English for the status cell and the error states", () => {
+    const S = MESSAGES.trackerStatusUi("en");
+    expect(S.missing(2)).toBe("2 commits missing");
+    expect(S.behind("feature/login-dev", 1, "feature/login")).toBe(
+      "feature/login-dev is 1 commit behind feature/login",
+    );
+    expect(S.behind("c", 2, undefined)).toBe("c is 2 commits behind its source");
+    expect(S.heldNote("Wait")).toBe("Held: Wait");
+    const E = MESSAGES.trackerScreenUi("en");
+    expect(E.errorTitle("not-found")).toBe("Not found");
+    expect(E.errorTitle("validation")).toBe("Invalid request");
+    expect(E.tryAgain).toBe("Try again");
   });
 });

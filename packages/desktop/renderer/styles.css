@@ -68,6 +68,11 @@
   --ooo: #b38cff;
   --ooo-quiet: #221a33;
   --ooo-text: #d9c8ff;
+  /* Information: a state that is under way, not a problem (the Tracker's "PR open" cell). Teal,
+     so it never passes for --accent, which only ever means live, unsaved, focused or selected. */
+  --info: #2bb5c4;
+  --info-quiet: #0f2a2f;
+  --info-text: #8adbe4;
   --status-off: #7c8598;
   --selected: #1e2433;
   /* A menu or popover floating over the content (the call's reaction picker, background menu). */
@@ -10236,3 +10241,107 @@ button.todos-tw:hover { color: var(--text); }
 .tracker-empty-steps { display: flex; flex-direction: column; gap: var(--s2); margin: 0; padding-inline-start: var(--s5); }
 .tracker-empty-step { font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
 .tracker-empty-step-title { display: block; color: var(--text); }
+
+/* Tracker screens (PR Tracker port P3): the attention badge, the shared table, the status cell
+   and the empty and error states. PT's status colours map onto existing tokens (design.md §5):
+   in → good, partial → warn, PR open → the quiet accent blue, blocked by stack → ooo purple,
+   missing → bad, held → secondary text on --selected, not targeted → muted with no frame,
+   unknown → a dashed frame of its own. */
+.tracker-badge { display: inline-flex; align-items: center; height: 24px; padding: 0 var(--s2); border: 1px solid transparent; border-radius: 999px; font-size: 12px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.tracker-badge:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tracker-badge--destructive { border-color: var(--bad); background: var(--bad-quiet); color: var(--bad-text); }
+.tracker-badge--secondary { background: var(--surface-alt); color: var(--text-secondary); }
+.tracker-badge--outline { border-color: var(--border); color: var(--text-muted); }
+.tracker-btn--small { height: 26px; padding: 0 var(--s2); font-size: 12px; }
+.tracker-placeholder { display: flex; flex-direction: column; }
+
+.tracker-table { min-width: max-content; border-collapse: collapse; font-size: 13px; color: var(--text-secondary); }
+.tracker-table th { padding: var(--s2); border-block-end: 1px solid var(--hairline); color: var(--text-muted); font-weight: 600; text-align: start; white-space: nowrap; }
+.tracker-table td { padding: 6px var(--s2); border-block-end: 1px solid var(--hairline-soft); vertical-align: middle; }
+.tracker-table-sort { display: inline-flex; align-items: center; gap: var(--s1); margin-inline: calc(-1 * var(--s1)); padding: 0 var(--s1); border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.tracker-table-sort:hover { color: var(--text); }
+.tracker-table-sort:focus-visible,
+.tracker-table-expand:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tracker-table-sort-arrow { display: inline-flex; }
+.tracker-table-sort-idle { color: var(--text-dim); }
+.tracker-table-expand { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); cursor: pointer; }
+.tracker-table-expand:hover { background: var(--surface-alt); color: var(--text); }
+.tracker-table-subrow td { background: var(--surface-dim); font-size: 12px; }
+.tracker-table-empty td { padding: var(--s4); color: var(--text-muted); text-align: center; }
+.tracker-table-error td { padding: var(--s2) 0; }
+
+.tracker-tone--in {
+  --tone: var(--good-text);
+  --tone-frame: var(--good);
+  --tone-fill: var(--good-quiet);
+}
+.tracker-tone--partial {
+  --tone: var(--warn);
+  --tone-frame: var(--warn);
+  --tone-fill: var(--warn-quiet);
+}
+/* Not the accent: that means live, unsaved, focused or selected (:root), and a cell is none. */
+.tracker-tone--pr-open {
+  --tone: var(--info-text);
+  --tone-frame: var(--info);
+  --tone-fill: var(--info-quiet);
+}
+.tracker-tone--blocked {
+  --tone: var(--ooo-text);
+  --tone-frame: var(--ooo);
+  --tone-fill: var(--ooo-quiet);
+}
+.tracker-tone--missing {
+  --tone: var(--bad-text);
+  --tone-frame: var(--bad);
+  --tone-fill: var(--bad-quiet);
+}
+.tracker-tone--held {
+  --tone: var(--text-secondary);
+  --tone-frame: var(--border);
+  --tone-fill: var(--selected);
+}
+.tracker-tone--not-targeted {
+  --tone: var(--text-muted);
+  --tone-frame: transparent;
+  --tone-fill: transparent;
+}
+.tracker-tone--unknown {
+  --tone: var(--text);
+  --tone-frame: var(--text-dim);
+  --tone-fill: var(--surface-sunken);
+}
+.tracker-cell-icon { flex: 0 0 auto; color: var(--tone); }
+.tracker-cell-wrap { position: relative; display: inline-flex; }
+.tracker-cell { display: inline-flex; align-items: center; gap: var(--s1); min-height: 28px; padding: 2px 6px; border: 1px solid var(--tone-frame); border-radius: 6px; background: var(--tone-fill); color: var(--tone); text-decoration: none; }
+.tracker-cell--dashed { border-style: dashed; }
+.tracker-cell--frameless { border-color: transparent; background: transparent; }
+.tracker-cell:hover { background: var(--surface-alt); }
+.tracker-cell:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tracker-cell-badge { padding: 0 var(--s1); border: 1px solid var(--border); border-radius: 999px; font-size: 10px; line-height: 16px; white-space: nowrap; }
+.tracker-cell-badge--bad { border-color: var(--bad); color: var(--bad-text); }
+.tracker-cell-badge--quiet { color: var(--text-muted); }
+.tracker-cell-badge--drift { border-color: var(--warn); color: var(--warn); }
+/* Fixed, placed from the cell's rect by status-cell.ts (below, or above with no room below), so
+   it never widens the pane's scroll area. */
+.tracker-cell-reason { position: fixed; z-index: 20; display: none; width: max-content; max-width: 24rem; padding: var(--s2) var(--s3); border: 1px solid var(--hairline); border-radius: 8px; background: var(--raised); color: var(--text-secondary); font-size: 12px; text-align: start; box-shadow: var(--chat-pop-shadow); }
+.tracker-cell-reason::before { content: ""; position: absolute; inset-inline: 0; inset-block-end: 100%; height: 6px; }
+.tracker-cell-reason--above::before { inset-block-end: auto; inset-block-start: 100%; }
+.tracker-cell-wrap:hover .tracker-cell-reason,
+.tracker-cell:focus-visible + .tracker-cell-reason { display: block; }
+.tracker-cell-wrap.tracker-cell-wrap--dismissed .tracker-cell-reason { display: none; }
+.tracker-cell-reason p { margin: 0 0 var(--s1); }
+.tracker-cell-reason-head { font-weight: 600; color: var(--text); }
+.tracker-cell-reason-repo { font-weight: 600; color: var(--text); }
+.tracker-cell-reason-lines { margin: 0 0 var(--s1); padding-inline-start: var(--s4); }
+.tracker-cell-reason-lines li { overflow-wrap: anywhere; }
+
+.tracker-empty-state { display: flex; flex-direction: column; align-items: center; gap: var(--s2); padding: 40px; border: 1px dashed var(--border); border-radius: 12px; text-align: center; }
+.tracker-empty-state-icon { color: var(--text-muted); }
+.tracker-empty-state-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--text); }
+.tracker-empty-state-text { max-width: 28rem; margin: 0; font-size: 13px; color: var(--text-muted); }
+.tracker-empty-state-actions { margin-block-start: var(--s2); }
+.tracker-error-state { flex-direction: row; align-items: flex-start; gap: var(--s2); }
+.tracker-error-icon { flex: 0 0 auto; margin-block-start: 2px; color: var(--bad-text); }
+.tracker-error-body { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.tracker-error-body .tracker-btn { margin-block-start: var(--s2); }

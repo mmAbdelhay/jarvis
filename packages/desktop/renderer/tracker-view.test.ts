@@ -9,7 +9,18 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as Tracker from "@jarvis/core/tracker";
 import { MESSAGES } from "../src/messages.js";
-import { initTracker, SYNC_POLL_INTERVAL_MS, type TrackerViewApi } from "./tracker-view.js";
+import type {
+  ScreenContext,
+  ScreenFactory,
+  TrackerRoute,
+  TrackerScreen,
+} from "./tracker/screens.js";
+import {
+  initTracker,
+  SYNC_POLL_INTERVAL_MS,
+  type TrackerViewApi,
+  type TrackerViewDeps,
+} from "./tracker-view.js";
 
 const html = readFileSync("packages/desktop/renderer/index.html", "utf8");
 
@@ -72,6 +83,7 @@ type State = {
   workspaces: Result<Tracker.Workspace[]>;
   settings: Result<Tracker.AppSettings>;
   repositories: Result<Tracker.Repository[]>;
+  counts: Result<Tracker.WorkspaceAttentionCount[]>;
 };
 
 function fakeApi(over: Partial<State> = {}) {
@@ -80,6 +92,7 @@ function fakeApi(over: Partial<State> = {}) {
     workspaces: ok([WS_MAIN]),
     settings: ok(SETTINGS),
     repositories: ok([repository()]),
+    counts: ok([{ workspaceId: WS_MAIN.id, count: 0 }]),
     ...over,
   };
   let changed: () => void = () => {};
@@ -99,6 +112,9 @@ function fakeApi(over: Partial<State> = {}) {
     trackerListRepositories: vi.fn<TrackerViewApi["trackerListRepositories"]>(
       async () => state.repositories,
     ),
+    trackerCountNeedsAttention: vi.fn<TrackerViewApi["trackerCountNeedsAttention"]>(
+      async () => state.counts,
+    ),
     trackerRefresh: vi.fn<TrackerViewApi["trackerRefresh"]>(async () =>
       ok({ outcome: "synced" as const, runs: [] }),
     ),
@@ -116,8 +132,13 @@ const flush = async (): Promise<void> => {
   for (let i = 0; i < 20; i += 1) await Promise.resolve();
 };
 
-async function start(api: Fake, openSettings = vi.fn(), isShown: () => boolean = () => true) {
-  const view = initTracker({ api, openSettings, isShown, language: "en" });
+async function start(
+  api: Fake,
+  openSettings = vi.fn(),
+  isShown: () => boolean = () => true,
+  over: Partial<TrackerViewDeps> = {},
+) {
+  const view = initTracker({ api, openSettings, isShown, language: "en", ...over });
   await view.refresh();
   await flush();
   return { view, openSettings };
@@ -771,5 +792,329 @@ describe("Tracker route — live updates", () => {
     first.changed();
     await flush();
     expect(first.trackerGetAllSyncStatus.mock.calls.length).toBe(firstReads);
+  });
+});
+
+// P3 T1: each rail entry mounts its screen module into the pane, and the route state (screen,
+// feature ref) lives in the view, as PT's router kept it, so leaving and coming back restores it.
+describe("Tracker route — screens", () => {
+  type Made = {
+    route: TrackerRoute;
+    context: ScreenContext;
+    screen: TrackerScreen & { reload: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn> };
+  };
+
+  function fakeScreens() {
+    const made: Made[] = [];
+    const factory: ScreenFactory = (context, route) => {
+      const element = document.createElement("div");
+      element.className = "fake-screen";
+      element.dataset.screen = route.screen === "feature" ? `feature:${route.ref}` : route.screen;
+      element.append(document.createElement("input"));
+      const screen = { element, reload: vi.fn(), dispose: vi.fn() };
+      made.push({ route, context, screen });
+      return screen;
+    };
+    const screens = {
+      matrix: factory,
+      attention: factory,
+      unassigned: factory,
+      compare: factory,
+      cleanup: factory,
+      approvals: factory,
+      feature: factory,
+    };
+    return { made, screens };
+  }
+
+  const shown = (): string | undefined =>
+    $("tracker-pane").querySelector<HTMLElement>(".fake-screen")?.dataset.screen;
+  const railItem = (index: number): HTMLElement =>
+    [...$("tracker-rail").querySelectorAll<HTMLElement>(".tracker-rail-item")][
+      index
+    ] as HTMLElement;
+  const lit = (): number[] =>
+    [...$("tracker-rail").querySelectorAll(".tracker-rail-item")].flatMap((item, i) =>
+      item.getAttribute("aria-current") === "true" ? [i] : [],
+    );
+
+  it("mounts Matrix first, and each rail entry's screen once, into the pane", async () => {
+    const { made, screens } = fakeScreens();
+    await start(fakeApi(), vi.fn(), () => true, { screens });
+
+    expect(shown()).toBe("matrix");
+    railItem(1).click();
+    expect(shown()).toBe("attention");
+    railItem(0).click();
+    expect(shown()).toBe("matrix");
+    expect(made.map((each) => each.route.screen)).toEqual(["matrix", "attention"]);
+    expect($("tracker-pane").querySelectorAll(".fake-screen")).toHaveLength(1);
+  });
+
+  it("keeps a screen's nodes and state across leaving it and the route, and a reload", async () => {
+    const { made, screens } = fakeScreens();
+    const { view } = await start(fakeApi(), vi.fn(), () => true, { screens });
+    railItem(3).click();
+    const compare = $("tracker-pane").querySelector(".fake-screen") as HTMLElement;
+    (compare.querySelector("input") as HTMLInputElement).value = "typed";
+
+    // Away to Matrix, then the Tracker tile again (app.ts calls refresh), then back to Compare.
+    railItem(0).click();
+    await view.refresh();
+    await flush();
+    expect(shown()).toBe("matrix");
+    railItem(3).click();
+
+    expect($("tracker-pane").querySelector(".fake-screen")).toBe(compare);
+    expect((compare.querySelector("input") as HTMLInputElement).value).toBe("typed");
+    expect(made.filter((each) => each.route.screen === "compare")).toHaveLength(1);
+  });
+
+  it("stays on the screen it was on after a reload", async () => {
+    const { screens } = fakeScreens();
+    const api = fakeApi();
+    const { view } = await start(api, vi.fn(), () => true, { screens });
+    railItem(4).click();
+    await view.refresh();
+    api.changed();
+    await flush();
+    expect(shown()).toBe("cleanup");
+    expect(lit()).toEqual([4]);
+  });
+
+  it("does not rebuild the shown screen when its rail entry is clicked again", async () => {
+    const { made, screens } = fakeScreens();
+    await start(fakeApi(), vi.fn(), () => true, { screens });
+    const matrix = $("tracker-pane").querySelector(".fake-screen");
+    railItem(0).click();
+    expect($("tracker-pane").querySelector(".fake-screen")).toBe(matrix);
+    expect(made).toHaveLength(1);
+  });
+
+  it("opens a feature with Matrix still lit, and keeps it until another ref is shown", async () => {
+    const { made, screens } = fakeScreens();
+    const { view } = await start(fakeApi(), vi.fn(), () => true, { screens });
+
+    view.showFeature("F-0042");
+    expect(shown()).toBe("feature:F-0042");
+    expect(lit()).toEqual([0]);
+    expect(view.route()).toEqual({ screen: "feature", ref: "F-0042" });
+
+    view.showFeature("F-0042");
+    expect(made.filter((each) => each.route.screen === "feature")).toHaveLength(1);
+
+    view.showFeature("F-0007");
+    expect(shown()).toBe("feature:F-0007");
+    const [first] = made.filter((each) => each.route.screen === "feature");
+    expect(first?.screen.dispose).toHaveBeenCalledTimes(1);
+
+    // Matrix from the rail goes back to the matrix; the open feature is kept for later.
+    railItem(0).click();
+    expect(shown()).toBe("matrix");
+    view.showFeature("F-0007");
+    expect(made.filter((each) => each.route.screen === "feature")).toHaveLength(2);
+  });
+
+  it("lets a screen open a feature and move to another screen", async () => {
+    const { made, screens } = fakeScreens();
+    await start(fakeApi(), vi.fn(), () => true, { screens });
+    const context = made[0]?.context as ScreenContext;
+
+    context.openFeature("F-0003");
+    expect(shown()).toBe("feature:F-0003");
+    context.navigate("unassigned");
+    expect(shown()).toBe("unassigned");
+    expect(lit()).toEqual([2]);
+    expect(context.language).toBe("en");
+  });
+
+  it("reloads every mounted screen when the view reloads", async () => {
+    const { made, screens } = fakeScreens();
+    const api = fakeApi();
+    const { view } = await start(api, vi.fn(), () => true, { screens });
+    railItem(1).click();
+    for (const each of made) each.screen.reload.mockClear();
+
+    await view.refresh();
+    expect(made.map((each) => each.screen.reload.mock.calls.length)).toEqual([1, 1]);
+    api.changed();
+    await flush();
+    expect(made.map((each) => each.screen.reload.mock.calls.length)).toEqual([2, 2]);
+  });
+
+  it("has the screens read again when a poll finds a sync ran, not on a quiet poll", async () => {
+    vi.useFakeTimers();
+    const { made, screens } = fakeScreens();
+    const api = fakeApi();
+    await start(api, vi.fn(), () => true, { screens });
+    const matrix = made[0]?.screen;
+    matrix?.reload.mockClear();
+
+    await vi.advanceTimersByTimeAsync(SYNC_POLL_INTERVAL_MS);
+    expect(matrix?.reload).not.toHaveBeenCalled();
+
+    api.state.sync = ok([
+      overview({ status: { repositoryId: "r1", lastSuccessAt: "2026-12-05T08:00:00.000Z" } }),
+    ]);
+    await vi.advanceTimersByTimeAsync(SYNC_POLL_INTERVAL_MS);
+    expect(matrix?.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("mounts the screens afresh after a workspace switch", async () => {
+    const { made, screens } = fakeScreens();
+    const api = fakeApi({ workspaces: ok([WS_MAIN, WS_SHOP]) });
+    await start(api, vi.fn(), () => true, { screens });
+    railItem(1).click();
+    const select = $("tracker-workspace") as HTMLSelectElement;
+
+    select.value = WS_SHOP.id;
+    select.dispatchEvent(new Event("change"));
+    await flush();
+
+    expect(made.slice(0, 2).map((each) => each.screen.dispose.mock.calls.length)).toEqual([1, 1]);
+    expect(shown()).toBe("attention");
+    expect(made.map((each) => each.route.screen)).toEqual(["matrix", "attention", "attention"]);
+  });
+
+  it("mounts no screen while the first-run empty state shows", async () => {
+    const { made, screens } = fakeScreens();
+    const api = fakeApi({ repositories: ok([]), sync: ok([]) });
+    const { view } = await start(api, vi.fn(), () => true, { screens });
+    expect(made).toHaveLength(0);
+
+    api.state.repositories = ok([repository()]);
+    await view.refresh();
+    expect(shown()).toBe("matrix");
+  });
+
+  it("mounts and loads no screen until the route has been shown", async () => {
+    const trackerGetMatrix = vi.fn(async () => ok([]));
+    const api = Object.assign(fakeApi(), { trackerGetMatrix });
+    const made: string[] = [];
+    const matrix: ScreenFactory = (context) => {
+      made.push("matrix");
+      void (context.api as typeof api).trackerGetMatrix();
+      return { element: document.createElement("div"), reload: vi.fn() };
+    };
+    let shownNow = false;
+    // app.ts's boot refresh, a push and a poll, all while the user is on another route.
+    vi.useFakeTimers();
+    const { view } = await start(api, vi.fn(), () => shownNow, { screens: { matrix } });
+    api.changed();
+    await flush();
+    await vi.advanceTimersByTimeAsync(SYNC_POLL_INTERVAL_MS);
+    expect(made).toEqual([]);
+    expect(trackerGetMatrix).not.toHaveBeenCalled();
+    expect($("tracker-pane").childNodes).toHaveLength(0);
+
+    // The Tracker tile: showView("tracker"), then refresh.
+    shownNow = true;
+    await view.refresh();
+    expect(made).toEqual(["matrix"]);
+    expect(trackerGetMatrix).toHaveBeenCalledTimes(1);
+  });
+
+  it("mounts the feature page shown from elsewhere even while the route is hidden", async () => {
+    const { made, screens } = fakeScreens();
+    const { view } = await start(fakeApi(), vi.fn(), () => false, { screens });
+    expect(made).toHaveLength(0);
+    view.showFeature("F-0042");
+    expect(shown()).toBe("feature:F-0042");
+  });
+
+  it("shows placeholders until a screen lands, the feature one naming its ref", async () => {
+    const { view } = await start(fakeApi());
+    expect(text("tracker-pane")).toContain(T.section("matrix"));
+    view.showFeature("F-0042");
+    expect(text("tracker-pane")).toContain(T.featureTitle("F-0042"));
+    expect(text("tracker-pane")).toContain(T.comingLater);
+  });
+});
+
+// P3 T1: the top bar's attention badge (PT top-bar.vue; catalog §4.1).
+describe("Tracker route — attention badge", () => {
+  const badge = (): HTMLAnchorElement => $("tracker-attention") as HTMLAnchorElement;
+
+  it("counts the needs-attention items over every workspace, in words", async () => {
+    const api = fakeApi({
+      workspaces: ok([WS_MAIN, WS_SHOP]),
+      counts: ok([
+        { workspaceId: WS_MAIN.id, count: 2 },
+        { workspaceId: WS_SHOP.id, count: 1 },
+      ]),
+    });
+    await start(api);
+
+    expect(badge().textContent).toBe("3 items need attention");
+    expect(badge().classList.contains("tracker-badge--destructive")).toBe(true);
+    expect(badge().title).toBe(T.acrossWorkspaces);
+    expect(api.trackerCountNeedsAttention).toHaveBeenCalledWith();
+  });
+
+  it("says one item, with no title for a single workspace", async () => {
+    await start(fakeApi({ counts: ok([{ workspaceId: WS_MAIN.id, count: 1 }]) }));
+    expect(badge().textContent).toBe("1 item needs attention");
+    expect(badge().hasAttribute("title")).toBe(false);
+  });
+
+  it("is secondary at zero", async () => {
+    await start(fakeApi());
+    expect(badge().textContent).toBe("0 items need attention");
+    expect(badge().classList.contains("tracker-badge--secondary")).toBe(true);
+    expect(badge().classList.contains("tracker-badge--destructive")).toBe(false);
+  });
+
+  it("shows a dash, an outline and the error, not zero, when the count fails to load", async () => {
+    await start(fakeApi({ counts: fail("channel closed") }));
+
+    expect(badge().textContent).toBe("– items need attention");
+    expect(badge().classList.contains("tracker-badge--outline")).toBe(true);
+    const rows = [...$("tracker-errors").querySelectorAll(".tracker-error")];
+    expect(rows.map((row) => row.textContent)).toEqual([`${T.attentionFailed}channel closed`]);
+  });
+
+  it("links to Needs attention", async () => {
+    await start(fakeApi());
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    badge().dispatchEvent(click);
+
+    expect(click.defaultPrevented).toBe(true);
+    const items = [...$("tracker-rail").querySelectorAll(".tracker-rail-item")];
+    expect(items[1]?.getAttribute("aria-current")).toBe("true");
+    expect(text("tracker-pane")).toContain(T.section("attention"));
+  });
+
+  it("is the current page while Needs attention shows, and only then", async () => {
+    await start(fakeApi());
+    expect(badge().hasAttribute("aria-current")).toBe(false);
+
+    badge().click();
+    expect(badge().getAttribute("aria-current")).toBe("page");
+
+    (
+      [...$("tracker-rail").querySelectorAll<HTMLElement>(".tracker-rail-item")][0] as HTMLElement
+    ).click();
+    expect(badge().hasAttribute("aria-current")).toBe(false);
+  });
+
+  it("reloads with the rest of the top bar", async () => {
+    const api = fakeApi();
+    const { view } = await start(api);
+    api.state.counts = ok([{ workspaceId: WS_MAIN.id, count: 4 }]);
+
+    await view.refresh();
+    expect(badge().textContent).toBe("4 items need attention");
+
+    api.state.counts = ok([{ workspaceId: WS_MAIN.id, count: 5 }]);
+    api.changed();
+    await flush();
+    expect(badge().textContent).toBe("5 items need attention");
+  });
+
+  it("speaks Arabic in Arabic", async () => {
+    const api = fakeApi({ counts: ok([{ workspaceId: WS_MAIN.id, count: 2 }]) });
+    const view = initTracker({ api, openSettings: vi.fn(), isShown: () => true, language: "ar" });
+    await view.refresh();
+    expect(badge().textContent).toBe("عنصران يحتاجان إلى انتباه");
   });
 });
