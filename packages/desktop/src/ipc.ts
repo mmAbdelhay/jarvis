@@ -1921,6 +1921,98 @@ export type RendererApi = {
     to: string,
     workspaceId?: string,
   ): Promise<Tracker.TrackerResult<Tracker.Environment[]>>;
+  // P2: change identity, features, the matrix and its status reads, and the organise writes.
+  // Optional arguments may be left out or null (null is "not given", as over the jarvisd socket).
+  trackerListTrackedBranches(
+    id: string,
+    options?: { includeDeleted?: boolean },
+  ): Promise<Tracker.TrackerResult<Tracker.TrackedBranch[]>>;
+  /** A tracked branch's own commits since its fork point; from the mirror, no network. */
+  trackerGetChangeSet(
+    id: string,
+    branch: string,
+  ): Promise<Tracker.TrackerResult<Tracker.ChangeSet>>;
+  /** Which of a branch's change-set commits reached `environment`, and how each matched. */
+  trackerGetBranchPresence(
+    id: string,
+    branch: string,
+    environment: string,
+  ): Promise<Tracker.TrackerResult<Tracker.BranchPresence>>;
+  trackerGetChangeSetWithPresence(
+    id: string,
+    branch: string,
+    environment: string,
+  ): Promise<Tracker.TrackerResult<Tracker.ChangeSetWithPresence>>;
+  trackerListFeatures(
+    filter?: Tracker.FeatureFilter,
+  ): Promise<Tracker.TrackerResult<Tracker.FeatureSummary[]>>;
+  /** By id, `repo:branch`, a PR or a branch name. */
+  trackerGetFeature(reference: string): Promise<Tracker.TrackerResult<Tracker.FeatureDetail>>;
+  trackerFindFeature(
+    reference: string,
+    scope?: Tracker.WorkspaceScope,
+  ): Promise<Tracker.TrackerResult<Tracker.FeatureLookup>>;
+  trackerGetFeatureWorkspace(reference: string): Promise<Tracker.TrackerResult<Tracker.Workspace>>;
+  trackerListUnassigned(
+    scope?: Tracker.WorkspaceScope,
+  ): Promise<Tracker.TrackerResult<Tracker.UnassignedBranch[]>>;
+  trackerListSuggestions(
+    filter?: Tracker.SuggestionListFilter,
+  ): Promise<Tracker.TrackerResult<Tracker.OpenSuggestion[]>>;
+  trackerCreateFeature(
+    input: Tracker.FeatureInput,
+  ): Promise<Tracker.TrackerResult<Tracker.FeatureSummary>>;
+  trackerUpdateFeature(
+    reference: string,
+    edit: Tracker.FeatureEdit,
+  ): Promise<Tracker.TrackerResult<Tracker.Feature>>;
+  /** Links `repo:branch` to a feature as main, env-copy or stack. */
+  trackerLink(
+    member: string,
+    feature: string,
+    role: Tracker.MemberRole,
+    options?: Tracker.MemberLinkOptions,
+  ): Promise<Tracker.TrackerResult<Tracker.FeatureMember>>;
+  trackerUnlink(
+    member: string,
+    feature: string,
+  ): Promise<Tracker.TrackerResult<Tracker.UnlinkResult>>;
+  trackerAcceptSuggestion(id: number): Promise<Tracker.TrackerResult<Tracker.AcceptedSuggestion>>;
+  trackerDismissSuggestion(id: number): Promise<Tracker.TrackerResult<Tracker.GroupingSuggestion>>;
+  trackerArchiveFeature(reference: string): Promise<Tracker.TrackerResult<Tracker.Feature>>;
+  /** Runs status when the kept one is stale (git reads, no network). */
+  trackerGetMatrix(
+    filter?: Tracker.MatrixFilter,
+  ): Promise<Tracker.TrackerResult<Tracker.MatrixRow[]>>;
+  /** The last launch's matrix, shown at once; null before any status run was kept. */
+  trackerGetMatrixSnapshot(
+    filter?: Tracker.MatrixFilter,
+  ): Promise<Tracker.TrackerResult<Tracker.MatrixSnapshot | null>>;
+  trackerGetFeatureStatus(
+    reference: string,
+  ): Promise<Tracker.TrackerResult<Tracker.FeatureStatusReport>>;
+  trackerListNeedsAttention(
+    scope?: Tracker.WorkspaceScope,
+  ): Promise<Tracker.TrackerResult<Tracker.NeedsAttentionItem[]>>;
+  /** Per workspace, for the rail's badges. */
+  trackerCountNeedsAttention(): Promise<Tracker.TrackerResult<Tracker.WorkspaceAttentionCount[]>>;
+  trackerListCleanup(
+    filter?: Tracker.CleanupFilter,
+  ): Promise<Tracker.TrackerResult<Tracker.CleanupItem[]>>;
+  trackerCompareEnvironments(
+    environmentA: string,
+    environmentB: string,
+    filter?: Tracker.EnvironmentComparisonFilter,
+  ): Promise<Tracker.TrackerResult<Tracker.EnvironmentComparison>>;
+  trackerSetHold(
+    reference: string,
+    environment: string,
+    note?: string,
+  ): Promise<Tracker.TrackerResult<Tracker.Feature>>;
+  trackerReleaseHold(
+    reference: string,
+    environment: string,
+  ): Promise<Tracker.TrackerResult<Tracker.HoldReleaseResult>>;
   /** The Refresh button: a sync cycle now, or the running one joined. */
   trackerRefresh(): Promise<Tracker.TrackerResult<Tracker.RefreshResult>>;
   /** Something in the Tracker changed (a write, a sync cycle); re-read what is shown. */

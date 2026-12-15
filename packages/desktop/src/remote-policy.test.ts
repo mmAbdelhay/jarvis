@@ -581,6 +581,12 @@ describe("tracker:* policy", () => {
     expect(trackerChannels).toContain("tracker:listRepositories");
     expect(trackerChannels).toContain("tracker:setProfileToken");
     expect(trackerChannels).toContain("tracker:refresh");
+    // P2: the feature, matrix and organise channels.
+    expect(trackerChannels).toContain("tracker:getMatrix");
+    expect(trackerChannels).toContain("tracker:getFeature");
+    expect(trackerChannels).toContain("tracker:createFeature");
+    expect(trackerChannels).toContain("tracker:setHold");
+    expect(trackerChannels).toContain("tracker:compareEnvironments");
   });
 
   it("keeps every tracker:* invoke channel desktop-only, with no remote effect", () => {

@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -9,6 +10,9 @@ import type { RepositoryInput } from "@jarvis/core/tracker";
 import { workProfile } from "./__fixtures__/test-database.js";
 
 import { ConflictError, NotFoundError, SettingsValidationError } from "@jarvis/core/tracker";
+import { openSuggestion } from "./settings/grouping-suggestions.js";
+import { upsertTrackedBranches } from "./settings/tracked-branches.js";
+import { openDatabase } from "./store/database.js";
 import { TrackerService } from "./tracker-service.js";
 
 describe("TrackerService workspaces", { timeout: 30_000 }, () => {
@@ -178,6 +182,147 @@ describe("TrackerService workspaces", { timeout: 30_000 }, () => {
   });
 
   describe("a feature's workspace", () => {
+    const at = new Date("2026-11-16T10:00:00.000Z");
+
+    // Records the branch as tracked, as a sync would, through a second connection to the store.
+    const track = (repositoryId: string, branch = "feature/login"): void => {
+      const database = openDatabase(dataDirectory);
+      try {
+        upsertTrackedBranches(
+          database,
+          repositoryId,
+          [{ name: branch, headSha: "a".repeat(40), forkPoint: { action: "keep" } }],
+          at,
+        );
+      } finally {
+        database.close();
+      }
+    };
+
+    const newFeature = async (members: string[], workspaceId?: string) =>
+      (
+        await service.createFeature({
+          title: "Login",
+          kind: "feature",
+          members: members.map((member) => ({ member })),
+          ...(workspaceId === undefined ? {} : { workspaceId }),
+        })
+      ).id;
+
+    it("is the named workspace, else the first member's, else the default one", async () => {
+      const mobile = await service.createWorkspace("Mobile");
+      const app = await addRepository("app", { workspaceId: mobile.id });
+      track(app.id);
+      const defaultWorkspace = (await service.listWorkspaces())[0];
+
+      expect(await service.getFeatureWorkspace(await newFeature([]))).toEqual(defaultWorkspace);
+      expect(await service.getFeatureWorkspace(await newFeature(["app:feature/login"]))).toEqual(
+        mobile,
+      );
+      expect(await service.getFeatureWorkspace(await newFeature([], mobile.id))).toEqual(mobile);
+      await expect(newFeature([], "missing")).rejects.toThrow(NotFoundError);
+      await expect(service.getFeatureWorkspace("F-0099")).rejects.toThrow(NotFoundError);
+    });
+
+    it("refuses members from two workspaces, making nothing", async () => {
+      const mobile = await service.createWorkspace("Mobile");
+      const app = await addRepository("app", { workspaceId: mobile.id });
+      const web = await addRepository("web");
+      track(app.id);
+      track(web.id);
+
+      await expect(newFeature(["app:feature/login", "web:feature/login"])).rejects.toThrow(
+        ConflictError,
+      );
+      await expect(newFeature(["web:feature/login"], mobile.id)).rejects.toThrow(
+        /a feature keeps to one workspace/u,
+      );
+      expect(await service.listFeatures()).toEqual([]);
+      const featureId = await newFeature(["app:feature/login"]);
+      await expect(service.link("web:feature/login", featureId, "main")).rejects.toThrow(
+        ConflictError,
+      );
+      expect((await service.getFeatureWorkspace(featureId)).id).toBe(mobile.id);
+    });
+
+    it("refuses accepting a suggestion that would cross workspaces", async () => {
+      const mobile = await service.createWorkspace("Mobile");
+      const app = await addRepository("app", { workspaceId: mobile.id });
+      const web = await addRepository("web");
+      track(app.id);
+      track(web.id);
+      const featureId = await newFeature(["app:feature/login"]);
+      // Grouping never stores one like it now; written straight to the store, as an older run might have.
+      const database = openDatabase(dataDirectory);
+      let suggestionId: number;
+      try {
+        const opened = openSuggestion(
+          database,
+          {
+            repositoryId: web.id,
+            branchName: "feature/login",
+            target: { type: "feature", featureId },
+            role: "main",
+            kind: "same-pr-title",
+            confidence: "medium",
+            detail: "same title",
+          },
+          at,
+        );
+        if (opened.outcome !== "opened") {
+          throw new Error("Expected the suggestion to open");
+        }
+        suggestionId = opened.suggestion.id;
+      } finally {
+        database.close();
+      }
+
+      await expect(service.acceptSuggestion(suggestionId)).rejects.toThrow(
+        /a feature keeps to one workspace/u,
+      );
+      expect((await service.getFeature(featureId)).members).toHaveLength(1);
+    });
+
+    it("checks targets against the feature's own workspace", async () => {
+      const mobile = await service.createWorkspace("Mobile");
+      await service.updateEnvironments([{ name: "dev" }, { name: "beta" }], mobile.id);
+      const featureId = await newFeature([], mobile.id);
+
+      expect(
+        (await service.updateFeature(featureId, { targetEnvironments: ["beta"] }))
+          .targetEnvironments,
+      ).toEqual(["beta"]);
+      await expect(
+        service.updateFeature(featureId, { targetEnvironments: ["uat"] }),
+      ).rejects.toMatchObject({ field: "targetEnvironments.0" });
+    });
+
+    it("sets and releases holds on the feature's own workspace's environments", async () => {
+      const mobile = await service.createWorkspace("Mobile");
+      await service.updateEnvironments([{ name: "dev" }, { name: "beta" }], mobile.id);
+      const featureId = await newFeature([], mobile.id);
+      const defaultFeatureId = await newFeature([]);
+
+      const held = await service.setHold(featureId, "beta", "after QA");
+      expect(held.holds.map(({ environment }) => environment)).toEqual(["beta"]);
+      await expect(service.setHold(featureId, "uat")).rejects.toMatchObject({
+        entity: "environment",
+        id: "uat",
+      });
+      await expect(service.setHold(defaultFeatureId, "beta")).rejects.toMatchObject({
+        entity: "environment",
+      });
+      const released = await service.releaseHold(featureId, "beta");
+      expect(released.released).toBe(true);
+      expect(released.feature.holds).toEqual([]);
+      await expect(service.releaseHold(featureId, "dev")).resolves.toMatchObject({
+        released: false,
+      });
+      await expect(service.releaseHold(featureId, "uat")).rejects.toMatchObject({
+        entity: "environment",
+      });
+    });
+
     it("resolves a read's workspace: the one named, else the repo's, else the default", async () => {
       const mobile = await service.createWorkspace("Mobile");
       await addRepository("app", { workspaceId: mobile.id });
@@ -207,17 +352,141 @@ describe("TrackerService workspaces", { timeout: 30_000 }, () => {
       await expect(service.listRepositories("Nope")).rejects.toThrow(NotFoundError);
     });
 
-    // P1 part of PT's case; the full case returns in P2.
-    it("covers every workspace for the sync status", async () => {
+    it("narrows a bare branch name to one workspace's repos, never a global reference", async () => {
       const mobile = await service.createWorkspace("Mobile");
       const app = await addRepository("app", { workspaceId: mobile.id });
       const web = await addRepository("web");
+      track(app.id);
+      track(web.id);
+      const featureId = await newFeature(["web:feature/login"]);
+
+      const everywhere = await service.findFeature("feature/login");
+      expect(everywhere.branches).toHaveLength(2);
+      const inMobile = await service.findFeature("feature/login", { workspace: "Mobile" });
+      expect(inMobile.branches).toEqual([
+        { repositoryId: app.id, branchName: "feature/login", featureId: null },
+      ]);
+      expect(inMobile.features).toEqual([]);
+      // Feature ids are global, so naming one in another workspace still finds it.
+      const byId = await service.findFeature(featureId, { workspace: "Mobile" });
+      expect(byId.features.map(({ id }) => id)).toEqual([featureId]);
+      await expect(service.findFeature("feature/login", { workspace: "Nope" })).rejects.toThrow(
+        NotFoundError,
+      );
+    });
+
+    // Plans and actions as an earlier run would have stored them, through a second connection.
+    const withStore = <Result>(work: (database: DatabaseSync) => Result): Result => {
+      const database = openDatabase(dataDirectory);
+      try {
+        return work(database);
+      } finally {
+        database.close();
+      }
+    };
+    const rowCount = (sql: string, ...values: string[]): number =>
+      withStore((database) => Number(database.prepare(sql).get(...values)?.count));
+
+    // P2 part of PT's case: the plan and action naming a Mobile feature (the refused delete, and the
+    // history kept after it) return in P4 with actions.
+    it("deletes a workspace with its features and every row hanging off them, keeping history", async () => {
+      const mobile = await service.createWorkspace("Mobile");
+      const app = await addRepository("app", { workspaceId: mobile.id });
+      const web = await addRepository("web");
+      track(app.id);
+      track(web.id, "feature/cart");
+      track(web.id, "feature/other");
+      const kept = await newFeature(["web:feature/cart"]);
+      const login = await newFeature(["app:feature/login"]);
+      const merged = await newFeature([], mobile.id);
+      await service.setHold(login, "dev", "after QA");
+      await service.updateFeature(merged, { targetEnvironments: ["uat"] });
+      // A merged-away feature, and rows in another workspace's repo
+      // that point at a Mobile feature: they outlive the repo removal, so only the delete takes them.
+      withStore((database) => {
+        database.prepare("UPDATE features SET merged_into = ? WHERE id = ?").run(login, merged);
+        database
+          .prepare(
+            "INSERT INTO feature_extra_repositories (feature_id, repository_id) VALUES (?, ?)",
+          )
+          .run(login, web.id);
+        database
+          .prepare(
+            "INSERT INTO manual_unlinks (repository_id, branch_name, feature_id, created_at) VALUES (?, ?, ?, ?)",
+          )
+          .run(web.id, "feature/cart", login, at.toISOString());
+        database
+          .prepare(
+            `INSERT INTO link_evidence (feature_id, repository_id, branch_name, source, kind, confidence, detail, created_at)
+              VALUES (?, ?, 'feature/other', 'auto', 'same-pr-title', 'medium', 'same title', ?)`,
+          )
+          .run(login, web.id, at.toISOString());
+        const opened = openSuggestion(
+          database,
+          {
+            repositoryId: web.id,
+            branchName: "feature/other",
+            target: { type: "feature", featureId: login },
+            role: "main",
+            kind: "same-pr-title",
+            confidence: "medium",
+            detail: "same title",
+          },
+          at,
+        );
+        expect(opened.outcome).toBe("opened");
+      });
+
+      // The merged-away feature isn't counted: the screens never show it.
+      expect(await service.getWorkspaceContents(mobile.id)).toEqual({
+        repositories: 1,
+        features: 1,
+      });
+      await service.removeRepository(app.id);
+      const sideRows = (): number[] =>
+        [
+          "feature_extra_repositories",
+          "manual_unlinks",
+          "link_evidence WHERE branch_name = 'feature/other'",
+          "grouping_suggestions WHERE target_feature_id IS NOT NULL",
+          "feature_holds",
+          "feature_target_environments",
+        ].map((table) => rowCount(`SELECT count(*) AS count FROM ${table}`));
+      // Each kind is there right up to the delete.
+      expect(sideRows()).toEqual([1, 1, 1, 1, 1, 1]);
+      await service.deleteWorkspace(mobile.id);
+
+      expect(sideRows()).toEqual([0, 0, 0, 0, 0, 0]);
+      await expect(service.getFeature(login)).rejects.toThrow(NotFoundError);
+      await expect(service.getFeature(merged)).rejects.toThrow(NotFoundError);
+      expect((await service.getFeature(kept)).members).toHaveLength(1);
+      expect(rowCount("SELECT count(*) AS count FROM features")).toBe(1);
+      expect(
+        rowCount("SELECT count(*) AS count FROM environments WHERE workspace_id = ?", mobile.id),
+      ).toBe(0);
+      // Feature ids are never reused.
+      expect(await newFeature([])).not.toBe(merged);
+    });
+
+    // P4: PT's "refuses the delete while a plan or an open conflict names one of its features" needs
+    // the action and conflict store modules; it comes with them.
+
+    it("covers every workspace for the sync status and the attention counts", async () => {
+      const mobile = await service.createWorkspace("Mobile");
+      const app = await addRepository("app", { workspaceId: mobile.id });
+      const web = await addRepository("web");
+      // A feature with no branches needs attention.
+      await newFeature([], mobile.id);
 
       expect((await service.getAllSyncStatus()).map(({ repositoryId }) => repositoryId)).toEqual([
         web.id,
         app.id,
       ]);
       expect(await service.getSyncStatus()).toHaveLength(1);
+      expect(await service.countNeedsAttention()).toEqual([
+        { workspaceId: await service.getDefaultWorkspaceId(), count: 0 },
+        { workspaceId: mobile.id, count: 1 },
+      ]);
     });
 
     it("syncs only one workspace's repos when asked", async () => {

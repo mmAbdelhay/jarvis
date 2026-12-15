@@ -93,6 +93,48 @@ describe("the real dispatch table's results are JSON values", () => {
     else expect(result).toMatchObject({ ok: false, error: { kind: "not-found" } });
   });
 
+  // P2: a feature with no members, then the screens' reads of it: the feature detail, the matrix
+  // (a status run, and the snapshot it saves), the attention list, the feature lookups, the
+  // unassigned list and the environment compare, all JSON values.
+  it("tracker:createFeature, then the feature detail, matrix and attention reads", async () => {
+    const created = (await client.invoke("tracker:createFeature", [
+      { title: "Wallet", kind: "feature" },
+    ])) as { ok: boolean; value: { id: string } };
+    expect(created).toMatchObject({ ok: true });
+    const { id } = created.value;
+    const environments = (await client.invoke("tracker:listEnvironments", [])) as {
+      value: Array<{ name: string }>;
+    };
+    const [first, second] = environments.value;
+    if (first === undefined || second === undefined) throw new Error("expected two environments");
+
+    for (const [channel, args] of [
+      ["tracker:getFeature", [id]],
+      ["tracker:listFeatures", [null]],
+      ["tracker:getMatrix", [null]],
+      ["tracker:getMatrixSnapshot", []],
+      ["tracker:getFeatureStatus", [id]],
+      ["tracker:listNeedsAttention", [null]],
+      ["tracker:countNeedsAttention", []],
+      ["tracker:listCleanup", []],
+      ["tracker:listSuggestions", []],
+      ["tracker:findFeature", [id, null]],
+      ["tracker:getFeatureWorkspace", [id]],
+      ["tracker:listUnassigned", [null]],
+      ["tracker:compareEnvironments", [first.name, second.name, null]],
+    ] as const) {
+      await expect(client.invoke(channel, [...args]), channel).resolves.toMatchObject({ ok: true });
+    }
+    // No repo is added here, so the tracked-branch list answers not-found: a JSON value all the same.
+    expect(
+      await client.invoke("tracker:listTrackedBranches", ["repo-nowhere", null]),
+    ).toMatchObject({ ok: false, error: { kind: "not-found" } });
+    expect(await client.invoke("tracker:getFeature", [id])).toMatchObject({
+      ok: true,
+      value: { id, title: "Wallet" },
+    });
+  });
+
   it("terminal:open, then terminal:panes and terminal:snapshot for the live pane", async () => {
     const opened = await client.invoke("terminal:open", ["scratch"]);
     const snapshot = (await client.invoke("workspace:snapshot", [])) as {

@@ -136,6 +136,124 @@ describe("TRACKER_METHODS", () => {
   });
 });
 
+// The P2 methods (features, matrix, attention, holds): which tell listeners and which don't.
+const ORGANISE_WRITES = [
+  "createFeature",
+  "updateFeature",
+  "link",
+  "unlink",
+  "acceptSuggestion",
+  "dismissSuggestion",
+  "archiveFeature",
+  "setHold",
+  "releaseHold",
+] as const;
+
+// getMatrix and the status reads may save the matrix snapshot (keepStatusSnapshot), but that only
+// feeds the next launch's first screen: nothing a listener shows changed (PT's MCP host noted no
+// write for them either).
+const P2_READS = [
+  "listTrackedBranches",
+  "getChangeSet",
+  "getBranchPresence",
+  "getChangeSetWithPresence",
+  "listFeatures",
+  "getFeature",
+  "findFeature",
+  "listUnassigned",
+  "listSuggestions",
+  "getFeatureWorkspace",
+  "getMatrix",
+  "getMatrixSnapshot",
+  "getFeatureStatus",
+  "listNeedsAttention",
+  "countNeedsAttention",
+  "listCleanup",
+  "compareEnvironments",
+] as const;
+
+/** Every TRACKER_METHODS method answering `{ answeredBy }`, or rejecting with `failure`. */
+const createAnsweringService = (failure?: Error) => {
+  const calls: Array<[string, unknown[]]> = [];
+  const service: Record<string, unknown> = {
+    listRepositories: vi.fn(async () => []),
+    close: vi.fn(),
+  };
+  for (const method of TRACKER_METHODS) {
+    if (method === "listRepositories") continue;
+    service[method] = vi.fn(async (...args: unknown[]) => {
+      calls.push([method, args]);
+      if (failure !== undefined) throw failure;
+      return { answeredBy: method };
+    });
+  }
+  return { calls, opened: service as unknown as OpenedTracker };
+};
+
+describe("TRACKER_METHODS P2 classification", () => {
+  it("lists every P2 organise write and read", () => {
+    for (const method of [...ORGANISE_WRITES, ...P2_READS]) {
+      expect(TRACKER_METHODS, method).toContain(method);
+    }
+  });
+
+  it.each(ORGANISE_WRITES)("tells listeners once after %s succeeds", async (method) => {
+    const fake = createAnsweringService();
+    const handle = await openTrackerService({
+      platform: "linux",
+      home: "/nowhere",
+      open: () => Promise.resolve(fake.opened),
+      timer: createManualTimer().timer,
+      log: () => undefined,
+    });
+    const listener = vi.fn();
+    handle.onChanged(listener);
+
+    const call = handle.service[method] as (...input: unknown[]) => Promise<unknown>;
+    await expect(call("F-0001", "x")).resolves.toEqual({ answeredBy: method });
+    expect(fake.calls).toEqual([[method, ["F-0001", "x"]]]);
+    expect(listener).toHaveBeenCalledTimes(1);
+    await handle.dispose();
+  });
+
+  it.each(ORGANISE_WRITES)("does not tell listeners after %s rejects", async (method) => {
+    const fake = createAnsweringService(new Error("conflict"));
+    const handle = await openTrackerService({
+      platform: "linux",
+      home: "/nowhere",
+      open: () => Promise.resolve(fake.opened),
+      timer: createManualTimer().timer,
+      log: () => undefined,
+    });
+    const listener = vi.fn();
+    handle.onChanged(listener);
+
+    const call = handle.service[method] as (...input: unknown[]) => Promise<unknown>;
+    await expect(call("F-0001")).rejects.toThrow("conflict");
+    expect(listener).not.toHaveBeenCalled();
+    await handle.dispose();
+  });
+
+  it.each(P2_READS)("does not tell listeners after the read %s", async (method) => {
+    const fake = createAnsweringService();
+    const handle = await openTrackerService({
+      platform: "linux",
+      home: "/nowhere",
+      open: () => Promise.resolve(fake.opened),
+      timer: createManualTimer().timer,
+      log: () => undefined,
+    });
+    const listener = vi.fn();
+    handle.onChanged(listener);
+
+    const call = handle.service[method] as (...input: unknown[]) => Promise<unknown>;
+    await expect(call("a", "b", "c")).resolves.toEqual({ answeredBy: method });
+    expect(fake.calls).toEqual([[method, ["a", "b", "c"]]]);
+    expect(listener).not.toHaveBeenCalled();
+    await handle.dispose();
+  });
+});
+
 describe("openTrackerService when the store won't open", () => {
   let home: string;
 
@@ -199,7 +317,7 @@ describe("openTrackerService when the store won't open", () => {
 });
 
 describe("openTrackerService with the store open", () => {
-  it("opens the store in the tracker folder of the given home, for the given platform", async () => {
+  it("opens the store in the tracker folder of the given home, for the given platform, keeping the status snapshot", async () => {
     const fake = createFakeService();
     const open = vi.fn(() => Promise.resolve(fake.opened));
 
@@ -215,6 +333,8 @@ describe("openTrackerService with the store open", () => {
       expect.objectContaining({
         platform: "darwin",
         dataDirectory: trackerDataDirectory("/home/someone"),
+        // As PT's app: each status run saves the matrix the next launch shows at once.
+        keepStatusSnapshot: true,
       }),
     );
     await handle.dispose();

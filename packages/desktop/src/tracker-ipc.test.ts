@@ -1,8 +1,8 @@
 // The tracker:* invoke channels: argument parsing with the PT zod schemas, PT's error mapping to
 // plain TrackerResult data, and the refresh answer. Ported from PT
-// apps/desktop/src/main/ipc/handlers.test.ts and contract.test.ts (P1 methods only; the feature,
-// suggestion, action, MCP, theme and desktop-integration cases come with their phases or were
-// dropped with demo mode, D11). Cases run through the real dispatch table over a fake handle, so
+// apps/desktop/src/main/ipc/handlers.test.ts and contract.test.ts (P1 and P2 methods; the action,
+// MCP, theme and desktop-integration cases come with their phases or were dropped with demo mode,
+// D11). Cases run through the real dispatch table over a fake handle, so
 // the dispatch entries' argument forwarding is covered too.
 import {
   ConflictError,
@@ -136,6 +136,66 @@ const READ_CASES: Array<[ServiceMethod, unknown[], unknown[]]> = [
     [{ workspace: " Mobile ", repo: " backend " }],
     [{ workspace: "Mobile", repo: "backend" }],
   ],
+  // P2 (PT's 009 reads behind the dashboard screens).
+  ["getMatrix", [], [undefined]],
+  ["getMatrix", [null], [undefined]],
+  ["getMatrix", [{ kind: "bug", status: "partial" }], [{ kind: "bug", status: "partial" }]],
+  ["getMatrixSnapshot", [], [undefined]],
+  ["getMatrixSnapshot", [null], [undefined]],
+  ["getMatrixSnapshot", [{ state: "active" }], [{ state: "active" }]],
+  ["getFeature", ["F-0001"], ["F-0001"]],
+  ["getFeature", ["  F-0002  "], ["F-0002"]],
+  ["getFeatureStatus", ["backend:feature/wallet"], ["backend:feature/wallet"]],
+  ["listNeedsAttention", [], [undefined]],
+  ["listNeedsAttention", [null], [undefined]],
+  ["listNeedsAttention", [{ workspace: " ws-mobile " }], [{ workspace: "ws-mobile" }]],
+  ["countNeedsAttention", [], []],
+  ["listUnassigned", [], [undefined]],
+  ["listUnassigned", [null], [undefined]],
+  ["listUnassigned", [{ workspace: "Mobile" }], [{ workspace: "Mobile" }]],
+  ["listSuggestions", [], [undefined]],
+  ["listSuggestions", [null], [undefined]],
+  ["listSuggestions", [{ repo: "backend" }], [{ repo: "backend" }]],
+  ["listCleanup", [], [undefined]],
+  ["listCleanup", [null], [undefined]],
+  [
+    "listCleanup",
+    [{ repo: " acme/backend ", workspace: "ws-1" }],
+    [{ repo: "acme/backend", workspace: "ws-1" }],
+  ],
+  ["compareEnvironments", ["uat", "master"], ["uat", "master", undefined]],
+  ["compareEnvironments", ["uat", "master", null], ["uat", "master", undefined]],
+  [
+    "compareEnvironments",
+    ["dev", "master", { kind: "hotfix" }],
+    ["dev", "master", { kind: "hotfix" }],
+  ],
+  // P2 reads PT's window didn't call (its CLI and MCP did), with the service's own schemas.
+  ["listFeatures", [], [undefined]],
+  ["listFeatures", [null], [undefined]],
+  ["listFeatures", [{ state: "active", text: " wallet " }], [{ state: "active", text: "wallet" }]],
+  ["findFeature", [" F-0001 "], ["F-0001", undefined]],
+  ["findFeature", ["wallet", null], ["wallet", undefined]],
+  ["findFeature", ["wallet", { workspace: " Mobile " }], ["wallet", { workspace: "Mobile" }]],
+  ["getFeatureWorkspace", [" F-0001 "], ["F-0001"]],
+  ["listTrackedBranches", ["repo-backend"], ["repo-backend", undefined]],
+  ["listTrackedBranches", ["repo-backend", null], ["repo-backend", undefined]],
+  [
+    "listTrackedBranches",
+    ["repo-backend", { includeDeleted: true }],
+    ["repo-backend", { includeDeleted: true }],
+  ],
+  ["getChangeSet", ["repo-backend", "feature/wallet"], ["repo-backend", "feature/wallet"]],
+  [
+    "getBranchPresence",
+    ["repo-backend", "feature/wallet", "uat"],
+    ["repo-backend", "feature/wallet", "uat"],
+  ],
+  [
+    "getChangeSetWithPresence",
+    ["repo-backend", "feature/wallet", "uat"],
+    ["repo-backend", "feature/wallet", "uat"],
+  ],
 ];
 
 // The 025 channels: workspaces, user only.
@@ -194,22 +254,60 @@ const SETTINGS_CASES: Array<[ServiceMethod, unknown[], unknown[]]> = [
   ["renameEnvironment", ["uat", "staging", "ws-mobile"], ["uat", "staging", "ws-mobile"]],
 ];
 
-const CASES = [...READ_CASES, ...WORKSPACE_CASES, ...SETTINGS_CASES];
+// The P2 organise writes (PT's 009 local corrections).
+const ORGANISE_CASES: Array<[ServiceMethod, unknown[], unknown[]]> = [
+  [
+    "createFeature",
+    [{ title: "  Wallet  ", kind: "feature", members: [{ member: "backend:feature/wallet" }] }],
+    [{ title: "Wallet", kind: "feature", members: [{ member: "backend:feature/wallet" }] }],
+  ],
+  ["updateFeature", ["F-0001", { title: "Wallet" }], ["F-0001", { title: "Wallet" }]],
+  [
+    "updateFeature",
+    [" F-0001 ", { targetEnvironments: ["dev", "uat"], notes: "" }],
+    ["F-0001", { targetEnvironments: ["dev", "uat"], notes: "" }],
+  ],
+  [
+    "link",
+    ["backend:feature/wallet", "F-0001", "main"],
+    ["backend:feature/wallet", "F-0001", "main", undefined],
+  ],
+  [
+    "link",
+    ["backend:feature/wallet", "F-0001", "main", null],
+    ["backend:feature/wallet", "F-0001", "main", undefined],
+  ],
+  [
+    "link",
+    ["backend:feature/wallet-dev", "F-0001", "env-copy", { forEnvironment: "dev" }],
+    ["backend:feature/wallet-dev", "F-0001", "env-copy", { forEnvironment: "dev" }],
+  ],
+  ["unlink", ["backend:feature/wallet", "F-0001"], ["backend:feature/wallet", "F-0001"]],
+  ["acceptSuggestion", [3], [3]],
+  ["dismissSuggestion", [4], [4]],
+  ["archiveFeature", ["F-0001"], ["F-0001"]],
+  ["setHold", ["F-0001", "uat", "after QA"], ["F-0001", "uat", "after QA"]],
+  ["setHold", ["F-0001", "uat"], ["F-0001", "uat", undefined]],
+  ["setHold", ["F-0001", "uat", null], ["F-0001", "uat", undefined]],
+  ["releaseHold", ["F-0001", "uat"], ["F-0001", "uat"]],
+];
 
-const FAILURE_CASES = [...WORKSPACE_CASES, ...SETTINGS_CASES];
+const CASES = [...READ_CASES, ...WORKSPACE_CASES, ...SETTINGS_CASES, ...ORGANISE_CASES];
+
+const FAILURE_CASES = [...ORGANISE_CASES, ...WORKSPACE_CASES, ...SETTINGS_CASES];
 
 const WRITE_METHODS = [...new Set(FAILURE_CASES.map(([method]) => method))];
 
 const capitalized = (method: string): string => method.charAt(0).toUpperCase() + method.slice(1);
 
 describe("tracker IPC contract", () => {
-  it("has a handler for every P1 service method, plus refresh", () => {
+  it("has a handler for every service method but the direct syncs, plus refresh", () => {
     const handlers = handlersFor(createFakeService());
 
     expect(Object.keys(handlers).sort()).toEqual([...TRACKER_IPC_METHODS, "refresh"].sort());
   });
 
-  it("covers every P1 service method in the cases", () => {
+  it("covers every service method with a channel in the cases", () => {
     expect(new Set(CASES.map(([method]) => method))).toEqual(new Set(TRACKER_IPC_METHODS));
   });
 
@@ -313,6 +411,56 @@ describe("tracker handlers", () => {
     ["updateEnvironments", [[{ name: "dev" }, { name: "Dev" }]], "environments.1.name"],
     ["renameEnvironment", ["", "staging"], "from"],
     ["renameEnvironment", ["uat", "bad name"], "to"],
+    // P2 (PT's cases).
+    ["getMatrix", [{ colour: "red" }], "filter.colour"],
+    ["getMatrix", [{ status: "shipped" }], "filter.status"],
+    ["getMatrix", ["everything"], "filter"],
+    ["getMatrixSnapshot", [{ colour: "red" }], "filter.colour"],
+    ["getFeature", [42], "feature"],
+    ["getFeature", ["   "], "feature"],
+    ["getFeatureStatus", [undefined], "feature"],
+    ["createFeature", [{ title: " ", kind: "feature" }], "title"],
+    ["createFeature", [{ title: "Wallet", kind: "epic" }], "kind"],
+    [
+      "createFeature",
+      [{ title: "Wallet", kind: "bug", members: [{ member: "x" }] }],
+      "members.0.member",
+    ],
+    ["updateFeature", ["  ", { title: "Wallet" }], "feature"],
+    ["updateFeature", ["F-0001", { colour: "red" }], "colour"],
+    ["updateFeature", ["F-0001", { targetEnvironments: ["dev", "dev"] }], "targetEnvironments"],
+    ["link", ["wallet", "F-0001", "main"], "member"],
+    ["link", ["backend:feature/wallet", "F-0001", "owner"], "role"],
+    ["link", ["backend:feature/wallet", "F-0001", "stack", { parent: 3 }], "parent"],
+    ["unlink", ["backend:feature/wallet", ""], "feature"],
+    ["acceptSuggestion", ["3"], "id"],
+    ["acceptSuggestion", [0], "id"],
+    ["dismissSuggestion", [1.5], "id"],
+    ["archiveFeature", [null], "feature"],
+    ["setHold", ["F-0001", "", ""], "environment"],
+    ["setHold", ["F-0001", "uat", "x".repeat(2001)], "note"],
+    ["releaseHold", ["F-0001", 7], "environment"],
+    ["listSuggestions", [{ repo: " " }], "filter.repo"],
+    ["listSuggestions", [{ colour: "red" }], "filter.colour"],
+    ["listCleanup", [{ repo: "  " }], "filter.repo"],
+    ["listCleanup", ["backend"], "filter"],
+    ["listUnassigned", [{ workspace: " " }], "scope.workspace"],
+    ["listNeedsAttention", [{ colour: "red" }], "scope.colour"],
+    ["compareEnvironments", ["uat", "uat"], "environmentB"],
+    ["compareEnvironments", ["", "master"], "environmentA"],
+    ["compareEnvironments", ["uat", "master", { state: "archived" }], "filter.state"],
+    // P2, Jarvis-only channels: the service's own field names.
+    ["listFeatures", [{ state: "gone" }], "filter.state"],
+    ["listFeatures", ["wallet"], "filter"],
+    ["findFeature", [" "], "reference"],
+    ["findFeature", ["wallet", { repo: "backend" }], "scope.repo"],
+    ["getFeatureWorkspace", [7], "feature"],
+    ["listTrackedBranches", ["", undefined], "id"],
+    ["listTrackedBranches", ["repo-backend", { includeDeleted: "yes" }], "options.includeDeleted"],
+    ["getChangeSet", ["repo-backend", ""], "branch"],
+    ["getChangeSet", [undefined, "feature/wallet"], "id"],
+    ["getBranchPresence", ["repo-backend", "feature/wallet", ""], "environment"],
+    ["getChangeSetWithPresence", ["repo-backend", 3, "uat"], "branch"],
   ] as Array<[ServiceMethod, unknown[], string]>)(
     "%s rejects bad input %j as a validation error without calling the service",
     async (method, input, field) => {
@@ -381,6 +529,43 @@ describe("tracker handlers", () => {
     },
   );
 
+  it.each([
+    [
+      new NotFoundError("feature", "F-9999"),
+      { kind: "not-found", entity: "feature", id: "F-9999" },
+    ],
+    [
+      new ConflictError("F-0001 is archived; archived features have no status."),
+      { kind: "conflict" },
+    ],
+    [
+      new SettingsValidationError("filter.kind", "Pick a kind"),
+      { kind: "validation", field: "filter.kind" },
+    ],
+    [new ServiceClosedError(), { kind: "service-closed" }],
+    [new Error("disk on fire"), { kind: "other" }],
+  ] as Array<[Error, Omit<TrackerError, "message">]>)(
+    "getFeatureStatus maps a rejected %s to plain data: kind, message and what it names",
+    async (failure, expected) => {
+      const fake = createFakeService(failure);
+
+      const result = await dispatch(trackerFor(fake), "getFeatureStatus", ["F-0001"]);
+
+      expect(result).toEqual({ ok: false, error: { ...expected, message: failure.message } });
+      expect(structuredClone(result)).toEqual(result);
+      expect(JSON.parse(JSON.stringify(result))).toEqual(result);
+    },
+  );
+
+  it("rejects a feature input that is no object without calling the service", async () => {
+    const fake = createFakeService();
+
+    const result = await handlersFor(fake).createFeature("Wallet");
+
+    expect(result).toMatchObject({ ok: false, error: { kind: "validation" } });
+    expect(fake.calls.size).toBe(0);
+  });
+
   const serviceFailures: Array<[Error, Omit<TrackerError, "message">]> = [
     [
       new NotFoundError("repository", "repo-0009"),
@@ -390,6 +575,14 @@ describe("tracker handlers", () => {
     [
       new SettingsValidationError("environments.0", "No such environment"),
       { kind: "validation", field: "environments.0" },
+    ],
+    [
+      new NotFoundError("feature", "F-0009"),
+      { kind: "not-found", entity: "feature", id: "F-0009" },
+    ],
+    [
+      new ConflictError("backend:feature/wallet was manually unlinked from F-0001."),
+      { kind: "conflict" },
     ],
   ];
 
@@ -540,6 +733,8 @@ describe("tracker handlers", () => {
     });
 
     expect((result as TrackerFailure).error.field).toBe("filter.state");
+    const matrix = await handlersFor(createFakeService()).getMatrix({ status: "shipped" });
+    expect((matrix as TrackerFailure).error.field).toBe("filter.status");
   });
 
   // Review Focus 4: no gh / gh logged out / no SSH key is a failed check, never a throw to the UI.
@@ -751,7 +946,7 @@ describe("no tracker answer carries a stored token (real store)", () => {
     await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
-  it("is in none of the read answers about profiles, repos and settings", async () => {
+  it("is in none of the read answers about profiles, repos, settings, features and status", async () => {
     expect(handle.available).toBe(true);
     const call = async (method: string, args: unknown[]) => {
       const result = await dispatch(handle, method, args);
@@ -776,6 +971,12 @@ describe("no tracker answer carries a stored token (real store)", () => {
     expect(await call("hasProfileToken", [profile.id])).toEqual({ ok: true, value: true });
     const secrets = await readFile(join(trackerDataDirectory(home), "secrets.json"), "utf8");
     expect(secrets).toContain(STORED_TOKEN);
+    // A feature for the feature and status reads to find; the repo has no mirror and no branches.
+    const feature = value<{ id: string }>(
+      await call("createFeature", [{ title: "Wallet", kind: "feature" }]),
+    );
+    const [first, second] = value<Array<{ name: string }>>(await call("listEnvironments", []));
+    if (first === undefined || second === undefined) throw new Error("expected two environments");
 
     const reads: Array<[string, unknown[]]> = [
       ["getSettings", []],
@@ -795,11 +996,64 @@ describe("no tracker answer carries a stored token (real store)", () => {
       ["getWorkspaceContents", [workspaceId]],
       ["resolveWorkspace", [{ repo: "backend" }]],
       ["listEnvironments", []],
-      // The writes that answer a profile or repo, too.
+      // P2: features, matrix, attention, cleanup, compare, suggestions and change identity.
+      ["listFeatures", []],
+      ["getFeature", [feature.id]],
+      ["findFeature", [feature.id]],
+      ["getFeatureWorkspace", [feature.id]],
+      ["listUnassigned", []],
+      ["listSuggestions", []],
+      ["getMatrix", []],
+      ["getMatrixSnapshot", []],
+      ["getFeatureStatus", [feature.id]],
+      ["listNeedsAttention", []],
+      ["countNeedsAttention", []],
+      ["listCleanup", []],
+      ["compareEnvironments", [first.name, second.name]],
+      ["listTrackedBranches", [repo.id]],
+      // No tracked branch yet: not-found answers, checked all the same.
+      ["getChangeSet", [repo.id, "feature/wallet"]],
+      ["getBranchPresence", [repo.id, "feature/wallet", first.name]],
+      ["getChangeSetWithPresence", [repo.id, "feature/wallet", first.name]],
+      // The writes that answer a profile, repo or feature, too.
       ["updateAccountProfile", [profile.id, { commitName: "Jane D." }]],
       ["updateRepository", [repo.id, { order: 1 }]],
       ["updateSettings", [{ syncIntervalMinutes: 5 }]],
+      ["updateFeature", [feature.id, { notes: "after QA" }]],
+      ["setHold", [feature.id, first.name, "after QA"]],
+      ["releaseHold", [feature.id, first.name]],
+      ["createFeature", [{ title: "Payments", kind: "feature" }]],
+      // No tracked branch and no suggestion yet: not-found answers, checked all the same.
+      ["link", ["backend:feature/wallet", feature.id, "main"]],
+      ["unlink", ["backend:feature/wallet", feature.id]],
+      ["acceptSuggestion", [1]],
+      ["dismissSuggestion", [1]],
+      ["archiveFeature", [feature.id]],
     ];
+    // These read the real store and status run, so each must succeed, not only stay token-free.
+    const mustSucceed = new Set([
+      "listFeatures",
+      "getFeature",
+      "findFeature",
+      "getFeatureWorkspace",
+      "listUnassigned",
+      "listSuggestions",
+      "getMatrix",
+      "getMatrixSnapshot",
+      "getFeatureStatus",
+      "listNeedsAttention",
+      "countNeedsAttention",
+      "listCleanup",
+      "compareEnvironments",
+      "listTrackedBranches",
+      "updateFeature",
+      "setHold",
+      "releaseHold",
+      "createFeature",
+      "archiveFeature",
+    ]);
+    // No branch to link and no suggestion to decide, so these answer not-found.
+    const notFound = new Set(["link", "unlink", "acceptSuggestion", "dismissSuggestion"]);
     // Every read but listGhAccounts, which runs the real `gh` (and never reads a token).
     expect(new Set(reads.map(([method]) => method))).toEqual(
       new Set([
@@ -812,10 +1066,24 @@ describe("no tracker answer carries a stored token (real store)", () => {
         "updateAccountProfile",
         "updateRepository",
         "updateSettings",
+        "updateFeature",
+        "setHold",
+        "releaseHold",
+        "createFeature",
+        "link",
+        "unlink",
+        "acceptSuggestion",
+        "dismissSuggestion",
+        "archiveFeature",
       ]),
     );
     for (const [method, args] of reads) {
-      const answer = JSON.stringify(await call(method, args));
+      const result = await call(method, args);
+      if (mustSucceed.has(method)) expect(result, method).toMatchObject({ ok: true });
+      if (notFound.has(method)) {
+        expect(result, method).toMatchObject({ ok: false, error: { kind: "not-found" } });
+      }
+      const answer = JSON.stringify(result);
       expect(answer, method).not.toContain(STORED_TOKEN);
       expect(answer, method).not.toContain(STORED_TOKEN.slice(4));
     }

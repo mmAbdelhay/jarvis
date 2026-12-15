@@ -3215,6 +3215,38 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       tracker.updateEnvironments(list, workspaceId),
     "tracker:renameEnvironment": ([from, to, workspaceId]) =>
       tracker.renameEnvironment(from, to, workspaceId),
+    "tracker:listTrackedBranches": ([id, options]) => tracker.listTrackedBranches(id, options),
+    "tracker:getChangeSet": ([id, branch]) => tracker.getChangeSet(id, branch),
+    "tracker:getBranchPresence": ([id, branch, environment]) =>
+      tracker.getBranchPresence(id, branch, environment),
+    "tracker:getChangeSetWithPresence": ([id, branch, environment]) =>
+      tracker.getChangeSetWithPresence(id, branch, environment),
+    "tracker:listFeatures": ([filter]) => tracker.listFeatures(filter),
+    "tracker:getFeature": ([reference]) => tracker.getFeature(reference),
+    "tracker:findFeature": ([reference, scope]) => tracker.findFeature(reference, scope),
+    "tracker:getFeatureWorkspace": ([reference]) => tracker.getFeatureWorkspace(reference),
+    "tracker:listUnassigned": ([scope]) => tracker.listUnassigned(scope),
+    "tracker:listSuggestions": ([filter]) => tracker.listSuggestions(filter),
+    "tracker:createFeature": ([input]) => tracker.createFeature(input),
+    "tracker:updateFeature": ([reference, edit]) => tracker.updateFeature(reference, edit),
+    "tracker:link": ([member, feature, role, options]) =>
+      tracker.link(member, feature, role, options),
+    "tracker:unlink": ([member, feature]) => tracker.unlink(member, feature),
+    "tracker:acceptSuggestion": ([id]) => tracker.acceptSuggestion(id),
+    "tracker:dismissSuggestion": ([id]) => tracker.dismissSuggestion(id),
+    "tracker:archiveFeature": ([reference]) => tracker.archiveFeature(reference),
+    "tracker:getMatrix": ([filter]) => tracker.getMatrix(filter),
+    "tracker:getMatrixSnapshot": ([filter]) => tracker.getMatrixSnapshot(filter),
+    "tracker:getFeatureStatus": ([reference]) => tracker.getFeatureStatus(reference),
+    "tracker:listNeedsAttention": ([scope]) => tracker.listNeedsAttention(scope),
+    "tracker:countNeedsAttention": () => tracker.countNeedsAttention(),
+    "tracker:listCleanup": ([filter]) => tracker.listCleanup(filter),
+    "tracker:compareEnvironments": ([environmentA, environmentB, filter]) =>
+      tracker.compareEnvironments(environmentA, environmentB, filter),
+    "tracker:setHold": ([reference, environment, note]) =>
+      tracker.setHold(reference, environment, note),
+    "tracker:releaseHold": ([reference, environment]) =>
+      tracker.releaseHold(reference, environment),
     "tracker:refresh": () => tracker.refresh(),
 
     "todos:snapshot": () => deps.todos.snapshot(),

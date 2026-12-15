@@ -15,11 +15,23 @@ import {
   accountProfileInputSchema,
   accountProfileUpdateSchema,
   appSettingsUpdateSchema,
+  cleanupFilterSchema,
   ConflictError,
   entityIdSchema,
+  environmentComparisonFilterSchema,
   environmentListSchema,
   environmentNameSchema,
+  environmentPairSchema,
+  featureEditSchema,
+  featureFilterSchema,
+  featureInputSchema,
+  featureReferenceSchema,
+  holdNoteSchema,
   labelSchema,
+  matrixFilterSchema,
+  memberLinkOptionsSchema,
+  memberReferenceSchema,
+  memberRoleInputSchema,
   NotFoundError,
   profileTokenSchema,
   pullRequestFilterSchema,
@@ -32,10 +44,15 @@ import {
   ServiceClosedError,
   SettingsValidationError,
   StoreNotFoundError,
+  suggestionIdSchema,
+  suggestionListFilterSchema,
   type TrackerError,
   type TrackerResult,
+  trackedBranchListOptionsSchema,
+  trackedBranchNameSchema,
   workspaceNameSchema,
   workspaceReadScopeSchema,
+  workspaceScopeSchema,
 } from "@jarvis/core/tracker";
 import {
   TRACKER_METHODS,
@@ -157,6 +174,12 @@ const optional = <Output>(
   root: string,
 ): Output | undefined =>
   value === undefined || value === null ? undefined : parse(schema, value, root);
+
+/** Both names, read together so "the same environment twice" is caught here too. */
+const environmentPair = (environmentA: unknown, environmentB: unknown): [string, string] => {
+  const pair = parse(environmentPairSchema, { environmentA, environmentB }, "");
+  return [pair.environmentA, pair.environmentB];
+};
 
 /** The core schema's reading of a settings change, refusing the keys Jarvis doesn't act on. */
 const settingsUpdate = (partial: unknown) => {
@@ -371,6 +394,123 @@ export const createTrackerHandlers = (tracker: TrackerIpcDeps): TrackerHandlers 
           parse(entityIdSchema, from, "from"),
           parse(environmentNameSchema, to, "to"),
           optional(entityIdSchema, workspaceId, "workspaceId"),
+        ),
+      ),
+    // P2: change identity. PT's window had no channel for these (its CLI and MCP did); the
+    // field names are the service's own.
+    listTrackedBranches: (id, options) =>
+      answer(() =>
+        service.listTrackedBranches(
+          parse(entityIdSchema, id, "id"),
+          optional(trackedBranchListOptionsSchema, options, "options"),
+        ),
+      ),
+    getChangeSet: (id, branch) =>
+      answer(() =>
+        service.getChangeSet(
+          parse(entityIdSchema, id, "id"),
+          parse(trackedBranchNameSchema, branch, "branch"),
+        ),
+      ),
+    getBranchPresence: (id, branch, environment) =>
+      answer(() =>
+        service.getBranchPresence(
+          parse(entityIdSchema, id, "id"),
+          parse(trackedBranchNameSchema, branch, "branch"),
+          parse(entityIdSchema, environment, "environment"),
+        ),
+      ),
+    getChangeSetWithPresence: (id, branch, environment) =>
+      answer(() =>
+        service.getChangeSetWithPresence(
+          parse(entityIdSchema, id, "id"),
+          parse(trackedBranchNameSchema, branch, "branch"),
+          parse(entityIdSchema, environment, "environment"),
+        ),
+      ),
+    // P2: features (PT's 009 channels, plus the reads only its CLI and MCP had).
+    listFeatures: (filter) =>
+      answer(() => service.listFeatures(optional(featureFilterSchema, filter, "filter"))),
+    getFeature: (reference) =>
+      answer(() => service.getFeature(parse(featureReferenceSchema, reference, "feature"))),
+    findFeature: (reference, scope) =>
+      answer(() =>
+        service.findFeature(
+          parse(featureReferenceSchema, reference, "reference"),
+          optional(workspaceScopeSchema, scope, "scope"),
+        ),
+      ),
+    getFeatureWorkspace: (reference) =>
+      answer(() =>
+        service.getFeatureWorkspace(parse(featureReferenceSchema, reference, "feature")),
+      ),
+    listUnassigned: (scope) =>
+      answer(() => service.listUnassigned(optional(workspaceScopeSchema, scope, "scope"))),
+    listSuggestions: (filter) =>
+      answer(() => service.listSuggestions(optional(suggestionListFilterSchema, filter, "filter"))),
+    createFeature: (input) =>
+      answer(() => service.createFeature(parse(featureInputSchema, input, ""))),
+    updateFeature: (reference, edit) =>
+      answer(() =>
+        service.updateFeature(
+          parse(featureReferenceSchema, reference, "feature"),
+          parse(featureEditSchema, edit, ""),
+        ),
+      ),
+    link: (member, feature, role, options) =>
+      answer(() =>
+        service.link(
+          parse(memberReferenceSchema, member, "member"),
+          parse(featureReferenceSchema, feature, "feature"),
+          parse(memberRoleInputSchema, role, "role"),
+          optional(memberLinkOptionsSchema, options, ""),
+        ),
+      ),
+    unlink: (member, feature) =>
+      answer(() =>
+        service.unlink(
+          parse(memberReferenceSchema, member, "member"),
+          parse(featureReferenceSchema, feature, "feature"),
+        ),
+      ),
+    acceptSuggestion: (id) =>
+      answer(() => service.acceptSuggestion(parse(suggestionIdSchema, id, "id"))),
+    dismissSuggestion: (id) =>
+      answer(() => service.dismissSuggestion(parse(suggestionIdSchema, id, "id"))),
+    archiveFeature: (reference) =>
+      answer(() => service.archiveFeature(parse(featureReferenceSchema, reference, "feature"))),
+    // P2: the matrix and the status reads.
+    getMatrix: (filter) =>
+      answer(() => service.getMatrix(optional(matrixFilterSchema, filter, "filter"))),
+    getMatrixSnapshot: (filter) =>
+      answer(() => service.getMatrixSnapshot(optional(matrixFilterSchema, filter, "filter"))),
+    getFeatureStatus: (reference) =>
+      answer(() => service.getFeatureStatus(parse(featureReferenceSchema, reference, "feature"))),
+    listNeedsAttention: (scope) =>
+      answer(() => service.listNeedsAttention(optional(workspaceScopeSchema, scope, "scope"))),
+    countNeedsAttention: () => answer(() => service.countNeedsAttention()),
+    listCleanup: (filter) =>
+      answer(() => service.listCleanup(optional(cleanupFilterSchema, filter, "filter"))),
+    compareEnvironments: (environmentA, environmentB, filter) =>
+      answer(() =>
+        service.compareEnvironments(
+          ...environmentPair(environmentA, environmentB),
+          optional(environmentComparisonFilterSchema, filter, "filter"),
+        ),
+      ),
+    setHold: (reference, environment, note) =>
+      answer(() =>
+        service.setHold(
+          parse(featureReferenceSchema, reference, "feature"),
+          parse(entityIdSchema, environment, "environment"),
+          optional(holdNoteSchema, note, "note"),
+        ),
+      ),
+    releaseHold: (reference, environment) =>
+      answer(() =>
+        service.releaseHold(
+          parse(featureReferenceSchema, reference, "feature"),
+          parse(entityIdSchema, environment, "environment"),
         ),
       ),
     // The scheduler's refresh joins a running cycle (requestRefresh). It shouldn't reject; if it

@@ -17,7 +17,10 @@ import {
   SettingsValidationError,
   StoreNotFoundError,
 } from "@jarvis/core/tracker";
+import { setManualMember } from "./settings/feature-members.js";
+import { createFeature } from "./settings/features.js";
 import { getRepository, setRepositoryEnabled } from "./settings/repositories.js";
+import { upsertTrackedBranches } from "./settings/tracked-branches.js";
 import { openDatabase, TRACKER_DATABASE_FILE } from "./store/database.js";
 import { DatabaseTooNewError, MigrationHistoryError } from "./store/migration-runner.js";
 import { TrackerService } from "./tracker-service.js";
@@ -474,8 +477,46 @@ describe("TrackerService", { timeout: 30_000 }, () => {
       expect(storedEnabled(repository.id)).toBe(false);
     });
 
-    // P2: PT's "reports the feature links a rename wiped, and none for other edits" needs features
-    // and tracked branches; it comes with them.
+    it("reports the feature links a rename wiped, and none for other edits", async () => {
+      const { repository } = await addBackend();
+      const database = openDatabase(dataDirectory);
+      try {
+        const at = new Date("2026-11-01T10:00:00.000Z");
+        upsertTrackedBranches(
+          database,
+          repository.id,
+          [{ name: "feature/login", headSha: "a".repeat(40), forkPoint: { action: "keep" } }],
+          at,
+        );
+        const feature = createFeature(
+          database,
+          { source: "manual", title: "Login", kind: "feature" },
+          at,
+        );
+        setManualMember(
+          database,
+          {
+            repositoryId: repository.id,
+            branchName: "feature/login",
+            featureId: feature.id,
+            role: "main",
+          },
+          at,
+        );
+      } finally {
+        database.close();
+      }
+
+      const relabelled = await service.updateRepository(repository.id, { label: "api" });
+      const renamed = await service.updateRepository(repository.id, { name: "backend-v2" });
+
+      expect(relabelled).not.toHaveProperty("wipedFeatureLinks");
+      expect(renamed).toMatchObject({
+        repository: { name: "backend-v2" },
+        wipedFeatureLinks: { members: 1, manualMembers: 1, unlinks: 0, dismissedSuggestions: 0 },
+      });
+      expect(renamed.repository).not.toHaveProperty("wipedFeatureLinks");
+    });
 
     it("disables a repo whose account profile changes", async () => {
       const { repository } = await addBackend();

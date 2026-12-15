@@ -52,6 +52,27 @@ const TRACKER_READ_METHODS = [
   "getWorkspaceContents",
   "resolveWorkspace",
   "listEnvironments",
+  // P2: change identity, features, the matrix and its status reads. getMatrix and the status reads
+  // may save the matrix snapshot (keepStatusSnapshot), which only the next launch's first screen
+  // reads: nothing a listener shows changed, so they don't tell (PT's MCP host noted no write
+  // for them either).
+  "listTrackedBranches",
+  "getChangeSet",
+  "getBranchPresence",
+  "getChangeSetWithPresence",
+  "listFeatures",
+  "getFeature",
+  "findFeature",
+  "listUnassigned",
+  "listSuggestions",
+  "getFeatureWorkspace",
+  "getMatrix",
+  "getMatrixSnapshot",
+  "getFeatureStatus",
+  "listNeedsAttention",
+  "countNeedsAttention",
+  "listCleanup",
+  "compareEnvironments",
 ] as const;
 
 /**
@@ -81,6 +102,16 @@ const TRACKER_WRITE_METHODS = [
   "deleteWorkspace",
   "updateEnvironments",
   "renameEnvironment",
+  // P2: the organise writes (docs/06 "Organise"), each one transaction: a rejection stored nothing.
+  "createFeature",
+  "updateFeature",
+  "link",
+  "unlink",
+  "acceptSuggestion",
+  "dismissSuggestion",
+  "archiveFeature",
+  "setHold",
+  "releaseHold",
 ] as const;
 
 /** The writes that can store rows and then reject: listeners hear after these however they end. */
@@ -94,7 +125,7 @@ const TRACKER_SETTLED_WRITE_METHODS: ReadonlySet<TrackerWriteMethod> = new Set([
 
 type TrackerWriteMethod = (typeof TRACKER_WRITE_METHODS)[number];
 
-/** Every P1 `TrackerService` method the handle exposes (`close` is the handle's `dispose`). */
+/** Every `TrackerService` method the handle exposes (`close` is the handle's `dispose`). */
 export const TRACKER_METHODS = [...TRACKER_READ_METHODS, ...TRACKER_WRITE_METHODS] as const;
 
 export type TrackerMethod = (typeof TRACKER_METHODS)[number];
@@ -196,7 +227,9 @@ export const openTrackerService = async (deps: OpenTrackerDeps): Promise<Tracker
   const dataDirectory = trackerDataDirectory(deps.home);
   let opened: OpenedTracker;
   try {
-    opened = await open({ platform: deps.platform, dataDirectory });
+    // As PT's app (service-options.ts): each status run saves the matrix the next launch shows
+    // before its first run ends.
+    opened = await open({ platform: deps.platform, dataDirectory, keepStatusSnapshot: true });
   } catch (error) {
     const reason = errorMessage(error);
     log(`tracker: unavailable, could not open ${dataDirectory}: ${reason}`);
