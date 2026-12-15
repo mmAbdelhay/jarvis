@@ -10169,3 +10169,70 @@ button.todos-tw:hover { color: var(--text); }
 .settings-tracker-dialog { display: flex; flex-direction: column; gap: var(--s3); max-width: 560px; padding: var(--s4); border: 1px solid var(--hairline); border-radius: var(--r-panel); background: var(--surface-raised); box-shadow: var(--shadow-modal); }
 .settings-tracker-dialog-title { margin: 0; font-size: 15px; font-weight: 700; color: var(--text); }
 .settings-tracker-dialog-body p { margin: 0 0 var(--s2); font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
+
+/* The Tracker route (tracker-view.ts; PR Tracker port, design.md §5): PT's top bar over a left
+   rail and the screen pane, or the first-run guide as the empty state. Tokens only. */
+.main--tracker { flex-direction: column; padding: 0; gap: 0; overflow: hidden; min-height: 0; }
+.main--tracker:not([hidden]) { display: flex; }
+.tracker-top { flex: 0 0 auto; border-block-end: 1px solid var(--hairline); }
+.tracker-header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); min-height: 48px; padding: var(--s2) var(--s4); }
+.tracker-title { font-size: 15px; font-weight: 700; color: var(--text); }
+.tracker-switcher { display: flex; align-items: center; gap: var(--s2); }
+.tracker-switcher[hidden] { display: none; }
+.tracker-muted { font-size: 13px; color: var(--text-muted); }
+.tracker-select { height: 32px; padding: 0 var(--s2); border-radius: 8px; border: 1px solid var(--border); background: var(--surface-alt); color: var(--text); font: inherit; font-size: 13px; font-weight: 500; }
+.tracker-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tracker-switch-error { font-size: 13px; color: var(--bad-text); }
+.tracker-switch-error[hidden] { display: none; }
+.tracker-header-end { display: flex; align-items: center; gap: var(--s3); margin-inline-start: auto; }
+.tracker-sync { position: relative; display: inline-flex; }
+.tracker-last-sync { display: inline-flex; align-items: center; gap: 6px; padding: var(--s1) 6px; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); font: inherit; font-size: 13px; cursor: default; }
+.tracker-last-sync:hover,
+.tracker-last-sync:focus-visible { color: var(--text); }
+.tracker-sync-tip { position: absolute; inset-block-start: calc(100% + 6px); inset-inline-end: 0; z-index: 20; display: none; min-width: 220px; margin: 0; padding: var(--s2) var(--s3); list-style: none; border: 1px solid var(--hairline); border-radius: 8px; background: var(--raised); color: var(--text-secondary); font-size: 12px; box-shadow: var(--chat-pop-shadow); }
+/* Open while the pointer is over the button or the tip itself (the ::before bridges the 6px gap),
+   or the button has keyboard focus; Escape adds --dismissed (tracker-view.ts). */
+.tracker-sync-tip::before { content: ""; position: absolute; inset-inline: 0; inset-block-end: 100%; height: 6px; }
+.tracker-sync:hover .tracker-sync-tip,
+.tracker-last-sync:focus-visible + .tracker-sync-tip { display: block; }
+.tracker-sync.tracker-sync--dismissed .tracker-sync-tip { display: none; }
+.tracker-tip-row { display: flex; gap: 6px; padding-block: 2px; }
+.tracker-tip-ws { color: var(--text-dim); }
+.tracker-tip-repo { font-weight: 600; color: var(--text); }
+.tracker-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 var(--s3); border-radius: 8px; border: 1px solid var(--border); background: var(--surface-alt); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.tracker-btn:hover:not(:disabled) { background: var(--selected); }
+.tracker-btn:disabled { color: var(--text-dim); cursor: default; }
+.tracker-btn--primary { border-color: var(--accent); background: var(--accent-quiet); color: var(--accent-text); }
+.tracker-refresh-icon--spin { animation: machine-spin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .tracker-refresh-icon--spin { animation: none; } }
+.tracker-errors { display: flex; flex-direction: column; gap: var(--s2); padding: 0 var(--s4) var(--s3); }
+.tracker-errors[hidden] { display: none; }
+.tracker-error { display: flex; flex-direction: column; gap: 2px; padding: var(--s2) var(--s3); border: 1px solid var(--bad); border-radius: 8px; background: var(--bad-quiet); font-size: 13px; }
+.tracker-error-title { color: var(--bad-text); }
+.tracker-error-message { color: var(--text-secondary); overflow-wrap: anywhere; }
+.tracker-status:not(:empty) { padding: 0 var(--s4) var(--s3); }
+.tracker-problems { padding: var(--s2) var(--s3); border: 1px solid var(--warn); border-radius: 8px; background: var(--warn-ground); font-size: 13px; }
+.tracker-problems-title { font-weight: 600; color: var(--warn); }
+.tracker-problems-list { margin: var(--s1) 0 0; padding-inline-start: var(--s4); color: var(--text-secondary); }
+.tracker-problems-list li { overflow-wrap: anywhere; }
+.tracker-problem-ws,
+.tracker-problem-repo { font-weight: 600; color: var(--text); }
+.tracker-body { display: flex; flex: 1 1 auto; min-height: 0; }
+.tracker-body[hidden] { display: none; }
+.tracker-rail { display: flex; flex-direction: column; justify-content: space-between; flex: 0 0 220px; padding: var(--s3); border-inline-end: 1px solid var(--hairline); background: var(--surface-dim); overflow: auto; }
+.tracker-rail-items { display: flex; flex-direction: column; gap: var(--s1); }
+.tracker-rail-item { padding: 6px var(--s2); border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); font: inherit; font-size: 13px; text-align: start; cursor: pointer; }
+.tracker-rail-item:hover { background: var(--surface-alt); color: var(--text); }
+.tracker-rail-item--on,
+.tracker-rail-item--on:hover { background: var(--accent-quiet); color: var(--accent-text); font-weight: 600; }
+.tracker-settings-link { align-self: flex-start; padding: 6px var(--s2); border: 0; background: transparent; color: var(--accent-text); font: inherit; font-size: 13px; text-decoration: underline; cursor: pointer; }
+.tracker-pane { flex: 1 1 auto; min-width: 0; padding: var(--s5); overflow: auto; }
+.tracker-pane-title { margin: 0 0 var(--s2); font-size: 17px; font-weight: 700; color: var(--text); }
+.tracker-pane-note { margin: 0; font-size: 13px; color: var(--text-muted); }
+.tracker-empty { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s3); max-width: 720px; margin: var(--s5) auto; padding: var(--s5); overflow: auto; }
+.tracker-empty[hidden] { display: none; }
+.tracker-empty-title { margin: 0; font-size: 19px; font-weight: 700; color: var(--text); }
+.tracker-empty-lead { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
+.tracker-empty-steps { display: flex; flex-direction: column; gap: var(--s2); margin: 0; padding-inline-start: var(--s5); }
+.tracker-empty-step { font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
+.tracker-empty-step-title { display: block; color: var(--text); }

@@ -2225,6 +2225,7 @@ export const MESSAGES = {
   navSession: (language: "ar" | "en"): string => (language === "ar" ? "الجلسة" : "Session"),
   navPeople: (language: "ar" | "en"): string => (language === "ar" ? "الأشخاص" : "People"),
   navReviews: (language: "ar" | "en"): string => (language === "ar" ? "المراجعات" : "Reviews"),
+  navTracker: (language: "ar" | "en"): string => (language === "ar" ? "المتتبّع" : "Tracker"),
   navTodos: (language: "ar" | "en"): string => (language === "ar" ? "المهام" : "Todos"),
   todosToday: (language: "ar" | "en"): string => (language === "ar" ? "اليوم" : "Today"),
   todosUpcoming: (language: "ar" | "en"): string => (language === "ar" ? "القادمة" : "Upcoming"),
@@ -3447,6 +3448,98 @@ export const MESSAGES = {
         ar
           ? `حُذفت مساحة العمل ${name}. تعذّر فتح الافتراضية: ${error}`
           : `Workspace ${name} deleted. Opening the default failed: ${error}`,
+    };
+  },
+  // The Tracker route (renderer/tracker-view.ts; PR Tracker port Task 11). English is PR Tracker's
+  // own wording (PT catalog §4.1 top bar, §4.17 first-run guide, without the tray and MCP).
+  trackerRouteUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    type Section = "matrix" | "attention" | "unassigned" | "compare" | "cleanup" | "approvals";
+    type Step = "profile" | "repository" | "connection" | "environments" | "sync";
+    const sections: Record<Section, [string, string]> = {
+      matrix: ["Matrix", "المصفوفة"],
+      attention: ["Needs attention", "يحتاج إلى انتباه"],
+      unassigned: ["Unassigned", "غير مُسندة"],
+      compare: ["Compare", "مقارنة"],
+      cleanup: ["Cleanup", "التنظيف"],
+      approvals: ["Approvals", "الموافقات"],
+    };
+    const steps: Record<Step, { title: [string, string]; description: [string, string] }> = {
+      profile: {
+        title: ["Profile and token", "الملف الشخصي والرمز"],
+        description: [
+          "The GitHub account, token and SSH key the tracker works with. Tokens are never shown again once saved.",
+          "حساب GitHub والرمز ومفتاح SSH التي يعمل بها المتتبّع. لا تُعرض الرموز مرة أخرى بعد حفظها.",
+        ],
+      },
+      repository: {
+        title: ["Repository", "المستودع"],
+        description: [
+          "A GitHub repository whose branches you want to track, through that profile.",
+          "مستودع على GitHub تريد متابعة فروعه، عبر ذلك الملف الشخصي.",
+        ],
+      },
+      connection: {
+        title: ["Connection check", "فحص الاتصال"],
+        description: [
+          "Test connection checks the token, the SSH key and the remote, and switches the repository on when it passes.",
+          "يفحص «اختبار الاتصال» الرمز ومفتاح SSH والمستودع البعيد، ويشغّل المستودع إذا نجح.",
+        ],
+      },
+      environments: {
+        title: ["Environment branches", "فروع البيئات"],
+        description: [
+          "Which branch holds each environment. Status and the matrix read this.",
+          "أي فرع يحمل كل بيئة. تقرأ الحالة والمصفوفة هذا.",
+        ],
+      },
+      sync: {
+        title: ["First sync", "أول مزامنة"],
+        description: [
+          "Fetches the repository and its pull requests, so the matrix fills in.",
+          "يجلب المستودع وطلبات الدمج فيه، فتمتلئ المصفوفة.",
+        ],
+      },
+    };
+    const pick = ([en, arabic]: [string, string]): string => (ar ? arabic : en);
+    return {
+      title: ar ? "المتتبّع" : "Tracker",
+      workspace: ar ? "مساحة العمل" : "Workspace",
+      switchFailed: (message: string): string =>
+        ar ? `تعذّر التبديل: ${message}` : `Couldn't switch: ${message}`,
+      statusUnknown: ar ? "حالة المزامنة غير معروفة" : "Sync status unknown",
+      lastSync: (time: string): string => (ar ? `آخر مزامنة ${time}` : `Last sync ${time}`),
+      neverSynced: ar ? "لم تتم أي مزامنة" : "Never synced",
+      repoNeverSynced: ar ? "لم يُزامَن قط" : "never synced",
+      noRepositories: ar ? "لا مستودعات بعد" : "No repositories yet",
+      refresh: ar ? "تحديث" : "Refresh",
+      refreshing: ar ? "جارٍ التحديث…" : "Refreshing…",
+      syncFailed: ar ? "فشلت المزامنة" : "Sync failed",
+      statusFailed: ar ? "تعذّرت قراءة حالة المزامنة" : "Couldn't read the sync status",
+      loadFailed: ar
+        ? "تعذّرت قراءة مستودعات المتتبّع ومساحات العمل"
+        : "Couldn't read the tracker's repositories and workspaces",
+      problemsTitle: ar ? "تركت آخر مزامنة مشكلات" : "The last sync left problems",
+      failedSummary: (failed: number, enabled: number): string =>
+        ar
+          ? `فشلت مزامنة ${arabicDigits(failed)} من ${arabicCounted(enabled, "مستودع واحد", "مستودعين", "مستودعات", "مستودعًا")}`
+          : `${failed} of ${enabled} repos failed to sync`,
+      rateLimited: (time: string): string =>
+        ar ? `حدّ GitHub من الطلبات حتى ${time}` : `rate limited by GitHub until ${time}`,
+      railLabel: ar ? "أقسام المتتبّع" : "Tracker sections",
+      section: (section: Section): string => pick(sections[section]),
+      comingLater: ar ? "قادم في تحديث لاحق" : "Coming in a later update",
+      settingsLink: ar ? "إعدادات المتتبّع" : "Tracker settings",
+      setupTitle: ar ? "إعداد المتتبّع" : "Set up the Tracker",
+      setupLead: ar
+        ? "خمس خطوات قصيرة، كلها في الإعدادات ← المتتبّع. لا شيء هنا يكتب إلى GitHub."
+        : "Five short steps, all in Settings → Tracker. Nothing here writes to GitHub.",
+      stepTitle: (step: Step): string => pick(steps[step].title),
+      stepDescription: (step: Step): string => pick(steps[step].description),
+      setupAfter: ar
+        ? "بعد ذلك يزامن المتتبّع وحده كل بضع دقائق؛ وزر التحديث في الشريط العلوي يشغّل مزامنة في أي وقت."
+        : "After this, the tracker syncs on its own every few minutes; the Refresh button in the top bar runs one any time.",
+      openSettings: ar ? "افتح إعدادات المتتبّع" : "Open Tracker settings",
     };
   },
   collabSettingsUi: (language: "ar" | "en") => {

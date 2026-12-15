@@ -1237,3 +1237,67 @@ describe("trackerSettingsUi", () => {
     );
   });
 });
+
+// The Tracker route (renderer/tracker-view.ts): same rule as trackerSettingsUi.
+describe("trackerRouteUi", () => {
+  const SAMPLES: Record<string, unknown[]> = {
+    section: ["compare"],
+    stepTitle: ["connection"],
+    stepDescription: ["environments"],
+    failedSummary: [3, 5],
+  };
+  const en = MESSAGES.trackerRouteUi("en") as Record<string, unknown>;
+  const ar = MESSAGES.trackerRouteUi("ar") as Record<string, unknown>;
+
+  it.each(Object.keys(en))("%s has a distinct Arabic and English form", (key) => {
+    const read = (table: Record<string, unknown>): string => {
+      const entry = table[key];
+      const value =
+        typeof entry === "function"
+          ? (entry as (...args: unknown[]) => unknown)(...(SAMPLES[key] ?? ["x"]))
+          : entry;
+      return String(value);
+    };
+    expect(read(en)).not.toBe("");
+    expect(read(ar)).not.toBe("");
+    expect(read(ar)).not.toBe(read(en));
+  });
+
+  it("keeps PR Tracker's English wording", () => {
+    const T = MESSAGES.trackerRouteUi("en");
+    expect(T.failedSummary(1, 3)).toBe("1 of 3 repos failed to sync");
+    expect(T.lastSync("Dec 2, 2026")).toBe("Last sync Dec 2, 2026");
+    expect(T.rateLimited("noon")).toBe("rate limited by GitHub until noon");
+    expect(T.switchFailed("taken")).toBe("Couldn't switch: taken");
+    expect(T.refreshing).toBe("Refreshing…");
+  });
+
+  it("counts the repos in Arabic with their dual and plural forms", () => {
+    const T = MESSAGES.trackerRouteUi("ar");
+    expect(T.failedSummary(1, 2)).toContain("مستودعين");
+    expect(T.failedSummary(3, 5)).toContain("٥ مستودعات");
+    expect(T.failedSummary(3, 5)).not.toMatch(/[0-9]/);
+    expect(T.failedSummary(1, 12)).toContain("١٢ مستودعًا");
+  });
+
+  it("names the nav tile in both languages", () => {
+    expect(MESSAGES.navTracker("en")).toBe("Tracker");
+    expect(MESSAGES.navTracker("ar")).toBe("المتتبّع");
+  });
+
+  it("names itself as Settings → Tracker does, in Arabic too", () => {
+    for (const language of ["ar", "en"] as const) {
+      const name = MESSAGES.trackerSettingsUi(language).title;
+      const T = MESSAGES.trackerRouteUi(language);
+      expect(MESSAGES.navTracker(language)).toBe(name);
+      expect(T.title).toBe(name);
+      const arrow = language === "ar" ? "←" : "→";
+      expect(T.setupLead).toContain(`${MESSAGES.navSettings(language)} ${arrow} ${name}`);
+    }
+    const ar = MESSAGES.trackerRouteUi("ar");
+    for (const text of [ar.railLabel, ar.settingsLink, ar.setupTitle, ar.openSettings]) {
+      expect(text).toContain("المتتبّع");
+      expect(text).not.toContain("المتابعة");
+    }
+  });
+});
