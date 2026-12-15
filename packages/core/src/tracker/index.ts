@@ -7,3 +7,8 @@ export * from "./rollups.js";
 export * from "./schemas.js";
 export * from "./ipc-types.js";
 export * from "./sync-scheduler.js";
+export * from "./grouping/evidence.js";
+export * from "./grouping/group.js";
+export { branchKey } from "./grouping/group.js";
+export * from "./grouping/kind.js";
+export * from "./grouping/names.js";

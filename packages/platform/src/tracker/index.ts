@@ -10,6 +10,7 @@ export * from "./github/sync.js";
 export * from "./git/installation.js";
 export * from "./git/run.js";
 export * from "./git/version.js";
+export * from "./grouping/run-grouping.js";
 export * from "./identity/branch-tracking.js";
 export * from "./identity/change-set.js";
 export * from "./identity/fork-point.js";
