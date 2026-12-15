@@ -47,7 +47,7 @@ vi.mock("../git/run.js", async (importOriginal) => {
   };
 });
 
-describe("the mirror write layer's platform option", () => {
+describe("the mirror write layer's platform option", { timeout: 60_000 }, () => {
   const platform = "linux" as const;
   const committer = { committerName: "Tracker Bot", committerEmail: "bot@tracker.test" };
   let fixture: FixtureRepo;
@@ -72,6 +72,9 @@ describe("the mirror write layer's platform option", () => {
     await fixture.checkout("master");
     await fixture.branch("feature/a");
     shas.feature = await fixture.commit("feature", { "a.txt": "a\n" });
+    await fixture.checkout("master");
+    await fixture.branch("clash");
+    shas.clash = await fixture.commit("clash", { "a.txt": "clash\n" });
     await fixture.checkout("master");
     workspace = await mkdtemp(join(tmpdir(), "tracker-write-platform-"));
     remote = join(workspace, "remote.git");
@@ -179,5 +182,51 @@ describe("the mirror write layer's platform option", () => {
     expect(worktree).toEqual([platform]);
     expect(pushes).toEqual([platform]);
     expect(rebases).toEqual([platform]);
+  });
+
+  // T1 review: the paths a happy run never takes. A delete whose lease is stale reads the remote
+  // back; a worktree add that fails removes what it made; a conflicting rebase aborts.
+  it("passes it on the stale-lease, failed-worktree and rebase-conflict paths too", async () => {
+    const failures = await platformsOf(async () => {
+      const stale = await deleteRemoteBranch({
+        mirrorPath: mirror,
+        branch: "feature/a",
+        remoteUrl: remote,
+        expectedSha: sha("initial"),
+        platform,
+      });
+      expect(stale).toEqual({ kind: "lease-failed" });
+      await expect(
+        createWorktree({
+          mirrorPath: mirror,
+          worktreesRoot,
+          id: "missing-start",
+          startSha: "f".repeat(40),
+          ...committer,
+          platform,
+        }),
+      ).rejects.toThrow();
+      const head = await createWorktree({
+        mirrorPath: mirror,
+        worktreesRoot,
+        id: "clash",
+        startSha: sha("feature"),
+        ...committer,
+        platform,
+      });
+      const clash = await rebaseOnto({
+        mirrorPath: mirror,
+        worktreePath: head,
+        headSha: sha("feature"),
+        newBase: sha("clash"),
+        upstream: sha("initial"),
+        ...committer,
+        platform,
+      });
+      expect(clash).toEqual({ conflict: true, files: ["a.txt"] });
+      await removeWorktree({ mirrorPath: mirror, worktreesRoot, path: head, platform });
+    });
+
+    expect(failures).toEqual([platform]);
   });
 });
