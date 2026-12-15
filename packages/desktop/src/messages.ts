@@ -7030,4 +7030,8 @@ const PREREQUISITE_TEXT: Record<
     en: { name: "kubectl", unlocks: "Not needed by Jarvis; reported if present" },
     ar: { name: "kubectl", unlocks: "لا يحتاجه جارفيس؛ يُعرض إن كان موجودًا" },
   },
+  git: {
+    en: { name: "git 2.39+", unlocks: "The Tracker route (it needs git patch-id --verbatim)" },
+    ar: { name: "git 2.39+", unlocks: "مسار المتتبّع (يحتاج git patch-id --verbatim)" },
+  },
 };

@@ -101,27 +101,34 @@ describe("runGit", () => {
     expect((error as GitError).stdout).toBe("printed\n");
   });
 
-  it("stops git and the ssh it started when the timeout passes", async () => {
-    const pidFile = join(home, "ssh.pid");
-    const started = Date.now();
-    const error = await runGit(["ls-remote", "--heads", "ssh://example.invalid/acme/backend.git"], {
-      baseEnvironment: {
-        ...userEnvironment(),
-        // Stands in for an ssh that never answers; `"$@"` (git's appended args) is ignored.
-        GIT_SSH_COMMAND: `echo $$ > '${pidFile}'; exec sleep 30;:`,
-        GIT_SSH_VARIANT: "simple",
-      },
-      timeoutMilliseconds: 1000,
-    }).catch((caught: unknown) => caught);
+  // Skipped on Windows: needs a POSIX process group to stop the ssh git started.
+  it.skipIf(process.platform === "win32")(
+    "stops git and the ssh it started when the timeout passes",
+    async () => {
+      const pidFile = join(home, "ssh.pid");
+      const started = Date.now();
+      const error = await runGit(
+        ["ls-remote", "--heads", "ssh://example.invalid/acme/backend.git"],
+        {
+          baseEnvironment: {
+            ...userEnvironment(),
+            // Stands in for an ssh that never answers; `"$@"` (git's appended args) is ignored.
+            GIT_SSH_COMMAND: `echo $$ > '${pidFile}'; exec sleep 30;:`,
+            GIT_SSH_VARIANT: "simple",
+          },
+          timeoutMilliseconds: 1000,
+        },
+      ).catch((caught: unknown) => caught);
 
-    expect(error).toBeInstanceOf(GitError);
-    expect((error as GitError).timedOut).toBe(true);
-    expect((error as GitError).message).toContain("timed out");
-    expect(Date.now() - started).toBeLessThan(10_000);
+      expect(error).toBeInstanceOf(GitError);
+      expect((error as GitError).timedOut).toBe(true);
+      expect((error as GitError).message).toContain("timed out");
+      expect(Date.now() - started).toBeLessThan(10_000);
 
-    const sshPid = Number((await readFile(pidFile, "utf8")).trim());
-    await expect.poll(() => isRunning(sshPid), { timeout: 5000 }).toBe(false);
-  });
+      const sshPid = Number((await readFile(pidFile, "utf8")).trim());
+      await expect.poll(() => isRunning(sshPid), { timeout: 5000 }).toBe(false);
+    },
+  );
 
   it("keeps what git printed to stderr before the timeout", async () => {
     const error = await runGit(
@@ -355,7 +362,8 @@ describe("runGit inherited environment", () => {
     expect(output).toContain("GIT_ATTR_NOSYSTEM=1");
   });
 
-  describe("input and pipelines", () => {
+  // Skipped on Windows: a #!/bin/sh fake git on PATH.
+  describe.skipIf(process.platform === "win32")("input and pipelines", () => {
     const BLOB_BYTES = 1024 * 1024;
     let repository: string;
 
