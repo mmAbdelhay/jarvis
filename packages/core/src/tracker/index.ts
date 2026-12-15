@@ -1,3 +1,4 @@
+export * from "./actions/state-machine.js";
 export * from "./branch-cleanup.js";
 export * from "./errors.js";
 export * from "./github-types.js";

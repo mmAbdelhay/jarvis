@@ -14,6 +14,7 @@ import {
   runWithGitHeld,
 } from "../__fixtures__/identity-harness.js";
 import { runGit } from "../git/run.js";
+import { deletedBranchRef, listDeletedBranchRefs } from "../mirror/mirror-delete.js";
 import { fetchMirror } from "../mirror/mirror-git.js";
 import {
   getCommitPatchIds,
@@ -150,9 +151,23 @@ describe("trackRepositoryBranches", { timeout: 120_000 }, () => {
     expect(names()).toEqual(["b"]);
   });
 
-  // Kept out until mirror/mirror-delete.ts is ported (P4, branch deletion): PT's "never tracks a
-  // deleted branch's restore ref, and reads change sets as before" needs its deletedBranchRef and
-  // listDeletedBranchRefs.
+  it("never tracks a deleted branch's restore ref, and reads change sets as before", async () => {
+    await h.nb("a");
+    const a1 = await h.c("A1");
+    await h.nb("b");
+    await h.c("B1");
+    await h.sync();
+    const before = await h.changeSetNames("b");
+
+    // As spec 021's delete leaves it: the commit kept under refs/tracker, the branch gone.
+    await runGit([`--git-dir=${h.mirrorPath}`, "update-ref", deletedBranchRef("a", a1), a1]);
+    await h.sw("dev");
+    await h.repo.git(["branch", "--quiet", "-D", "a"]);
+    expect(await h.sync()).toMatchObject({ tracked: 1, markedDeleted: 1 });
+    expect(names()).toEqual(["b"]);
+    expect(await h.changeSetNames("b")).toEqual(before);
+    expect(await listDeletedBranchRefs(h.mirrorPath)).toEqual([{ branch: "a", sha: a1 }]);
+  });
 
   it("never marks everything deleted from an empty listing", async () => {
     await h.nb("a");

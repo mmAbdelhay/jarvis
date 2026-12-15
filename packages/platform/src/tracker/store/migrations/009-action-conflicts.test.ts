@@ -5,6 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { getAction, listActivity } from "../../settings/actions.js";
 import { openDatabase } from "../database.js";
 import { runMigrations } from "../migration-runner.js";
 
@@ -13,6 +14,7 @@ import { trackerMigrations } from "./index.js";
 const at = "2026-11-11T09:00:00.000Z";
 const later = "2026-11-11T09:05:00.000Z";
 const throughEight = trackerMigrations.filter(({ version }) => version <= 8);
+const throughNine = trackerMigrations.filter(({ version }) => version <= 9);
 
 const ACTION_TRIGGERS = [
   "action_activity_kept",
@@ -151,8 +153,37 @@ describe("action-conflicts migration", () => {
       .run(...Object.values(values));
   };
 
-  // Kept out until settings/actions.ts is ported (a later phase): "keeps every action, log row
-  // and plan of a version 8 store, as it was".
+  it("keeps every action, log row and plan of a version 8 store, as it was", () => {
+    seedVersionEight();
+    const actionsBefore = database.prepare("SELECT * FROM actions ORDER BY id").all();
+    const activityBefore = database.prepare("SELECT * FROM action_activity ORDER BY id").all();
+    const plansBefore = database.prepare("SELECT * FROM action_plans ORDER BY id").all();
+
+    expect(runMigrations(database, throughNine)).toEqual([9]);
+
+    expect(database.prepare("SELECT * FROM actions ORDER BY id").all()).toEqual(actionsBefore);
+    expect(database.prepare("SELECT * FROM action_activity ORDER BY id").all()).toEqual(
+      activityBefore,
+    );
+    expect(database.prepare("SELECT * FROM action_plans ORDER BY id").all()).toEqual(plansBefore);
+    expect(getAction(database, "done")).toMatchObject({
+      state: "succeeded",
+      outcome: { summary: "ok", details: [] },
+      prePushShas: [{ repositoryId: "r", branch: "b", sha: null }],
+    });
+    expect(listActivity(database).map(({ toState }) => toState)).toEqual([
+      "approved",
+      "running",
+      "succeeded",
+      "running",
+    ]);
+    // The log goes on numbering after its last row, never reusing an id.
+    insertActivity("running", "running", "conflict");
+    expect(database.prepare("SELECT max(id) AS id FROM action_activity").get()?.id).toBeGreaterThan(
+      Math.max(...activityBefore.map(({ id }) => Number(id))),
+    );
+    expect(runMigrations(database, throughNine)).toEqual([]);
+  });
 
   it("keeps the tables STRICT, their indexes and every 017 trigger", () => {
     runMigrations(database, trackerMigrations);

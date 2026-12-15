@@ -12,6 +12,7 @@ import { workProfile } from "./__fixtures__/test-database.js";
 
 import { NotFoundError, ServiceClosedError } from "@jarvis/core/tracker";
 import { runGit } from "./git/run.js";
+import { deletedBranchRef, listDeletedBranchRefs } from "./mirror/mirror-delete.js";
 import {
   FETCH_TIMEOUT_MILLISECONDS,
   getMirrorRemote,
@@ -56,23 +57,6 @@ vi.mock("./mirror/mirror-git.js", async (importOriginal) => {
     },
   };
 });
-
-// Jarvis: PT's mirror-delete (restore refs) comes in P4. These stand in for its deletedBranchRef and
-// listDeletedBranchRefs: a ref under the same prefix, and every ref left under it.
-const DELETED_BRANCH_REF_PREFIX = "refs/tracker/deleted/";
-const deletedBranchRef = (branch: string, sha: string) =>
-  `${DELETED_BRANCH_REF_PREFIX}${Buffer.from(branch).toString("hex")}/${sha}`;
-const listDeletedBranchRefs = async (mirror: string) =>
-  (
-    await runGit([
-      `--git-dir=${mirror}`,
-      "for-each-ref",
-      "--format=%(refname)",
-      DELETED_BRANCH_REF_PREFIX,
-    ])
-  )
-    .split("\n")
-    .filter((line) => line !== "");
 
 // NaN for a missing timestamp, so any comparison with it fails.
 const time = (value: string | undefined) => Date.parse(value ?? "");

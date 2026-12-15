@@ -115,7 +115,8 @@ export interface CommitReadLimit extends CommitReadOptions {
   timeoutMilliseconds?: number;
 }
 
-const platformOf = ({ platform }: CommitReadOptions) =>
+/** Jarvis: `{ platform }` for a timed `runGit`, or nothing when none was given. */
+export const platformOf = ({ platform }: CommitReadOptions) =>
   platform === undefined ? {} : { platform };
 
 const limitOf = ({ timeoutMilliseconds, ...options }: CommitReadLimit) => ({
