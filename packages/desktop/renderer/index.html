@@ -921,6 +921,7 @@
         <a class="settings-nav-link" href="#settings-section-docker">Docker</a>
         <a class="settings-nav-link" href="#settings-section-chat">Chat</a>
         <a id="settings-nav-reviews" class="settings-nav-link" href="#settings-section-reviews">Reviews</a>
+        <a id="settings-nav-tracker" class="settings-nav-link" href="#settings-section-tracker">Tracker</a>
         <div id="settings-nav-group-voice" class="settings-nav-group"></div>
         <a class="settings-nav-link" href="#settings-section-voice">Voice</a>
         <a class="settings-nav-link" href="#settings-section-whisper">Whisper</a>
@@ -1070,6 +1071,13 @@
       <section class="settings-section" id="settings-section-reviews">
         <div id="settings-reviews-title" class="lbl"></div>
         <div id="settings-reviews" class="settings-reviews"></div>
+      </section>
+
+      <!-- Tracker (PR Tracker port, Task 10): built by settings-tracker.ts, bilingual. Unlike the
+           rest of Settings it writes through the tracker channels at once, never the draft. -->
+      <section class="settings-section" id="settings-section-tracker">
+        <div id="settings-tracker-title" class="lbl"></div>
+        <div id="settings-tracker" class="settings-tracker"></div>
       </section>
 
       <!-- Keep awake (Task 18): built by settings.ts (renderAwake), bilingual. -->

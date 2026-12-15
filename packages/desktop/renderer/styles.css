@@ -10109,3 +10109,63 @@ button.todos-tw:hover { color: var(--text); }
 .todos-dlg-btn { height: 32px; padding: 0 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-alt); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
 .todos-dlg-btn--pri { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .todos-dlg-btn:disabled { opacity: .45; cursor: default; }
+
+/* Settings → Tracker (settings-tracker.ts, PR Tracker port Task 10): sub-headings per part, cards
+   that save on their own, inline field errors, and one confirm dialog. Tokens only. */
+.settings-tracker { display: flex; flex-direction: column; gap: var(--s4); }
+.settings-tracker-part { display: flex; flex-direction: column; gap: var(--s2); padding-block-start: var(--s3); border-block-start: 1px solid var(--hairline); }
+.settings-tracker-h { margin: 0; font-size: 15px; font-weight: 700; color: var(--text); }
+.settings-tracker-body { display: flex; flex-direction: column; gap: var(--s3); align-items: flex-start; }
+.settings-tracker-card { display: flex; flex-direction: column; gap: var(--s2); align-self: stretch; max-width: 680px; padding: var(--s3) var(--s4); border: 1px solid var(--hairline-soft); border-radius: var(--r-panel); background: var(--surface-raised); }
+.settings-tracker-card h4 { margin: 0; font-size: 14px; font-weight: 700; color: var(--text); }
+.settings-tracker-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }
+.settings-tracker-head .spacer, .settings-tracker-env-row .spacer, .settings-tracker-workspace .spacer { flex: 1; }
+.settings-tracker-field { display: flex; flex-direction: column; gap: var(--s1); }
+.settings-tracker-caption { font-size: 13px; font-weight: 600; color: var(--text); }
+.settings-tracker-box { display: flex; align-items: center; gap: var(--s2); }
+.settings-tracker input[type="text"], .settings-tracker input[type="password"], .settings-tracker select { min-height: 32px; padding: 4px 10px; font-family: var(--font-ui); font-size: 13px; color: var(--text); border: 1px solid var(--border); border-radius: var(--r-control); background: var(--ground); }
+.settings-tracker input.mono { font-family: var(--font-mono); }
+.settings-tracker input[aria-invalid="true"], .settings-tracker select[aria-invalid="true"] { border-color: var(--bad); }
+.settings-tracker-narrow { width: 7rem; }
+.settings-tracker-unit { font-size: 12px; color: var(--text-muted); }
+.settings-tracker-error { margin: 0; font-size: 12px; color: var(--bad-text); }
+.settings-tracker-status { margin: 0; font-size: 12px; color: var(--text-muted); }
+.settings-tracker-status:empty { display: none; }
+.settings-tracker-status--error, .settings-tracker-bad { color: var(--bad-text); }
+.settings-tracker-warn { margin: 0; font-size: 12px; font-weight: 600; color: var(--warn-text); }
+.settings-tracker-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }
+.settings-tracker-list { display: flex; flex-direction: column; gap: var(--s1); margin: 0; padding: 0; border: 0; }
+.settings-tracker-list ul, .settings-tracker-gh-list, .settings-tracker-parts, .settings-tracker-envs, .settings-tracker-workspaces { display: flex; flex-direction: column; gap: var(--s1); margin: 0; padding: 0; list-style: none; }
+.settings-tracker-legend { margin: 0; font-size: 13px; font-weight: 600; color: var(--text); }
+.settings-tracker-list-row, .settings-tracker-branch-row, .settings-tracker-radio-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }
+.settings-tracker-list-row .settings-tracker-error, .settings-tracker-branch-row .settings-tracker-error { flex-basis: 100%; }
+.settings-tracker-env { min-width: 6rem; font-family: var(--font-mono); font-size: 13px; }
+.settings-tracker-inline { font-size: 12px; color: var(--text-secondary); }
+.settings-tracker-pair { display: flex; flex-wrap: wrap; gap: var(--s3); }
+.settings-tracker-radio { display: flex; flex-direction: column; }
+.settings-tracker-radio-row input, .settings-tracker-branch-row input[type="checkbox"] { accent-color: var(--accent); }
+.settings-tracker-dl { display: grid; grid-template-columns: max-content 1fr; gap: var(--s1) var(--s4); margin: 0; font-size: 13px; }
+.settings-tracker-dl dt { color: var(--text-muted); }
+.settings-tracker-dl dd { margin: 0; overflow-wrap: anywhere; color: var(--text); }
+.settings-tracker-badge { padding: 1px var(--s2); font-size: 11px; font-weight: 600; color: var(--text-secondary); border: 1px solid var(--border); border-radius: 999px; }
+.settings-tracker-badge--on { color: var(--good-text); background: var(--good-quiet); border-color: transparent; }
+.settings-tracker-token, .settings-tracker-check { display: flex; flex-direction: column; gap: var(--s2); padding-block-start: var(--s2); border-block-start: 1px solid var(--hairline-soft); }
+.settings-tracker-token-form { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }
+.settings-tracker-token-status { margin: 0; font-size: 13px; color: var(--text-secondary); }
+.settings-tracker-check-summary { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--text-secondary); }
+.settings-tracker-parts li { font-size: 13px; color: var(--text); }
+.settings-tracker-part-ok .settings-tracker-mark { color: var(--good); }
+.settings-tracker-part-bad .settings-tracker-mark { color: var(--bad); }
+.settings-tracker-env-row, .settings-tracker-workspace { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); padding: var(--s2) 0; border-block-end: 1px solid var(--hairline-soft); }
+.settings-tracker-env-row .settings-tracker-status { flex-basis: 100%; }
+.settings-tracker-workspace .settings-note { flex-basis: 100%; }
+.settings-tracker-pos { min-width: 1.5rem; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.settings-tracker-swatch { width: 12px; height: 12px; border: 1px solid var(--border); border-radius: 999px; }
+.settings-tracker-inline-form { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }
+.settings-tracker-empty { display: flex; flex-direction: column; gap: var(--s1); align-self: stretch; max-width: 680px; padding: var(--s3) var(--s4); border: 1px dashed var(--border); border-radius: var(--r-panel); }
+.settings-tracker-alert { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); align-self: stretch; max-width: 680px; padding: var(--s2) var(--s3); font-size: 13px; color: var(--bad-text); border: 1px solid var(--bad); border-radius: var(--r-control); background: var(--bad-quiet); }
+.settings-tracker-scrim { position: fixed; inset: var(--topbar-h) 0 0 0; z-index: 60; align-items: flex-start; justify-content: center; padding-top: 72px; overflow-y: auto; background: var(--scrim); }
+.settings-tracker-scrim:not([hidden]) { display: flex; }
+.settings-tracker-dialog { display: flex; flex-direction: column; gap: var(--s3); max-width: 560px; padding: var(--s4); border: 1px solid var(--hairline); border-radius: var(--r-panel); background: var(--surface-raised); box-shadow: var(--shadow-modal); }
+.settings-tracker-dialog-title { margin: 0; font-size: 15px; font-weight: 700; color: var(--text); }
+.settings-tracker-dialog-body p { margin: 0 0 var(--s2); font-size: 13px; line-height: 1.5; color: var(--text-secondary); }

@@ -1143,3 +1143,97 @@ describe("shared task strings", () => {
     expect(MESSAGES.taskShareRefusal("unreachable", "en")).toMatch(/reach/);
   });
 });
+
+// Settings → Tracker (renderer/settings-tracker.ts): every entry of the table, plain or filled
+// in, has both lanes and they differ — except the few that are only names (`gh: <state>`) or a
+// join of what the caller passes.
+describe("trackerSettingsUi", () => {
+  const SAMPLES: Record<string, unknown[]> = {
+    partTitle: ["profiles"],
+    loading: ["repositories"],
+    loadFailed: ["environments"],
+    reloadFailed: ["workspaces"],
+    cardTitle: ["sync"],
+    cardDescription: ["thresholds"],
+    cardSaved: ["kinds"],
+    fieldLabel: ["syncIntervalMinutes"],
+    fieldHint: ["firstSyncWindowDays"],
+    settingName: ["doneAfterDays"],
+    changedSince: [["x"]],
+    kindName: ["bug"],
+    prefixesLegend: ["hotfix"],
+    prefixesHint: ["feature"],
+    tokenSourceName: ["keychain"],
+    tokenSourceHint: ["gh"],
+    removeProfileBody: ["work", "octo", ["backend"]],
+    profileField: ["commitEmail"],
+    repositoryField: ["remoteUrl"],
+    checkPart: ["ssh"],
+    renamedTo: ["acme/api", { members: 3, manualMembers: 1, unlinks: 2, dismissedSuggestions: 11 }],
+    switchedOffBecause: ["profile"],
+    removeEnvironmentBody: ["uat", [{ repository: "backend", branch: "staging" }]],
+    cantDelete: ["Shop", { kind: "repositories", count: 2 }],
+    deleteWorkspaceBody: ["Shop", 2],
+    movedTo: ["dev", 2, 3],
+  };
+  const SAME_IN_BOTH = new Set(["listItem", "ghState"]);
+  const en = MESSAGES.trackerSettingsUi("en") as Record<string, unknown>;
+  const ar = MESSAGES.trackerSettingsUi("ar") as Record<string, unknown>;
+
+  it.each(Object.keys(en))("%s has a distinct Arabic and English form", (key) => {
+    const read = (table: Record<string, unknown>): string => {
+      const entry = table[key];
+      const value =
+        typeof entry === "function"
+          ? (entry as (...args: unknown[]) => unknown)(...(SAMPLES[key] ?? ["x", "y", "z"]))
+          : entry;
+      return Array.isArray(value) ? value.join(" ") : String(value);
+    };
+    expect(read(en)).not.toBe("");
+    expect(read(ar)).not.toBe("");
+    if (!SAME_IN_BOTH.has(key)) expect(read(ar)).not.toBe(read(en));
+  });
+
+  it("writes positions and numbered names in Arabic digits, as the counted strings do", () => {
+    const T = MESSAGES.trackerSettingsUi("ar");
+    expect(T.movedTo("dev", 2, 3)).toContain("٢");
+    expect(T.movedTo("dev", 2, 3)).toContain("٣");
+    expect(T.movedTo("dev", 2, 3)).not.toMatch(/[0-9]/);
+    expect(T.labelN(3)).toBe("الوسم ٣");
+    expect(T.listItem("الأنماط", "نمط", 12)).toBe("الأنماط: نمط ١٢");
+    const en = MESSAGES.trackerSettingsUi("en");
+    expect(en.labelN(3)).toBe("Label 3");
+    expect(en.listItem("Patterns", "pattern", 12)).toBe("Patterns: pattern 12");
+  });
+
+  it("gives a zero count in renamedTo its own Arabic form, not a bare ٠", () => {
+    const T = MESSAGES.trackerSettingsUi("ar");
+    const line = T.renamedTo("acme/api", {
+      members: 3,
+      manualMembers: 0,
+      unlinks: 0,
+      dismissedSuggestions: 0,
+    });
+    expect(line).toContain("٣ روابط ميزات");
+    expect(line).toContain("لا فك ربط يدوي");
+    expect(line).toContain("لا اقتراحات مرفوضة");
+    expect(line).not.toMatch(/٠ (حالة|اقتراح)/);
+  });
+
+  it('says "Enter a token" in both languages', () => {
+    expect(MESSAGES.trackerSettingsUi("en").enterToken).toBe("Enter a token");
+    expect(MESSAGES.trackerSettingsUi("ar").enterToken).not.toBe("Enter a token");
+  });
+
+  it("counts Arabic nouns with their dual and plural forms", () => {
+    const T = MESSAGES.trackerSettingsUi("ar");
+    expect(T.deleteWorkspaceBody("Shop", 2)).toContain("ميزتين");
+    expect(T.deleteWorkspaceBody("Shop", 5)).toContain("ميزات");
+    expect(T.cantDelete("Shop", { kind: "repositories", count: 2 })).toContain("مستودعان");
+    expect(T.cantDelete("Shop", { kind: "repositories", count: 1 })).toContain("مستودع واحد");
+    const en = MESSAGES.trackerSettingsUi("en");
+    expect(en.cantDelete("Shop", { kind: "repositories", count: 2 })).toBe(
+      "Shop can't be deleted. It still has 2 repositories: remove them in Settings → Repositories first.",
+    );
+  });
+});
