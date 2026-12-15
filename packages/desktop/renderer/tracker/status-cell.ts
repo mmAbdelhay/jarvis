@@ -234,7 +234,7 @@ export function createStatusCell(options: StatusCellOptions): StatusCell {
       const item = el("li");
       const title = el("span");
       setText(title, pullRequest.title);
-      item.append(document.createTextNode(`#${pullRequest.number} `), title);
+      item.append(document.createTextNode(`${T.pullRequestNumber(pullRequest.number)} `), title);
       if (section.status === "in") {
         item.append(document.createTextNode(" "), el("span", undefined, T.leftOpen));
       } else if (pullRequest.flags.length > 0) {

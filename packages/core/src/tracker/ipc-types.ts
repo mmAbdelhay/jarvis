@@ -1,5 +1,6 @@
 // The non-Electron shapes from PT packages/shared/src/ipc.ts. Demo/--no-sync (`RefreshSyncOff`),
 // app info, desktop integration and the window API are left out: Jarvis has its own.
+import type { ChangeSetUnavailableReason, EnvironmentBranchUnreadableReason } from "./errors.js";
 import type { RepositorySyncRun } from "./model.js";
 
 export interface GitCheck {
@@ -22,6 +23,11 @@ export interface TrackerError {
   id?: string;
   /** `validation`: the field at fault, e.g. `filter.status`. */
   field?: string;
+  /**
+   * `other` from a branch read (Jarvis, P3): why a branch has no change set yet, or why an
+   * environment branch can't be read, so a screen says it without parsing the message.
+   */
+  reason?: ChangeSetUnavailableReason | EnvironmentBranchUnreadableReason;
 }
 
 export interface TrackerSuccess<Value> {

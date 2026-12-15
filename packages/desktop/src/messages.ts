@@ -3643,6 +3643,9 @@ export const MESSAGES = {
         statuses[status][ar ? 3 : 2],
       flagLabel: (flag: Tracker.PrOpenFlag): string => flags[flag][ar ? 1 : 0],
       flagDescription: (flag: Tracker.PrOpenFlag): string => flags[flag][ar ? 3 : 2],
+      /** A PR's number as a list shows it: `#12`, in Arabic digits in Arabic. */
+      pullRequestNumber: (number: number): string =>
+        ar ? `#${arabicDigits(number)}` : `#${number}`,
       driftLabel: ar ? "انحراف" : "drift",
       driftDescription: ar
         ? "نسخة بيئة متأخرة عن الفرع الذي تنسخه"
@@ -3792,6 +3795,93 @@ export const MESSAGES = {
       medium: ["Medium", "متوسط"],
       weak: ["Weak", "ضعيف"],
     };
+    type MemberPrFlag =
+      | "draft"
+      | "conflict"
+      | "checks-failing"
+      | "checks-pending"
+      | "changes-requested"
+      | "review-pending";
+    type CorrectionAction = "edit" | "hold" | "release" | "unlink" | "link" | "archive";
+    const sources: Record<Tracker.EvidenceSource, [string, string]> = {
+      auto: ["Auto", "تلقائي"],
+      manual: ["Manual", "يدوي"],
+    };
+    const prStates: Record<Tracker.PullRequestState, [string, string]> = {
+      open: ["Open", "مفتوح"],
+      closed: ["Closed", "مغلق"],
+      merged: ["Merged", "مدموج"],
+    };
+    const memberFlags: Record<MemberPrFlag, [string, string]> = {
+      draft: ["draft", "مسودة"],
+      conflict: ["conflict", "تعارض"],
+      "checks-failing": ["checks failing", "الفحوص فاشلة"],
+      "checks-pending": ["checks pending", "الفحوص قيد التشغيل"],
+      "changes-requested": ["changes requested", "طُلبت تغييرات"],
+      "review-pending": ["review pending", "المراجعة معلّقة"],
+    };
+    const failed: Record<CorrectionAction, [string, string]> = {
+      edit: ["Couldn't save the changes", "تعذّر حفظ التغييرات"],
+      hold: ["Couldn't set the hold", "تعذّر وضع الإيقاف"],
+      release: ["Couldn't release the hold", "تعذّر رفع الإيقاف"],
+      unlink: ["Couldn't unlink", "تعذّر فك الربط"],
+      link: ["Couldn't link", "تعذّر الربط"],
+      archive: ["Couldn't archive", "تعذّرت الأرشفة"],
+    };
+    const editFields: Record<"title" | "kind" | "targets" | "notes", [string, string]> = {
+      title: ["title", "العنوان"],
+      kind: ["kind", "النوع"],
+      targets: ["target environments", "البيئات المستهدفة"],
+      notes: ["notes", "الملاحظات"],
+    };
+    const linkRoles: Record<Tracker.MemberRole, [string, string]> = {
+      main: ["Main", "رئيسي"],
+      "env-copy": ["Env copy", "نسخة بيئة"],
+      stack: ["Stack", "مكدّس"],
+    };
+    const onMain: Record<Tracker.StackPresence, [string, string]> = {
+      present: ["On main", "على الرئيسي"],
+      "not-present": ["Not on main", "ليس على الرئيسي"],
+      unknown: ["Unknown whether on main", "غير معروف إن كان على الرئيسي"],
+    };
+    const collapses: Record<Tracker.StackCollapse, [string, string]> = {
+      complete: ["Complete: every node is on main", "مكتمل: كل عقدة على الرئيسي"],
+      incomplete: [
+        "Incomplete: some nodes aren’t on main yet",
+        "غير مكتمل: بعض العقد ليست على الرئيسي بعد",
+      ],
+      unknown: ["Unknown: some nodes can’t be told", "غير معروف: تعذّر تحديد بعض العقد"],
+    };
+    const unknownReasons: Record<Tracker.CommitPresenceUnknownReason, [string, string]> = {
+      "unmatched-merge-resolution": ["merge resolution with no match", "حلّ دمج بلا تطابق"],
+      "empty-commit": ["empty commit", "إيداع فارغ"],
+    };
+    const readReasons: Record<NonNullable<Tracker.TrackerError["reason"]>, [string, string]> = {
+      "no-boundary": [
+        "No change set yet: no fork point was found, so its own commits can't be told from the rest of its history.",
+        "لا مجموعة تغييرات بعد: لم يُعثر على نقطة تفرّع، فلا يمكن تمييز إيداعاته عن بقية تاريخه.",
+      ],
+      "head-missing": [
+        "No change set yet: the mirror doesn't have its head commit; refresh and try again.",
+        "لا مجموعة تغييرات بعد: لا تحوي المرآة إيداع رأسه؛ حدّث وحاول مجددًا.",
+      ],
+      "boundary-off-line": [
+        "No change set yet: its recorded fork point is no longer in its history or in the mirror; refresh and try again.",
+        "لا مجموعة تغييرات بعد: لم تعد نقطة تفرّعه المسجّلة في تاريخه أو في المرآة؛ حدّث وحاول مجددًا.",
+      ],
+      "resolution-failed": [
+        "No change set yet: a merge's conflict resolution couldn't be read from the mirror.",
+        "لا مجموعة تغييرات بعد: تعذّرت قراءة حلّ تعارض دمج من المرآة.",
+      ],
+      "not-in-mirror": [
+        "An environment branch isn't in the mirror; check the repo's environment mapping.",
+        "فرع بيئة غير موجود في المرآة؛ راجع ربط بيئات المستودع.",
+      ],
+      "not-a-commit": [
+        "An environment branch doesn't point to a readable commit; refresh and try again.",
+        "فرع بيئة لا يشير إلى إيداع مقروء؛ حدّث وحاول مجددًا.",
+      ],
+    };
     return {
       evidenceKind: (kind: Tracker.EvidenceKind): string => evidence[kind][ar ? 1 : 0],
       confidence: (confidence: Tracker.EvidenceConfidence): string =>
@@ -3805,6 +3895,385 @@ export const MESSAGES = {
         ar
           ? `مكدّس على ${parent === null ? "أصل غير معروف" : isolateName(parent)}`
           : `Stack on ${parent ?? "an unknown parent"}`,
+      // The feature screen's pure helpers (P3 T3): PT lib/feature/{member-display,
+      // evidence-display,feature-display,correction-display,feature-edit,member-link,
+      // stack-display,status-detail-display}.ts.
+      sourceLabel: (source: Tracker.EvidenceSource): string => sources[source][ar ? 1 : 0],
+      pullRequestState: (state: Tracker.PullRequestState): string => prStates[state][ar ? 1 : 0],
+      memberPrFlag: (flag: MemberPrFlag): string => memberFlags[flag][ar ? 1 : 0],
+      suggestionIntoThis: ar ? "إلى هذه الميزة" : "into this feature",
+      suggestionInto: (featureId: string): string =>
+        ar ? `إلى ${isolateName(featureId)}` : `into ${featureId}`,
+      suggestionWithBranch: (branch: string): string =>
+        ar
+          ? `مع ${isolateName(branch)}، وهو ليس في أي ميزة بعد`
+          : `with ${branch}, which is in no feature yet`,
+      targetsAll: ar ? "كل البيئات" : "All environments",
+      targetsNone: ar ? "لا شيء" : "None",
+      targetList: (names: readonly string[]): string =>
+        ar ? names.map(isolateName).join("، ") : names.join(", "),
+      referenceMerged: (reference: string, featureId: string): string =>
+        ar
+          ? `دُمجت ${isolateName(reference)} في ${isolateName(featureId)}.`
+          : `${reference} was merged into ${featureId}.`,
+      referenceOpened: (reference: string): string =>
+        ar ? `فُتحت من ${isolateName(reference)}.` : `Opened from ${reference}.`,
+      correctionFailed: (action: CorrectionAction, message: string, reloaded: boolean): string =>
+        ar
+          ? `${failed[action][1]}: ${message}${reloaded ? " أُعيد تحميل الصفحة." : ""}`
+          : `${failed[action][0]}: ${message}${reloaded ? " The page was reloaded." : ""}`,
+      correctionGone: (action: CorrectionAction, reloaded: boolean): string =>
+        ar
+          ? `${failed[action][1]}: لم تعد هذه الميزة موجودة.${reloaded ? " أُعيد تحميل الصفحة." : ""}`
+          : `${failed[action][0]}: this feature is gone.${reloaded ? " The page was reloaded." : ""}`,
+      correctionClosed: (action: CorrectionAction): string =>
+        ar ? `${failed[action][1]}: المتتبّع مغلق.` : `${failed[action][0]}: the tracker is closed.`,
+      unlinked: (branch: string, featureId: string): string =>
+        ar
+          ? `فُكّ ربط ${isolateName(branch)} من ${isolateName(featureId)}. لن يربطه التجميع هنا مجددًا.`
+          : `Unlinked ${branch} from ${featureId}. Grouping won't link it here again.`,
+      unlinkedGone: (branch: string, featureId: string): string =>
+        ar
+          ? `لم يعد ${isolateName(branch)} في ${isolateName(featureId)}؛ وما زال فك الربط محفوظًا، فلن يربطه التجميع هنا مجددًا.`
+          : `${branch} wasn't in ${featureId} any more; the unlink is still remembered, so grouping won't link it here again.`,
+      released: (environment: string): string =>
+        ar ? `رُفع الإيقاف عن ${isolateName(environment)}.` : `Released the hold on ${environment}.`,
+      noHoldLeft: (environment: string): string =>
+        ar
+          ? `لم يعد هناك إيقاف على ${isolateName(environment)}.`
+          : `There was no hold on ${environment} any more.`,
+      enterTitle: ar ? "أدخل عنوانًا." : "Enter a title.",
+      editField: (field: "title" | "kind" | "targets" | "notes"): string =>
+        editFields[field][ar ? 1 : 0],
+      linkRole: (role: Tracker.MemberRole): string => linkRoles[role][ar ? 1 : 0],
+      pickBranchFirst: ar ? "اختر فرعًا أولًا." : "Pick a branch first.",
+      noOtherLiveBranch: ar
+        ? "ليس لهذه الميزة فرع حيّ آخر في ذلك المستودع يُبنى عليه."
+        : "This feature has no other live branch in that repo to build on.",
+      pickBranch: ar ? "اختر فرعًا." : "Pick a branch.",
+      pickParent: ar ? "اختر الفرع الذي يُبنى عليه." : "Pick the branch it builds on.",
+      onMain: (presence: Tracker.StackPresence): string => onMain[presence][ar ? 1 : 0],
+      collapse: (collapse: Tracker.StackCollapse): string => collapses[collapse][ar ? 1 : 0],
+      depth: (depth: number | null): string =>
+        depth === null
+          ? ar
+            ? "منفصلة"
+            : "Detached"
+          : ar
+            ? `العمق ${arabicDigits(depth)}`
+            : `Depth ${depth}`,
+      notMerged: ar ? "لم يُدمج" : "Not merged",
+      mergedByPr: (number: number): string =>
+        ar ? `دُمج بطلب الدمج #${arabicDigits(number)}` : `Merged by PR #${number}`,
+      mergedByPresence: ar ? "مدموج: إيداعاته على أصله" : "Merged: its commits are on its parent",
+      rebaseSquashed: (number: number): string =>
+        ar
+          ? `يحتاج إلى إعادة تأسيس: دُمج طلب الدمج #${arabicDigits(number)} للأصل بالضغط أو بإعادة التأسيس`
+          : `Needs a rebase: the parent's PR #${number} was squashed or rebased`,
+      rebaseMoved: (commits: string): string =>
+        ar
+          ? `يحتاج إلى إعادة تأسيس: أُعيدت كتابة الأصل (${commits} بـ SHA آخر)`
+          : `Needs a rebase: the parent was rewritten (${commits} under another SHA)`,
+      problemCycle: (branches: readonly string[]): string => {
+        const loop = [...branches, ...branches.slice(0, 1)];
+        return ar
+          ? `حلقة أصول: ${loop.map(isolateName).join(" ← ")}`
+          : `Parent cycle: ${loop.join(" → ")}`;
+      },
+      problemNoParent: (branch: string): string =>
+        ar ? `لا أصل مسجّل لـ ${isolateName(branch)}` : `${branch} has no parent recorded`,
+      problemNotMember: (branch: string, parent: string): string =>
+        ar
+          ? `${isolateName(branch)} مبني على ${isolateName(parent)}، وهو ليس عضوًا`
+          : `${branch} builds on ${parent}, which is not a member`,
+      /** `environment` only when its branch is called something else, avoiding "dev (dev)". */
+      stackWarning: (
+        headRef: string,
+        number: number,
+        state: "open" | "merged",
+        environmentBranch: string,
+        environment: string | null,
+      ): string => {
+        if (ar) {
+          const target =
+            environment === null
+              ? isolateName(environmentBranch)
+              : `${isolateName(environmentBranch)} (${isolateName(environment)})`;
+          return `لـ ${isolateName(headRef)} طلب الدمج #${arabicDigits(number)} ${state === "open" ? "مفتوحًا" : "مدموجًا"} إلى ${target} والمكدّس غير مكتمل`;
+        }
+        const target =
+          environment === null ? environmentBranch : `${environmentBranch} (${environment})`;
+        return `${headRef} has PR #${number} ${state} into ${target} while the stack isn't complete`;
+      },
+      matchSha: ar ? "الـ SHA نفسه" : "same SHA",
+      matchPatchId: ar ? "تطابق patch-id" : "patch-id",
+      matchMergedPr: ar ? "طلب دمج مدموج" : "a merged PR",
+      matchPr: (number: number): string =>
+        ar ? `طلب الدمج #${arabicDigits(number)}` : `PR #${number}`,
+      matchCombined: ar ? "فرق مُجمّع" : "combined diff",
+      matchAs: (sha: string): string => (ar ? `، بصفة ${isolateName(sha)}` : `, as ${sha}`),
+      matchPaired: (sha: string): string =>
+        ar ? `، مقترنًا عبر ${isolateName(sha)}` : `, paired through ${sha}`,
+      changesRequested: ar ? "طُلبت تغييرات" : "changes requested",
+      unknownCommitReason: (reason: Tracker.CommitPresenceUnknownReason): string =>
+        unknownReasons[reason][ar ? 1 : 0],
+      driftNoSource: (branch: string): string =>
+        ar
+          ? `ليس لـ ${isolateName(branch)} فرع مصدر، وليس لمستودعه عضو رئيسي`
+          : `${branch} has no source branch and its repo has no main member`,
+      driftSeveralSources: (branch: string): string =>
+        ar
+          ? `ليس لـ ${isolateName(branch)} فرع مصدر، ولمستودعه عدة أعضاء رئيسيين`
+          : `${branch} has no source branch and its repo has several main members`,
+      /**
+       * A status read that failed on a branch read (TrackerError.reason), as PT's CLI says it,
+       * then core's message, which names the branch.
+       */
+      statusReadReason: (
+        reason: NonNullable<Tracker.TrackerError["reason"]>,
+        detail: string,
+      ): string =>
+        ar
+          ? `${readReasons[reason][1]} (${isolateName(detail)})`
+          : `${readReasons[reason][0]} (${detail})`,
+    };
+  },
+  // The feature page (renderer/tracker/feature*.ts; PR Tracker port P3 T3). English is PR
+  // Tracker's own (PT views/feature/feature-view.vue, components/feature/**,
+  // composables/feature/*); names in Arabic sentences are isolated (FSI … PDI).
+  trackerFeatureScreenUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    // core's NotFoundEntity tokens (tracker/errors.ts), in words.
+    const notFoundEntities: Partial<Record<string, [string, string]>> = {
+      "account profile": ["account profile", "ملف حساب"],
+      workspace: ["workspace", "مساحة عمل"],
+      repository: ["repository", "مستودع"],
+      environment: ["environment", "بيئة"],
+      mirror: ["mirror", "نسخة مرآة"],
+      "tracked branch": ["tracked branch", "فرع متتبَّع"],
+      feature: ["feature", "ميزة"],
+      suggestion: ["suggestion", "اقتراح"],
+      "action plan": ["action plan", "خطة إجراءات"],
+      action: ["action", "إجراء"],
+      "action kind": ["action kind", "نوع إجراء"],
+    };
+    return {
+      breadcrumb: ar ? "مسار التنقل" : "Breadcrumb",
+      back: ar ? "العودة إلى المصفوفة" : "Back to the matrix",
+      loading: (reference: string): string =>
+        ar ? `جارٍ تحميل ${isolateName(reference)}` : `Loading ${reference}`,
+      noFeatureMatches: (reference: string): string =>
+        ar ? `لا ميزة تطابق ${isolateName(reference)}` : `No feature matches ${reference}`,
+      /** `entity` is core's NotFoundError token; one core adds later shows as it is. */
+      noEntityMatches: (entity: string): string => {
+        const word = notFoundEntities[entity]?.[ar ? 1 : 0];
+        if (ar) return `لا يطابق هذا المرجع أيُّ ${word ?? isolateName(entity)}`;
+        return `No ${word ?? entity} matches this ref`;
+      },
+      workspace: ar ? "مساحة العمل" : "Workspace",
+      notOpenWorkspace: ar
+        ? "(ليست المفتوحة؛ يفتحها المبدّل في الشريط العلوي)"
+        : "(not the one open; the switcher in the top bar opens it)",
+      environments: ar ? "البيئات" : "Environments",
+      otherCopies: ar ? "نسخ أخرى" : "Other copies",
+      stacks: ar ? "المكدّسات" : "Stacks",
+      noStacks: ar ? "لا مكدّسات: لا عضو مبني على آخر." : "No stacks: no member builds on another.",
+      statusArchived: ar
+        ? "لا تُحسب الحالة للميزات المؤرشفة."
+        : "Status isn't computed for archived features.",
+      statusFailed: (message: string): string =>
+        ar ? `تعذّرت قراءة الحالة: ${message}` : `Status couldn't be read: ${message}`,
+      sectionCount: (count: number): string => (ar ? `(${arabicDigits(count)})` : `(${count})`),
+      cancel: ar ? "إلغاء" : "Cancel",
+      // Header (PT feature-header.vue).
+      edit: ar ? "تعديل" : "Edit",
+      archive: ar ? "أرشفة" : "Archive",
+      archiving: ar ? "جارٍ الأرشفة…" : "Archiving…",
+      kind: ar ? "النوع" : "Kind",
+      guessed: ar ? "(مُخمَّن من الفرع الأساسي)" : "(guessed from the base branch)",
+      state: ar ? "الحالة" : "State",
+      doneSince: ar ? "منجزة منذ" : "Done since",
+      targets: ar ? "الأهداف" : "Targets",
+      forkedFrom: ar ? "متفرّعة من" : "Forked from",
+      unknownOrigin: ar ? "غير معروف" : "Unknown",
+      holds: ar ? "الإيقافات" : "Holds",
+      notes: ar ? "الملاحظات" : "Notes",
+      noNotes: ar ? "لا ملاحظات" : "No notes",
+      archiveTitle: (featureId: string): string =>
+        ar ? `أرشفة ${isolateName(featureId)}؟` : `Archive ${featureId}?`,
+      archiveBody: (featureId: string): string =>
+        ar
+          ? `تغادر ${isolateName(featureId)} المصفوفة وقائمة ما يحتاج إلى انتباه ومقارنة البيئات، ولا تعود حالتها تُحسب. لا إلغاء للأرشفة بعد.`
+          : `${featureId} leaves the matrix, the needs-attention list and the environment compare, and its status isn't computed any more. There's no unarchive yet.`,
+      archiveLocal: ar
+        ? "هذا محلي في المتتبّع: لا شيء يتغيّر على GitHub."
+        : "This is local to the tracker: nothing changes on GitHub.",
+      saved: ar ? "حُفظت التغييرات." : "Saved the changes.",
+      archived: (featureId: string): string =>
+        ar
+          ? `أُرشفت ${isolateName(featureId)}. لم تعد حالتها تُحسب.`
+          : `Archived ${featureId}. Its status isn't computed any more.`,
+      // Edit form (PT edit-feature-form.vue).
+      editForm: ar ? "تعديل الميزة" : "Edit the feature",
+      title: ar ? "العنوان" : "Title",
+      kindGuessedHint: ar
+        ? "مُخمَّن من الفرع الأساسي. اختر نوعًا، ولو هذا نفسه، لتثبيته."
+        : "Guessed from the base branch. Pick a kind, even this one, to keep it.",
+      targetEnvironments: ar ? "البيئات المستهدفة" : "Target environments",
+      onlyThese: ar ? "هذه فقط" : "Only these",
+      noTargets: ar
+        ? "لا تستهدف أي بيئة: تُظهر الحالة «غير مستهدفة» في كل البيئات."
+        : "Targets no environment: status shows not targeted in every environment.",
+      editNote: ar
+        ? "العنوان أو النوع المحفوظ هنا لك: لا يغيّره التجميع أبدًا بعد ذلك."
+        : "A title or kind saved here is yours: grouping never changes it again.",
+      changedMeanwhile: (fields: readonly string[]): string =>
+        ar
+          ? `تغيّر منذ فتحت هذا: ${fields.join("، ")}. الحفظ يستبدله.`
+          : `Changed since you opened this: ${fields.join(", ")}. Saving replaces it.`,
+      save: ar ? "حفظ" : "Save",
+      saving: ar ? "جارٍ الحفظ…" : "Saving…",
+      nothingChanged: ar ? "لم يتغيّر شيء." : "Nothing changed.",
+      // Holds (PT hold-controls.vue).
+      notHeld: ar ? "غير موقوفة" : "Not held",
+      since: ar ? "منذ" : "since",
+      release: ar ? "رفع" : "Release",
+      releasing: ar ? "جارٍ الرفع…" : "Releasing…",
+      releaseLabel: (environment: string): string =>
+        ar ? `ارفع الإيقاف عن ${isolateName(environment)}` : `Release the hold on ${environment}`,
+      hold: ar ? "إيقاف" : "Hold",
+      holding: ar ? "جارٍ الإيقاف…" : "Holding…",
+      holdLabel: (environment: string): string =>
+        ar ? `أوقف ${isolateName(environment)}` : `Hold ${environment}`,
+      holdNote: ar ? "لماذا ليس بعد؟ (اختياري)" : "Why not yet? (optional)",
+      holdsFooter: ar
+        ? "الإيقاف يجعل الفجوة مقصودة، فتُقرأ «موقوفة» بدل «مفقودة». محلي فقط."
+        : "A hold marks a gap as intended, so it reads held instead of missing. Local only.",
+      heldEnvironment: (environment: string): string =>
+        ar ? `أُوقفت ${isolateName(environment)}.` : `Held ${environment}.`,
+      // Members (PT feature-members.vue, member-pull-request.vue, member-evidence.vue).
+      members: ar ? "الأعضاء" : "Members",
+      linkBranch: ar ? "اربط فرعًا" : "Link a branch",
+      membersEmpty: ar
+        ? "لا أعضاء: اربط فرعًا، أو أرشف هذه الميزة."
+        : "No members: link a branch, or archive this feature.",
+      membersEmptyArchived: ar ? "لا أعضاء." : "No members.",
+      noBranchHere: ar ? "لا فرع هنا بعد" : "No branch here yet",
+      deleted: ar ? "محذوف" : "Deleted",
+      unlink: ar ? "فك الربط" : "Unlink",
+      unlinking: ar ? "جارٍ فك الربط…" : "Unlinking…",
+      unlinkLabel: (branch: string): string =>
+        ar ? `فك ربط ${isolateName(branch)}` : `Unlink ${branch}`,
+      pullRequests: ar ? "طلبات الدمج" : "Pull requests",
+      noPullRequests: ar ? "لا طلبات دمج" : "No PRs",
+      into: ar ? "إلى" : "into",
+      head: ar ? "الرأس" : "head",
+      whyHere: ar ? "لماذا هو هنا؟" : "Why is this here?",
+      unlinkTitle: (branch: string): string =>
+        ar ? `فك ربط ${isolateName(branch)}؟` : `Unlink ${branch}?`,
+      unlinkBody: (branch: string, repository: string, featureId: string): string =>
+        ar
+          ? `يغادر ${isolateName(branch)} في ${isolateName(repository)} الميزة ${isolateName(featureId)}. يتذكّر المتتبّع ذلك ولن يربط هذا الفرع بهذه الميزة تلقائيًا مجددًا؛ وربطه هنا يدويًا يلغي ذلك.`
+          : `${branch} in ${repository} leaves ${featureId}. The tracker remembers this and won't link this branch to this feature automatically again; linking it here by hand undoes that.`,
+      unlinkUnassigned: ar
+        ? "ثم يبقى في «غير مُسندة» حتى تضعه، ما لم يكن لميزة أخرى دليل قوي عليه."
+        : "It then stays on Unassigned until you place it, unless another feature has strong evidence for it.",
+      unlinkGitHub: ar
+        ? "لا شيء يتغيّر على GitHub: يبقى الفرع وطلبات دمجه كما هي."
+        : "Nothing changes on GitHub: the branch and its PRs stay as they are.",
+      linked: (branch: string, featureId: string): string =>
+        ar
+          ? `رُبط ${isolateName(branch)} بـ ${isolateName(featureId)}.`
+          : `Linked ${branch} to ${featureId}.`,
+      repositoryNotLoaded: (branch: string): string =>
+        ar
+          ? `لـ ${isolateName(branch)}، مستودعه غير محمّل؛ حدّث وحاول مجددًا.`
+          : `For ${branch}, its repository isn't loaded; refresh and try again.`,
+      // Link a branch (PT link-branch-form.vue).
+      linkForm: ar ? "اربط فرعًا بهذه الميزة" : "Link a branch to this feature",
+      findBranch: ar
+        ? "ابحث عن فرع غير مُسند بالاسم أو المستودع"
+        : "Find an unassigned branch by name or repo",
+      unassignedFailed: ar
+        ? "تعذّر تحميل الفروع غير المُسندة"
+        : "Could not load the unassigned branches",
+      loadingUnassigned: ar ? "جارٍ تحميل الفروع غير المُسندة" : "Loading the unassigned branches",
+      everyBranchPlaced: ar ? "كل فرع متتبَّع في ميزة." : "Every tracked branch is in a feature.",
+      noBranchMatches: ar ? "لا فرع يطابق." : "No branch matches.",
+      unassignedBranches: ar ? "الفروع غير المُسندة" : "Unassigned branches",
+      onlyUnassigned: ar
+        ? "لا تُسرد إلا الفروع التي ليست في أي ميزة؛ ونقل فرع من ميزة أخرى لا يتم هنا."
+        : "Only branches in no feature are listed; moving a branch from another feature isn't done here.",
+      role: ar ? "الدور" : "Role",
+      unavailable: (reason: string): string =>
+        ar ? `(غير متاح: ${reason})` : `(unavailable: ${reason})`,
+      stackHint: ar
+        ? "المكدّس يُبنى على فرع حيّ لهذه الميزة في المستودع نفسه، ولا يوجد واحد بعد."
+        : "A stack builds on a live branch of this feature in the same repo, and there's none yet.",
+      buildsOn: ar ? "يُبنى على" : "Builds on",
+      pickABranch: ar ? "اختر فرعًا" : "Pick a branch",
+      buildsOnHelp: ar
+        ? "تُسرد فروع هذه الميزة الحيّة في المستودع نفسه؛ اربط الأصل أولًا إن لم يكن هنا."
+        : "Lists this feature's live branches in the same repo; link the parent first if it isn't here.",
+      madeFor: ar ? "صُنعت لـ (اختياري)" : "Made for (optional)",
+      copies: ar ? "تنسخ (اختياري)" : "Copies (optional)",
+      notSet: ar ? "غير محدّد" : "Not set",
+      link: ar ? "ربط" : "Link",
+      linking: ar ? "جارٍ الربط…" : "Linking…",
+      // Open suggestions (PT feature-suggestions.vue, use-suggestion-actions.ts).
+      suggestions: ar ? "الاقتراحات المفتوحة" : "Open suggestions",
+      suggestionsHelp: ar
+        ? "روابط لم يكن التجميع واثقًا بما يكفي لإنشائها. القبول يربط الفرع يدويًا؛ والرفض يُتذكّر، فلا يعود الاقتراح نفسه."
+        : "Links grouping wasn't sure enough to make. Accepting links the branch by hand; dismissing is remembered, so the same suggestion doesn't come back.",
+      none: ar ? "لا شيء" : "None",
+      asRole: (role: string): string => (ar ? `بدور ${role}` : `as ${role}`),
+      accept: ar ? "قبول" : "Accept",
+      dismiss: ar ? "رفض" : "Dismiss",
+      accepted: ar ? "قُبل الاقتراح." : "Suggestion accepted.",
+      dismissed: ar ? "رُفض الاقتراح." : "Suggestion dismissed.",
+      // Environment panels (PT environment-panel.vue, repository-part.vue, copy-drift-detail.vue).
+      checked: ar ? "فُحص:" : "Checked:",
+      openPullRequests: ar ? "طلبات الدمج المفتوحة" : "Open pull requests",
+      from: ar ? "من" : "from",
+      present: ar ? "موجودة" : "Present",
+      missing: ar ? "مفقودة" : "Missing",
+      cantBeTold: ar ? "تعذّر تحديدها" : "Can't be told",
+      carried: ar
+        ? "محمولة: دمج مباشر سيجلبها أيضًا"
+        : "Carried: a direct merge would also bring these",
+      copy: ar ? "النسخة" : "Copy",
+      of: ar ? "من" : "of",
+      unknownSource: ar ? "مصدر غير معروف" : "an unknown source",
+      behindSource: ar ? "— متأخرة عن مصدرها" : "— behind its source",
+      behind: ar
+        ? "متأخرة: إيداعات المصدر غير الموجودة في النسخة"
+        : "Behind: source commits not on the copy",
+      onlyOnCopy: ar
+        ? "في النسخة فقط (قد تحتاج إلى العودة)"
+        : "Only on the copy (may need to go back)",
+      cantCompare: ar ? "تتعذّر مقارنتها" : "Can't be compared",
+      // Stack panel (PT stack-panel.vue).
+      rootedAt: ar ? "جذرها" : "Rooted at",
+      on: ar ? "على" : "on",
+      noParent: ar ? "بلا أصل" : "no parent",
+      conflict: ar ? "تعارض" : "Conflict",
+      abandoned: ar ? "متروكة" : "Abandoned",
+      mergeable: ar ? "قابلة للدمج" : "Mergeable",
+      githubSays: (state: string): string =>
+        ar ? `يقول GitHub: ${isolateName(state)}` : `GitHub says ${state}`,
+      noOpenPullRequest: ar ? "لا طلب دمج مفتوح" : "No open PR",
+      stackTree: ar ? "شجرة المكدّس" : "Stack tree",
+      ownCommits: ar ? "إيداعاتها الخاصة" : "Own commits",
+      parentAhead: ar ? "إيداعات الأصل التي تنقصها" : "Parent commits it lacks",
+      mergeOrder: ar ? "ترتيب الدمج" : "Merge order",
+      mergeOrderNote: ar
+        ? "يُدمج من الأوراق أولًا: يُدمج أعمق فرع في أصله أولًا، ويذهب الفرع الرئيسي للمكدّس إلى البيئات أخيرًا."
+        : "Merged leaf-first: the deepest branch merges into its parent first, and the stack's main goes to the environments last.",
+      nothingToMerge: ar ? "لا شيء متبقٍّ للدمج" : "Nothing left to merge",
+      nextMergeable: ar ? "التالية القابلة للدمج:" : "Next mergeable:",
+      noneRightNow: ar ? "لا شيء الآن" : "none right now",
+      warnings: ar ? "تحذيرات" : "Warnings",
+      problems: ar ? "مشكلات" : "Problems",
     };
   },
   // Shared blocks of the Tracker screens (renderer/tracker/feedback.ts, table.ts; PT §4.3).

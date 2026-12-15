@@ -5,12 +5,15 @@ import type {
   EnvironmentStatus,
   EnvironmentStatusCommit,
   FeatureEnvironmentStatus,
+  FeatureMember,
   FeatureSummary,
   MatrixRow,
   NeedsAttentionItem,
   OpenSuggestion,
   Repository,
   RepositoryEnvironmentStatus,
+  TrackedBranch,
+  UnassignedBranch,
 } from "@jarvis/core/tracker";
 
 export const repository = (overrides: Partial<Repository> = {}): Repository => ({
@@ -91,6 +94,36 @@ export const environmentCell = (
   repositories: [repositoryStatus({ environment, environmentBranch: environment, status })],
   ...overrides,
 });
+
+export const featureMember = (overrides: Partial<FeatureMember> = {}): FeatureMember => ({
+  featureId: "F-0001",
+  repositoryId: "repo-backend",
+  branchName: "feature/login",
+  role: "main",
+  forEnvironment: null,
+  sourceBranch: null,
+  parentBranch: null,
+  source: "auto",
+  linkedAt: "2026-11-01T10:00:00.000Z",
+  ...overrides,
+});
+
+export const trackedBranch = (overrides: Partial<TrackedBranch> = {}): TrackedBranch => ({
+  repositoryId: "repo-backend",
+  name: "feature/orphan",
+  headSha: "abcdef1234567890abcdef1234567890abcdef12",
+  forkPointSha: null,
+  forkedFrom: null,
+  firstSeenAt: "2026-11-01T10:00:00.000Z",
+  lastSeenAt: "2026-11-02T10:00:00.000Z",
+  deletedAt: null,
+  ...overrides,
+});
+
+export const unassignedBranch = (
+  branch: Partial<TrackedBranch> = {},
+  suggestions: OpenSuggestion[] = [],
+): UnassignedBranch => ({ branch: trackedBranch(branch), suggestions });
 
 /** An open suggestion linking backend's `feature/orphan` into F-0001, unless overridden. */
 export const suggestion = (overrides: Partial<OpenSuggestion> = {}): OpenSuggestion => ({

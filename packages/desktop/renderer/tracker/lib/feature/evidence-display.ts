@@ -1,7 +1,6 @@
-// PT lib/feature/evidence-display.ts, the part P3 T1 needs (attention-display uses the labels);
-// `describeSuggestionTarget` comes with the feature screen (T3). The words moved to MESSAGES
-// (trackerFeatureUi): EVIDENCE_KIND_LABELS → evidenceKindLabel, CONFIDENCE_LABELS → confidenceLabel.
-import type { EvidenceConfidence, EvidenceKind } from "@jarvis/core/tracker";
+// PT lib/feature/evidence-display.ts. The words moved to MESSAGES (trackerFeatureUi):
+// EVIDENCE_KIND_LABELS → evidenceKindLabel, CONFIDENCE_LABELS → confidenceLabel.
+import type { EvidenceConfidence, EvidenceKind, OpenSuggestion } from "@jarvis/core/tracker";
 import { MESSAGES } from "../../../../src/messages.js";
 
 type Language = "ar" | "en";
@@ -12,3 +11,21 @@ export const evidenceKindLabel = (kind: EvidenceKind, language: Language): strin
 
 export const confidenceLabel = (confidence: EvidenceConfidence, language: Language): string =>
   MESSAGES.trackerFeatureUi(language).confidence(confidence);
+
+/** Where accepting a suggestion would put its branch, seen from the feature shown. */
+export const describeSuggestionTarget = (
+  suggestion: OpenSuggestion,
+  featureId: string,
+  language: Language,
+): string => {
+  const T = MESSAGES.trackerFeatureUi(language);
+  if (suggestion.targetFeatureId === featureId) {
+    return T.suggestionIntoThis;
+  }
+  if (suggestion.targetFeatureId !== null) {
+    return T.suggestionInto(suggestion.targetFeatureId);
+  }
+  return suggestion.target.type === "branch"
+    ? T.suggestionWithBranch(suggestion.target.branchName)
+    : T.suggestionInto(suggestion.target.featureId);
+};

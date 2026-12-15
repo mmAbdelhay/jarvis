@@ -38,6 +38,18 @@ export type TrackerViewApi = Pick<
   | "trackerListNeedsAttention"
   | "trackerGetMatrix"
   | "trackerGetMatrixSnapshot"
+  // The feature page's reads and writes (tracker/feature.ts).
+  | "trackerGetFeature"
+  | "trackerGetFeatureStatus"
+  | "trackerUpdateFeature"
+  | "trackerLink"
+  | "trackerUnlink"
+  | "trackerAcceptSuggestion"
+  | "trackerDismissSuggestion"
+  | "trackerArchiveFeature"
+  | "trackerSetHold"
+  | "trackerReleaseHold"
+  | "trackerListUnassigned"
   | "onTrackerChanged"
 >;
 
@@ -573,6 +585,13 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
     language,
     openFeature: (ref) => showRoute({ screen: "feature", ref }),
     navigate: (screen) => showRoute({ screen }),
+    replaceFeatureRef: (ref) => {
+      // The same page, under its id now: kept, not made again (PT router.replace).
+      if (featureScreen === undefined) return;
+      const wasShown = route.screen === "feature" && route.ref === featureScreen.ref;
+      featureScreen = { ref, screen: featureScreen.screen };
+      if (wasShown) route = { screen: "feature", ref };
+    },
     settings: () => snapshot,
     settingsError: () => settingsError,
     reloadSettings: () => reload(),
@@ -611,8 +630,14 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
     const previous = route;
     route = next;
     everShown = true;
-    // PT remounted a rail screen shown again: this one is kept, so it only reads again.
-    const kept = next.screen === "feature" ? undefined : railScreens.get(next.screen);
+    // PT remounted a screen shown again: this one is kept, so it only reads again. The feature
+    // page kept for the same ref counts too, coming back from another screen.
+    const kept =
+      next.screen === "feature"
+        ? featureScreen?.ref === next.ref
+          ? featureScreen.screen
+          : undefined
+        : railScreens.get(next.screen);
     renderBody();
     if (kept !== undefined && previous.screen !== next.screen && !disposed) void kept.reload?.();
   }

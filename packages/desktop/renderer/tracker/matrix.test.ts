@@ -163,6 +163,7 @@ async function mountMatrix(over: Partial<FakeApi> = {}, language: "ar" | "en" = 
       language,
       openFeature,
       navigate: vi.fn(),
+      replaceFeatureRef: vi.fn(),
       settings: () => view.state.snapshot,
       settingsError: () => view.state.error,
       reloadSettings: reload,
@@ -837,12 +838,27 @@ describe("the matrix states", () => {
   });
 });
 
+// As the feature page: the screen's title is its one h1, and its sections sit under it at h2.
+describe("the matrix's headings", () => {
+  it("has one h1, its title, with the legend at h2", async () => {
+    await mountMatrix({ trackerGetMatrix: rowsAnswer([matrixRow()]) });
+
+    const titles = document.querySelectorAll("h1");
+    expect(titles).toHaveLength(1);
+    expect(titles[0]?.textContent).toBe(M.title);
+    const levels = [...document.querySelectorAll("h1, h2, h3, h4, h5, h6")].map((heading) =>
+      Number(heading.tagName.slice(1)),
+    );
+    expect(levels.slice(1).every((level) => level === 2)).toBe(true);
+  });
+});
+
 describe("the legend", () => {
   it("explains every status and badge", async () => {
     await mountMatrix({ trackerGetMatrix: rowsAnswer([matrixRow()]) });
 
     const legend = get('[data-testid="matrix-legend"]');
-    const heading = legend.querySelector("h3") as HTMLElement;
+    const heading = legend.querySelector("h2") as HTMLElement;
     expect(heading.textContent).toBe(M.legend);
     expect(legend.getAttribute("aria-labelledby")).toBe(heading.id);
     for (const word of [
@@ -1590,7 +1606,7 @@ describe("the matrix in Arabic", () => {
     await mountMatrix({ trackerGetMatrix: rowsAnswer([matrixRow()]) }, "ar");
     const A = MESSAGES.trackerMatrixUi("ar");
 
-    expect(get("h2").textContent).toBe(A.title);
+    expect(get("h1").textContent).toBe(A.title);
     expect(sortButton("title").textContent).toContain(A.columnTitle);
     expect(get('[data-testid="kind"]').textContent).toContain("ميزة");
     expect(get('[role="search"]').getAttribute("aria-label")).toBe(A.filterLabel);

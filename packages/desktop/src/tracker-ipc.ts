@@ -15,8 +15,10 @@ import {
   accountProfileInputSchema,
   accountProfileUpdateSchema,
   appSettingsUpdateSchema,
+  ChangeSetUnavailableError,
   cleanupFilterSchema,
   ConflictError,
+  EnvironmentBranchUnreadableError,
   entityIdSchema,
   environmentComparisonFilterSchema,
   environmentListSchema,
@@ -206,9 +208,15 @@ const errorKind = (error: unknown): TrackerError["kind"] => {
 };
 
 /** What the error names, so the UI can point at it without parsing the message. */
-const errorSubject = (error: unknown): Pick<TrackerError, "entity" | "id" | "field"> => {
+const errorSubject = (error: unknown): Pick<TrackerError, "entity" | "id" | "field" | "reason"> => {
   if (error instanceof NotFoundError) {
     return { entity: error.entity, id: error.id };
+  }
+  if (
+    error instanceof ChangeSetUnavailableError ||
+    error instanceof EnvironmentBranchUnreadableError
+  ) {
+    return { reason: error.reason };
   }
   return error instanceof SettingsValidationError && error.field !== ""
     ? { field: error.field }

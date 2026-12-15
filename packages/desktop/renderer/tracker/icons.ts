@@ -37,6 +37,39 @@ const ICONS = {
   // The matrix filter bar.
   search: [["circle", { cx: "11", cy: "11", r: "8" }], p("m21 21-4.3-4.3")],
   "filter-x": [p("M13.013 3H2l8 9.46V19l4 2v-8.54l.9-1.055"), p("m22 3-5 5"), p("m17 3 5 5")],
+  // The feature page (PT feature-view.vue, components/feature/**).
+  "arrow-left": [p("m12 19-7-7 7-7"), p("M19 12H5")],
+  pencil: [
+    p(
+      "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z",
+    ),
+    p("m15 5 4 4"),
+  ],
+  archive: [
+    ["rect", { width: "20", height: "5", x: "2", y: "3", rx: "1" }],
+    p("M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"),
+    p("M10 12h4"),
+  ],
+  unlink: [
+    p("m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"),
+    p("m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"),
+    p("M8 2v3"),
+    p("M2 8h3"),
+    p("M16 19v3"),
+    p("M19 16h3"),
+  ],
+  check: [p("M20 6 9 17l-5-5")],
+  x: [p("M18 6 6 18"), p("m6 6 12 12")],
+  pause: [
+    ["rect", { x: "14", y: "4", width: "4", height: "16", rx: "1" }],
+    ["rect", { x: "6", y: "4", width: "4", height: "16", rx: "1" }],
+  ],
+  play: [p("M6 3 20 12 6 21 6 3z")],
+  "triangle-alert": [
+    p("m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"),
+    p("M12 9v4"),
+    p("M12 17h.01"),
+  ],
 } as const satisfies Record<string, readonly Shape[]>;
 
 export type TrackerIcon = keyof typeof ICONS;

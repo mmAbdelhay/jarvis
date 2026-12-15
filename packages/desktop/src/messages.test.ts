@@ -1334,6 +1334,29 @@ describe("Tracker screen tables", () => {
     showingAsOf: ["3 Nov 2026"],
     expandRepos: ["F-0001", true],
     noPart: ["uat"],
+    // The feature page (trackerFeatureUi's helpers and trackerFeatureScreenUi).
+    sourceLabel: ["manual"],
+    pullRequestState: ["merged"],
+    memberPrFlag: ["checks-pending"],
+    targetList: [["dev", "uat"]],
+    correctionFailed: ["link", "boom", true],
+    correctionGone: ["hold", true],
+    correctionClosed: ["archive"],
+    editField: ["targets"],
+    linkRole: ["env-copy"],
+    onMain: ["not-present"],
+    collapse: ["incomplete"],
+    depth: [2],
+    mergedByPr: [4],
+    rebaseSquashed: [9],
+    problemCycle: [["feature/a", "feature/b"]],
+    stackWarning: ["feature/login", 5, "open", "release/uat", "uat"],
+    matchPr: [7],
+    pullRequestNumber: [12],
+    unknownCommitReason: ["empty-commit"],
+    statusReadReason: ["no-boundary", 'No change set for branch "x": no-boundary.'],
+    sectionCount: [3],
+    changedMeanwhile: [["title", "notes"]],
   };
   const tables = {
     trackerStatusUi: MESSAGES.trackerStatusUi,
@@ -1341,6 +1364,7 @@ describe("Tracker screen tables", () => {
     trackerFeatureUi: MESSAGES.trackerFeatureUi,
     trackerScreenUi: MESSAGES.trackerScreenUi,
     trackerMatrixUi: MESSAGES.trackerMatrixUi,
+    trackerFeatureScreenUi: MESSAGES.trackerFeatureScreenUi,
   };
   const cases = Object.entries(tables).flatMap(([name, table]) =>
     Object.keys(table("en")).map((key) => [name, key] as const),
@@ -1387,12 +1411,35 @@ describe("Tracker screen tables", () => {
     expect(F.roleCopy("uat", "feature/x")).toBe(`نسخة لـ ${iso("uat")} من ${iso("feature/x")}`);
     expect(F.roleStack("feature/base")).toBe(`مكدّس على ${iso("feature/base")}`);
 
+    const D = MESSAGES.trackerFeatureScreenUi("ar");
+    expect(D.unlinkTitle("feature/x")).toBe(`فك ربط ${iso("feature/x")}؟`);
+    expect(D.linked("feature/x", "F-0001")).toBe(`رُبط ${iso("feature/x")} بـ ${iso("F-0001")}.`);
+    expect(F.problemCycle(["a", "b"])).toBe(`حلقة أصول: ${iso("a")} ← ${iso("b")} ← ${iso("a")}`);
+
     const E = MESSAGES.trackerAttentionUi("en");
     expect(E.mergeOrder(["feature/a", "feature/b"])).toBe("Merge order: feature/a → feature/b");
     expect(E.suggestionAction("accept", "feature/x", "into F-0001 as main")).toBe(
       "Accept: feature/x into F-0001 as main",
     );
     expect(E.asRole("into F-0001", "main")).toBe("into F-0001 as main");
+  });
+
+  it("names a missing thing by words, not core's token, in both languages", () => {
+    const en = MESSAGES.trackerFeatureScreenUi("en");
+    const ar = MESSAGES.trackerFeatureScreenUi("ar");
+    expect(en.noEntityMatches("tracked branch")).toBe("No tracked branch matches this ref");
+    expect(ar.noEntityMatches("tracked branch")).toBe("لا يطابق هذا المرجع أيُّ فرع متتبَّع");
+    expect(ar.noEntityMatches("repository")).toBe("لا يطابق هذا المرجع أيُّ مستودع");
+    for (const token of ["account profile", "workspace", "mirror", "action plan", "action kind"]) {
+      expect(ar.noEntityMatches(token)).not.toMatch(/[a-z]/);
+    }
+    // A token core adds later still shows, isolated.
+    expect(ar.noEntityMatches("widget")).toContain("⁨widget⁩");
+  });
+
+  it("writes PR numbers in Arabic digits in Arabic", () => {
+    expect(MESSAGES.trackerStatusUi("en").pullRequestNumber(12)).toBe("#12");
+    expect(MESSAGES.trackerStatusUi("ar").pullRequestNumber(12)).toBe("#١٢");
   });
 
   it("keeps PR Tracker's English for the status cell and the error states", () => {

@@ -207,6 +207,33 @@ describe("the status cell", () => {
     expect(text).toContain("In");
   });
 
+  it("writes a PR number in Arabic digits in Arabic", () => {
+    const { reason } = mountCell(
+      environmentCell("uat", "partial", {
+        repositories: [
+          repositoryStatus({
+            environment: "uat",
+            status: "partial",
+            pullRequests: [
+              {
+                number: 17,
+                title: "Login page to uat",
+                url: "https://github.invalid/17",
+                headRef: "feature/login",
+                flags: [],
+              },
+            ],
+          }),
+        ],
+      }),
+      [],
+      "ar",
+    );
+
+    expect(reason()).toContain("#١٧ Login page to uat");
+    expect(reason()).not.toContain("17");
+  });
+
   it("explains why a cell is unknown", () => {
     const { reason } = mountCell(
       environmentCell("dev", "unknown", {
@@ -429,6 +456,13 @@ describe("the status cell's tone", () => {
     expect(prOpen).toContain("var(--info-quiet)");
     const root = css.slice(0, css.indexOf("}") + 1);
     for (const token of ["--info:", "--info-quiet:", "--info-text:"]) expect(root).toContain(token);
+  });
+
+  // The feature page's status badge sets its own solid border after .tracker-cell--dashed, so
+  // unknown needs a rule of its own to keep the dashed frame there.
+  it("keeps the feature page's unknown status badge dashed", () => {
+    expect(rule(".tracker-status-badge")).toContain("solid");
+    expect(rule(".tracker-status-badge.tracker-cell--dashed")).toContain("border-style: dashed");
   });
 });
 

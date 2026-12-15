@@ -88,6 +88,12 @@ type State = {
   counts: Result<Tracker.WorkspaceAttentionCount[]>;
 };
 
+const failed = (message: string, kind: Tracker.TrackerErrorKind = "other"): Result<never> => ({
+  ok: false,
+  error: { kind, message },
+});
+const unstubbed = (): Result<never> => failed("Not stubbed");
+
 function fakeApi(over: Partial<State> = {}) {
   const state: State = {
     sync: ok([overview()]),
@@ -131,6 +137,26 @@ function fakeApi(over: Partial<State> = {}) {
     trackerGetMatrixSnapshot: vi.fn<TrackerViewApi["trackerGetMatrixSnapshot"]>(async () =>
       ok(null),
     ),
+    // The feature page's calls: no feature by default (PT fake-tracker), writes not stubbed.
+    trackerGetFeature: vi.fn<TrackerViewApi["trackerGetFeature"]>(async (reference) =>
+      failed(`No feature ${reference}.`, "not-found"),
+    ),
+    trackerGetFeatureStatus: vi.fn<TrackerViewApi["trackerGetFeatureStatus"]>(async (reference) =>
+      failed(`No feature ${reference}.`, "not-found"),
+    ),
+    trackerUpdateFeature: vi.fn<TrackerViewApi["trackerUpdateFeature"]>(async () => unstubbed()),
+    trackerLink: vi.fn<TrackerViewApi["trackerLink"]>(async () => unstubbed()),
+    trackerUnlink: vi.fn<TrackerViewApi["trackerUnlink"]>(async () => unstubbed()),
+    trackerAcceptSuggestion: vi.fn<TrackerViewApi["trackerAcceptSuggestion"]>(async () =>
+      unstubbed(),
+    ),
+    trackerDismissSuggestion: vi.fn<TrackerViewApi["trackerDismissSuggestion"]>(async () =>
+      unstubbed(),
+    ),
+    trackerArchiveFeature: vi.fn<TrackerViewApi["trackerArchiveFeature"]>(async () => unstubbed()),
+    trackerSetHold: vi.fn<TrackerViewApi["trackerSetHold"]>(async () => unstubbed()),
+    trackerReleaseHold: vi.fn<TrackerViewApi["trackerReleaseHold"]>(async () => unstubbed()),
+    trackerListUnassigned: vi.fn<TrackerViewApi["trackerListUnassigned"]>(async () => ok([])),
     onTrackerChanged: vi.fn<TrackerViewApi["onTrackerChanged"]>((cb) => {
       changed = cb;
     }),
@@ -1137,12 +1163,47 @@ describe("Tracker route — screens", () => {
     expect(made[0]?.screen.reload).toHaveBeenCalledTimes(1);
   });
 
-  it("shows placeholders until a screen lands, the feature one naming its ref", async () => {
+  it("shows placeholders until a screen lands, and the feature page once it has", async () => {
     const { view } = await start(fakeApi());
     expect(text("tracker-pane")).toContain(T.section("matrix"));
-    view.showFeature("F-0042");
-    expect(text("tracker-pane")).toContain(T.featureTitle("F-0042"));
+    railItem(1).click();
+    expect(text("tracker-pane")).toContain(T.section("attention"));
     expect(text("tracker-pane")).toContain(T.comingLater);
+    view.showFeature("F-0042");
+    await flush();
+    // P3 T3: the real feature page, here with the fake's "no feature" answer.
+    expect(text("tracker-pane")).toContain(
+      MESSAGES.trackerFeatureScreenUi("en").noFeatureMatches("F-0042"),
+    );
+    expect(text("tracker-pane")).not.toContain(T.comingLater);
+  });
+
+  it("keeps the feature page under the id a write moved its address to", async () => {
+    const { made, screens } = fakeScreens();
+    const { view } = await start(fakeApi(), vi.fn(), () => true, { screens });
+    view.showFeature("acme/api:feature/login");
+    const page = made.find((each) => each.route.screen === "feature");
+
+    page?.context.replaceFeatureRef("F-0001");
+
+    expect(view.route()).toEqual({ screen: "feature", ref: "F-0001" });
+    view.showFeature("F-0001");
+    expect(made.filter((each) => each.route.screen === "feature")).toHaveLength(1);
+    expect(page?.screen.dispose).not.toHaveBeenCalled();
+  });
+
+  it("reloads the kept feature page shown again after another screen", async () => {
+    const { made, screens } = fakeScreens();
+    const { view } = await start(fakeApi(), vi.fn(), () => true, { screens });
+    view.showFeature("F-0001");
+    const page = made.find((each) => each.route.screen === "feature");
+    railItem(0).click();
+    page?.screen.reload.mockClear();
+
+    view.showFeature("F-0001");
+
+    expect(page?.screen.reload).toHaveBeenCalledTimes(1);
+    expect(made.filter((each) => each.route.screen === "feature")).toHaveLength(1);
   });
 });
 

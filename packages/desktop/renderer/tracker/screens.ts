@@ -11,6 +11,7 @@ import type {
 import { MESSAGES } from "../../src/messages.js";
 import type { TrackerViewApi } from "../tracker-view.js";
 import { el } from "./dom.js";
+import { createFeatureScreen } from "./feature.js";
 import { createMatrixScreen } from "./matrix.js";
 
 /** The rail's entries, in PT's order (catalog §4.1 Left navigation). */
@@ -59,6 +60,11 @@ export type ScreenContext = {
   /** Moves to another rail screen. */
   navigate(screen: RailScreen): void;
   /**
+   * The feature page's write moved its address from a branch or PR ref to the feature's id (PT
+   * router.replace): the view keeps the same screen, now under that id.
+   */
+  replaceFeatureRef(ref: string): void;
+  /**
    * The last settings read that worked; undefined until one has (PT then loads unscoped). The
    * same object until the next read that worked. The view reads the settings before it reloads
    * the screens, so a screen's reload() reads them here, synchronously, and never itself.
@@ -91,7 +97,7 @@ export const placeholderScreen: ScreenFactory = (context, route) => {
   const element = el("div", "tracker-placeholder");
   element.append(
     el(
-      "h2",
+      "h1",
       "tracker-pane-title",
       route.screen === "feature" ? T.featureTitle(route.ref) : T.section(route.screen),
     ),
@@ -108,5 +114,5 @@ export const DEFAULT_SCREENS: Record<ScreenName, ScreenFactory> = {
   compare: placeholderScreen,
   cleanup: placeholderScreen,
   approvals: placeholderScreen,
-  feature: placeholderScreen,
+  feature: createFeatureScreen,
 };

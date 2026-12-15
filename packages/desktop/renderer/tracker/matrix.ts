@@ -320,7 +320,7 @@ export const createMatrixScreen: ScreenFactory = (context): TrackerScreen => {
 
   // --- elements -------------------------------------------------------------------------------
   const section = el("section", "tracker-matrix");
-  const title = el("h2", "tracker-pane-title", M.title);
+  const title = el("h1", "tracker-pane-title", M.title);
 
   const settingsSlot = el("div", "tracker-matrix-alert");
 
@@ -469,7 +469,7 @@ export const createMatrixScreen: ScreenFactory = (context): TrackerScreen => {
   function buildLegend(): HTMLElement {
     const box = el("section", "tracker-matrix-legend");
     box.dataset.testid = "matrix-legend";
-    const heading = el("h3", "tracker-matrix-legend-title", M.legend);
+    const heading = el("h2", "tracker-matrix-legend-title", M.legend);
     heading.id = "tracker-matrix-legend-heading";
     box.setAttribute("aria-labelledby", heading.id);
     const list = el("dl", "tracker-matrix-legend-list");

@@ -5,7 +5,9 @@
 // D11). Cases run through the real dispatch table over a fake handle, so
 // the dispatch entries' argument forwarding is covered too.
 import {
+  ChangeSetUnavailableError,
   ConflictError,
+  EnvironmentBranchUnreadableError,
   NotFoundError,
   type RepositoryAccessCheck,
   type RepositorySyncRun,
@@ -855,6 +857,29 @@ describe("tracker:refresh", () => {
 describe("toTrackerError", () => {
   it("reads anything thrown, not only Errors", () => {
     expect(toTrackerError("plain text")).toEqual({ kind: "other", message: "plain text" });
+  });
+
+  // P3 follow-up (notes.md): the feature screens tell "no change set yet" and an unreadable
+  // environment branch apart from other failures by the reason, not by parsing the message.
+  it("carries the reason of a missing change set or an unreadable environment branch", () => {
+    const noChangeSet = new ChangeSetUnavailableError("no-boundary", "repo-backend", "feature/x");
+    expect(toTrackerError(noChangeSet)).toEqual({
+      kind: "other",
+      message: noChangeSet.message,
+      reason: "no-boundary",
+    });
+    const unreadable = new EnvironmentBranchUnreadableError("repo-backend", "uat", {
+      reason: "not-in-mirror",
+    });
+    expect(toTrackerError(unreadable)).toEqual({
+      kind: "other",
+      message: unreadable.message,
+      reason: "not-in-mirror",
+    });
+    expect(toTrackerError(new EnvironmentBranchUnreadableError("repo-backend", "dev"))).toEqual(
+      expect.objectContaining({ reason: "not-a-commit" }),
+    );
+    expect(toTrackerError(new Error("boom"))).not.toHaveProperty("reason");
   });
 });
 

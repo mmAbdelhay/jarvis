@@ -10396,3 +10396,141 @@ button.todos-tw:hover { color: var(--text); }
 .tracker-error-icon { flex: 0 0 auto; margin-block-start: 2px; color: var(--bad-text); }
 .tracker-error-body { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
 .tracker-error-body .tracker-btn { margin-block-start: var(--s2); }
+
+/* Feature page (P3 T3; PT views/feature/feature-view.vue, components/feature/**). Logical
+   properties throughout, so the page mirrors in Arabic; names stay left to right (bdi dir=ltr). */
+.tracker-feature { display: flex; flex-direction: column; gap: var(--s5); }
+.tracker-feature-back { display: inline-flex; align-items: center; gap: var(--s1); color: var(--text-muted); font-size: 13px; text-decoration: none; }
+.tracker-feature-back:hover { color: var(--text); }
+.tracker-feature-back:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tracker-feature-back-icon:dir(rtl) { transform: scaleX(-1); }
+.tracker-feature-results { font-size: 13px; }
+.tracker-feature-results:empty { display: none; }
+.tracker-feature-orphaned { margin: 0; padding-inline-start: var(--s4); color: var(--bad-text); }
+.tracker-feature-body { display: flex; flex-direction: column; gap: var(--s5); }
+.tracker-feature-failed,
+.tracker-feature-loading { display: flex; flex-direction: column; gap: var(--s3); }
+.tracker-skeleton--title { width: 50%; }
+.tracker-skeleton--block { height: 96px; }
+.tracker-skeleton--tall { height: 160px; }
+.tracker-skeleton--line { height: 24px; }
+.tracker-feature-header { display: flex; flex-direction: column; gap: var(--s3); }
+.tracker-feature-header-top,
+.tracker-feature-block-top,
+.tracker-feature-member-top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--s2); }
+.tracker-feature-title { margin: 0; font-size: 19px; font-weight: 600; color: var(--text); }
+.tracker-feature-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tracker-feature-id { color: var(--text-muted); font-family: var(--font-mono); }
+.tracker-feature-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.tracker-feature-error-line { margin: 0; font-size: 13px; color: var(--bad-text); overflow-wrap: anywhere; }
+.tracker-feature-error-line:empty { display: none; }
+.tracker-feature-error-line.tracker-feature-muted { color: var(--text-muted); }
+.tracker-feature-facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--s1) var(--s4); margin: 0; font-size: 13px; color: var(--text-secondary); }
+.tracker-feature-facts dd { margin: 0; min-width: 0; }
+.tracker-feature-notes { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tracker-feature-muted { color: var(--text-muted); }
+.tracker-feature-small { font-size: 12px; }
+.tracker-feature-strong { font-weight: 600; color: var(--text); }
+.tracker-feature-mono,
+.tracker-feature-branch,
+.tracker-feature-env-name,
+.tracker-feature-sha,
+.tracker-feature-commit-branch,
+.tracker-feature-url { font-family: var(--font-mono); }
+.tracker-feature-branch { overflow-wrap: anywhere; }
+.tracker-feature-sha,
+.tracker-feature-commit-branch { font-size: 12px; color: var(--text-muted); }
+.tracker-feature-url { display: block; font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; user-select: all; }
+.tracker-feature-repo { font-weight: 600; color: var(--text); }
+.tracker-feature-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s2); margin: 0; }
+.tracker-feature-detail { margin: 0; overflow-wrap: anywhere; }
+.tracker-feature-note { margin: 0; font-size: 12px; color: var(--text-muted); }
+.tracker-feature-indent { padding-inline-start: var(--s4); }
+.tracker-feature-block { display: flex; flex-direction: column; gap: var(--s3); }
+.tracker-feature-block-title { margin: 0; font-size: 16px; font-weight: 600; color: var(--text); }
+.tracker-feature-block-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tracker-feature-cards { display: flex; flex-direction: column; gap: var(--s3); margin: 0; padding: 0; list-style: none; }
+.tracker-feature-cards[hidden] { display: none; }
+.tracker-feature-card { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s3); border: 1px solid var(--hairline); border-radius: 10px; font-size: 13px; color: var(--text-secondary); }
+.tracker-feature-card-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--text); }
+.tracker-feature-card-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tracker-feature-members,
+.tracker-feature-prs,
+.tracker-feature-evidence,
+.tracker-feature-commits,
+.tracker-feature-plain-list { display: flex; flex-direction: column; gap: var(--s1); margin: 0; padding: 0; list-style: none; }
+.tracker-feature-members > li + li { padding-block-start: var(--s3); border-block-start: 1px solid var(--hairline-soft); }
+.tracker-feature-member { display: flex; flex-direction: column; gap: var(--s1); }
+.tracker-feature-prs { padding-inline-start: var(--s4); }
+.tracker-feature-pr { display: flex; flex-direction: column; gap: 2px; }
+.tracker-feature-commit { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s2); }
+.tracker-feature-badge { display: inline-flex; align-items: center; padding: 0 6px; border: 1px solid transparent; border-radius: 999px; font-size: 11px; line-height: 18px; white-space: nowrap; }
+.tracker-feature-badge--outline { border-color: var(--border); color: var(--text-secondary); }
+.tracker-feature-badge--secondary { background: var(--surface-alt); color: var(--text-secondary); }
+.tracker-feature-badge--muted { border-color: var(--border); color: var(--text-muted); }
+.tracker-feature-badge--bad { border-color: var(--bad); color: var(--bad-text); }
+.tracker-feature-badge--good { border-color: var(--good); color: var(--good-text); }
+.tracker-status-badge { display: inline-flex; align-items: center; gap: var(--s1); min-height: 28px; padding: 2px 6px; border: 1px solid var(--tone-frame); border-radius: 6px; background: var(--tone-fill); color: var(--tone); font-size: 13px; }
+/* Its solid border comes after .tracker-cell--dashed, so unknown keeps its dashed frame here. */
+.tracker-status-badge.tracker-cell--dashed { border-style: dashed; }
+.tracker-feature-panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.tracker-feature-part { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s3); border: 1px solid var(--hairline-soft); border-radius: 8px; }
+.tracker-feature-part-heading { margin: 0; font-size: 13px; font-weight: 600; color: var(--text); }
+.tracker-feature-reason { margin: 0; }
+.tracker-feature-drift { display: flex; flex-direction: column; gap: var(--s1); padding: var(--s2); border: 1px dashed var(--border); border-radius: 8px; }
+.tracker-feature-drift-heading { margin: 0; font-size: 13px; font-weight: 400; color: var(--text-secondary); }
+.tracker-feature-drift-behind { color: var(--warn); }
+.tracker-feature-unknown { margin: 0; color: var(--text); }
+.tracker-feature-partial { margin: 0; color: var(--warn); }
+.tracker-feature-bad { color: var(--bad-text); }
+.tracker-feature-warning { display: flex; align-items: flex-start; gap: var(--s1); }
+.tracker-feature-other-copy { display: flex; flex-direction: column; gap: var(--s1); }
+.tracker-feature-unavailable { margin: 0; padding: var(--s4); border: 1px dashed var(--border); border-radius: 10px; font-size: 13px; color: var(--text-muted); }
+.tracker-feature-section-heading { margin: 0; font-size: 13px; font-weight: 500; color: var(--text-secondary); }
+.tracker-feature-section-toggle { display: inline-flex; align-items: center; gap: var(--s1); margin-inline: calc(-1 * var(--s1)); padding: 0 var(--s1); border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.tracker-feature-section-toggle:hover:not(:disabled) { background: var(--surface-alt); }
+.tracker-feature-section-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tracker-feature-section-toggle:disabled { cursor: default; opacity: 0.7; }
+.tracker-feature-section-chevron { display: inline-flex; }
+.tracker-feature-section-chevron svg:dir(rtl) { transform: scaleX(-1); }
+.tracker-feature-section-content { padding-block-start: var(--s1); padding-inline-start: var(--s5); }
+.tracker-feature-stack-tree { display: flex; flex-direction: column; gap: var(--s2); margin: 0; padding: 0; list-style: none; }
+.tracker-feature-stack-node { display: flex; flex-direction: column; gap: var(--s1); padding-inline-start: var(--s3); border-inline-start: 2px solid var(--border); }
+.tracker-feature-stack-order { display: flex; flex-direction: column; gap: var(--s1); }
+.tracker-feature-merge-order { margin: 0; padding-inline-start: var(--s5); }
+.tracker-feature-holds { display: flex; flex-direction: column; gap: var(--s1); }
+.tracker-feature-hold-rows { display: grid; grid-template-columns: max-content minmax(0, max-content) max-content; align-items: center; gap: 2px var(--s4); margin: 0; padding: 0; list-style: none; }
+.tracker-feature-hold-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; row-gap: var(--s1); }
+.tracker-feature-hold-state { min-width: 0; overflow-wrap: anywhere; }
+.tracker-feature-hold-since { margin-inline-start: var(--s2); font-size: 12px; }
+.tracker-feature-hold-action { display: flex; align-items: center; min-height: 28px; }
+.tracker-feature-hold-form-slot,
+.tracker-feature-hold-row .tracker-feature-error-line { grid-column: 1 / -1; padding-inline-start: var(--s4); }
+.tracker-feature-hold-form-slot:empty { display: none; }
+.tracker-feature-hold-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s2); padding-block-end: var(--s1); }
+.tracker-feature-edit,
+.tracker-feature-link { display: flex; flex-direction: column; gap: var(--s4); max-width: 42rem; padding: var(--s4); border: 1px solid var(--hairline); border-radius: 10px; }
+.tracker-feature-field { display: flex; flex-direction: column; gap: var(--s1); }
+.tracker-feature-field-box { display: flex; flex-direction: column; gap: var(--s1); }
+.tracker-feature-field-label { padding: 0; font-size: 13px; font-weight: 500; color: var(--text); }
+.tracker-feature-field-error { margin: 0; font-size: 13px; color: var(--bad-text); }
+.tracker-feature-field-error[hidden] { display: none; }
+.tracker-feature-fieldset { display: flex; flex-direction: column; gap: var(--s1); min-width: 0; margin: 0; padding: 0; border: 0; }
+.tracker-feature-choices { display: flex; flex-wrap: wrap; gap: var(--s4); }
+.tracker-feature-choices[hidden] { display: none; }
+.tracker-feature-targets { padding-inline-start: var(--s5); }
+.tracker-feature-edit-notes { height: auto; padding-block: var(--s2); resize: vertical; }
+.tracker-feature-edit-meanwhile { margin: 0; font-size: 13px; color: var(--warn); }
+.tracker-feature-link-branches { max-height: 16rem; overflow: auto; }
+.tracker-feature-link-options { display: flex; flex-direction: column; gap: 2px; }
+.tracker-feature-link-option { display: flex; align-items: center; gap: var(--s2); padding: var(--s1) var(--s2); border-radius: 6px; font-size: 13px; }
+.tracker-feature-link-option:hover { background: var(--surface-alt); }
+.tracker-feature-link-fields:empty { display: none; }
+.tracker-feature-skeletons { display: flex; flex-direction: column; gap: var(--s2); }
+.tracker-feature-form-slot:empty { display: none; }
+.tracker-feature-scrim { position: fixed; inset: var(--topbar-h) 0 0 0; z-index: 60; align-items: flex-start; justify-content: center; padding-top: 72px; overflow-y: auto; background: var(--scrim); }
+.tracker-feature-scrim:not([hidden]) { display: flex; }
+.tracker-feature-dialog { display: flex; flex-direction: column; gap: var(--s3); max-width: 560px; padding: var(--s4); border: 1px solid var(--hairline); border-radius: var(--r-panel); background: var(--surface-raised); box-shadow: var(--shadow-modal); }
+.tracker-feature-dialog-title { margin: 0; font-size: 15px; font-weight: 700; color: var(--text); }
+.tracker-feature-dialog-body p { margin: 0 0 var(--s2); font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
+.tracker-feature-dialog .tracker-feature-actions { justify-content: flex-end; }
