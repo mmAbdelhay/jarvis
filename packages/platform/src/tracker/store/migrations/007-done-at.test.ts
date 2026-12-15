@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { getFeature } from "../../settings/features.js";
 import { openDatabase } from "../database.js";
 import { runMigrations } from "../migration-runner.js";
 
@@ -56,32 +57,24 @@ describe("done-at migration on an existing database", () => {
     }
   });
 
-  // Replaced by PT's full case in P2, through settings/features.ts: raw SQL until that is ported.
-  it("refuses a done_at on a feature that is not done, and keeps one on a done feature", async () => {
+  it("refuses a done_at on a feature that is not done", async () => {
     const root = await mkdtemp(join(tmpdir(), "tracker-migration-"));
     const database = openDatabase(root);
     try {
-      runMigrations(
-        database,
-        trackerMigrations.filter(({ version }) => version <= 7),
-      );
-      const insert = database.prepare(
-        `INSERT INTO features (id, title, title_manual, kind, kind_manual, kind_guessed, state,
-            created_at, updated_at, done_at)
-          VALUES (?, ?, 0, 'feature', 0, 0, ?, ?, ?, ?)`,
-      );
+      runMigrations(database, trackerMigrations);
+      database
+        .prepare(
+          `INSERT INTO features (id, workspace_id, title, title_manual, kind, kind_manual,
+              kind_guessed, state, created_at, updated_at, done_at)
+            VALUES ('F-0001', (SELECT id FROM workspaces), 'Login', 0, 'feature', 0, 0, 'done', ?,
+              ?, ?)`,
+        )
+        .run(at, at, at);
 
-      expect(() => insert.run("F-0001", "Login", "active", at, at, at)).toThrow(
-        /CHECK constraint failed/u,
-      );
-      insert.run("F-0002", "Wallet", "done", at, at, at);
-      expect(() => {
-        database.prepare("UPDATE features SET state = 'active' WHERE id = 'F-0002'").run();
-      }).toThrow(/CHECK constraint failed/u);
-
-      expect(database.prepare("SELECT id, state, done_at FROM features").all()).toEqual([
-        { id: "F-0002", state: "done", done_at: at },
-      ]);
+      expect(getFeature(database, "F-0001")?.doneAt).toBe(at);
+      expect(() =>
+        database.prepare(`UPDATE features SET state = 'active' WHERE id = 'F-0001'`).run(),
+      ).toThrow(/CHECK/u);
     } finally {
       database.close();
       await rm(root, { recursive: true, force: true });

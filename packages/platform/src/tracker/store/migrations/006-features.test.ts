@@ -1,12 +1,23 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   createTestDatabase,
+  insertRepositoryBeforeWorkspaces,
+  readRepositoryRows,
   type TestDatabase,
   workProfile,
 } from "../../__fixtures__/test-database.js";
 import { insertAccountProfile } from "../../settings/account-profiles.js";
 import { deleteRepository, insertRepository } from "../../settings/repositories.js";
+import { getTrackedBranch, upsertTrackedBranches } from "../../settings/tracked-branches.js";
+import { openDatabase } from "../database.js";
+import { runMigrations } from "../migration-runner.js";
+
+import { trackerMigrations } from "./index.js";
 
 type Columns = Record<string, string | number | null>;
 
@@ -22,9 +33,55 @@ const tables = [
   "manual_unlinks",
 ];
 const at = "2026-11-03T10:00:00.000Z";
+const head = "a".repeat(40);
 
-// Kept out until all of tracked-branches.ts is ported (a later phase): "features migration on
-// an existing database > adds its tables to a version 5 database that holds data, keeping the data".
+describe("features migration on an existing database", () => {
+  it("adds its tables to a version 5 database that holds data, keeping the data", async () => {
+    const root = await mkdtemp(join(tmpdir(), "tracker-migration-"));
+    const database = openDatabase(root);
+    try {
+      runMigrations(
+        database,
+        trackerMigrations.filter(({ version }) => version <= 5),
+      );
+      const profile = insertAccountProfile(database, workProfile);
+      const repository = {
+        id: insertRepositoryBeforeWorkspaces(database, profile.id, "backend"),
+      };
+      const before = readRepositoryRows(database, repository.id);
+      upsertTrackedBranches(
+        database,
+        repository.id,
+        [{ name: "feature/login", headSha: head, forkPoint: { action: "keep" } }],
+        new Date(at),
+      );
+      const tableCount = (): number =>
+        Number(
+          database
+            .prepare(
+              `SELECT count(*) AS total FROM sqlite_master WHERE type = 'table'
+                AND name IN (SELECT value FROM json_each(?))`,
+            )
+            .get(JSON.stringify(tables))?.total,
+        );
+      expect(tableCount()).toBe(0);
+
+      const throughSix = trackerMigrations.filter(({ version }) => version <= 6);
+      expect(runMigrations(database, throughSix)).toEqual([6]);
+
+      expect(tableCount()).toBe(tables.length);
+      expect(readRepositoryRows(database, repository.id)).toEqual(before);
+      expect(getTrackedBranch(database, repository.id, "feature/login")?.headSha).toBe(head);
+      expect(database.prepare("SELECT last_number FROM feature_id_counter").all()).toEqual([
+        { last_number: 0 },
+      ]);
+      expect(runMigrations(database, throughSix)).toEqual([]);
+    } finally {
+      database.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("features migration", () => {
   let store: TestDatabase;
