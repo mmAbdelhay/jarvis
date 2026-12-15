@@ -37,6 +37,7 @@ export * from "./settings/status-snapshot.js";
 export * from "./settings/tracked-branches.js";
 export * from "./settings/transaction.js";
 export * from "./settings/workspaces.js";
+export * from "./status/run-status.js";
 export * from "./store/database.js";
 export * from "./store/data-directory.js";
 export * from "./store/migration-runner.js";
