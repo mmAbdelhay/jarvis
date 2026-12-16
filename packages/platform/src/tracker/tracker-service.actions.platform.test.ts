@@ -287,7 +287,7 @@ describe("TrackerService action platform", { timeout: CASE_TIMEOUT }, () => {
       await open().planAction("send-to-environment", { feature: featureId, environment: "dev" }),
     );
 
-    expect(sent.state).toBe("succeeded");
+    expect(sent.state, sent.error ?? "").toBe("succeeded");
     expect(await remoteTip("fix-c--dev")).toMatch(/^[0-9a-f]{40}$/u);
     expectPlatformEverywhere(["createWorktree", "push"]);
 
@@ -299,7 +299,7 @@ describe("TrackerService action platform", { timeout: CASE_TIMEOUT }, () => {
       await open().planAction("sync-copy", { feature: featureId, environment: "dev" }),
     );
 
-    expect(synced.state).toBe("succeeded");
+    expect(synced.state, synced.error ?? "").toBe("succeeded");
     expectPlatformEverywhere(["createWorktree", "push"]);
   });
 
@@ -354,7 +354,7 @@ describe("TrackerService action platform", { timeout: CASE_TIMEOUT }, () => {
     expect(made.refused).toBe(false);
     const action = await run(made);
 
-    expect(action.state).toBe("succeeded");
+    expect(action.state, action.error ?? "").toBe("succeeded");
     expect(await remoteGit(["rev-parse", `${await remoteTip("feat-b")}^`])).toBe(squash);
     expectPlatformEverywhere(["createWorktree", "push"]);
   });
@@ -382,7 +382,7 @@ describe("TrackerService action platform", { timeout: CASE_TIMEOUT }, () => {
       await open().planAction("delete-branches", { repository: "backend", branches: ["old-1"] }),
     );
 
-    expect(deleted.state).toBe("succeeded");
+    expect(deleted.state, deleted.error ?? "").toBe("succeeded");
     expect(await remoteGit(["for-each-ref", "refs/heads/old-1"])).toBe("");
     expectPlatformEverywhere(["deletePlannedBranch"]);
 
@@ -394,7 +394,7 @@ describe("TrackerService action platform", { timeout: CASE_TIMEOUT }, () => {
       }),
     );
 
-    expect(restored.state).toBe("succeeded");
+    expect(restored.state, restored.error ?? "").toBe("succeeded");
     expect(await remoteTip("old-1")).toBe(old);
     expectPlatformEverywhere(["restoreDeletedBranch"]);
   });

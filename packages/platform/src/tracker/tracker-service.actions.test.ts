@@ -382,7 +382,7 @@ describe("TrackerService actions", { timeout: CASE_TIMEOUT }, () => {
     const action = await service.confirmPlan(plan.planId, { by: "user" });
     await service.waitForRunningActions();
 
-    expect(action.state).toBe("expired");
+    expect(action.state, action.error ?? "").toBe("expired");
     expect(action.error).toContain("A branch it was made from moved: feature/login");
     expect((await service.getPlan(plan.planId)).state).toBe("expired");
     expect(executed).toEqual([]);
@@ -397,7 +397,7 @@ describe("TrackerService actions", { timeout: CASE_TIMEOUT }, () => {
 
     const action = await service.confirmPlan(plan.planId, { by: "user" });
 
-    expect(action.state).toBe("expired");
+    expect(action.state, action.error ?? "").toBe("expired");
     expect(action.error).toContain("It expired at 2026-11-10T09:30:00.000Z");
     expect(executed).toEqual([]);
   });
@@ -524,7 +524,7 @@ describe("TrackerService actions", { timeout: CASE_TIMEOUT }, () => {
     const rejected = await service.rejectAction(waiting.actionId);
 
     await expect(approving).rejects.toThrow("An action that is rejected can't become approved.");
-    expect(rejected.state).toBe("rejected");
+    expect(rejected.state, rejected.error ?? "").toBe("rejected");
     expect((await service.getAction(waiting.actionId)).state).toBe("rejected");
     expect(executed).toEqual([]);
   });
@@ -548,7 +548,7 @@ describe("TrackerService actions", { timeout: CASE_TIMEOUT }, () => {
       byKind: {},
     });
     const third = await service.confirmPlan((await planLogin()).planId, { by: "agent" });
-    expect(third.state).toBe("running");
+    expect(third.state, third.error ?? "").toBe("running");
     await service.waitForRunningActions();
 
     expect(executed).toHaveLength(3);
@@ -612,7 +612,7 @@ describe("TrackerService actions", { timeout: CASE_TIMEOUT }, () => {
   it("fails an action a crash left running when the store opens with recovery, never without it", async () => {
     const plan = await planLogin(hangingKind);
     const started = await service.confirmPlan(plan.planId, { by: "user" });
-    expect(started.state).toBe("running");
+    expect(started.state, started.error ?? "").toBe("running");
     // The process goes away mid-run: the store keeps the action `running`.
     service.close();
     releaseHanging();
@@ -740,7 +740,7 @@ describe("TrackerService actions", { timeout: CASE_TIMEOUT }, () => {
 
     const action = await service.confirmPlan(plan.planId, { by: "user" });
 
-    expect(action.state).toBe("awaiting-approval");
+    expect(action.state, action.error ?? "").toBe("awaiting-approval");
     await expect(service.overrideGuard((await planLoginAction()).actionId)).rejects.toThrow(
       /no teammate-branch warning to override/u,
     );
@@ -830,7 +830,7 @@ describe("TrackerService actions", { timeout: CASE_TIMEOUT }, () => {
     ]);
     const waiting = await service.confirmPlan(plan.planId, { by: "agent" });
 
-    expect(waiting.state).toBe("awaiting-approval");
+    expect(waiting.state, waiting.error ?? "").toBe("awaiting-approval");
     await service.updateApprovalOverrides({ byRepository: { [second.id]: null } });
     const running = await service.confirmPlan((await planLogin(multiRepositoryKind)).planId, {
       by: "agent",
@@ -908,7 +908,7 @@ describe("TrackerService actions", { timeout: CASE_TIMEOUT }, () => {
 
     const expired = await service.approveAction(waiting.actionId);
 
-    expect(expired.state).toBe("expired");
+    expect(expired.state, expired.error ?? "").toBe("expired");
     expect(expired.error).toContain("A branch it was made from moved: feature/login");
     expect(executed).toEqual([]);
   });
@@ -921,7 +921,7 @@ describe("TrackerService actions", { timeout: CASE_TIMEOUT }, () => {
 
     const action = await service.confirmPlan(plan.planId, { by: "user" });
 
-    expect(action.state).toBe("expired");
+    expect(action.state, action.error ?? "").toBe("expired");
     expect(action.error).toContain(
       "it would now refuse feature/login (it is an environment branch)",
     );
@@ -1080,7 +1080,7 @@ describe("TrackerService actions", { timeout: CASE_TIMEOUT }, () => {
     });
     const plan = await planLogin();
     const action = await service.confirmPlan(plan.planId, { by: "user" });
-    expect(action.state).toBe("running");
+    expect(action.state, action.error ?? "").toBe("running");
 
     service.stopAcceptingActions();
     let waited = false;
@@ -1165,13 +1165,13 @@ describe("TrackerService actions", { timeout: CASE_TIMEOUT }, () => {
     it("judges it again as a fast-forward at approval: a new refusal expires it, a teammate never does", async () => {
       const plan = await planLogin(fastForwardKind, "feature/login");
       const waiting = await service.confirmPlan(plan.planId, { by: "agent" });
-      expect(waiting.state).toBe("awaiting-approval");
+      expect(waiting.state, waiting.error ?? "").toBe("awaiting-approval");
       // As a force-push this would now be a teammate branch the user wasn't shown.
       await service.updateAccountProfile(profile.id, { myIdentities: ["someone-else"] });
 
       const approved = await service.approveAction(waiting.actionId);
       await service.waitForRunningActions();
-      expect(approved.state).toBe("running");
+      expect(approved.state, approved.error ?? "").toBe("running");
       expect(executed).toEqual([plan.planId]);
 
       const second = await planLogin(fastForwardKind, "feature/login");
@@ -1180,7 +1180,7 @@ describe("TrackerService actions", { timeout: CASE_TIMEOUT }, () => {
         { environment: "dev", branch: "feature/login" },
       ]);
       const expired = await service.approveAction(waitingAgain.actionId);
-      expect(expired.state).toBe("expired");
+      expect(expired.state, expired.error ?? "").toBe("expired");
       expect(expired.error).toContain("The force-push guard's answer got worse");
     });
 

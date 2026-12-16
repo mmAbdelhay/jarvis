@@ -431,7 +431,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
 
       const sent = await send("backend:fix-a");
 
-      expect(sent.state).toBe("conflict");
+      expect(sent.state, sent.error ?? "").toBe("conflict");
       expect(sent.finishedAt).toBeNull();
       expect(sent.outcome?.details).toEqual([
         `backend: conflict: cherry-picking ${tips.a2.slice(0, 12)} onto fix-a--dev conflicts in shared.txt; nothing was pushed. The worktree is kept: resolve and stage it there, then continue, or abort.`,
@@ -473,7 +473,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
 
       const continued = await run(continuing);
 
-      expect(continued.state).toBe("succeeded");
+      expect(continued.state, continued.error ?? "").toBe("succeeded");
       const copyTip = await remoteTip("backend", "fix-a--dev");
       expect(await subjectsOnCopy("fix-a--dev")).toEqual([
         "Fix a three",
@@ -505,13 +505,13 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
 
     it("stops a continue on the next conflict, then finishes with a second continue", async () => {
       const sent = await send("backend:fix-b");
-      expect(sent.state).toBe("conflict");
+      expect(sent.state, sent.error ?? "").toBe("conflict");
       const worktree = worktreeOf(sent.actionId);
       await resolve(worktree, "shared.txt", "resolved\n");
 
       const first = await continueConflict(sent.actionId);
 
-      expect(first.state).toBe("conflict");
+      expect(first.state, first.error ?? "").toBe("conflict");
       expect(first.outcome?.details).toEqual([
         expect.stringContaining(
           `cherry-picking ${tips.b2.slice(0, 12)} onto fix-b--dev conflicts in other.txt`,
@@ -534,7 +534,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
       await resolve(worktreeOf(first.actionId), "other.txt", "resolved\n");
       const second = await continueConflict(first.actionId);
 
-      expect(second.state).toBe("succeeded");
+      expect(second.state, second.error ?? "").toBe("succeeded");
       expect(await subjectsOnCopy("fix-b--dev")).toEqual(["Fix b other", "Fix b shared"]);
       expect(await service.getAction(first.actionId)).toMatchObject({ state: "continued" });
       expect(backendGitHub.createdPulls).toHaveLength(1);
@@ -547,7 +547,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
 
       const sent = await send("backend:fix-a");
 
-      expect(sent.state).toBe("conflict");
+      expect(sent.state, sent.error ?? "").toBe("conflict");
       expect(sent.outcome?.details).toEqual(
         expect.arrayContaining([
           expect.stringMatching(/^backend: conflict: /u),
@@ -559,7 +559,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
       await resolve(worktreeOf(sent.actionId), "shared.txt", "resolved\n");
       const continued = await continueConflict(sent.actionId);
 
-      expect(continued.state).toBe("succeeded");
+      expect(continued.state, continued.error ?? "").toBe("succeeded");
       expect(await service.getAction(sent.actionId)).toMatchObject({ state: "continued" });
       expect(backendGitHub.createdPulls).toHaveLength(1);
     });
@@ -577,7 +577,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
 
       const continued = await continueConflict(sent.actionId);
 
-      expect(continued.state).toBe("succeeded");
+      expect(continued.state, continued.error ?? "").toBe("succeeded");
       expect(await remoteTip("backend", "fix-a--dev")).not.toBeNull();
       expect(await service.getAction(sent.actionId)).toMatchObject({ state: "continued" });
     });
@@ -604,7 +604,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
       });
       first.release();
       const started = await confirming;
-      expect(started.state).toBe("running");
+      expect(started.state, started.error ?? "").toBe("running");
       await service.waitForRunningActions();
 
       expect(tampered).toBe(true);
@@ -671,7 +671,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
       const holderTwo = await queueHolder(() => second.released);
       first.release();
       const running = await confirming;
-      expect(running.state).toBe("running");
+      expect(running.state, running.error ?? "").toBe("running");
       await holderTwo.held;
 
       await expect(plan(CONTINUE, { action: sent.actionId })).rejects.toThrow(
@@ -684,7 +684,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
       // A plan made before the first ran can't run now: it expires, pushing nothing.
       const late = await run(secondPlan);
       // The copy branch it expected absent now exists, so it can't run.
-      expect(late.state).toBe("expired");
+      expect(late.state, late.error ?? "").toBe("expired");
       expect(late.error).toMatch(
         /The plan can no longer run\. A branch it was made from moved: fix-a--dev/u,
       );
@@ -715,11 +715,11 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
       });
       first.release();
       const started = await confirming;
-      expect(started.state).toBe("running");
+      expect(started.state, started.error ?? "").toBe("running");
       await service.waitForRunningActions();
 
       const ended = await service.getAction(started.actionId);
-      expect(ended.state).toBe("failed");
+      expect(ended.state, ended.error ?? "").toBe("failed");
       expect(ended.error).toMatch(/conflict closed while this continue waited/u);
       expect(await remoteTip("backend", "fix-a--dev")).toBeNull();
     });
@@ -748,7 +748,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
         /multi-commit cherry-pick, revert or rebase is in progress/u,
       );
       const refused = await run(made);
-      expect(refused.state).toBe("expired");
+      expect(refused.state, refused.error ?? "").toBe("expired");
       expect(refused.error).toMatch(/multi-commit cherry-pick, revert or rebase/u);
       expect(await remoteTip("backend", "fix-a--dev")).toBeNull();
     });
@@ -779,7 +779,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
       await inWorktree(worktree, ["rm", "--quiet", "--cached", "extra.txt"]);
       await rm(join(worktree, "extra.txt"));
       const continued = await continueConflict(sent.actionId);
-      expect(continued.state).toBe("succeeded");
+      expect(continued.state, continued.error ?? "").toBe("succeeded");
       const copyTip = await remoteTip("backend", "fix-a--dev");
       expect(await remoteGit("backend", ["rev-parse", `${copyTip ?? ""}~1`])).toBe(handCommit);
     });
@@ -793,7 +793,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
 
       const failed = await run(made);
 
-      expect(failed.state).toBe("failed");
+      expect(failed.state, failed.error ?? "").toBe("failed");
       expect(failed.outcome?.details).toEqual([
         "backend: failed: fix-a--dev changed on the remote since the plan was made; nothing was pushed. The conflict stays open with its worktree as it was: continue it again or abort it.",
       ]);
@@ -803,7 +803,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
       await remoteGit("backend", ["branch", "-D", "fix-a--dev"]);
       const continued = await continueConflict(sent.actionId);
 
-      expect(continued.state).toBe("succeeded");
+      expect(continued.state, continued.error ?? "").toBe("succeeded");
       expect(await subjectsOnCopy("fix-a--dev")).toEqual([
         "Fix a three",
         "Fix a shared",
@@ -874,7 +874,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
       expect(await service.getAction(sent.actionId)).toMatchObject({ state: "conflict" });
       expect(await remoteTip("backend", "fix-a--dev")).toBeNull();
       const continued = await continueConflict(sent.actionId);
-      expect(continued.state).toBe("succeeded");
+      expect(continued.state, continued.error ?? "").toBe("succeeded");
       expect(await subjectsOnCopy("fix-a--dev")).toHaveLength(3);
       expect(backendGitHub.createdPulls).toHaveLength(1);
     });
@@ -987,7 +987,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
 
       const aborted = await service.abortConflict(sent.actionId, "backend", USER);
 
-      expect(aborted.state).toBe("aborted");
+      expect(aborted.state, aborted.error ?? "").toBe("aborted");
       expect(aborted.finishedAt).not.toBeNull();
       expect(aborted.outcome?.summary).toMatch(
         /: 1 of 1 repo stopped on a conflict; aborted, nothing of it was pushed\.$/u,
@@ -1019,7 +1019,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
       const untouched = await send("backend:fix-b");
       const aborted = await service.abortConflict(untouched.actionId, backend.id, AGENT);
 
-      expect(aborted.state).toBe("aborted");
+      expect(aborted.state, aborted.error ?? "").toBe("aborted");
       expect(await worktreeEntries()).toEqual([]);
       const log = await service.listActivity();
       expect(log.map(({ outcome }) => outcome?.summary)).toContain(
@@ -1039,7 +1039,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
       const waiting = await service.confirmPlan(made.planId, { by: "agent", agentName: "claude" });
       await service.waitForRunningActions();
 
-      expect(waiting.state).toBe("awaiting-approval");
+      expect(waiting.state, waiting.error ?? "").toBe("awaiting-approval");
       expect(await remoteTip("backend", "fix-a--dev")).toBeNull();
 
       // With no override on send, self approval runs the agent's continue.
@@ -1047,7 +1047,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
       await service.rejectAction(waiting.actionId);
       const again = await plan(CONTINUE, { action: sent.actionId }, AGENT);
       const ran = await service.confirmPlan(again.planId, { by: "agent", agentName: "claude" });
-      expect(ran.state).toBe("running");
+      expect(ran.state, ran.error ?? "").toBe("running");
       await service.waitForRunningActions();
       expect(await service.getAction(ran.actionId)).toMatchObject({ state: "succeeded" });
     });
@@ -1062,18 +1062,18 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
       const waiting = await service.confirmPlan(made.planId, { by: "agent", agentName: "claude" });
       await service.waitForRunningActions();
 
-      expect(waiting.state).toBe("awaiting-approval");
+      expect(waiting.state, waiting.error ?? "").toBe("awaiting-approval");
       expect(await remoteTip("backend", "fix-a--dev")).toBeNull();
 
       // Changed after planning: the approval finds the plan stale and runs nothing.
       await writeFile(join(worktree, "notes.txt"), "later edit\n");
       const expired = await service.approveAction(waiting.actionId);
-      expect(expired.state).toBe("expired");
+      expect(expired.state, expired.error ?? "").toBe("expired");
       expect(expired.error).toMatch(/worktree changed since the plan was made/u);
 
       const again = await plan(CONTINUE, { action: sent.actionId }, agent);
       const queued = await service.confirmPlan(again.planId, { by: "agent" });
-      expect(queued.state).toBe("awaiting-approval");
+      expect(queued.state, queued.error ?? "").toBe("awaiting-approval");
       await service.approveAction(queued.actionId);
       await service.waitForRunningActions();
 
@@ -1086,7 +1086,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
     const sendFixC = async () => {
       const featureId = await featureOf("backend:fix-c");
       const sent = await send("backend:fix-c");
-      expect(sent.state).toBe("succeeded");
+      expect(sent.state, sent.error ?? "").toBe("succeeded");
       const copyTip = await remoteTip("backend", "fix-c--dev");
       if (copyTip === null) {
         throw new Error("The copy was not pushed.");
@@ -1112,7 +1112,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
 
       const synced = await run(made);
 
-      expect(synced.state).toBe("succeeded");
+      expect(synced.state, synced.error ?? "").toBe("succeeded");
       const newTip = await remoteTip("backend", "fix-c--dev");
       expect(await remoteGit("backend", ["rev-parse", `${newTip ?? ""}^`])).toBe(copyTip);
       expect(await remoteGit("backend", ["log", "-1", "--format=%B", newTip ?? ""])).toContain(
@@ -1138,7 +1138,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
 
       const synced = await run(await plan(SYNC, { feature: featureId, environment: "dev" }));
 
-      expect(synced.state).toBe("succeeded");
+      expect(synced.state, synced.error ?? "").toBe("succeeded");
       expect(synced.outcome?.details).not.toContainEqual(expect.stringMatching(/next sync/u));
       expect(await devCellOf(featureId)).toEqual(beforeDrift);
       expect(await driftOf(featureId, "fix-c--dev")).toMatchObject({ behind: [] });
@@ -1151,7 +1151,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
 
       const synced = await run(await plan(SYNC, { feature: featureId, environment: "dev" }));
 
-      expect(synced.state).toBe("conflict");
+      expect(synced.state, synced.error ?? "").toBe("conflict");
       expect(synced.outcome?.details).toEqual([
         expect.stringContaining(`cherry-picking ${tips.c2Clash.slice(0, 12)} onto fix-c--dev`),
       ]);
@@ -1174,7 +1174,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
 
       const continued = await run(continuing);
 
-      expect(continued.state).toBe("succeeded");
+      expect(continued.state, continued.error ?? "").toBe("succeeded");
       const newTip = await remoteTip("backend", "fix-c--dev");
       expect(await remoteGit("backend", ["rev-parse", `${newTip ?? ""}^`])).toBe(copyTip);
       expect(backendGitHub.createdPulls).toHaveLength(1);
@@ -1213,7 +1213,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
 
       const synced = await run(made);
 
-      expect(synced.state).toBe("succeeded");
+      expect(synced.state, synced.error ?? "").toBe("succeeded");
       expect(backendGitHub.createdPulls).toHaveLength(2);
       expect(backendGitHub.createdPulls[1]).toMatchObject({
         headRef: "fix-c--dev",
@@ -1230,7 +1230,7 @@ describe("kept conflicts, continue, abort and sync copy", { timeout: CASE_TIMEOU
 
       const synced = await run(made);
 
-      expect(synced.state).toBe("failed");
+      expect(synced.state, synced.error ?? "").toBe("failed");
       expect(synced.error).toMatch(/fix-c--dev moved on the remote since the plan was made/u);
       expect(await remoteTip("backend", "fix-c--dev")).toBe(tips.d2);
       expect(await remoteTip("backend", "fix-c--dev")).not.toBe(copyTip);
