@@ -37,6 +37,7 @@ import {
   listMirrorBranches,
   MIRROR_FETCH_REFSPEC,
   mirrorPath,
+  mirrorRefFormat,
   MirrorRemoteMismatchError,
   NO_HOOKS_ARGS,
   readMirrorBranchSha,
@@ -228,6 +229,27 @@ describe("mirror git operations", () => {
         expect(await exists(mirrorsRoot)).toBe(true);
       },
     );
+
+    it("picks reftable only where git supports it and the OS isn't Windows", () => {
+      expect(mirrorRefFormat("linux", true)).toBe("reftable");
+      expect(mirrorRefFormat("darwin", true)).toBe("reftable");
+      expect(mirrorRefFormat("win32", true)).toBe("files");
+      expect(mirrorRefFormat("linux", false)).toBe("files");
+    });
+
+    // Git for Windows can't add a worktree to a reftable repo ("reftable: transaction failure: I/O
+    // error"), and every write action works in one.
+    it("creates a files mirror on Windows even where git supports reftable", async () => {
+      const path = join(mirrorsRoot, "repo-win.git");
+      await createMirror({
+        path,
+        remoteUrl: remote,
+        committerName: "Tracker",
+        committerEmail: "tracker@example.com",
+        platform: "win32",
+      });
+      expect(await refFormatOf(path)).toBe("files");
+    });
 
     it.skipIf(!reftableAvailable)("defaults to reftable when git supports it", async () => {
       const path = await newMirror();
