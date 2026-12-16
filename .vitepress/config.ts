@@ -101,6 +101,7 @@ export default defineConfig({
           { text: "Voice", link: "/docs/guide/voice" },
           { text: "Terminal", link: "/docs/guide/terminal" },
           { text: "Changes", link: "/docs/guide/changes" },
+          { text: "Tracker", link: "/docs/guide/tracker" },
           { text: "Todos", link: "/docs/guide/todos" },
         ],
       },

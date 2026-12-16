@@ -72,6 +72,27 @@ describe("the real dispatch table's results are JSON values", () => {
     await expect(client.invoke(channel, [...args])).resolves.toBeDefined();
   });
 
+  // The Tracker's store opens under the scratch HOME (~/.config/jarvis/tracker); no repo, so no
+  // sync, gh or network. Every answer is a TrackerResult, and these all succeed.
+  it.each([
+    ["tracker:getSettings", []],
+    ["tracker:listAccountProfiles", []],
+    ["tracker:listRepositories", []],
+    ["tracker:listWorkspaces", []],
+    ["tracker:getDefaultWorkspaceId", []],
+    ["tracker:listEnvironments", []],
+    // JSON turns a left-out optional slot into null; the handler reads it as not given.
+    ["tracker:listEnvironments", [null]],
+    ["tracker:getAllSyncStatus", []],
+    ["tracker:refresh", []],
+    ["tracker:findRepository", ["acme/nowhere"]],
+  ] as const)("%s", async (channel, args) => {
+    const result = (await client.invoke(channel, [...args])) as { ok: boolean };
+    expect(typeof result.ok).toBe("boolean");
+    if (channel !== "tracker:findRepository") expect(result).toMatchObject({ ok: true });
+    else expect(result).toMatchObject({ ok: false, error: { kind: "not-found" } });
+  });
+
   it("terminal:open, then terminal:panes and terminal:snapshot for the live pane", async () => {
     const opened = await client.invoke("terminal:open", ["scratch"]);
     const snapshot = (await client.invoke("workspace:snapshot", [])) as {

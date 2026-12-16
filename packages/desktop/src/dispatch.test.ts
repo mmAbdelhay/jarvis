@@ -335,6 +335,11 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
       fromMessage: vi.fn(() => ({}) as never),
       shareTargets: vi.fn(() => ({ convs: [] })),
     },
+    // Every service call rejects (no method on the fake); tracker-ipc.test.ts brings its own.
+    tracker: {
+      service: {} as DispatchDeps["tracker"]["service"],
+      refresh: vi.fn(async () => ({ outcome: "not-running" as const, results: [] })),
+    },
     awake: {
       status: vi.fn(() => AWAKE_OFF),
       set: vi.fn(async () => AWAKE_OFF),
