@@ -2,6 +2,13 @@ import type * as Tracker from "@jarvis/core/tracker";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { detectLanguage } from "./format.js";
+import { createActionHub } from "./tracker/action-hub.js";
+import { icon } from "./tracker/icons.js";
+import {
+  describeWaitingCount,
+  describeWaitingLabel,
+  isRunFinished,
+} from "./tracker/lib/approvals/approval-display.js";
 import { describeAttentionCount } from "./tracker/lib/attention/attention-display.js";
 import {
   DEFAULT_SCREENS,
@@ -16,13 +23,16 @@ import {
   type TrackerSettingsSection,
   type TrackerSettingsSnapshot,
 } from "./tracker/screens.js";
-import { currentView } from "./views.js";
+import { currentView, onViewChange, type ViewName } from "./views.js";
 
 // The Tracker route (PR Tracker port, Task 11; design.md §5, D1, D12): PR Tracker's app shell —
 // the top bar (title, workspace switcher, Last sync with its per-repo tooltip, Refresh, error row,
-// sync problems, the attention badge), the left rail, and the first-run guide as the empty state
-// with no repos. Each rail entry mounts its screen module (tracker/screens.ts) into the pane; a
-// screen not landed yet is a placeholder. The approvals badge is P4 and not drawn. Repo labels and
+// sync problems, the approvals and attention badges), the left rail, and the first-run guide as the
+// empty state with no repos. Each rail entry mounts its screen module (tracker/screens.ts) into the
+// pane. P4: the route's action hub (tracker/action-hub.ts) keeps the approval queue for the
+// "{n} waiting" badge and the Approvals screen; the view feeds it each tracker:actionChanged push,
+// reloads the screens once a run finished, and opens Approvals on a clicked notification's
+// request (taken once at start and on each tracker:openApproval push). Repo labels and
 // core's messages come from the store and GitHub: no innerHTML anywhere in this file — every
 // string goes in through textContent.
 
@@ -58,6 +68,21 @@ export type TrackerViewApi = Pick<
   | "trackerCompareEnvironments"
   | "trackerListCleanup"
   | "onTrackerChanged"
+  // P4: the approval queue, the plan dialog, the conflicts and the notification click.
+  | "trackerListActions"
+  | "trackerGetAction"
+  | "trackerGetPlan"
+  | "trackerPlanAction"
+  | "trackerConfirmPlan"
+  | "trackerApproveAction"
+  | "trackerOverrideGuard"
+  | "trackerRejectAction"
+  | "trackerListConflictDetails"
+  | "trackerAbortConflict"
+  | "trackerListActivity"
+  | "trackerTakeOpenApproval"
+  | "onTrackerActionChanged"
+  | "onTrackerOpenApproval"
 >;
 
 export type TrackerViewDeps = {
@@ -69,6 +94,10 @@ export type TrackerViewDeps = {
   language?: "ar" | "en";
   /** Each screen's module; default tracker/screens.ts DEFAULT_SCREENS. Tests pass fakes. */
   screens?: Partial<Record<ScreenName, ScreenFactory>>;
+  /** A notification click is opening Approvals: show the Tracker route (app.ts's showView). */
+  onOpenApproval?(): void;
+  /** Jarvis's route changes, so the shown screen hides off the Tracker view. Default: views.ts. */
+  onViewChange?(listener: (name: ViewName) => void): () => void;
 };
 
 export type TrackerView = {
@@ -209,6 +238,8 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
   const refreshLabel = $("tracker-refresh-label");
   const refreshIcon = $("tracker-refresh-icon");
   const attentionBadge = $("tracker-attention") as HTMLAnchorElement;
+  const approvalsBadge = $("tracker-approvals") as HTMLAnchorElement;
+  const conflictAnnouncement = $("tracker-conflict-announcement");
   const errors = $("tracker-errors");
   const status = $("tracker-status");
   const empty = $("tracker-empty");
@@ -363,8 +394,15 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
   let again = false;
   /** Counts reloads started, so a refresh can tell its sync's push already reloaded. */
   let reloadsStarted = 0;
-  /** Reads everything, then draws. A call during a reload runs one more pass after it. */
-  function reload(): Promise<void> {
+  /** Whether a caller of the coming pass wants Approvals read again, not only the hub's reads. */
+  let approvalsAgain = false;
+  /**
+   * Reads everything, then draws. A call during a reload runs one more pass after it.
+   * `actionsRead`: the hub has just read the queue, the log and the conflicts (an action event),
+   * so Approvals, which shows only those, isn't read twice.
+   */
+  function reload(options: { actionsRead?: boolean } = {}): Promise<void> {
+    if (options.actionsRead !== true) approvalsAgain = true;
     if (reloading !== undefined) {
       again = true;
       return reloading;
@@ -378,8 +416,12 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
         await Promise.all([loadSync(), loadRest()]);
       } while (again && !disposed);
       render();
+      const skip = approvalsAgain ? undefined : railScreens.get("approvals");
+      approvalsAgain = false;
       if (!disposed) {
-        for (const screen of before) if (mountedScreens().includes(screen)) void screen.reload?.();
+        for (const screen of before) {
+          if (screen !== skip && mountedScreens().includes(screen)) void screen.reload?.();
+        }
       }
     })().finally(() => {
       reloading = undefined;
@@ -591,6 +633,7 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
   }
 
   // --- screens --------------------------------------------------------------------------------
+  const hub = createActionHub(api);
   const factories: Record<ScreenName, ScreenFactory> = { ...DEFAULT_SCREENS, ...deps.screens };
   const context: ScreenContext = {
     api,
@@ -604,6 +647,7 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
       if (route.screen === next.screen) route = cloneRoute(next);
     },
     openSettings: (section) => deps.openSettings(section),
+    actions: hub,
     replaceFeatureRef: (ref) => {
       // The same page, under its id now: kept, not made again (PT router.replace).
       if (featureScreen === undefined) return;
@@ -622,9 +666,14 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
   const lastRoutes = new Map<"compare" | "cleanup", TrackerRoute>();
   function railRoute(screen: RailScreen, query: NavigateQuery): TrackerRoute {
     if (screen === "unassigned") {
-      return query.highlight === undefined
+      return query.highlight === undefined || typeof query.highlight === "string"
         ? { screen }
         : { screen, highlight: { ...query.highlight } };
+    }
+    if (screen === "approvals") {
+      return typeof query.highlight === "string"
+        ? { screen, highlight: query.highlight }
+        : { screen };
     }
     if (screen === "compare" && query.query !== undefined) {
       const next: TrackerRoute = { screen, query: { ...query.query } };
@@ -669,6 +718,7 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
 
   function showRoute(next: TrackerRoute): void {
     const previous = route;
+    const left = mountedScreenOf(previous);
     route = next;
     everShown = true;
     // PT remounted a screen shown again: this one is kept, so it only reads again. The feature
@@ -681,8 +731,18 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
         : railScreens.get(next.screen);
     // A kept screen takes its route's query (Unassigned's highlight) before it reads again.
     if (kept !== undefined && !disposed) kept.show?.(next);
+    // PT unmounted the screen it left (Approvals then stops reloading its log).
+    if (left !== undefined && left !== kept && !disposed) left.hide?.();
     renderBody();
     if (kept !== undefined && previous.screen !== next.screen && !disposed) void kept.reload?.();
+  }
+
+  /** The kept screen a route shows, if it was made. */
+  function mountedScreenOf(at: TrackerRoute): TrackerScreen | undefined {
+    if (at.screen === "feature") {
+      return featureScreen?.ref === at.ref ? featureScreen.screen : undefined;
+    }
+    return railScreens.get(at.screen);
   }
 
   const railItems = new Map<RailScreen, HTMLButtonElement>();
@@ -700,6 +760,8 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
     // The badge links to Needs attention: it is the current page while that shows.
     if (route.screen === "attention") attentionBadge.setAttribute("aria-current", "page");
     else attentionBadge.removeAttribute("aria-current");
+    if (route.screen === "approvals") approvalsBadge.setAttribute("aria-current", "page");
+    else approvalsBadge.removeAttribute("aria-current");
     if (!everShown && isShown()) everShown = true;
     // Nothing mounts before the repos are known, nor behind the first-run guide, nor before the
     // route was first shown.
@@ -724,11 +786,32 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
     else attentionBadge.removeAttribute("title");
   }
 
+  // PT top-bar.vue: only when something waits; a failed read shows on Approvals, not here.
+  let waitingKey: string | undefined;
+  function renderApprovals(): void {
+    if (disposed) return;
+    const count = hub.approvals.count();
+    const waiting = describeWaitingCount(count, language);
+    approvalsBadge.hidden = waiting === null;
+    if (waiting !== null && waiting !== waitingKey) {
+      approvalsBadge.replaceChildren(
+        icon("shield-check", 14, "tracker-badge-icon"),
+        document.createTextNode(waiting),
+      );
+      approvalsBadge.setAttribute("aria-label", describeWaitingLabel(count, language));
+    }
+    waitingKey = waiting ?? undefined;
+    // PT's shell line: an aborted conflict's panel is gone by the time it is read out.
+    const said = hub.conflicts.announcement();
+    if (conflictAnnouncement.textContent !== said) conflictAnnouncement.textContent = said;
+  }
+
   function render(): void {
     if (disposed) return;
     renderSwitcher();
     renderLastSync();
     renderAttention();
+    renderApprovals();
     renderRefresh();
     renderErrors();
     renderProblems();
@@ -780,6 +863,10 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
     event.preventDefault();
     showRoute({ screen: "attention" });
   };
+  approvalsBadge.onclick = (event) => {
+    event.preventDefault();
+    showRoute({ screen: "approvals" });
+  };
 
   // The Last sync tooltip (WCAG 1.4.13): Escape hides it without moving the pointer or focus; it
   // comes back once both have left. Hover and focus themselves are CSS.
@@ -801,10 +888,55 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
   api.onTrackerChanged(() => {
     if (!disposed) void reload();
   });
+  // P4 (PT use-approval-events.ts). These pushes have no unsubscribe either.
+  const stopHub = hub.subscribe(renderApprovals);
+  api.onTrackerActionChanged((change) => {
+    if (disposed) return;
+    hub.actionChanged(change);
+    // Wherever it was confirmed, a run that ended may have opened PRs or linked a copy, even a
+    // failed multi-repo send: the screens that show status read it again.
+    if (isRunFinished(change)) void reload({ actionsRead: true });
+  });
+  /** Main holds the clicked request until asked, so a click before the window listened isn't lost. */
+  async function openRequested(): Promise<void> {
+    let actionId: string | null;
+    try {
+      actionId = await api.trackerTakeOpenApproval();
+    } catch {
+      return;
+    }
+    if (actionId === null || disposed) return;
+    // Loading before the route changes, so "no longer waiting" can't show for a stale queue.
+    const loaded = hub.approvals.loadQueue();
+    deps.onOpenApproval?.();
+    showRoute({ screen: "approvals", highlight: actionId });
+    await loaded;
+  }
+  api.onTrackerOpenApproval(() => {
+    if (!disposed) void openRequested();
+  });
+  // Off the Tracker view the shown screen is as good as left (Approvals stops reading its log);
+  // back on it, it is shown again, and the nav click's refresh reads it.
+  let onView = isShown();
+  const stopViews = (deps.onViewChange ?? onViewChange)((name) => {
+    if (disposed) return;
+    const now = name === "tracker";
+    if (now === onView) return;
+    onView = now;
+    const screen = mountedScreenOf(route);
+    if (screen === undefined) return;
+    if (now) screen.show?.(cloneRoute(route));
+    else screen.hide?.();
+  });
+  void hub.approvals.loadQueue();
+  void openRequested();
   const timer = setInterval(() => void poll(), SYNC_POLL_INTERVAL_MS);
   stopPrevious = () => {
     disposed = true;
+    stopViews();
     dropScreens();
+    stopHub();
+    hub.dispose();
     clearInterval(timer);
     document.removeEventListener("keydown", onKey);
     sync.removeEventListener("pointerleave", undismiss);

@@ -10,6 +10,8 @@ import type {
 } from "@jarvis/core/tracker";
 import { MESSAGES } from "../../src/messages.js";
 import type { TrackerViewApi } from "../tracker-view.js";
+import type { ActionHub } from "./action-hub.js";
+import { createApprovalsScreen } from "./approvals.js";
 import { createAttentionScreen } from "./attention.js";
 import { createCleanupScreen } from "./cleanup.js";
 import { createCompareScreen } from "./compare.js";
@@ -51,15 +53,22 @@ export type BranchHighlight = { repositoryId: string; branchName: string };
  * the screen made after a switch starts from it.
  */
 export type TrackerRoute =
-  | { screen: Exclude<RailScreen, "unassigned" | "compare" | "cleanup"> }
+  | { screen: Exclude<RailScreen, "unassigned" | "compare" | "cleanup" | "approvals"> }
   | { screen: "unassigned"; highlight?: BranchHighlight }
+  // PT `/approvals?action=<id>`: the request a notification click (or the plan dialog's "Open it
+  // in Approvals") asks the screen to highlight and scroll to.
+  | { screen: "approvals"; highlight?: string }
   | { screen: "compare"; query?: Partial<CompareQuery> }
   | { screen: "cleanup"; sorting?: SortingState }
   | { screen: "feature"; ref: string };
 
-/** A move to a rail screen with its query: Unassigned's highlight, Compare's picks and filters. */
+/**
+ * A move to a rail screen with its query: Unassigned's branch or Approvals' action id to
+ * highlight, Compare's picks and filters. A highlight of the wrong shape for the screen is
+ * dropped.
+ */
 export type NavigateQuery = {
-  highlight?: BranchHighlight;
+  highlight?: BranchHighlight | string;
   query?: Partial<CompareQuery>;
 };
 
@@ -103,6 +112,11 @@ export type ScreenContext = {
   /** Opens Jarvis Settings on its Tracker section, at `section` when given. */
   openSettings(section?: TrackerSettingsSection): void;
   /**
+   * P4: the route's action state (the approval queue and its badge count, the activity log, the
+   * kept conflicts, each tracker:actionChanged), one for the whole route.
+   */
+  actions: ActionHub;
+  /**
    * The feature page's write moved its address from a branch or PR ref to the feature's id (PT
    * router.replace): the view keeps the same screen, now under that id.
    */
@@ -133,6 +147,8 @@ export type TrackerScreen = {
    * before any reload. A new screen gets its route from the factory instead.
    */
   show?(route: TrackerRoute): void;
+  /** The route moved from this kept screen to another one (PT unmounted it there). */
+  hide?(): void;
   /** The screen is dropped (a workspace switch, another feature ref): stop what it runs. */
   dispose?(): void;
 };
@@ -161,6 +177,6 @@ export const DEFAULT_SCREENS: Record<ScreenName, ScreenFactory> = {
   unassigned: createUnassignedScreen,
   compare: createCompareScreen,
   cleanup: createCleanupScreen,
-  approvals: placeholderScreen,
+  approvals: createApprovalsScreen,
   feature: createFeatureScreen,
 };

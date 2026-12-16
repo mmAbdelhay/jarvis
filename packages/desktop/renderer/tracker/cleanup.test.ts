@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type * as Tracker from "@jarvis/core/tracker";
 import { MESSAGES } from "../../src/messages.js";
 import type { TrackerViewApi } from "../tracker-view.js";
+import { emptyActionHub } from "./__fixtures__/action-fixtures.js";
 import { cleanupItem } from "./__fixtures__/compare-cleanup.js";
 import { repository } from "./__fixtures__/fake-tracker.js";
 import { type CleanupApi, createCleanupScreen } from "./cleanup.js";
@@ -160,6 +161,7 @@ async function mountCleanup(
     openFeature: vi.fn(),
     navigate: vi.fn(),
     replaceFeatureRef: vi.fn(),
+    actions: emptyActionHub(),
     replaceRoute: vi.fn(),
     openSettings: vi.fn(),
     settings: () => view.state.snapshot,

@@ -8,6 +8,7 @@
 // the matrix" / "reloads the open feature" read as one list call more and one view reload more.
 // PT's router moves are the context's: `openFeature` and `navigate`. The top bar's count is the
 // view's (tracker-view.test.ts).
+import { emptyActionHub } from "./__fixtures__/action-fixtures.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type * as Tracker from "@jarvis/core/tracker";
 import type { TrackerViewApi } from "../tracker-view.js";
@@ -216,6 +217,7 @@ async function mountAttention(over: Partial<FakeApi> = {}, options: { settings?:
     settingsError: () => undefined,
     reloadSettings,
     replaceFeatureRef: vi.fn(),
+    actions: emptyActionHub(),
     replaceRoute: vi.fn(),
     openSettings: vi.fn(),
   };
@@ -774,6 +776,7 @@ describe("in Arabic", () => {
         settingsError: () => undefined,
         reloadSettings: vi.fn(async () => {}),
         replaceFeatureRef: vi.fn(),
+        actions: emptyActionHub(),
         replaceRoute: vi.fn(),
         openSettings: vi.fn(),
       },

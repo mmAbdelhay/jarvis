@@ -1362,6 +1362,27 @@ describe("Tracker screen tables", () => {
     statusReadReason: ["no-boundary", 'No change set for branch "x": no-boundary.'],
     sectionCount: [3],
     changedMeanwhile: [["title", "notes"]],
+    // Approvals, the plan dialog and the conflict panels (trackerApprovalsUi).
+    actionStateLabel: ["conflict"],
+    planStateLabel: ["confirmed"],
+    stepLabel: ["cherry-pick"],
+    refusalLabel: ["protected-branch"],
+    waitingCount: [3],
+    waitingLabel: [2],
+    approvedBy: ["asked by you", true],
+    teammateBranch: ["backend", "feature/shared", ["sam@example.com", "sam-dev"]],
+    decisionFailed: ["override"],
+    sendRoute: ["copy"],
+    stackAction: ["retarget"],
+    remainingPicks: [4],
+    conflictedPick: ["c0ffee1", "feature/login--dev"],
+    continueFailed: ["boom"],
+    abortFailed: [undefined],
+    account: ["backend", "jane-work", "Jane Doe", "jane@example.com"],
+    refusedLine: ["backend", "uat", "it is an environment branch"],
+    byAuthors: [["sam@example.com", "sam-dev"]],
+    teammatePullRequest: [42, null],
+    protectionUnknown: [["backend", "mobile"]],
   };
   const tables = {
     trackerStatusUi: MESSAGES.trackerStatusUi,
@@ -1370,6 +1391,7 @@ describe("Tracker screen tables", () => {
     trackerScreenUi: MESSAGES.trackerScreenUi,
     trackerMatrixUi: MESSAGES.trackerMatrixUi,
     trackerFeatureScreenUi: MESSAGES.trackerFeatureScreenUi,
+    trackerApprovalsUi: MESSAGES.trackerApprovalsUi,
   };
   const cases = Object.entries(tables).flatMap(([name, table]) =>
     Object.keys(table("en")).map((key) => [name, key] as const),
@@ -1440,6 +1462,22 @@ describe("Tracker screen tables", () => {
     }
     // A token core adds later still shows, isolated.
     expect(ar.noEntityMatches("widget")).toContain("⁨widget⁩");
+  });
+
+  // Approvals (trackerApprovalsUi): counts in Arabic digits, names isolated, English PT's own.
+  it("writes approval counts in Arabic digits and isolates names in Arabic", () => {
+    const iso = (text: string): string => `\u2068${text}\u2069`;
+    const A = MESSAGES.trackerApprovalsUi("ar");
+    expect(A.waitingCount(3)).toBe("٣ بالانتظار");
+    expect(A.waitingLabel(12)).not.toMatch(/[0-9]/);
+    expect(A.remainingPicks(5)).toContain("٥");
+    expect(A.targetEnvironment("F-0001", "dev")).toBe(`${iso("F-0001")} ← ${iso("dev")}`);
+    expect(A.conflictIn("backend")).toBe(`تعارض في ${iso("backend")}`);
+    expect(A.teammatePullRequest(42, "sam-dev")).toBe(`طلب السحب #٤٢ من ${iso("sam-dev")}`);
+    const E = MESSAGES.trackerApprovalsUi("en");
+    expect(E.waitingCount(3)).toBe("3 waiting");
+    expect(E.waitingLabel(1)).toBe("1 approval request waiting");
+    expect(E.targetEnvironment("F-0001", "dev")).toBe("F-0001 → dev");
   });
 
   it("writes PR numbers in Arabic digits in Arabic", () => {

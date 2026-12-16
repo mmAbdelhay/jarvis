@@ -402,7 +402,7 @@
 
   <!-- Tracker view -->
   <!-- The Tracker route (tracker-view.ts; PR Tracker port, design.md §5): PR Tracker's top bar
-       (with its attention badge), its left rail, the pane each rail entry mounts its screen into,
+       (with its approvals and attention badges, and the conflict-abort sr-only line), its left rail, the pane each rail entry mounts its screen into,
        and the first-run guide as the empty state. The skeleton is static; the
        module fills the labels from MESSAGES and builds every row with textContent — repo labels
        and core's messages come from the store and GitHub. -->
@@ -420,12 +420,14 @@
             <button id="tracker-last-sync" class="tracker-last-sync" type="button" aria-describedby="tracker-sync-tip"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg><span id="tracker-last-sync-text"></span></button>
             <ul id="tracker-sync-tip" class="tracker-sync-tip" role="tooltip"></ul>
           </span>
+          <a id="tracker-approvals" class="tracker-badge tracker-badge--default" href="#tracker-approvals" hidden>– waiting</a>
           <a id="tracker-attention" class="tracker-badge" href="#tracker-attention">– items need attention</a>
           <button id="tracker-refresh" class="tracker-btn" type="button"><svg id="tracker-refresh-icon" class="tracker-refresh-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 12a9 9 0 1 1-2.6-6.4"></path><polyline points="21 3 21 9 15 9"></polyline></svg><span id="tracker-refresh-label">Refresh</span></button>
         </div>
       </header>
       <div id="tracker-errors" class="tracker-errors" hidden></div>
       <div id="tracker-status" class="tracker-status" role="status"></div>
+      <p id="tracker-conflict-announcement" class="sr-only" role="status"></p>
     </div>
     <section id="tracker-empty" class="tracker-empty" hidden></section>
     <div id="tracker-body" class="tracker-body">

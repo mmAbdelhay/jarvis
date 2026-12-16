@@ -692,7 +692,15 @@ function wireNav(): void {
   // its Tracker section, the way openCollabSettings opens Collaboration.
   let tracker: TrackerView | undefined;
   try {
-    tracker = initTracker({ api: window.jarvis, openSettings: openTrackerSettings });
+    tracker = initTracker({
+      api: window.jarvis,
+      openSettings: openTrackerSettings,
+      // P4: a Tracker notification click opens Approvals on its request.
+      onOpenApproval: () => {
+        releaseVoice();
+        showView("tracker");
+      },
+    });
     void tracker.refresh();
   } catch {
     // The Tracker route's own markup is absent in this harness.

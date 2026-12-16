@@ -5,6 +5,7 @@
 // the screen here, so its cases drive the screen (a filter change, reload(), Try again) and read
 // what it shows and sends. PT's "visit to a feature" is the view keeping the mounted screen off
 // screen (tracker-view.ts): here the element is taken out of the page and put back.
+import { emptyActionHub } from "./__fixtures__/action-fixtures.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type * as Tracker from "@jarvis/core/tracker";
 import { MESSAGES } from "../../src/messages.js";
@@ -164,6 +165,7 @@ async function mountMatrix(over: Partial<FakeApi> = {}, language: "ar" | "en" = 
       openFeature,
       navigate: vi.fn(),
       replaceFeatureRef: vi.fn(),
+      actions: emptyActionHub(),
       replaceRoute: vi.fn(),
       openSettings: vi.fn(),
       settings: () => view.state.snapshot,

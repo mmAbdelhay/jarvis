@@ -4833,6 +4833,319 @@ export const MESSAGES = {
       noFeature: ar ? "لا شيء" : "none",
     };
   },
+  // Approvals, the plan dialog and the conflict panels (renderer/tracker/approvals.ts,
+  // plan-dialog.ts, plan-details.ts, conflict-panel.ts and lib/approvals/*; PR Tracker port P4
+  // T5). English is PR Tracker's own (PT views/approvals/**, components/approvals/**,
+  // lib/approvals/*). Names from git and GitHub in Arabic sentences are isolated (FSI … PDI).
+  trackerApprovalsUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    const digits = (n: number): string => (ar ? arabicDigits(n) : String(n));
+    const iso = (name: string): string => (ar ? isolateName(name) : name);
+    const states: Record<Tracker.ActionState, [string, string]> = {
+      "awaiting-approval": ["waiting for approval", "بانتظار الموافقة"],
+      approved: ["approved", "تمت الموافقة عليه"],
+      running: ["running", "قيد التنفيذ"],
+      conflict: ["stopped on a conflict", "توقّف عند تعارض"],
+      succeeded: ["succeeded", "نجح"],
+      failed: ["failed", "فشل"],
+      aborted: ["aborted", "أُلغي"],
+      continued: ["continued in another action", "استُكمل في إجراء آخر"],
+      rejected: ["rejected", "رُفض"],
+      expired: ["expired", "انتهت صلاحيته"],
+    };
+    const planStates: Record<Tracker.ActionPlanState, [string, string]> = {
+      planned: ["planned", "مخطَّطة"],
+      confirmed: ["confirmed", "مؤكَّدة"],
+      expired: ["expired", "منتهية الصلاحية"],
+    };
+    const steps: Record<Tracker.ActionStepKind, [string, string]> = {
+      "create-branch": ["Create branch", "إنشاء فرع"],
+      "cherry-pick": ["Cherry-pick", "انتقاء إيداعات"],
+      rebase: ["Rebase", "إعادة تأسيس"],
+      push: ["Push", "دفع"],
+      "open-pr": ["Open PR", "فتح طلب سحب"],
+      "retarget-pr": ["Retarget PR", "تغيير هدف طلب السحب"],
+      "merge-pr": ["Merge PR", "دمج طلب السحب"],
+      "delete-branch": ["Delete branch", "حذف فرع"],
+      note: ["Note", "ملاحظة"],
+    };
+    const refusals: Record<Tracker.ForcePushRefusal, [string, string]> = {
+      "environment-branch": ["it is an environment branch", "إنه فرع بيئة"],
+      "protected-branch": ["it is protected on GitHub", "إنه محمي على GitHub"],
+      "default-branch-unknown": [
+        "the default branch is not known until a GitHub sync",
+        "الفرع الافتراضي غير معروف حتى مزامنة مع GitHub",
+      ],
+    };
+    type Decision = "approve" | "override" | "reject";
+    const decisions: Record<Decision, [string, string]> = {
+      approve: ["Could not approve the request", "تعذّرت الموافقة على الطلب"],
+      override: ["Could not override the guard", "تعذّر تجاوز الحماية"],
+      reject: ["Could not reject the request", "تعذّر رفض الطلب"],
+    };
+    const pick = ([en, arabic]: [string, string]): string => (ar ? arabic : en);
+    const list = (items: readonly string[]): string =>
+      items.map((item) => iso(item)).join(ar ? "، " : ", ");
+    return {
+      // lib/approvals/approval-display.ts
+      actionStateLabel: (state: Tracker.ActionState): string => pick(states[state]),
+      planStateLabel: (state: Tracker.ActionPlanState): string => pick(planStates[state]),
+      stepLabel: (kind: Tracker.ActionStepKind): string => pick(steps[kind]),
+      refusalLabel: (refusal: Tracker.ForcePushRefusal): string => pick(refusals[refusal]),
+      refusalSeparator: ar ? "؛ " : "; ",
+      requesterYou: ar ? "أنت" : "you",
+      requesterAgent: ar ? "وكيل" : "an agent",
+      requesterNamed: (name: string): string => (ar ? `الوكيل ${iso(name)}` : `agent ${name}`),
+      waitingCount: (n: number): string => (ar ? `${digits(n)} بالانتظار` : `${n} waiting`),
+      waitingLabel: (n: number): string =>
+        ar
+          ? `${arabicCounted(n, "طلب موافقة واحد", "طلبا موافقة", "طلبات موافقة", "طلب موافقة")} بالانتظار`
+          : `${n} approval ${n === 1 ? "request" : "requests"} waiting`,
+      transitionCreated: (state: string): string => (ar ? `أُنشئ، ${state}` : `created, ${state}`),
+      transitionStill: (state: string): string => (ar ? `لا يزال ${state}` : `still ${state}`),
+      transitionChange: (from: string, to: string): string =>
+        ar ? `${from} ← ${to}` : `${from} → ${to}`,
+      askedBy: (requester: string): string => (ar ? `طلبه ${requester}` : `asked by ${requester}`),
+      approvedBy: (asked: string, self: boolean): string =>
+        ar
+          ? `${asked}، ووافق عليه ${self ? "الوكيل نفسه" : "أنت"}`
+          : `${asked}, approved by ${self ? "the agent itself" : "you"}`,
+      noSha: ar ? "لا شيء" : "none",
+      allRepos: ar ? "كل المستودعات" : "all repos",
+      teammateBranch: (repo: string, branch: string, authors: readonly string[]): string => {
+        const where = ar ? `${iso(repo)} ${iso(branch)}` : `${repo} ${branch}`;
+        if (authors.length === 0) return where;
+        return ar ? `${where} (بقلم ${list(authors)})` : `${where} (by ${authors.join(", ")})`;
+      },
+      resultWaitingApproval: ar ? "بانتظار موافقتك" : "Waiting for your approval",
+      resultWaitingOverride: ar ? "بانتظار تجاوزك" : "Waiting for your override",
+      resultWaitsInApprovals: ar ? "ينتظر في الموافقات." : "It waits in Approvals.",
+      resultOverrideInApprovals: ar
+        ? "يعيد كتابة فرع زميل: تجاوز الحماية في الموافقات لتشغيله."
+        : "It rewrites a teammate's branch: override the guard in Approvals to run it.",
+      resultRunning: ar ? "قيد التنفيذ" : "Running",
+      resultDone: ar ? "تم" : "Done",
+      resultFailed: ar ? "فشل" : "Failed",
+      resultConflict: ar ? "توقّف عند تعارض" : "Stopped on a conflict",
+      resultAborted: ar ? "أُلغي" : "Aborted",
+      resultContinued: ar ? "استُكمل" : "Continued",
+      resultRejected: ar ? "رُفض" : "Rejected",
+      resultExpired: ar ? "انتهت صلاحيته" : "Expired",
+      decisionFailed: (decision: Decision): string => pick(decisions[decision]),
+      targetEnvironment: (featureId: string, environment: string): string =>
+        ar ? `${iso(featureId)} ← ${iso(environment)}` : `${featureId} → ${environment}`,
+      targetBranch: (featureId: string, branch: string): string =>
+        ar ? `${iso(featureId)}: ${iso(branch)}` : `${featureId}: ${branch}`,
+      targetContinues: (actionId: string): string =>
+        ar ? `يستكمل ${iso(actionId)}` : `continues ${actionId}`,
+      sendRoute: (route: "direct-pr" | "copy"): string =>
+        route === "direct-pr"
+          ? ar
+            ? "طلب سحب مباشر"
+            : "Direct PR"
+          : ar
+            ? "فرع نسخة"
+            : "Copy branch",
+      stackAction: (action: "merge" | "retarget" | "rebase"): string =>
+        action === "merge"
+          ? ar
+            ? "دمج"
+            : "Merge"
+          : action === "retarget"
+            ? ar
+              ? "تغيير الهدف فقط"
+              : "Retarget only"
+            : ar
+              ? "إعادة تأسيس"
+              : "Rebase",
+      // lib/approvals/conflict-display.ts
+      remainingPicks: (n: number): string =>
+        ar
+          ? `${arabicCounted(n, "إيداع واحد", "إيداعان", "إيداعات", "إيداعًا")} متبقٍّ للانتقاء بعده`
+          : `${n} ${n === 1 ? "commit" : "commits"} left to pick after it`,
+      conflictedPick: (sha: string, branch: string): string =>
+        ar
+          ? `يتعارض انتقاء ${iso(sha)} على ${iso(branch)}.`
+          : `Cherry-picking ${sha} onto ${branch} conflicts.`,
+      continueFailed: (message: string | undefined): string =>
+        message === undefined
+          ? ar
+            ? "تعذّر تخطيط المتابعة: المتتبّع مغلق."
+            : "Couldn't plan the continue: the tracker is closed."
+          : ar
+            ? `تعذّر تخطيط المتابعة: ${message}`
+            : `Couldn't plan the continue: ${message}`,
+      abortFailed: (message: string | undefined): string =>
+        message === undefined
+          ? ar
+            ? "تعذّر الإلغاء: المتتبّع مغلق."
+            : "Couldn't abort: the tracker is closed."
+          : ar
+            ? `تعذّر الإلغاء: ${message}`
+            : `Couldn't abort: ${message}`,
+
+      // The Approvals screen (PT views/approvals/approvals-view.vue)
+      queueHeading: ar ? "بانتظارك" : "Waiting for you",
+      conflictsHeading: ar ? "التعارضات" : "Conflicts",
+      conflictsHint: ar
+        ? "نسخ توقفت عند تعارض في الانتقاء. تُحفظ شجرة عمل كل منها حتى تتابعها أو تلغيها."
+        : "Copies stopped on a cherry-pick conflict. Each worktree is kept until you continue or abort it.",
+      activityHeading: ar ? "النشاط" : "Activity",
+      queueLoading: ar ? "جارٍ تحميل قائمة الموافقات" : "Loading the approval queue",
+      queueLoadFailed: ar ? "تعذّر تحميل قائمة الموافقات" : "Could not load the approval queue",
+      queueReloadFailed: ar
+        ? "تعذّرت إعادة تحميل قائمة الموافقات؛ تُعرض آخر قائمة محمّلة"
+        : "Could not reload the approval queue; showing the last one loaded",
+      emptyTitle: ar ? "لا شيء بالانتظار" : "Nothing waiting",
+      emptyText: ar
+        ? "تظهر هنا كتابة الوكيل على GitHub التي تحتاج موافقتك."
+        : "An agent's GitHub write that needs your approval shows here.",
+      gone: ar
+        ? "لم يعد هذا الطلب بالانتظار: بُتّ فيه أو انتهت صلاحيته. انظر النشاط أدناه."
+        : "That request is no longer waiting: it was decided or expired. See the activity below.",
+      announcement: (state: string): string => (ar ? `الطلب: ${state}.` : `Request ${state}.`),
+      conflictsLoadFailed: ar
+        ? "تعذّر تحميل التعارضات المحفوظة"
+        : "Could not load the kept conflicts",
+      activityLoadFailed: ar ? "تعذّر تحميل سجل النشاط" : "Could not load the activity log",
+      noActions: ar ? "لا إجراءات بعد." : "No actions yet.",
+      // The request card (PT components/approvals/queue/approval-request.vue)
+      teammateBadge: ar ? "فرع زميل" : "Teammate branch",
+      askedByLabel: ar ? "الطالب" : "Asked by",
+      askedAt: ar ? "وقت الطلب" : "Asked at",
+      expires: ar ? "تنتهي صلاحيته" : "Expires",
+      cardPlanFailed: ar
+        ? "تعذّر تحميل الخطة؛ لا تمكن الموافقة عليها حتى تظهر"
+        : "Could not load the plan; it can't be approved until it shows",
+      approve: ar ? "وافق" : "Approve",
+      override: ar ? "تجاوز الحماية…" : "Override the guard…",
+      reject: ar ? "ارفض…" : "Reject…",
+      rejectTitle: ar ? "رفض هذا الطلب؟" : "Reject this request?",
+      rejectBody: (kind: string, requester: string): string =>
+        ar
+          ? `لن يُنفَّذ «${kind}» من ${requester}. يراه الوكيل مرفوضًا.`
+          : `${kind} from ${requester} won't run. The agent sees it as rejected.`,
+      rejectConfirm: ar ? "ارفض" : "Reject",
+      overrideTitle: ar ? "تجاوز حماية الدفع القسري؟" : "Override the force-push guard?",
+      overrideLead: ar
+        ? "يعيد هذا كتابة فرع زميل على GitHub، فيحل محل عمله هناك:"
+        : "This rewrites a teammate's branch on GitHub, replacing their work there:",
+      overrideAfter: ar
+        ? "يُحفظ الرأس القديم في سجل النشاط لتمكن استعادته. لا يستطيع وكيل فعل هذا."
+        : "The old head is kept in the activity log so it can be restored. An agent can't do this.",
+      overrideUnderstood: ar
+        ? "تحققت معهم وأريد إعادة كتابة فرعهم."
+        : "I've checked with them and want to rewrite their branch.",
+      overrideConfirm: ar ? "تجاوز ونفّذ" : "Override and run",
+      cancel: ar ? "إلغاء" : "Cancel",
+      close: ar ? "إغلاق" : "Close",
+      // The plan details (PT components/approvals/plan/plan-details.vue)
+      perRepo: ar ? "لكل مستودع" : "Per repo",
+      retargetOnlyTitle: ar ? "تغيير الهدف فقط: لا يُدمج شيء" : "Retarget only: nothing is merged",
+      retargetOnlyText: ar
+        ? "بعد تنفيذه وحكم GitHub على طلب السحب مقابل قاعدته الجديدة، خطّط «دمج التالي» مجددًا."
+        : 'Once it has run and GitHub has judged the PR against its new base, plan "Merge next" again.',
+      guardAllowed: (repo: string, branch: string): string =>
+        ar
+          ? `حماية الدفع القسري: ليس في ${iso(repo)} ${iso(branch)} إيداعات أو طلبات سحب لأحد غيرك، فتجوز إعادة كتابته.`
+          : `Force-push guard: ${repo} ${branch} has no one else's commits or PRs, so it may be rewritten.`,
+      warningsTitle: ar ? "تحقق قبل التأكيد" : "Check before confirming",
+      notSent: ar ? "لم يُرسل" : "Not sent",
+      leftOut: ar ? "مستبعد" : "Left out",
+      steps: ar ? "الخطوات" : "Steps",
+      fastForward: ar ? "تقديم سريع فقط" : "Fast-forward only",
+      leaseOnly: ar ? "فقط إن كان لا يزال عند" : "only if it is still at",
+      runsAs: ar ? "يُنفَّذ باسم" : "Runs as",
+      account: (repo: string, login: string, name: string, email: string): string =>
+        ar
+          ? `${iso(repo)}: ${iso(login)}، ويودِع باسم ${iso(name)} <${iso(email)}>`
+          : `${repo}: ${login}, commits as ${name} <${email}>`,
+      refusedTitle: ar ? "رفضته حماية الدفع القسري" : "Refused by the force-push guard",
+      refusedLine: (repo: string, branch: string, reasons: string): string =>
+        ar ? `${iso(repo)} ${iso(branch)}: ${reasons}` : `${repo} ${branch}: ${reasons}`,
+      teammateTitle: ar ? "يعيد كتابة فرع زميل" : "Rewrites a teammate's branch",
+      byAuthors: (authors: readonly string[]): string =>
+        ar ? `بقلم ${list(authors)}` : `by ${authors.join(", ")}`,
+      teammatePullRequest: (number: number, login: string | null): string =>
+        ar
+          ? `طلب السحب #${digits(number)} من ${login === null ? "حساب محذوف" : iso(login)}`
+          : `PR #${number} by ${login ?? "a deleted account"}`,
+      teammateNote: ar
+        ? "لا يشغّله إلا تجاوزك الصريح؛ لا يستطيع وكيل الموافقة على هذا."
+        : "Only your explicit override runs it; an agent can't approve this.",
+      expectedConflictsTitle: ar ? "تعارضات متوقعة" : "Expected conflicts",
+      protectionUnknown: (repos: readonly string[]): string =>
+        ar
+          ? `حماية الفروع غير معروفة بعد لـ ${list(repos)}، فيُعدّ الفرع الافتراضي محميًا.`
+          : `Branch protection isn't known yet for ${repos.join(", ")}, so the default branch counts as protected.`,
+      // The activity log (PT components/approvals/activity/activity-log.vue)
+      prePushWasAt: ar ? "كان عند" : "was at",
+      prePushBefore: ar ? "قبل الدفع" : "before the push",
+      prePushNone: ar ? "لم يكن موجودًا قبل الدفع" : "didn't exist before the push",
+      // The plan dialog (PT components/approvals/plan/plan-dialog.vue)
+      planTitleLoading: ar ? "الخطة" : "The plan",
+      planTitle: (kind: string): string => (ar ? `الخطة: ${kind}` : `Plan: ${kind}`),
+      planDescription: ar
+        ? "لا يُنفَّذ شيء حتى تؤكد. تحقق من كل خطوة ومن تُنفَّذ باسمه."
+        : "Nothing runs until you confirm. Check every step and who it runs as.",
+      planLoadFailed: ar ? "تعذّر تحميل الخطة" : "Could not load the plan",
+      planLoading: ar ? "جارٍ تحميل الخطة" : "Loading the plan",
+      planExpiredTitle: ar ? "انتهت صلاحية الخطة، أنشئ خطة جديدة" : "Plan expired, make a new one",
+      planExpiredText: ar
+        ? "تدوم الخطط ٣٠ دقيقة وتنتهي صلاحيتها متى تحرّك فرع صُنعت منه."
+        : "Plans last 30 minutes and expire when a branch they were made from moves.",
+      planAlready: (state: string): string =>
+        ar
+          ? `هذه الخطة ${state} بالفعل؛ أنشئ خطة جديدة لتنفيذها مجددًا.`
+          : `This plan is already ${state}; make a new one to run it again.`,
+      planExpires: (time: string): string => (ar ? `تنتهي صلاحيتها ${time}` : `Expires ${time}`),
+      confirmFailed: ar ? "تعذّر تأكيد الخطة" : "Could not confirm the plan",
+      confirm: ar ? "أكّد" : "Confirm",
+      confirming: ar ? "جارٍ التأكيد…" : "Confirming…",
+      openInApprovals: ar ? "افتحه في الموافقات" : "Open it in Approvals",
+      // The conflict panel (PT components/approvals/conflict/conflict-panel.vue)
+      conflictIn: (repo: string): string => (ar ? `تعارض في ${iso(repo)}` : `Conflict in ${repo}`),
+      conflictContext: (featureId: string, environment: string): string =>
+        ar
+          ? `${iso(featureId)} ← ${iso(environment)} · الإجراء`
+          : `${featureId} → ${environment} · action`,
+      nothingPushed: ar ? "لم يُدفع شيء من هذا الجزء." : "Nothing of this part was pushed.",
+      conflictingFiles: ar ? "الملفات المتعارضة" : "Conflicting files",
+      worktreeKept: ar
+        ? "شجرة العمل محفوظة: حُلّ الملفات هناك وجهّزها، ثم تابع."
+        : "The worktree is kept: resolve the files there and stage them, then continue.",
+      copyPath: ar ? "انسخ المسار" : "Copy path",
+      copied: ar ? "نُسخ" : "Copied",
+      copyFailed: ar
+        ? "تعذّر نسخ المسار؛ حدّده وانسخه يدويًا."
+        : "Couldn't copy the path; select it and copy it by hand.",
+      continueConflict: ar ? "تابع…" : "Continue…",
+      planning: ar ? "جارٍ التخطيط…" : "Planning…",
+      abortConflict: ar ? "ألغِ…" : "Abort…",
+      aborting: ar ? "جارٍ الإلغاء…" : "Aborting…",
+      copyLabel: (repo: string): string =>
+        ar ? `انسخ مسار شجرة عمل ${iso(repo)}` : `Copy path of the ${repo} worktree`,
+      copiedLabel: (repo: string): string =>
+        ar ? `نُسخ مسار شجرة عمل ${iso(repo)}` : `Copied the worktree path of ${repo}`,
+      continueLabel: (repo: string): string =>
+        ar ? `تابع… التعارض في ${iso(repo)}` : `Continue… the conflict in ${repo}`,
+      planningLabel: (repo: string): string =>
+        ar ? `جارٍ التخطيط… للمتابعة في ${iso(repo)}` : `Planning… the continue in ${repo}`,
+      abortLabel: (repo: string): string =>
+        ar ? `ألغِ… التعارض في ${iso(repo)}` : `Abort… the conflict in ${repo}`,
+      abortingLabel: (repo: string): string =>
+        ar ? `جارٍ الإلغاء… للتعارض في ${iso(repo)}` : `Aborting… the conflict in ${repo}`,
+      abortTitle: (repo: string): string =>
+        ar ? `إلغاء التعارض في ${iso(repo)}؟` : `Abort the conflict in ${repo}?`,
+      abortBodyBefore: ar ? "يحذف هذا شجرة العمل المحفوظة لـ" : "This deletes the kept worktree of",
+      abortBodyAfter: ar
+        ? "وأي حل فيها. لم يُدفع شيء من هذا الجزء، ولن يُدفع."
+        : "and any resolution in it. Nothing of this part was pushed, and nothing will be.",
+      abortConfirm: ar ? "ألغِ التعارض" : "Abort the conflict",
+      aborted: (repo: string): string =>
+        ar ? `أُلغي التعارض في ${iso(repo)}` : `Conflict in ${repo} aborted`,
+    };
+  },
   collabSettingsUi: (language: "ar" | "en") => {
     const ar = language === "ar";
     return {

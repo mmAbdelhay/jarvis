@@ -9,6 +9,8 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as Tracker from "@jarvis/core/tracker";
 import { MESSAGES } from "../src/messages.js";
+import type { TrackerActionChange } from "../src/tracker-action-events.js";
+import { action, actionPlan } from "./tracker/__fixtures__/action-fixtures.js";
 import { matrixRow } from "./tracker/__fixtures__/fake-tracker.js";
 import {
   placeholderScreen,
@@ -104,6 +106,8 @@ function fakeApi(over: Partial<State> = {}) {
     ...over,
   };
   let changed: () => void = () => {};
+  let actionChanged: (change: TrackerActionChange) => void = () => {};
+  let openApproval: (actionId: string) => void = () => {};
   const api = {
     state,
     trackerGetAllSyncStatus: vi.fn<TrackerViewApi["trackerGetAllSyncStatus"]>(
@@ -175,6 +179,31 @@ function fakeApi(over: Partial<State> = {}) {
       changed = cb;
     }),
     changed: () => changed(),
+    // P4: the approval queue (none waiting by default), its plans, the log and the conflicts.
+    trackerListActions: vi.fn<TrackerViewApi["trackerListActions"]>(async () => ok([])),
+    trackerGetPlan: vi.fn<TrackerViewApi["trackerGetPlan"]>(async (planId) =>
+      ok(actionPlan({ planId })),
+    ),
+    trackerListActivity: vi.fn<TrackerViewApi["trackerListActivity"]>(async () => ok([])),
+    trackerListConflictDetails: vi.fn<TrackerViewApi["trackerListConflictDetails"]>(async () =>
+      ok([]),
+    ),
+    trackerGetAction: vi.fn<TrackerViewApi["trackerGetAction"]>(async () => unstubbed()),
+    trackerPlanAction: vi.fn<TrackerViewApi["trackerPlanAction"]>(async () => unstubbed()),
+    trackerConfirmPlan: vi.fn<TrackerViewApi["trackerConfirmPlan"]>(async () => unstubbed()),
+    trackerApproveAction: vi.fn<TrackerViewApi["trackerApproveAction"]>(async () => unstubbed()),
+    trackerOverrideGuard: vi.fn<TrackerViewApi["trackerOverrideGuard"]>(async () => unstubbed()),
+    trackerRejectAction: vi.fn<TrackerViewApi["trackerRejectAction"]>(async () => unstubbed()),
+    trackerAbortConflict: vi.fn<TrackerViewApi["trackerAbortConflict"]>(async () => unstubbed()),
+    trackerTakeOpenApproval: vi.fn<TrackerViewApi["trackerTakeOpenApproval"]>(async () => null),
+    onTrackerActionChanged: vi.fn<TrackerViewApi["onTrackerActionChanged"]>((cb) => {
+      actionChanged = cb;
+    }),
+    onTrackerOpenApproval: vi.fn<TrackerViewApi["onTrackerOpenApproval"]>((cb) => {
+      openApproval = cb;
+    }),
+    emitActionChanged: (change: TrackerActionChange) => actionChanged(change),
+    emitOpenApproval: (actionId: string) => openApproval(actionId),
   };
   return api;
 }
@@ -1296,13 +1325,15 @@ describe("Tracker route — screens", () => {
     expect(made[0]?.screen.reload).toHaveBeenCalledTimes(1);
   });
 
-  it("shows placeholders until a screen lands, and the feature page once it has", async () => {
+  it("mounts every real screen, and the feature page", async () => {
     const { view } = await start(fakeApi());
     expect(text("tracker-pane")).toContain(T.section("matrix"));
-    // Approvals stays a placeholder until P4; the P3 screens have landed.
+    // P4 T5: Approvals has landed too.
     railItem(5).click();
+    await flush();
     expect(text("tracker-pane")).toContain(T.section("approvals"));
-    expect(text("tracker-pane")).toContain(T.comingLater);
+    expect(text("tracker-pane")).toContain(MESSAGES.trackerApprovalsUi("en").emptyTitle);
+    expect(text("tracker-pane")).not.toContain(T.comingLater);
     railItem(1).click();
     expect(text("tracker-pane")).toContain(MESSAGES.trackerAttentionScreenUi("en").title);
     expect(text("tracker-pane")).not.toContain(T.comingLater);
@@ -1473,5 +1504,296 @@ describe("Tracker route — Matrix screen", () => {
     ($("tracker-pane").querySelector('[data-testid="feature-title"]') as HTMLElement).click();
 
     expect(view.route()).toEqual({ screen: "feature", ref: "F-0042" });
+  });
+});
+
+// P4 T5: the top bar's "{n} waiting" badge and PT's app-wide approval events (PT top-bar.vue,
+// composables/approvals/use-approval-events.ts and its test; catalog §4.1, §4.10).
+describe("Tracker route — approvals badge and events", () => {
+  const badge = (): HTMLAnchorElement => $("tracker-approvals") as HTMLAnchorElement;
+  const litName = (): string | undefined =>
+    $("tracker-rail").querySelector<HTMLElement>('[aria-current="true"]')?.textContent ?? undefined;
+
+  it("shows how many requests wait and links to Approvals", async () => {
+    const api = fakeApi();
+    api.trackerListActions.mockResolvedValue(
+      ok([action(), action({ actionId: "action-2" }), action({ actionId: "action-3" })]),
+    );
+    const { view } = await start(api);
+
+    expect(badge().hidden).toBe(false);
+    expect(badge().textContent).toBe("3 waiting");
+    expect(badge().getAttribute("aria-label")).toBe("3 approval requests waiting");
+    expect(badge().querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    badge().dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(true);
+    expect(view.route()).toEqual({ screen: "approvals" });
+    expect(litName()).toBe(T.section("approvals"));
+    expect(badge().getAttribute("aria-current")).toBe("page");
+  });
+
+  it("is hidden while nothing waits", async () => {
+    await start(fakeApi());
+
+    expect(badge().hidden).toBe(true);
+  });
+
+  it("follows action events live, appearing and disappearing", async () => {
+    const api = fakeApi();
+    await start(api);
+    expect(badge().hidden).toBe(true);
+
+    api.trackerListActions.mockResolvedValue(ok([action()]));
+    api.emitActionChanged({ actionId: "action-1", state: "awaiting-approval" });
+    await flush();
+    expect(badge().hidden).toBe(false);
+    expect(badge().textContent).toBe("1 waiting");
+
+    api.trackerListActions.mockResolvedValue(ok([]));
+    api.emitActionChanged({ actionId: "action-1", state: "approved" });
+    await flush();
+    expect(badge().hidden).toBe(true);
+  });
+
+  it("keeps the badge as it was when the queue read fails", async () => {
+    const api = fakeApi();
+    api.trackerListActions.mockResolvedValue(ok([action()]));
+    await start(api);
+
+    api.trackerListActions.mockResolvedValue(fail("The store is busy."));
+    api.emitActionChanged({ actionId: "action-1", state: "running" });
+    await flush();
+
+    // A failed queue read shows on the Approvals screen, not here.
+    expect(badge().textContent).toBe("1 waiting");
+    expect($("tracker-errors").textContent).not.toContain("The store is busy.");
+  });
+
+  it("drops a request when its approval time runs out", async () => {
+    vi.useFakeTimers({
+      now: new Date("2026-11-11T10:04:00.000Z"),
+      toFake: ["setTimeout", "clearTimeout", "Date"],
+    });
+    const api = fakeApi();
+    api.trackerListActions.mockResolvedValue(ok([action()]));
+    await start(api);
+    expect(badge().textContent).toBe("1 waiting");
+    const calls = api.trackerListActions.mock.calls.length;
+    api.trackerListActions.mockResolvedValue(ok([]));
+
+    vi.advanceTimersByTime(59_000);
+    await flush();
+    expect(api.trackerListActions.mock.calls.length).toBe(calls);
+
+    vi.advanceTimersByTime(2000);
+    await flush();
+    expect(api.trackerListActions.mock.calls.length).toBe(calls + 1);
+    expect(badge().hidden).toBe(true);
+  });
+
+  it("stops its expiry timer and its listeners when a second init replaces it", async () => {
+    vi.useFakeTimers({
+      now: new Date("2026-11-11T10:04:00.000Z"),
+      toFake: ["setTimeout", "clearTimeout", "Date"],
+    });
+    const first = fakeApi();
+    first.trackerListActions.mockResolvedValue(ok([action()]));
+    await start(first);
+    const calls = first.trackerListActions.mock.calls.length;
+
+    await start(fakeApi());
+    vi.advanceTimersByTime(120_000);
+    first.emitActionChanged({ actionId: "action-1", state: "approved" });
+    first.emitOpenApproval("action-1");
+    await flush();
+
+    expect(first.trackerListActions.mock.calls.length).toBe(calls);
+    expect(first.trackerTakeOpenApproval).toHaveBeenCalledTimes(1);
+  });
+
+  it("subscribes once", async () => {
+    const api = fakeApi();
+    await start(api);
+
+    expect(api.onTrackerActionChanged).toHaveBeenCalledOnce();
+    expect(api.onTrackerOpenApproval).toHaveBeenCalledOnce();
+  });
+
+  it("reloads the shown screens once a run finished, and not for other changes", async () => {
+    const api = fakeApi();
+    const reload = vi.fn();
+    const screens = {
+      matrix: (): TrackerScreen => ({ element: document.createElement("div"), reload }),
+    };
+    await start(api, vi.fn(), () => true, { screens });
+    reload.mockClear();
+
+    api.emitActionChanged({ actionId: "action-1", state: "running" });
+    await flush();
+    expect(reload).not.toHaveBeenCalled();
+
+    api.emitActionChanged({ actionId: "action-1", state: "conflict" });
+    await flush();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads Approvals once after a finished run: the hub's reads, not the screen's again", async () => {
+    const api = fakeApi();
+    api.trackerListActions.mockResolvedValue(ok([action()]));
+    await start(api);
+    badge().click();
+    await flush();
+    const counts = () => [
+      api.trackerListActions.mock.calls.length,
+      api.trackerListActivity.mock.calls.length,
+      api.trackerListConflictDetails.mock.calls.length,
+    ];
+    const before = counts();
+
+    api.emitActionChanged({ actionId: "action-1", state: "succeeded" });
+    await flush();
+
+    expect(counts()).toEqual(before.map((count) => count + 1));
+  });
+
+  it("reads out a conflict abort in its own sr-only line", async () => {
+    const api = fakeApi();
+    api.trackerListConflictDetails.mockResolvedValue(ok([]));
+    const screens: Partial<Record<string, ScreenFactory>> = {};
+    let context: ScreenContext | undefined;
+    screens.matrix = (made) => {
+      context = made;
+      return { element: document.createElement("div") };
+    };
+    await start(api, vi.fn(), () => true, { screens });
+    const line = $("tracker-conflict-announcement");
+    expect(line.getAttribute("role")).toBe("status");
+    expect(line.textContent).toBe("");
+
+    context?.actions.conflicts.setAnnouncement("Conflict in backend aborted");
+    expect(line.textContent).toBe("Conflict in backend aborted");
+  });
+
+  it("hides the screen it leaves, so Approvals stops reloading its log", async () => {
+    const hide = vi.fn();
+    const screens = {
+      approvals: (): TrackerScreen => ({ element: document.createElement("div"), hide }),
+    };
+    const { view } = await start(fakeApi(), vi.fn(), () => true, { screens });
+    badge().hidden = false;
+    badge().click();
+    expect(view.route().screen).toBe("approvals");
+    expect(hide).not.toHaveBeenCalled();
+
+    [...$("tracker-rail").querySelectorAll<HTMLElement>(".tracker-rail-item")][0]?.click();
+
+    expect(hide).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides the shown screen when Jarvis leaves the Tracker view, and shows it on return", async () => {
+    const hide = vi.fn();
+    const show = vi.fn();
+    const screens = {
+      approvals: (): TrackerScreen => ({ element: document.createElement("div"), hide, show }),
+    };
+    let viewChanged: (name: string) => void = () => {};
+    const stop = vi.fn();
+    const onViewChange = vi.fn((listener: (name: string) => void) => {
+      viewChanged = listener;
+      return stop;
+    });
+    const { view } = await start(fakeApi(), vi.fn(), () => true, { screens, onViewChange });
+    badge().hidden = false;
+    badge().click();
+    show.mockClear();
+
+    viewChanged("dashboard");
+    viewChanged("people");
+    expect(hide).toHaveBeenCalledTimes(1);
+
+    viewChanged("tracker");
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(show).toHaveBeenCalledWith(view.route());
+
+    // A second init drops the first one's listener.
+    await start(fakeApi(), vi.fn(), () => true, { onViewChange });
+    expect(stop).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Tracker route — opening a request from a notification", () => {
+  const request = (actionId: string): HTMLElement | null =>
+    document.querySelector<HTMLElement>(
+      `[data-testid="approval-request"][data-action-id="${actionId}"]`,
+    );
+
+  it("takes the clicked request on start and routes to it", async () => {
+    const api = fakeApi();
+    api.trackerListActions.mockResolvedValue(ok([action()]));
+    api.trackerTakeOpenApproval.mockResolvedValueOnce("action-1");
+    const onOpenApproval = vi.fn();
+
+    const { view } = await start(api, vi.fn(), () => true, { onOpenApproval });
+
+    expect(api.trackerTakeOpenApproval).toHaveBeenCalledOnce();
+    expect(onOpenApproval).toHaveBeenCalledOnce();
+    expect(view.route()).toEqual({ screen: "approvals", highlight: "action-1" });
+    expect(request("action-1")?.getAttribute("aria-current")).toBe("true");
+  });
+
+  it("stays put on start when no click is waiting", async () => {
+    const api = fakeApi();
+    const onOpenApproval = vi.fn();
+    const { view } = await start(api, vi.fn(), () => true, { onOpenApproval });
+
+    expect(api.trackerTakeOpenApproval).toHaveBeenCalledOnce();
+    expect(onOpenApproval).not.toHaveBeenCalled();
+    expect(view.route()).toEqual({ screen: "matrix" });
+  });
+
+  it("takes again on each open-approval push and routes to the request", async () => {
+    const api = fakeApi();
+    const { view } = await start(api);
+    api.trackerListActions.mockResolvedValue(ok([action({ actionId: "action-7" })]));
+    api.trackerTakeOpenApproval.mockResolvedValueOnce("action-7");
+
+    api.emitOpenApproval("action-7");
+    await flush();
+
+    expect(api.trackerTakeOpenApproval).toHaveBeenCalledTimes(2);
+    expect(view.route()).toEqual({ screen: "approvals", highlight: "action-7" });
+    expect(request("action-7")?.getAttribute("aria-current")).toBe("true");
+  });
+
+  it("ignores a push whose request was already taken", async () => {
+    const api = fakeApi();
+    const { view } = await start(api);
+
+    api.emitOpenApproval("action-7");
+    await flush();
+
+    expect(view.route()).toEqual({ screen: "matrix" });
+  });
+
+  it("says so, without breaking, when the clicked request no longer waits", async () => {
+    const api = fakeApi();
+    api.trackerTakeOpenApproval.mockResolvedValueOnce("action-9");
+
+    const { view } = await start(api);
+
+    expect(view.route()).toEqual({ screen: "approvals", highlight: "action-9" });
+    expect(document.querySelector('[data-testid="approval-gone"]')?.textContent).toContain(
+      "no longer waiting",
+    );
+  });
+
+  it("ignores a take that fails", async () => {
+    const api = fakeApi();
+    api.trackerTakeOpenApproval.mockRejectedValueOnce(new Error("channel closed"));
+
+    const { view } = await start(api);
+
+    expect(view.route()).toEqual({ screen: "matrix" });
   });
 });

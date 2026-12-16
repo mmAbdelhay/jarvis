@@ -9,6 +9,7 @@
 // router moves are the context's (`openFeature`); its `?repo=&branch=` query is the route's
 // highlight, given to the factory or to `show`. Link calls leave out the options PT passed as
 // `undefined` (optional trailing arguments are omitted).
+import { emptyActionHub } from "./__fixtures__/action-fixtures.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as Tracker from "@jarvis/core/tracker";
 import type { TrackerViewApi } from "../tracker-view.js";
@@ -172,6 +173,7 @@ async function mountUnassigned(over: Partial<FakeApi> = {}, options: MountOption
     settingsError: () => undefined,
     reloadSettings,
     replaceFeatureRef: vi.fn(),
+    actions: emptyActionHub(),
     replaceRoute: vi.fn(),
     openSettings: vi.fn(),
   };
