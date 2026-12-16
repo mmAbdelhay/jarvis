@@ -239,6 +239,7 @@ import { MirrorError } from "./mirror/mirror-errors.js";
 import {
   assertMirrorRemote,
   createMirror,
+  mirrorRefFormat,
   deleteMirror,
   FETCH_TIMEOUT_MILLISECONDS,
   fetchMirror,
@@ -4327,7 +4328,7 @@ export class TrackerService {
       await deleteMirror(this.#dependencies.mirrorsRoot, path);
       // The old mirror is gone, so its last success and branch count no longer describe anything.
       await this.#run(() => deleteMirrorState(this.#database, repository.id));
-      const refFormat = (await gitSupportsReftable()) ? "reftable" : "files";
+      const refFormat = mirrorRefFormat(this.#dependencies.platform, await gitSupportsReftable());
       await createMirror({
         path,
         remoteUrl,
