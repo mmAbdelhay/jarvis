@@ -1,12 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Stats } from "node:fs";
 import { chmod, lstat, mkdir, realpath, rm } from "node:fs/promises";
-import { devNull } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
 import { LS_REMOTE_SSH_COMMAND } from "../accounts/access-check.js";
 import { gitSupportsReftable } from "../git/installation.js";
-import { GitError, runGit, type RunGitOptions } from "../git/run.js";
+import { GIT_NULL_DEVICE, GitError, runGit, type RunGitOptions } from "../git/run.js";
 import { buildEnvironment } from "../process/run-command.js";
 
 import { classifyFetchError } from "./mirror-errors.js";
@@ -65,13 +64,13 @@ const HOOK_EVENTS = [
 export const NO_HOOKS_ARGS: readonly string[] = [
   ...HOOK_EVENTS.flatMap((event) => ["-c", `hook.${event}.enabled=false`]),
   "-c",
-  `core.hooksPath=${devNull}`,
+  `core.hooksPath=${GIT_NULL_DEVICE}`,
   "-c",
   "core.fsmonitor=false",
   "-c",
   "core.untrackedCache=false",
   "-c",
-  `core.attributesFile=${devNull}`,
+  `core.attributesFile=${GIT_NULL_DEVICE}`,
   "-c",
   "submodule.recurse=false",
   "-c",
