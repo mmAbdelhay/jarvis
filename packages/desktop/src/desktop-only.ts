@@ -86,6 +86,7 @@ export const ELECTRON_BOUND_CHANNELS: readonly (ElectronBoundChannel & DesktopOn
   "screenshot:save",
   "collab:myAvatar",
   "collab:avatarFor",
+  "tracker:takeOpenApproval",
 ];
 
 /** plans:openLink's own gate (Task 8, controller ruling). main's own
@@ -192,6 +193,8 @@ export type DesktopOnlyDeps = {
     setViewing(conv: string | undefined, thread?: string): void;
     test(): Promise<{ supported: boolean; failed?: string; unconfirmed?: true }>;
   };
+  /** Tracker P4: the approval a notification click left for the window (tracker-alerts.ts). */
+  trackerApproval?: { take(): string | null };
   /** Beta 2: the microphone/camera arm for a chat voice message or video clip. */
   clipMedia?: { arm(kinds: MediaKinds): Promise<boolean> };
   /** Tailnet machines: other machines' web clients over this window
@@ -464,6 +467,8 @@ export function registerDesktopOnly(deps: DesktopOnlyDeps): void {
     "collab:testNotification",
     async () => (await deps.alerts?.test()) ?? { supported: false },
   );
+  // Tracker P4 (PT takeOpenApproval): taken once, so a reload doesn't open it again.
+  deps.handle("tracker:takeOpenApproval", () => deps.trackerApproval?.take() ?? null);
   deps.handle("call:screenSources", () => deps.callMedia.sources());
   // Beta 2 captions. Arguments are checked in call-translate.ts; the model's files and URLs are
   // fixed in whisper-model.ts, so no renderer value ever names a path or a host.

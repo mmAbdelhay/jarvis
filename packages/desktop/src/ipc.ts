@@ -36,6 +36,7 @@ import type { TaskView } from "./core/collab-tasks.js";
 import type { PointDetail, ShareTargets, TodoSnapshot } from "./todo-service.js";
 import type { UnusedSettingsKey as UnusedTrackerSettingsKey } from "./tracker-ipc.js";
 import type * as Tracker from "@jarvis/core/tracker";
+import type { TrackerActionChange, TrackerAlert } from "./tracker-action-events.js";
 import type { NewPoint, PointPatch } from "@jarvis/platform";
 import type { AgentChatView } from "./agent-chat-doc.js";
 import type { AgentCommandResult, AgentModeResult, AgentStopResult } from "./agent-controls.js";
@@ -2013,10 +2014,65 @@ export type RendererApi = {
     reference: string,
     environment: string,
   ): Promise<Tracker.TrackerResult<Tracker.HoldReleaseResult>>;
+  // P4 (PT's 017–021 channels): always as the user; approve, confirm and delete are desktop-only
+  // like every tracker channel (D10).
+  /** Newest first; `state` keeps only that state (the approval queue). */
+  trackerListActions(state?: Tracker.ActionState): Promise<Tracker.TrackerResult<Tracker.Action[]>>;
+  trackerGetAction(actionId: string): Promise<Tracker.TrackerResult<Tracker.Action>>;
+  trackerGetPlan(planId: string): Promise<Tracker.TrackerResult<Tracker.ActionPlan>>;
+  /** Plans only: nothing runs until trackerConfirmPlan. */
+  trackerPlanAction(
+    kind: string,
+    target?: Tracker.ActionTarget,
+  ): Promise<Tracker.TrackerResult<Tracker.ActionPlan>>;
+  /** The user's own confirmation; `count` is the branches typed, for a delete plan. */
+  trackerConfirmPlan(
+    planId: string,
+    count?: number,
+  ): Promise<Tracker.TrackerResult<Tracker.Action>>;
+  trackerApproveAction(actionId: string): Promise<Tracker.TrackerResult<Tracker.Action>>;
+  trackerOverrideGuard(actionId: string): Promise<Tracker.TrackerResult<Tracker.Action>>;
+  trackerRejectAction(actionId: string): Promise<Tracker.TrackerResult<Tracker.Action>>;
+  /** An action's conflicts, or every open one; no worktree path. */
+  trackerListActionConflicts(
+    actionId?: string,
+  ): Promise<Tracker.TrackerResult<Tracker.ActionConflictSummary[]>>;
+  /** As trackerListActionConflicts, with each open conflict's worktree path. */
+  trackerListConflictDetails(
+    actionId?: string,
+  ): Promise<Tracker.TrackerResult<Tracker.ActionConflictDetails[]>>;
+  trackerAbortConflict(
+    actionId: string,
+    repositoryId?: string,
+  ): Promise<Tracker.TrackerResult<Tracker.Action>>;
+  /** Oldest first; `since` (ISO 8601) keeps entries at or after it. */
+  trackerListActivity(since?: string): Promise<Tracker.TrackerResult<Tracker.ActivityEntry[]>>;
+  trackerGetApprovalOverrides(): Promise<Tracker.TrackerResult<Tracker.ApprovalOverrides>>;
+  /** Sets each listed override, or clears it with null. */
+  trackerUpdateApprovalOverrides(
+    update: Tracker.ApprovalOverridesUpdate,
+  ): Promise<Tracker.TrackerResult<Tracker.ApprovalOverrides>>;
+  trackerCheckBranchDeletions(
+    repository: string,
+  ): Promise<Tracker.TrackerResult<Tracker.BranchDeletionCheck[]>>;
+  trackerListDeletedBranches(
+    repository?: string,
+  ): Promise<Tracker.TrackerResult<Tracker.DeletedBranch[]>>;
+  /**
+   * The action a Tracker notification click left for this window, taken once (null when none):
+   * main's own state, not the core's, so a click before the window listened isn't lost.
+   */
+  trackerTakeOpenApproval(): Promise<string | null>;
   /** The Refresh button: a sync cycle now, or the running one joined. */
   trackerRefresh(): Promise<Tracker.TrackerResult<Tracker.RefreshResult>>;
   /** Something in the Tracker changed (a write, a sync cycle); re-read what is shown. */
   onTrackerChanged(cb: () => void): void;
+  /** P4: an action's stored change (its id and new state); re-read the queue and conflicts. */
+  onTrackerActionChanged(cb: (change: TrackerActionChange) => void): void;
+  /** P4: an action event that needs the user; main shows it natively, the window needs nothing. */
+  onTrackerAlert(cb: (alert: TrackerAlert) => void): void;
+  /** P4: a Tracker notification was clicked: open Approvals on that action (take it first). */
+  onTrackerOpenApproval(cb: (actionId: string) => void): void;
   /** Keep awake (Task 18): whether Jarvis holds the screen and machine
    *  awake now, and why. */
   awakeStatus(): Promise<AwakeStatus>;

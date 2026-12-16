@@ -241,9 +241,13 @@ describe("TrackerService change identity", { timeout: 60_000 }, () => {
   });
 
   afterEach(async () => {
-    service.close();
-    await server.close();
-    await rm(workspace, { recursive: true, force: true });
+    // rm runs even when beforeEach failed before the service existed.
+    try {
+      service?.close();
+      await server?.close();
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
   });
 
   describe("branch tracking in a repo sync", () => {

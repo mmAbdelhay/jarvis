@@ -150,10 +150,14 @@ describe("TrackerService mirrors", { timeout: 30_000 }, () => {
   });
 
   afterEach(async () => {
-    createFailure.enabled = false;
-    fetchTimeouts.length = 0;
-    service.close();
-    await rm(workspace, { recursive: true, force: true });
+    // rm runs even when beforeEach failed before the service existed.
+    try {
+      createFailure.enabled = false;
+      fetchTimeouts.length = 0;
+      service?.close();
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
   });
 
   describe("first sync", () => {

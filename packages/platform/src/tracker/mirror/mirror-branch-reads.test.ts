@@ -35,8 +35,11 @@ describe("mirror branch reads for actions", () => {
   });
 
   afterAll(async () => {
-    await fixture.dispose();
-    await rm(workspace, { recursive: true, force: true });
+    try {
+      await fixture?.dispose();
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
   });
 
   it("reads a branch tip, and null for a branch the mirror lacks", async () => {

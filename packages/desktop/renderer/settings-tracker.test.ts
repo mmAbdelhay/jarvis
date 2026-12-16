@@ -112,6 +112,7 @@ type Seed = {
   environments?: Record<string, Tracker.Environment[]>;
   tokens?: Record<string, boolean>;
   checks?: Record<string, Tracker.RepositoryAccessCheck>;
+  overrides?: Tracker.ApprovalOverrides;
 };
 
 function fakeTracker(seed: Seed = {}) {
@@ -131,6 +132,7 @@ function fakeTracker(seed: Seed = {}) {
     ),
     tokens: new Map(Object.entries(seed.tokens ?? {})),
     checks: new Map(Object.entries(seed.checks ?? {})),
+    overrides: structuredClone(seed.overrides ?? { byRepository: {}, byKind: {} }),
   };
   let pushed: (() => void) | undefined;
   let next = 1;
@@ -287,6 +289,19 @@ function fakeTracker(seed: Seed = {}) {
       }
       return ok(structuredClone(list));
     }),
+    // P4: as core stores them, null clearing (PT approval-modes).
+    trackerGetApprovalOverrides: vi.fn(async () => ok(structuredClone(store.overrides))),
+    trackerUpdateApprovalOverrides: vi.fn(async (update: Tracker.ApprovalOverridesUpdate) => {
+      const apply = (into: Record<string, unknown>, changes: Record<string, unknown> = {}) => {
+        for (const [id, mode] of Object.entries(changes)) {
+          if (mode === null) delete into[id];
+          else into[id] = mode;
+        }
+      };
+      apply(store.overrides.byRepository, update.byRepository);
+      apply(store.overrides.byKind, update.byKind);
+      return ok<Tracker.ApprovalOverrides>(structuredClone(store.overrides));
+    }),
     onTrackerChanged: vi.fn((cb: () => void) => {
       pushed = cb;
     }),
@@ -402,10 +417,17 @@ describe("App settings", () => {
     return found;
   };
 
-  it("shows the P1 cards and none of the dropped ones", async () => {
+  it("shows the P1 cards, P4's agent cards and none of the dropped ones", async () => {
     await mount();
     const titles = [...part("app").querySelectorAll("form h4")].map((h) => text(h));
-    expect(titles).toEqual(["Sync", "Thresholds", "Branches", "Kind guessing"]);
+    expect(titles).toEqual([
+      "Sync",
+      "Thresholds",
+      "Branches",
+      "Kind guessing",
+      "Agents",
+      "Approval overrides",
+    ]);
     expect(text(part("app"))).not.toContain("Appearance");
     expect(text(part("app"))).not.toContain("Start at login");
   });
@@ -595,6 +617,240 @@ describe("App settings", () => {
     expect(text(card("sync"))).toContain(
       "Changed since you opened this: sync interval. Saving replaces it.",
     );
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Agents and approval overrides (P4; PT approval-overrides-card.test.ts)
+// ---------------------------------------------------------------------------------------------
+
+const PORTAL: Tracker.Repository = {
+  ...BACKEND,
+  id: "r-portal",
+  name: "portal",
+  label: "portal",
+  environments: [],
+};
+
+describe("the global agent approval mode", () => {
+  it("defaults to asking the user and saves a switch to self", async () => {
+    const { api } = await mount();
+    const agents = part("app").querySelector<HTMLElement>('[data-testid="settings-agents"]');
+    if (agents === null) throw new Error("no agents card");
+    const user = agents.querySelector<HTMLInputElement>('[data-testid="settings-approval-user"]');
+    expect(user?.checked).toBe(true);
+    expect(text(agents)).toContain("Ask me (default)");
+    const self = agents.querySelector<HTMLInputElement>('[data-testid="settings-approval-self"]');
+    if (self === null) throw new Error("no self radio");
+    self.checked = true;
+    self.dispatchEvent(new Event("change", { bubbles: true }));
+    button(part("app").querySelector('[data-testid="settings-agents"]') ?? root, "Save").click();
+    await flush();
+    expect(api.trackerUpdateSettings).toHaveBeenCalledExactlyOnceWith({
+      agentWriteApproval: "self",
+    });
+    expect(text(part("app").querySelector('[data-role="announcement"]'))).toBe(
+      "Agent settings saved.",
+    );
+  });
+
+  it("shows core's refusal of the mode under the radios", async () => {
+    const { api } = await mount();
+    api.trackerUpdateSettings.mockResolvedValueOnce(
+      fail({ kind: "validation", message: "Pick user or self", field: "agentWriteApproval" }),
+    );
+    const radio = root.querySelector<HTMLInputElement>('[data-testid="settings-approval-self"]');
+    if (radio === null) throw new Error("no self radio");
+    radio.checked = true;
+    radio.dispatchEvent(new Event("change", { bubbles: true }));
+    button(part("app").querySelector('[data-testid="settings-agents"]') ?? root, "Save").click();
+    await flush();
+    const self = root.querySelector<HTMLInputElement>('[data-testid="settings-approval-self"]');
+    expect(self?.getAttribute("aria-invalid")).toBe("true");
+    expect(self === null ? "" : errorOf(self)).toBe("Pick user or self");
+  });
+});
+
+describe("the approval overrides card", () => {
+  const overrides = (): HTMLElement => {
+    const found = part("app").querySelector<HTMLElement>(
+      '[data-testid="settings-approval-overrides"]',
+    );
+    if (found === null) throw new Error("no overrides card");
+    return found;
+  };
+  const select = (testid: string): HTMLSelectElement => {
+    const found = overrides().querySelector<HTMLSelectElement>(
+      `[data-testid="approval-override-${testid}"]`,
+    );
+    if (found === null) throw new Error(`no override ${testid}`);
+    return found;
+  };
+  const has = (testid: string): boolean =>
+    overrides().querySelector(`[data-testid="approval-override-${testid}"]`) !== null;
+  const mountOverrides = (stored?: Tracker.ApprovalOverrides) =>
+    mount({
+      repositories: [BACKEND, PORTAL],
+      ...(stored === undefined ? {} : { overrides: stored }),
+    });
+  const save = async (): Promise<void> => {
+    button(overrides(), "Save").click();
+    await flush();
+  };
+
+  it("shows each repo following the global mode, and notes the force-push rule", async () => {
+    const { api } = await mountOverrides({ byRepository: { "r-portal": "self" }, byKind: {} });
+    expect(api.trackerGetApprovalOverrides).toHaveBeenCalled();
+    expect(select("repo-r-backend").value).toBe("inherit");
+    expect(select("repo-r-portal").value).toBe("self");
+    expect(control<HTMLSelectElement>(overrides(), "backend")).toBe(select("repo-r-backend"));
+    expect(text(overrides())).toContain("always needs you");
+    // Every kind an agent can ask for is offered by name, following the repo; the test kind never.
+    expect(has("no-kinds")).toBe(false);
+    for (const kind of [
+      "send-to-environment",
+      "continue-conflict",
+      "sync-copy",
+      "merge-stack-next",
+      "rebase-stack-child",
+    ]) {
+      expect(select(`kind-${kind}`).value, kind).toBe("inherit");
+    }
+    expect(has("kind-test-noop")).toBe(false);
+    for (const name of [
+      "Send to environment",
+      "Continue a conflicted copy",
+      "Sync copy branch",
+      "Merge next in a stack",
+      "Rebase a stack branch",
+    ]) {
+      expect(text(overrides())).toContain(name);
+    }
+    expect(
+      text(overrides().querySelector('[data-testid="approval-override-hint-rebase-stack-child"]')),
+    ).toBe("A rebase of a teammate's branch always waits for your override, whatever is set here.");
+  });
+
+  it("never lists deleting or restoring branches: they are always the user's own click", async () => {
+    await mountOverrides({ byRepository: {}, byKind: { "delete-branches": "self" } });
+    for (const kind of ["delete-branches", "restore-branch"]) {
+      expect(has(`kind-${kind}`)).toBe(false);
+    }
+    expect(text(overrides())).not.toContain("Delete branches");
+    expect(text(overrides())).not.toContain("Restore a deleted branch");
+  });
+
+  it("says under a continue's override that the stricter of it and the original kind's applies", async () => {
+    await mountOverrides();
+    const hint = overrides().querySelector<HTMLElement>(
+      '[data-testid="approval-override-hint-continue-conflict"]',
+    );
+    expect(text(hint)).toContain("The stricter of this and the original action's kind applies");
+    expect(select("kind-continue-conflict").getAttribute("aria-describedby")).toBe(hint?.id);
+    expect(
+      overrides().querySelector('[data-testid="approval-override-hint-sync-copy"]'),
+    ).toBeNull();
+  });
+
+  it("saves an override for one kind", async () => {
+    const { api } = await mountOverrides();
+    type(select("kind-send-to-environment"), "self");
+    await save();
+    expect(api.trackerUpdateApprovalOverrides).toHaveBeenCalledExactlyOnceWith({
+      byKind: { "send-to-environment": "self" },
+    });
+  });
+
+  it("saves only the repos changed, clearing one set back to the global mode", async () => {
+    const { api } = await mountOverrides({ byRepository: { "r-portal": "self" }, byKind: {} });
+    type(select("repo-r-backend"), "user");
+    type(select("repo-r-portal"), "inherit");
+    await save();
+    expect(api.trackerUpdateApprovalOverrides).toHaveBeenCalledExactlyOnceWith({
+      byRepository: { "r-backend": "user", "r-portal": null },
+    });
+    expect(text(part("app").querySelector('[data-role="announcement"]'))).toBe(
+      "Approval overrides saved.",
+    );
+    expect(select("repo-r-portal").value).toBe("inherit");
+    expect(select("repo-r-backend").value).toBe("user");
+  });
+
+  it('says "Nothing changed." instead of saving', async () => {
+    const { api } = await mountOverrides();
+    await save();
+    expect(api.trackerUpdateApprovalOverrides).not.toHaveBeenCalled();
+    expect(text(overrides().querySelector('[data-role="status"]'))).toBe("Nothing changed.");
+  });
+
+  it("shows an action kind already set, and clears it", async () => {
+    const { api } = await mountOverrides({ byRepository: {}, byKind: { "test-noop": "self" } });
+    expect(select("kind-test-noop").value).toBe("self");
+    type(select("kind-test-noop"), "inherit");
+    await save();
+    expect(api.trackerUpdateApprovalOverrides).toHaveBeenCalledExactlyOnceWith({
+      byKind: { "test-noop": null },
+    });
+  });
+
+  it("shows core refusing a save next to Save, keeping the choice", async () => {
+    const { api } = await mountOverrides();
+    api.trackerUpdateApprovalOverrides.mockResolvedValueOnce(
+      fail({ kind: "not-found", message: "No repository r-backend." }),
+    );
+    type(select("repo-r-backend"), "self");
+    await save();
+    const status = overrides().querySelector('[data-role="status"]');
+    expect(text(status)).toBe("No repository r-backend.");
+    expect(status?.classList.contains("settings-tracker-status--error")).toBe(true);
+    expect(select("repo-r-backend").value).toBe("self");
+  });
+
+  it("cancels back to what was loaded", async () => {
+    await mountOverrides();
+    type(select("repo-r-backend"), "self");
+    button(overrides(), "Cancel").click();
+    await flush();
+    expect(select("repo-r-backend").value).toBe("inherit");
+  });
+
+  it("keeps a choice made when a reload brings a new repo, and follows the rest", async () => {
+    const { store, push } = await mount({ repositories: [BACKEND] });
+    type(select("repo-r-backend"), "self");
+    store.repositories.push(structuredClone(PORTAL));
+    store.overrides.byKind["sync-copy"] = "user";
+    push();
+    await flush();
+    expect(select("repo-r-backend").value).toBe("self");
+    expect(select("repo-r-portal").value).toBe("inherit");
+    expect(select("kind-sync-copy").value).toBe("user");
+  });
+
+  it("shows a failed load with a retry", async () => {
+    const fake = fakeTracker({ repositories: [BACKEND, PORTAL] });
+    fake.api.trackerGetApprovalOverrides.mockResolvedValueOnce(
+      fail({ kind: "other", message: "The store is closed." }),
+    );
+    renderTrackerSettings(root, fake.api, { language: "en" });
+    await flush();
+    const error = overrides().querySelector<HTMLElement>(
+      '[data-testid="settings-approval-overrides-error"]',
+    );
+    expect(text(error)).toContain("Could not load the approval overrides");
+    expect(text(error)).toContain("The store is closed.");
+    if (error === null) throw new Error("no error");
+    button(error, "Try again").click();
+    await flush();
+    expect(has("repo-r-backend")).toBe(true);
+  });
+
+  it("speaks Arabic", async () => {
+    const fake = fakeTracker({ repositories: [BACKEND] });
+    renderTrackerSettings(root, fake.api, { language: "ar" });
+    await flush();
+    expect(text(overrides())).toContain("استثناءات الموافقة");
+    expect(text(overrides())).toContain("مثل الوضع العام");
+    expect(text(part("app"))).toContain("اسألني (الافتراضي)");
   });
 });
 

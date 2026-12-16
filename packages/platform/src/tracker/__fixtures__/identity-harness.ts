@@ -75,144 +75,158 @@ export interface IdentityHarness {
 
 /** `new_case` from lib.sh: R on dev, uat and master at R, then D1 on dev. */
 export const createIdentityHarness = async (): Promise<IdentityHarness> => {
-  const store: TestDatabase = await createTestDatabase();
-  const workspace = await mkdtemp(join(tmpdir(), "tracker-identity-"));
-  const repo = await createFixtureRepo({ initialBranch: "dev" });
-  const profile = insertAccountProfile(store.database, workProfile);
-  const { id: repositoryId } = insertRepository(store.database, {
-    owner: "acme",
-    name: "backend",
-    label: "backend",
-    accountProfileId: profile.id,
-  });
-  const mirrorPath = join(workspace, "mirror.git");
-  await createMirror({
-    path: mirrorPath,
-    remoteUrl: repo.dir,
-    refFormat: "files",
-    committerName: "Tracker Bot",
-    committerEmail: "bot@tracker.test",
-  });
-  const gitVersion = await installedGitVersion();
-  let syncCount = 0;
+  // A step that throws undoes the ones before it: the caller never gets a harness to dispose.
+  const cleanups: Array<() => Promise<void>> = [];
+  try {
+    const store: TestDatabase = await createTestDatabase();
+    cleanups.push(() => store.close());
+    const workspace = await mkdtemp(join(tmpdir(), "tracker-identity-"));
+    cleanups.push(() => rm(workspace, { recursive: true, force: true }));
+    const repo = await createFixtureRepo({ initialBranch: "dev" });
+    cleanups.push(() => repo.dispose());
+    const profile = insertAccountProfile(store.database, workProfile);
+    const { id: repositoryId } = insertRepository(store.database, {
+      owner: "acme",
+      name: "backend",
+      label: "backend",
+      accountProfileId: profile.id,
+    });
+    const mirrorPath = join(workspace, "mirror.git");
+    await createMirror({
+      path: mirrorPath,
+      remoteUrl: repo.dir,
+      refFormat: "files",
+      committerName: "Tracker Bot",
+      committerEmail: "bot@tracker.test",
+    });
+    const gitVersion = await installedGitVersion();
+    let syncCount = 0;
 
-  const git = (args: readonly string[]) => repo.git(args);
-  const commitFile = (name: string, file: string) => repo.commit(name, { [file]: name });
-  const mgc = async (message: string, ref: string) => {
-    try {
-      return await repo.merge(ref, message);
-    } catch {
-      await writeFile(join(repo.dir, "cf.txt"), `resolved-${message}\n`);
-      await git(["add", "cf.txt"]);
-      await git(["commit", "--quiet", "-m", message]);
-      return git(["rev-parse", "HEAD"]);
-    }
-  };
-  const subjectOf = (sha: string) => git(["log", "-1", "--format=%s", sha]);
-  const changeSetRequest = (branch: string): ChangeSetRequest => {
-    const row = getTrackedBranch(store.database, repositoryId, branch);
-    if (row === undefined) {
-      throw new Error(`Branch ${branch} is not tracked`);
-    }
-    return {
-      database: store.database,
-      mirrorPath,
-      repositoryId,
-      branch,
-      headSha: row.headSha,
-      forkPointSha: row.forkPointSha,
-      environmentBranches: ENVIRONMENT_BRANCHES,
-      gitVersion,
-      at: new Date("2026-11-02T00:00:00Z"),
+    const git = (args: readonly string[]) => repo.git(args);
+    const commitFile = (name: string, file: string) => repo.commit(name, { [file]: name });
+    const mgc = async (message: string, ref: string) => {
+      try {
+        return await repo.merge(ref, message);
+      } catch {
+        await writeFile(join(repo.dir, "cf.txt"), `resolved-${message}\n`);
+        await git(["add", "cf.txt"]);
+        await git(["commit", "--quiet", "-m", message]);
+        return git(["rev-parse", "HEAD"]);
+      }
     };
-  };
-
-  const harness: IdentityHarness = {
-    repo,
-    database: store.database,
-    repositoryId,
-    mirrorPath,
-    gitVersion,
-    exclusions: [],
-    async sync() {
-      await fetchMirror({ path: mirrorPath, timeoutMilliseconds: 60_000 });
-      return harness.track();
-    },
-    track() {
-      syncCount += 1;
-      return trackRepositoryBranches({
+    const subjectOf = (sha: string) => git(["log", "-1", "--format=%s", sha]);
+    const changeSetRequest = (branch: string): ChangeSetRequest => {
+      const row = getTrackedBranch(store.database, repositoryId, branch);
+      if (row === undefined) {
+        throw new Error(`Branch ${branch} is not tracked`);
+      }
+      return {
         database: store.database,
-        repositoryId,
         mirrorPath,
+        repositoryId,
+        branch,
+        headSha: row.headSha,
+        forkPointSha: row.forkPointSha,
         environmentBranches: ENVIRONMENT_BRANCHES,
-        exclusions: harness.exclusions,
         gitVersion,
-        at: new Date(Date.parse("2026-11-01T00:00:00Z") + syncCount * 60_000),
-      });
-    },
-    stored: (branch) => getTrackedBranch(store.database, repositoryId, branch),
-    changeSet: (branch) => computeChangeSet(changeSetRequest(branch)),
-    presence: (branch, environmentBranch) =>
-      computeBranchPresence({
-        ...changeSetRequest(branch),
-        environment: environmentBranch,
-        environmentBranch,
-      }),
-    async changeSetNames(branch) {
-      const { commits } = await harness.changeSet(branch);
-      return commits
-        .map(({ subject, origin }) => (origin === "merge-resolution" ? `res:${subject}` : subject))
-        .toSorted();
-    },
-    async forkName(branch) {
-      const fork = harness.stored(branch)?.forkPointSha ?? null;
-      return fork === null ? null : subjectOf(fork);
-    },
-    rev: (ref) => git(["rev-parse", "--verify", `${ref}^{commit}`]),
-    c: (name) => commitFile(name, `${name}.txt`),
-    ce: (name) => commitFile(name, "cf.txt"),
-    async sw(ref) {
-      await git(["switch", "--quiet", ref]);
-    },
-    async nb(name, start) {
-      await git(["switch", "--quiet", "-c", name, ...(start === undefined ? [] : [start])]);
-    },
-    async detach(ref) {
-      await git(["switch", "--quiet", "--detach", ...(ref === undefined ? [] : [ref])]);
-    },
-    mg: (message, ref) => repo.merge(ref, message),
-    mgc,
-    async ffto(target, source) {
-      await harness.sw(target);
-      await git(["merge", "--quiet", "--ff-only", source]);
-    },
-    async cpick(target, sha) {
-      await harness.sw(target);
-      await git(["cherry-pick", sha]);
-      return git(["rev-parse", "HEAD"]);
-    },
-    async swapmerge(message, first, second, branch) {
-      await harness.detach(first);
-      await mgc(message, second);
-      await git(["branch", "--force", branch, "HEAD"]);
-      await harness.sw(branch);
-    },
-    async pruneMirror() {
-      await runGit([`--git-dir=${mirrorPath}`, "reflog", "expire", "--expire=now", "--all"]);
-      await runGit([`--git-dir=${mirrorPath}`, "gc", "--quiet", "--prune=now"]);
-    },
-    async dispose() {
-      await store.close();
-      await repo.dispose();
-      await rm(workspace, { recursive: true, force: true });
-    },
-  };
+        at: new Date("2026-11-02T00:00:00Z"),
+      };
+    };
 
-  await harness.ce("R");
-  await git(["branch", "uat"]);
-  await git(["branch", "master"]);
-  await harness.c("D1");
-  return harness;
+    const harness: IdentityHarness = {
+      repo,
+      database: store.database,
+      repositoryId,
+      mirrorPath,
+      gitVersion,
+      exclusions: [],
+      async sync() {
+        await fetchMirror({ path: mirrorPath, timeoutMilliseconds: 60_000 });
+        return harness.track();
+      },
+      track() {
+        syncCount += 1;
+        return trackRepositoryBranches({
+          database: store.database,
+          repositoryId,
+          mirrorPath,
+          environmentBranches: ENVIRONMENT_BRANCHES,
+          exclusions: harness.exclusions,
+          gitVersion,
+          at: new Date(Date.parse("2026-11-01T00:00:00Z") + syncCount * 60_000),
+        });
+      },
+      stored: (branch) => getTrackedBranch(store.database, repositoryId, branch),
+      changeSet: (branch) => computeChangeSet(changeSetRequest(branch)),
+      presence: (branch, environmentBranch) =>
+        computeBranchPresence({
+          ...changeSetRequest(branch),
+          environment: environmentBranch,
+          environmentBranch,
+        }),
+      async changeSetNames(branch) {
+        const { commits } = await harness.changeSet(branch);
+        return commits
+          .map(({ subject, origin }) =>
+            origin === "merge-resolution" ? `res:${subject}` : subject,
+          )
+          .toSorted();
+      },
+      async forkName(branch) {
+        const fork = harness.stored(branch)?.forkPointSha ?? null;
+        return fork === null ? null : subjectOf(fork);
+      },
+      rev: (ref) => git(["rev-parse", "--verify", `${ref}^{commit}`]),
+      c: (name) => commitFile(name, `${name}.txt`),
+      ce: (name) => commitFile(name, "cf.txt"),
+      async sw(ref) {
+        await git(["switch", "--quiet", ref]);
+      },
+      async nb(name, start) {
+        await git(["switch", "--quiet", "-c", name, ...(start === undefined ? [] : [start])]);
+      },
+      async detach(ref) {
+        await git(["switch", "--quiet", "--detach", ...(ref === undefined ? [] : [ref])]);
+      },
+      mg: (message, ref) => repo.merge(ref, message),
+      mgc,
+      async ffto(target, source) {
+        await harness.sw(target);
+        await git(["merge", "--quiet", "--ff-only", source]);
+      },
+      async cpick(target, sha) {
+        await harness.sw(target);
+        await git(["cherry-pick", sha]);
+        return git(["rev-parse", "HEAD"]);
+      },
+      async swapmerge(message, first, second, branch) {
+        await harness.detach(first);
+        await mgc(message, second);
+        await git(["branch", "--force", branch, "HEAD"]);
+        await harness.sw(branch);
+      },
+      async pruneMirror() {
+        await runGit([`--git-dir=${mirrorPath}`, "reflog", "expire", "--expire=now", "--all"]);
+        await runGit([`--git-dir=${mirrorPath}`, "gc", "--quiet", "--prune=now"]);
+      },
+      async dispose() {
+        await store.close();
+        await repo.dispose();
+        await rm(workspace, { recursive: true, force: true });
+      },
+    };
+
+    await harness.ce("R");
+    await git(["branch", "uat"]);
+    await git(["branch", "master"]);
+    await harness.c("D1");
+    return harness;
+  } catch (error) {
+    for (const cleanup of cleanups.toReversed()) {
+      await cleanup().catch(() => undefined);
+    }
+    throw error;
+  }
 };
 
 const findRealGit = async (): Promise<string> => {

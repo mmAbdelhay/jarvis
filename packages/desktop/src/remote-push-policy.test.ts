@@ -36,6 +36,10 @@ const DESKTOP_ONLY = new Set([
   "screenshot:result",
   // D10: the Tracker is desktop-only, its change notice too.
   "tracker:changed",
+  // P4: an action's change, its native notice and a clicked notice's open request.
+  "tracker:actionChanged",
+  "tracker:alert",
+  "tracker:openApproval",
   // status:update is forwarded to a phone (latest-only), so it is not listed here.
 ]);
 

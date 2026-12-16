@@ -14,7 +14,15 @@
 import {
   accountProfileInputSchema,
   accountProfileUpdateSchema,
+  type ActionRequester,
+  type ActionTarget,
+  actionIdSchema,
+  actionKindSchema,
+  actionStateSchema,
+  actionTargetSchema,
+  activitySinceSchema,
   appSettingsUpdateSchema,
+  approvalOverridesUpdateSchema,
   ChangeSetUnavailableError,
   cleanupFilterSchema,
   ConflictError,
@@ -37,6 +45,7 @@ import {
   NotFoundError,
   profileTokenSchema,
   pullRequestFilterSchema,
+  type PlanConfirmation,
   type RefreshResult,
   type RepositorySyncOverview,
   repositoryEnvironmentListSchema,
@@ -50,6 +59,7 @@ import {
   suggestionListFilterSchema,
   type TrackerError,
   type TrackerResult,
+  typedCountSchema,
   trackedBranchListOptionsSchema,
   trackedBranchNameSchema,
   workspaceNameSchema,
@@ -111,7 +121,9 @@ type Untrusted<Parameters extends unknown[]> = { [Index in keyof Parameters]: un
 /**
  * The renderer's view of each handler: its untrusted arguments, its answer as a TrackerResult.
  * `listRepositories` takes no workspace (PT's window filtered itself) and `getSyncStatus` only a
- * repo id (every repo is `getAllSyncStatus`).
+ * repo id (every repo is `getAllSyncStatus`). P4, as PT: the window never says who asks or
+ * confirms (always the user), so `planAction` and `abortConflict` take no requester and
+ * `confirmPlan` only the typed count.
  */
 export type TrackerIpcSignatures = {
   [Method in TrackerIpcMethod]: (
@@ -126,7 +138,13 @@ type IpcParameters = {
     ? []
     : Method extends "getSyncStatus"
       ? [id: string]
-      : Parameters<TrackerApi[Method]>;
+      : Method extends "planAction"
+        ? [kind: string, target?: ActionTarget]
+        : Method extends "confirmPlan"
+          ? [planId: string, count?: number]
+          : Method extends "abortConflict"
+            ? [actionId: string, repositoryId?: string]
+            : Parameters<TrackerApi[Method]>;
 };
 
 // getSyncStatus is overloaded; ReturnType would read its scope form's list.
@@ -192,6 +210,10 @@ const settingsUpdate = (partial: unknown) => {
   }
   return changes;
 };
+
+/** PT `USER_REQUESTER` / `USER_CONFIRMATION`: whatever the renderer sends, it asks as the user. */
+const USER_REQUESTER: ActionRequester = { type: "user" };
+const USER_CONFIRMATION: PlanConfirmation = { by: "user" };
 
 const errorKind = (error: unknown): TrackerError["kind"] => {
   if (error instanceof NotFoundError || error instanceof StoreNotFoundError) {
@@ -520,6 +542,65 @@ export const createTrackerHandlers = (tracker: TrackerIpcDeps): TrackerHandlers 
           parse(featureReferenceSchema, reference, "feature"),
           parse(entityIdSchema, environment, "environment"),
         ),
+      ),
+    // P4 (PT's 017–021 channels). Plans and aborts always as the user, confirmations always the
+    // user's own click: the window can't pose as an agent.
+    listActions: (state) =>
+      answer(() => service.listActions(optional(actionStateSchema, state, "state"))),
+    getAction: (actionId) =>
+      answer(() => service.getAction(parse(actionIdSchema, actionId, "actionId"))),
+    getPlan: (planId) => answer(() => service.getPlan(parse(actionIdSchema, planId, "planId"))),
+    planAction: (kind, target) =>
+      answer(() =>
+        service.planAction(
+          parse(actionKindSchema, kind, "kind"),
+          optional(actionTargetSchema, target, "target"),
+          USER_REQUESTER,
+        ),
+      ),
+    confirmPlan: (planId, count) =>
+      answer(() =>
+        service.confirmPlan(parse(actionIdSchema, planId, "planId"), {
+          ...USER_CONFIRMATION,
+          ...(count === undefined || count === null
+            ? {}
+            : { count: parse(typedCountSchema, count, "count") }),
+        }),
+      ),
+    approveAction: (actionId) =>
+      answer(() => service.approveAction(parse(actionIdSchema, actionId, "actionId"))),
+    overrideGuard: (actionId) =>
+      answer(() => service.overrideGuard(parse(actionIdSchema, actionId, "actionId"))),
+    rejectAction: (actionId) =>
+      answer(() => service.rejectAction(parse(actionIdSchema, actionId, "actionId"))),
+    // Jarvis-only (PT's window read only the details): the same conflicts without worktree paths.
+    listActionConflicts: (actionId) =>
+      answer(() => service.listActionConflicts(optional(actionIdSchema, actionId, "actionId"))),
+    listConflictDetails: (actionId) =>
+      answer(() => service.listConflictDetails(optional(actionIdSchema, actionId, "actionId"))),
+    abortConflict: (actionId, repositoryId) =>
+      answer(() =>
+        service.abortConflict(
+          parse(actionIdSchema, actionId, "actionId"),
+          optional(repositoryReferenceSchema, repositoryId, "repositoryId"),
+          USER_REQUESTER,
+        ),
+      ),
+    listActivity: (since) =>
+      answer(() => service.listActivity(optional(activitySinceSchema, since, "since"))),
+    getApprovalOverrides: () => answer(() => service.getApprovalOverrides()),
+    updateApprovalOverrides: (update) =>
+      answer(() =>
+        service.updateApprovalOverrides(parse(approvalOverridesUpdateSchema, update, "")),
+      ),
+    // User only (spec 021): the window's own reads; no agent reaches them.
+    checkBranchDeletions: (repository) =>
+      answer(() =>
+        service.checkBranchDeletions(parse(repositoryReferenceSchema, repository, "repository")),
+      ),
+    listDeletedBranches: (repository) =>
+      answer(() =>
+        service.listDeletedBranches(optional(repositoryReferenceSchema, repository, "repository")),
       ),
     // The scheduler's refresh joins a running cycle (requestRefresh). It shouldn't reject; if it
     // does, the failure is still an answer.

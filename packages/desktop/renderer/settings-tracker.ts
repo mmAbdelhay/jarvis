@@ -1,5 +1,6 @@
 // Settings → Tracker (PR Tracker port, Task 10; PT catalog §4.11-4.15): App settings, Profiles,
-// Repositories, Environments and Workspaces as one Settings section with sub-headings.
+// Repositories, Environments and Workspaces as one Settings section with sub-headings. P4 adds the
+// Agents card (agentWriteApproval) and the approval overrides card to App settings.
 //
 // Unlike the rest of Settings this never touches the jarvis.yaml draft: everything lives in the
 // tracker's own store, and each card, form or button writes through its `tracker*` channel at
@@ -27,6 +28,7 @@ import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { createModal } from "./collab-modal.js";
 import { onViewChange } from "./views.js";
 import {
+  type ApprovalOverridesForm,
   type AppForm,
   type AppKey,
   type AppValues,
@@ -50,6 +52,7 @@ import {
   effectiveRemoteUrl,
   emptyProfileForm,
   emptyRepositoryForm,
+  formFromOverrides,
   formFromSettings,
   isDefaultWorkspace,
   isFieldChanged,
@@ -62,6 +65,9 @@ import {
   mergedMapping,
   moveName,
   namesOf,
+  OVERRIDABLE_ACTION_KINDS,
+  overrideKinds,
+  overridesUpdate,
   profileChanges,
   profileControlKeyOf,
   profileFormFrom,
@@ -81,6 +87,7 @@ import {
   sameOrder,
   settingsDiff,
   snapshotSettings,
+  USER_ONLY_ACTION_KINDS,
   workspaceDeleteBlock,
 } from "./settings-tracker-model.js";
 
@@ -88,6 +95,8 @@ export type TrackerSettingsApi = Pick<
   RendererApi,
   | "trackerGetSettings"
   | "trackerUpdateSettings"
+  | "trackerGetApprovalOverrides"
+  | "trackerUpdateApprovalOverrides"
   | "trackerListAccountProfiles"
   | "trackerAddAccountProfile"
   | "trackerUpdateAccountProfile"
@@ -355,13 +364,23 @@ type TrackerUi = ReturnType<typeof MESSAGES.trackerSettingsUi>;
 // The section
 // ----------------------------------------------------------------------------------------------
 
-type CardId = "sync" | "thresholds" | "branches" | "kinds";
+type CardId = "sync" | "thresholds" | "branches" | "kinds" | "agents";
 const CARDS: ReadonlyArray<{ id: CardId; keys: readonly AppKey[] }> = [
   { id: "sync", keys: ["syncIntervalMinutes", "firstSyncWindowDays"] },
   { id: "thresholds", keys: ["staleAfterDays", "doneAfterDays", "patchIdOverlapThreshold"] },
   { id: "branches", keys: ["branchExclusions", "copyBranchPattern"] },
   { id: "kinds", keys: ["kindLabelMap", "kindBranchPrefixes"] },
+  // P4 (PT agents-card.vue): who approves an agent's write.
+  { id: "agents", keys: ["agentWriteApproval"] },
 ];
+
+/** The approval overrides card (PT use-approval-overrides): its own read and save. */
+type OverridesCard = {
+  opened: Tracker.ApprovalOverrides;
+  form: ApprovalOverridesForm;
+  status: Status;
+  pending: boolean;
+};
 
 type CardState = {
   opened: AppValues;
@@ -428,6 +447,7 @@ export function renderTrackerSettings(
   // --- data -----------------------------------------------------------------------------------
   const data = {
     settings: {} as Loaded<Tracker.AppSettings>,
+    overrides: {} as Loaded<Tracker.ApprovalOverrides>,
     workspaces: {} as Loaded<Tracker.Workspace[]>,
     profiles: {} as Loaded<Tracker.AccountProfile[]>,
     repositories: {} as Loaded<Tracker.Repository[]>,
@@ -451,6 +471,7 @@ export function renderTrackerSettings(
 
   // --- ui state -------------------------------------------------------------------------------
   const cards = new Map<CardId, CardState>();
+  let overridesCard: OverridesCard | undefined;
   const profilesUi = {
     form: undefined as ProfileFormState | undefined,
     pendingWrites: 0,
@@ -500,12 +521,17 @@ export function renderTrackerSettings(
   function hasOpenForm(name: Part): boolean {
     switch (name) {
       case "app":
-        return CARDS.some(({ id, keys }) => {
-          const card = cards.get(id);
-          return (
-            card !== undefined && settingsDiff(card.opened, card.form, keys).changedKeys.length > 0
-          );
-        });
+        return (
+          CARDS.some(({ id, keys }) => {
+            const card = cards.get(id);
+            return (
+              card !== undefined &&
+              settingsDiff(card.opened, card.form, keys).changedKeys.length > 0
+            );
+          }) ||
+          (overridesCard !== undefined &&
+            overridesUpdate(overridesCard.opened, overridesCard.form) !== null)
+        );
       case "profiles":
         return (
           profilesUi.form !== undefined || [...tokenInputs.values()].some((i) => i.value !== "")
@@ -522,6 +548,7 @@ export function renderTrackerSettings(
   /** PT remount: Settings reopened, so every form, message and typed token starts afresh. */
   function resetUi(): void {
     for (const [id, card] of cards) if (!card.pending) cards.delete(id);
+    if (overridesCard?.pending !== true) overridesCard = undefined;
     if (profilesUi.form?.pending !== true) profilesUi.form = undefined;
     profilesUi.refusals.clear();
     for (const [id, ui] of profilesUi.tokens)
@@ -734,7 +761,7 @@ export function renderTrackerSettings(
     const open = data.settings.value?.openWorkspaceId;
     switch (name) {
       case "app":
-        return JSON.stringify([data.settings]);
+        return JSON.stringify([data.settings, data.overrides, data.repositories]);
       case "profiles":
         return JSON.stringify([data.profiles, [...data.tokens], data.repositories]);
       case "repositories":
@@ -951,6 +978,7 @@ export function renderTrackerSettings(
       const card = cards.get(id);
       if (card !== undefined) out.push(renderCard(id, card));
     }
+    out.push(renderOverridesCard());
     return out;
   }
 
@@ -1056,6 +1084,8 @@ export function renderTrackerSettings(
             : { error: card.errors["copyBranchPattern"] }),
         }),
       );
+    } else if (id === "agents") {
+      form.append(renderApprovalChoice(card, k));
     } else {
       form.append(renderLabelMap(card, k, redraw));
       const prefixes = el("div", "settings-tracker-prefixes");
@@ -1134,6 +1164,252 @@ export function renderTrackerSettings(
     cancel.disabled = pending || locked;
     footer.append(save, cancel, statusLine(status));
     return footer;
+  }
+
+  /** PT agents-card: the global agent approval mode, two radios with their explanation. */
+  function renderApprovalChoice(card: CardState, k: (key: string) => string): HTMLElement {
+    const set = el("fieldset", "settings-tracker-list");
+    set.append(el("legend", "settings-tracker-legend", T.fieldLabel("agentWriteApproval")));
+    const name = uid("approval");
+    const error = card.errors["agentWriteApproval"];
+    const errorId = error === undefined ? undefined : uid("err");
+    for (const mode of ["user", "self"] as const) {
+      const option = T.approvalOption(mode);
+      const radio = el("input");
+      radio.type = "radio";
+      radio.name = name;
+      radio.id = uid("radio");
+      radio.value = mode;
+      radio.checked = card.form.agentWriteApproval === mode;
+      radio.disabled = card.pending;
+      radio.dataset["k"] = k(`agentWriteApproval.${mode}`);
+      radio.dataset["testid"] = `settings-approval-${mode}`;
+      if (errorId !== undefined) {
+        radio.setAttribute("aria-invalid", "true");
+        radio.setAttribute("aria-describedby", errorId);
+      }
+      radio.addEventListener("change", () => {
+        if (radio.checked) card.form.agentWriteApproval = mode;
+        render("app");
+      });
+      const label = el("label", "settings-tracker-radio");
+      label.htmlFor = radio.id;
+      label.append(
+        el("span", "settings-tracker-caption", option.label),
+        " ",
+        el("span", "settings-note", option.explanation),
+      );
+      const row = el("div", "settings-tracker-radio-row");
+      row.append(radio, label);
+      set.append(row);
+    }
+    if (error !== undefined && errorId !== undefined) {
+      const p = el("p", "settings-tracker-error", error);
+      p.id = errorId;
+      set.append(p);
+    }
+    return set;
+  }
+
+  // --- Approval overrides (P4; PT approval-overrides-card + use-approval-overrides) ----------
+  const overridableKinds = (overrides: Tracker.ApprovalOverrides): Tracker.ActionKind[] =>
+    overrideKinds(OVERRIDABLE_ACTION_KINDS, overrides, USER_ONLY_ACTION_KINDS);
+  const repositoryIds = (): string[] => (data.repositories.value ?? []).map((r) => r.id);
+
+  /**
+   * After a load: opens the card, or follows the reload into the choices left alone. A repo added
+   * or removed elsewhere joins or leaves the form; choices already made stay (PT).
+   */
+  function openOverrides(overrides: Tracker.ApprovalOverrides): void {
+    const fresh = formFromOverrides(overrides, repositoryIds(), overridableKinds(overrides));
+    const card = overridesCard;
+    if (card === undefined) {
+      overridesCard = { opened: overrides, form: fresh, status: undefined, pending: false };
+      return;
+    }
+    if (card.pending) return;
+    const kept = card.form;
+    const before = formFromOverrides(
+      card.opened,
+      Object.keys(kept.byRepository),
+      Object.keys(kept.byKind),
+    );
+    const follow = (
+      next: Record<string, string>,
+      typed: Record<string, string>,
+      was: Record<string, string>,
+    ): void => {
+      for (const id of Object.keys(next)) {
+        const choice = typed[id];
+        // A choice the user changed stays; one left alone follows the reload.
+        if (choice !== undefined && choice !== was[id]) next[id] = choice;
+      }
+    };
+    follow(fresh.byRepository, kept.byRepository, before.byRepository);
+    follow(fresh.byKind, kept.byKind, before.byKind);
+    card.opened = overrides;
+    card.form = fresh;
+  }
+
+  async function saveOverrides(): Promise<void> {
+    const card = overridesCard;
+    if (card === undefined || card.pending) return;
+    card.status = undefined;
+    announce("app", "");
+    const update = overridesUpdate(card.opened, card.form);
+    if (update === null) {
+      card.status = { text: T.nothingChanged, error: false };
+      render("app");
+      return;
+    }
+    card.pending = true;
+    render("app");
+    const result = await call(() => api.trackerUpdateApprovalOverrides(update));
+    card.pending = false;
+    if (result.ok) {
+      data.overrides = { value: result.value };
+      card.opened = result.value;
+      card.form = formFromOverrides(result.value, repositoryIds(), overridableKinds(result.value));
+      announce("app", T.overridesSaved);
+      focus("app:overrides:save");
+      render("app");
+      void reload("app");
+      return;
+    }
+    // Core's refusal next to Save, keeping the choices (PT).
+    card.status = { text: result.error.message, error: true };
+    focus("app:overrides:save");
+    render("app");
+  }
+
+  function renderOverridesCard(): HTMLElement {
+    const form = el("form", "settings-tracker-card");
+    form.noValidate = true;
+    form.dataset["testid"] = "settings-approval-overrides";
+    const title = el("h4", undefined, T.overridesTitle);
+    title.id = uid("card");
+    form.setAttribute("aria-labelledby", title.id);
+    form.append(title, el("p", "settings-note", T.overridesDescription));
+    const card = overridesCard;
+    if (card === undefined) {
+      if (data.overrides.error === undefined) {
+        form.append(el("p", "settings-note", T.overridesLoading));
+      } else {
+        const box = errorState(T.overridesLoadFailed, data.overrides.error);
+        box.dataset["testid"] = "settings-approval-overrides-error";
+        form.append(box);
+      }
+      return form;
+    }
+    const select = (
+      key: string,
+      label: string,
+      value: string,
+      inherit: string,
+      onChange: (choice: Tracker.ApprovalMode | "inherit") => void,
+      opts: { ltr?: boolean; hint?: string; hintTestId?: string } = {},
+    ): HTMLElement => {
+      const row = el("div", "settings-tracker-field");
+      const control = el("select");
+      control.id = uid("f");
+      control.dataset["k"] = `app:overrides:${key}`;
+      control.dataset["testid"] = `approval-override-${key}`;
+      control.disabled = card.pending;
+      for (const [choice, text] of [
+        ["inherit", inherit],
+        ["user", T.approvalMode("user")],
+        ["self", T.approvalMode("self")],
+      ] as const) {
+        const option = el("option", undefined, text);
+        option.value = choice;
+        control.append(option);
+      }
+      control.value = value;
+      control.addEventListener("change", () => {
+        onChange(control.value as Tracker.ApprovalMode | "inherit");
+        card.status = undefined;
+        render("app");
+      });
+      const caption = el("label", "settings-tracker-caption");
+      caption.htmlFor = control.id;
+      const name = el("span", undefined, label);
+      caption.append(opts.ltr === true ? ltr(name) : name);
+      const box = el("div", "settings-tracker-box");
+      box.append(control);
+      row.append(caption, box);
+      if (opts.hint !== undefined) {
+        describe(control, row, opts.hint);
+        const hint = row.querySelector<HTMLElement>(".settings-note");
+        if (hint !== null && opts.hintTestId !== undefined)
+          hint.dataset["testid"] = opts.hintTestId;
+      }
+      return row;
+    };
+    const repos = el("fieldset", "settings-tracker-list");
+    repos.disabled = card.pending;
+    repos.append(el("legend", "settings-tracker-legend", T.overridesPerRepo));
+    const repositories = data.repositories.value ?? [];
+    if (repositories.length === 0) repos.append(el("p", "settings-note", T.overridesNoRepos));
+    for (const repository of repositories) {
+      repos.append(
+        select(
+          `repo-${repository.id}`,
+          repository.label,
+          card.form.byRepository[repository.id] ?? "inherit",
+          T.sameAsGlobal,
+          (choice) => {
+            card.form.byRepository[repository.id] = choice;
+          },
+          { ltr: true },
+        ),
+      );
+    }
+    const kinds = el("fieldset", "settings-tracker-list");
+    kinds.disabled = card.pending;
+    kinds.append(el("legend", "settings-tracker-legend", T.overridesPerKind));
+    const listed = Object.keys(card.form.byKind);
+    if (listed.length === 0) {
+      const none = el("p", "settings-note", T.overridesNoKinds);
+      none.dataset["testid"] = "approval-override-no-kinds";
+      kinds.append(none);
+    }
+    for (const kind of listed) {
+      kinds.append(
+        select(
+          `kind-${kind}`,
+          T.overrideKindName(kind),
+          card.form.byKind[kind] ?? "inherit",
+          T.sameAsRepo,
+          (choice) => {
+            card.form.byKind[kind] = choice;
+          },
+          (() => {
+            const hint = T.overrideKindHint(kind);
+            return hint === undefined ? {} : { hint, hintTestId: `approval-override-hint-${kind}` };
+          })(),
+        ),
+      );
+    }
+    form.append(repos, kinds, el("p", "settings-note", T.overridesForcePush));
+    form.append(
+      cardFooter(
+        card.pending,
+        "app:overrides:save",
+        () => {
+          card.status = undefined;
+          const live = data.overrides.value ?? card.opened;
+          card.opened = live;
+          card.form = formFromOverrides(live, repositoryIds(), overridableKinds(live));
+          render("app");
+        },
+        card.status,
+      ),
+    );
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void saveOverrides();
+    });
+    return form;
   }
 
   function renderLabelMap(
@@ -3012,14 +3288,16 @@ export function renderTrackerSettings(
       : { ...(slot.value === undefined ? {} : { value: slot.value }), error: result.error.message };
 
   async function loadOnce(): Promise<void> {
-    const [settings, workspaces, profiles, repositories, sync] = await Promise.all([
+    const [settings, overrides, workspaces, profiles, repositories, sync] = await Promise.all([
       call(() => api.trackerGetSettings()),
+      call(() => api.trackerGetApprovalOverrides()),
       call(() => api.trackerListWorkspaces()),
       call(() => api.trackerListAccountProfiles()),
       call(() => api.trackerListRepositories()),
       call(() => api.trackerGetAllSyncStatus()),
     ]);
     data.settings = settle(data.settings, settings);
+    data.overrides = settle(data.overrides, overrides);
     data.workspaces = settle(data.workspaces, workspaces);
     data.profiles = settle(data.profiles, profiles);
     data.repositories = settle(data.repositories, repositories);
@@ -3047,6 +3325,7 @@ export function renderTrackerSettings(
       })(),
     ]);
     if (data.settings.value !== undefined) openCards(data.settings.value);
+    if (data.overrides.value !== undefined) openOverrides(data.overrides.value);
     dropStaleForms();
     // An environment list from another workspace, or names changed, leaves no stale draft.
     if (

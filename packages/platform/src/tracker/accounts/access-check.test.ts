@@ -284,8 +284,11 @@ describe("listRemoteHeads", () => {
   });
 
   afterAll(async () => {
-    await source.dispose();
-    await rm(bareRoot, { recursive: true, force: true });
+    try {
+      await source?.dispose();
+    } finally {
+      await rm(bareRoot, { recursive: true, force: true });
+    }
   });
 
   it("lists the heads of a real repo with the default ls-remote", async () => {
@@ -330,8 +333,11 @@ describe("runAccessCheck", () => {
   });
 
   afterAll(async () => {
-    await source.dispose();
-    await rm(bareRoot, { recursive: true, force: true });
+    try {
+      await source?.dispose();
+    } finally {
+      await rm(bareRoot, { recursive: true, force: true });
+    }
   });
 
   beforeEach(async () => {

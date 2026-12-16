@@ -22,7 +22,7 @@ import {
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { trackerDataDirectory } from "@jarvis/platform/tracker";
+import { TrackerService, testNoopExecutor, trackerDataDirectory } from "@jarvis/platform/tracker";
 import { afterAll, beforeAll, describe, expect, expectTypeOf, it } from "vitest";
 import { INVOKE_CHANNELS } from "./channels.js";
 import { createDispatchTable, DESKTOP_ORIGIN, type DispatchDeps } from "./dispatch.js";
@@ -294,9 +294,103 @@ const ORGANISE_CASES: Array<[ServiceMethod, unknown[], unknown[]]> = [
   ["releaseHold", ["F-0001", "uat"], ["F-0001", "uat"]],
 ];
 
-const CASES = [...READ_CASES, ...WORKSPACE_CASES, ...SETTINGS_CASES, ...ORGANISE_CASES];
+// P4: PT's 017–021 channels (plans, approvals, conflicts, the activity log, the overrides and the
+// cleanup reads), always as the user; listActionConflicts is Jarvis-only (PT's window read only
+// the details).
+const ACTION_CASES: Array<[ServiceMethod, unknown[], unknown[]]> = [
+  ["listActions", [], [undefined]],
+  ["listActions", [null], [undefined]],
+  ["listActions", ["awaiting-approval"], ["awaiting-approval"]],
+  ["getAction", [" action-1 "], ["action-1"]],
+  ["getPlan", ["plan-1"], ["plan-1"]],
+  ["planAction", ["test-noop"], ["test-noop", undefined, { type: "user" }]],
+  ["planAction", ["test-noop", null], ["test-noop", undefined, { type: "user" }]],
+  [
+    "planAction",
+    [" test-noop ", { repository: "backend", branch: "feature/wallet" }],
+    ["test-noop", { repository: "backend", branch: "feature/wallet" }, { type: "user" }],
+  ],
+  [
+    "planAction",
+    ["send-to-environment", { feature: "F-0001", environment: "dev", repositories: ["backend"] }],
+    [
+      "send-to-environment",
+      { feature: "F-0001", environment: "dev", repositories: ["backend"] },
+      { type: "user" },
+    ],
+  ],
+  [
+    "planAction",
+    ["merge-stack-next", { feature: "F-0001", repositories: ["repo-backend"] }],
+    ["merge-stack-next", { feature: "F-0001", repositories: ["repo-backend"] }, { type: "user" }],
+  ],
+  [
+    "planAction",
+    ["rebase-stack-child", { feature: "F-0001", repository: "repo-backend", branch: "feat-b" }],
+    [
+      "rebase-stack-child",
+      { feature: "F-0001", repository: "repo-backend", branch: "feat-b" },
+      { type: "user" },
+    ],
+  ],
+  [
+    "planAction",
+    ["delete-branches", { repository: "backend", branches: ["feature/old", "bug/older"] }],
+    [
+      "delete-branches",
+      { repository: "backend", branches: ["feature/old", "bug/older"] },
+      { type: "user" },
+    ],
+  ],
+  [
+    "planAction",
+    ["restore-branch", { repository: "backend", branch: "feature/old", sha: "a".repeat(40) }],
+    [
+      "restore-branch",
+      { repository: "backend", branch: "feature/old", sha: "a".repeat(40) },
+      { type: "user" },
+    ],
+  ],
+  ["confirmPlan", ["plan-1"], ["plan-1", { by: "user" }]],
+  ["confirmPlan", ["plan-1", null], ["plan-1", { by: "user" }]],
+  ["confirmPlan", ["plan-1", 3], ["plan-1", { by: "user", count: 3 }]],
+  ["approveAction", ["action-1"], ["action-1"]],
+  ["overrideGuard", ["action-1"], ["action-1"]],
+  ["rejectAction", ["action-1"], ["action-1"]],
+  ["listActionConflicts", [], [undefined]],
+  ["listActionConflicts", [null], [undefined]],
+  ["listActionConflicts", [" action-1 "], ["action-1"]],
+  ["listConflictDetails", [], [undefined]],
+  ["listConflictDetails", [null], [undefined]],
+  ["listConflictDetails", [" action-1 "], ["action-1"]],
+  ["abortConflict", ["action-1"], ["action-1", undefined, { type: "user" }]],
+  ["abortConflict", ["action-1", null], ["action-1", undefined, { type: "user" }]],
+  ["abortConflict", ["action-1", "repo-backend"], ["action-1", "repo-backend", { type: "user" }]],
+  ["listActivity", [], [undefined]],
+  ["listActivity", [null], [undefined]],
+  ["listActivity", ["2026-11-10T11:00:00+02:00"], ["2026-11-10T09:00:00.000Z"]],
+  ["getApprovalOverrides", [], []],
+  [
+    "updateApprovalOverrides",
+    [{ byRepository: { "repo-backend": "self" }, byKind: { "test-noop": null } }],
+    [{ byRepository: { "repo-backend": "self" }, byKind: { "test-noop": null } }],
+  ],
+  // Spec 021: the user's own reads behind Cleanup's delete and restore.
+  ["checkBranchDeletions", [" backend "], ["backend"]],
+  ["listDeletedBranches", [], [undefined]],
+  ["listDeletedBranches", [null], [undefined]],
+  ["listDeletedBranches", ["acme/backend"], ["acme/backend"]],
+];
 
-const FAILURE_CASES = [...ORGANISE_CASES, ...WORKSPACE_CASES, ...SETTINGS_CASES];
+const CASES = [
+  ...READ_CASES,
+  ...WORKSPACE_CASES,
+  ...SETTINGS_CASES,
+  ...ORGANISE_CASES,
+  ...ACTION_CASES,
+];
+
+const FAILURE_CASES = [...ORGANISE_CASES, ...WORKSPACE_CASES, ...SETTINGS_CASES, ...ACTION_CASES];
 
 const WRITE_METHODS = [...new Set(FAILURE_CASES.map(([method]) => method))];
 
@@ -329,7 +423,8 @@ describe("tracker IPC contract", () => {
 
   it("names each channel tracker:<method> and each RendererApi method tracker<Method>", () => {
     const channels = INVOKE_CHANNELS as Record<string, string>;
-    const methods = [...TRACKER_IPC_METHODS, "refresh"];
+    // takeOpenApproval answers from main's own state (a clicked notification), never the core's.
+    const methods = [...TRACKER_IPC_METHODS, "refresh", "takeOpenApproval"];
 
     for (const method of methods) {
       expect(channels[`tracker${capitalized(method)}`]).toBe(`tracker:${method}`);
@@ -463,6 +558,28 @@ describe("tracker handlers", () => {
     ["getChangeSet", [undefined, "feature/wallet"], "id"],
     ["getBranchPresence", ["repo-backend", "feature/wallet", ""], "environment"],
     ["getChangeSetWithPresence", ["repo-backend", 3, "uat"], "branch"],
+    // P4 (PT's cases).
+    ["listActions", ["pending"], "state"],
+    ["getAction", ["  "], "actionId"],
+    ["getPlan", [42], "planId"],
+    ["planAction", ["", {}], "kind"],
+    ["planAction", ["test-noop", { repository: "backend", force: true }], "target.force"],
+    ["confirmPlan", [undefined], "planId"],
+    ["confirmPlan", ["plan-1", "three"], "count"],
+    ["confirmPlan", ["plan-1", 2.5], "count"],
+    ["approveAction", [""], "actionId"],
+    ["overrideGuard", [null], "actionId"],
+    ["rejectAction", [7], "actionId"],
+    ["listActionConflicts", [""], "actionId"],
+    ["listConflictDetails", [""], "actionId"],
+    ["abortConflict", [""], "actionId"],
+    ["abortConflict", ["action-1", 42], "repositoryId"],
+    ["listActivity", ["yesterday"], "since"],
+    ["checkBranchDeletions", [undefined], "repository"],
+    ["checkBranchDeletions", ["  "], "repository"],
+    ["listDeletedBranches", [42], "repository"],
+    ["updateApprovalOverrides", [{ byKind: { "test-noop": "always" } }], "byKind.test-noop"],
+    ["updateApprovalOverrides", [{ global: "self" }], "global"],
   ] as Array<[ServiceMethod, unknown[], string]>)(
     "%s rejects bad input %j as a validation error without calling the service",
     async (method, input, field) => {
@@ -765,6 +882,90 @@ describe("tracker handlers", () => {
     expect(result).toEqual({ ok: true, value: check });
   });
 
+  describe("actions", () => {
+    it("confirms as the user whatever else the renderer sends, so a window can't pose as an agent", async () => {
+      const fake = createFakeService();
+      const confirm = handlersFor(fake).confirmPlan;
+
+      await confirm("plan-1", 2);
+      // Anything but a count is refused, never passed on as who confirms.
+      const posing = await confirm("plan-1", { by: "agent", agentName: "claude" });
+
+      expect(posing).toMatchObject({ ok: false });
+      expect(fake.calls.get("confirmPlan")).toEqual([["plan-1", { by: "user", count: 2 }]]);
+    });
+
+    it("plans as the user whatever else the renderer sends", async () => {
+      const fake = createFakeService();
+
+      await dispatch(trackerFor(fake), "planAction", [
+        "test-noop",
+        {},
+        { type: "agent", name: "claude" },
+      ]);
+
+      expect(fake.calls.get("planAction")).toEqual([["test-noop", {}, { type: "user" }]]);
+    });
+
+    it("plans a delete and a restore as the user, never as the agent a renderer claims to be", async () => {
+      const fake = createFakeService();
+      const agent = { type: "agent", name: "claude" };
+
+      await dispatch(trackerFor(fake), "planAction", [
+        "delete-branches",
+        { repository: "backend", branches: ["feature/old"] },
+        agent,
+      ]);
+      await dispatch(trackerFor(fake), "planAction", [
+        "restore-branch",
+        { repository: "backend", branch: "feature/old" },
+        agent,
+      ]);
+
+      expect(fake.calls.get("planAction")).toEqual([
+        ["delete-branches", { repository: "backend", branches: ["feature/old"] }, { type: "user" }],
+        ["restore-branch", { repository: "backend", branch: "feature/old" }, { type: "user" }],
+      ]);
+    });
+
+    it("passes nothing but the repo on to the deletion reads, whatever else the renderer sends", async () => {
+      const fake = createFakeService();
+      const agent = { type: "agent", name: "claude" };
+
+      await dispatch(trackerFor(fake), "checkBranchDeletions", ["backend", agent]);
+      await dispatch(trackerFor(fake), "listDeletedBranches", ["backend", agent]);
+
+      expect(fake.calls.get("checkBranchDeletions")).toEqual([["backend"]]);
+      expect(fake.calls.get("listDeletedBranches")).toEqual([["backend"]]);
+    });
+
+    it("aborts a conflict as the user whatever else the renderer sends", async () => {
+      const fake = createFakeService();
+
+      await dispatch(trackerFor(fake), "abortConflict", [
+        "action-1",
+        "repo-backend",
+        { type: "agent", name: "claude" },
+      ]);
+
+      expect(fake.calls.get("abortConflict")).toEqual([
+        ["action-1", "repo-backend", { type: "user" }],
+      ]);
+    });
+
+    it("maps a refused approval to a conflict with its message", async () => {
+      const failure = new ConflictError(
+        "This action rewrites a teammate branch: override the guard.",
+      );
+
+      const result = await dispatch(trackerFor(createFakeService(failure)), "approveAction", [
+        "action-1",
+      ]);
+
+      expect(result).toEqual({ ok: false, error: { kind: "conflict", message: failure.message } });
+    });
+  });
+
   it("answers an unavailable Tracker (store won't open) as other, with the store's reason", async () => {
     const tracker = createUnavailableTracker("database disk image is malformed", "en");
 
@@ -956,6 +1157,13 @@ describe("no tracker answer carries a stored token (real store)", () => {
     handle = await openTrackerService({
       platform: process.platform,
       home,
+      // The real open, with PT's test kind (the index's one executor, which writes nothing): it
+      // plans and runs with no repo, git or network.
+      open: (options) =>
+        TrackerService.open({
+          ...options,
+          testing: { actionExecutors: new Map([["test-noop", testNoopExecutor]]) },
+        }),
       createScheduler: () => ({
         start: () => undefined,
         requestRefresh: () => Promise.resolve({ outcome: "not-running", results: [] }),
@@ -969,6 +1177,61 @@ describe("no tracker answer carries a stored token (real store)", () => {
   afterAll(async () => {
     await handle?.dispose();
     await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+
+  /** Waits for the action's run to end; the test kind's run is a resolved promise. */
+  const finished = async (actionId: string): Promise<void> => {
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      const result = (await dispatch(handle, "getAction", [actionId])) as TrackerResult<{
+        state: string;
+      }>;
+      if (result.ok && result.value.state !== "running") return;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    throw new Error(`action ${actionId} is still running`);
+  };
+
+  // What jarvisd's socket carries is JSON: a plan, an action and the activity log must survive it
+  // unchanged (no undefined field, no Date, no Map).
+  it("answers a plan, its action and the activity log as JSON values", async () => {
+    const plan = (await dispatch(handle, "planAction", ["test-noop"])) as TrackerResult<{
+      planId: string;
+    }>;
+    if (!plan.ok) throw new Error(JSON.stringify(plan.error));
+    const confirmed = (await dispatch(handle, "confirmPlan", [
+      plan.value.planId,
+    ])) as TrackerResult<{
+      actionId: string;
+    }>;
+    if (!confirmed.ok) throw new Error(JSON.stringify(confirmed.error));
+    const { actionId } = confirmed.value;
+    await finished(actionId);
+
+    const answers = [
+      plan,
+      confirmed,
+      await dispatch(handle, "getPlan", [plan.value.planId]),
+      await dispatch(handle, "getAction", [actionId]),
+      await dispatch(handle, "listActions", []),
+      await dispatch(handle, "listActivity", []),
+      await dispatch(handle, "getApprovalOverrides", []),
+      await dispatch(handle, "listConflictDetails", [actionId]),
+    ];
+    for (const answer of answers) {
+      expect(answer).toMatchObject({ ok: true });
+      expect(JSON.parse(JSON.stringify(answer))).toStrictEqual(answer);
+    }
+    expect(await dispatch(handle, "getAction", [actionId])).toMatchObject({
+      ok: true,
+      value: { actionId, state: "succeeded", confirmedBy: { type: "user" } },
+    });
+    const activity = (await dispatch(handle, "listActivity", [])) as TrackerResult<
+      Array<{ actionId: string; toState: string }>
+    >;
+    if (!activity.ok) throw new Error(JSON.stringify(activity.error));
+    expect(
+      activity.value.filter((entry) => entry.actionId === actionId).map(({ toState }) => toState),
+    ).toEqual(["approved", "running", "succeeded"]);
   });
 
   it("is in none of the read answers about profiles, repos, settings, features and status", async () => {
@@ -1002,6 +1265,10 @@ describe("no tracker answer carries a stored token (real store)", () => {
     );
     const [first, second] = value<Array<{ name: string }>>(await call("listEnvironments", []));
     if (first === undefined || second === undefined) throw new Error("expected two environments");
+    // P4: a plan the user confirms, which runs at once (PT's test kind changes nothing).
+    const plan = value<{ planId: string }>(await call("planAction", ["test-noop"]));
+    const action = value<{ actionId: string }>(await call("confirmPlan", [plan.planId]));
+    await finished(action.actionId);
 
     const reads: Array<[string, unknown[]]> = [
       ["getSettings", []],
@@ -1054,6 +1321,24 @@ describe("no tracker answer carries a stored token (real store)", () => {
       ["acceptSuggestion", [1]],
       ["dismissSuggestion", [1]],
       ["archiveFeature", [feature.id]],
+      // P4: plans, actions, conflicts, the activity log, the overrides and the cleanup reads.
+      ["listActions", []],
+      ["getAction", [action.actionId]],
+      ["getPlan", [plan.planId]],
+      ["planAction", ["test-noop"]],
+      ["listActionConflicts", []],
+      ["listConflictDetails", [action.actionId]],
+      ["listActivity", []],
+      ["getApprovalOverrides", []],
+      ["updateApprovalOverrides", [{ byRepository: { [repo.id]: "self" } }]],
+      ["checkBranchDeletions", [repo.id]],
+      ["listDeletedBranches", []],
+      // The action already ran: nothing waits for a decision, and it kept no conflict.
+      ["confirmPlan", [plan.planId]],
+      ["approveAction", [action.actionId]],
+      ["overrideGuard", [action.actionId]],
+      ["rejectAction", [action.actionId]],
+      ["abortConflict", [action.actionId]],
     ];
     // These read the real store and status run, so each must succeed, not only stay token-free.
     const mustSucceed = new Set([
@@ -1076,9 +1361,25 @@ describe("no tracker answer carries a stored token (real store)", () => {
       "releaseHold",
       "createFeature",
       "archiveFeature",
+      "listActions",
+      "getAction",
+      "getPlan",
+      "planAction",
+      "listActionConflicts",
+      "listConflictDetails",
+      "listActivity",
+      "getApprovalOverrides",
+      "updateApprovalOverrides",
     ]);
     // No branch to link and no suggestion to decide, so these answer not-found.
     const notFound = new Set(["link", "unlink", "acceptSuggestion", "dismissSuggestion"]);
+    const conflicts = new Set([
+      "confirmPlan",
+      "approveAction",
+      "overrideGuard",
+      "rejectAction",
+      "abortConflict",
+    ]);
     // Every read but listGhAccounts, which runs the real `gh` (and never reads a token).
     expect(new Set(reads.map(([method]) => method))).toEqual(
       new Set([
@@ -1100,6 +1401,7 @@ describe("no tracker answer carries a stored token (real store)", () => {
         "acceptSuggestion",
         "dismissSuggestion",
         "archiveFeature",
+        ...ACTION_CASES.map(([method]) => method),
       ]),
     );
     for (const [method, args] of reads) {
@@ -1107,6 +1409,9 @@ describe("no tracker answer carries a stored token (real store)", () => {
       if (mustSucceed.has(method)) expect(result, method).toMatchObject({ ok: true });
       if (notFound.has(method)) {
         expect(result, method).toMatchObject({ ok: false, error: { kind: "not-found" } });
+      }
+      if (conflicts.has(method)) {
+        expect(result, method).toMatchObject({ ok: false, error: { kind: "conflict" } });
       }
       const answer = JSON.stringify(result);
       expect(answer, method).not.toContain(STORED_TOKEN);

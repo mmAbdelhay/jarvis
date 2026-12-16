@@ -41,10 +41,14 @@ describe("runMigrations", () => {
   });
 
   afterEach(async () => {
-    if (database.isOpen) {
-      database.close();
+    // rm runs even when beforeEach failed before the database opened.
+    try {
+      if (database?.isOpen === true) {
+        database.close();
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
-    await rm(root, { recursive: true, force: true });
   });
 
   it("applies every migration in order on a fresh database and records it", () => {

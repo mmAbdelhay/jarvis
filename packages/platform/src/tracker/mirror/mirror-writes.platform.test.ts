@@ -86,8 +86,11 @@ describe("the mirror write layer's platform option", { timeout: 60_000 }, () => 
   });
 
   afterAll(async () => {
-    await rm(workspace, { recursive: true, force: true });
-    await fixture.dispose();
+    try {
+      await fixture?.dispose();
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
   });
 
   it("passes the given platform to every timed git run", async () => {

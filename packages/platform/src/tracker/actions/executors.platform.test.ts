@@ -307,8 +307,11 @@ describe("the action executors' platform option", { timeout: 60_000 }, () => {
   });
 
   afterAll(async () => {
-    await rm(workspace, { recursive: true, force: true });
-    await fixture.dispose();
+    try {
+      await fixture?.dispose();
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
   });
 
   it("passes the given platform to every timed git run of a send, its continue and a rebase", async () => {

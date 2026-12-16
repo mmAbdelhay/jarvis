@@ -88,8 +88,11 @@ describe("trial merge and unrelated commits on a mirror", () => {
   });
 
   afterAll(async () => {
-    await fixture.dispose();
-    await rm(workspace, { recursive: true, force: true });
+    try {
+      await fixture?.dispose();
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
   });
 
   const tip = (branch: string) => runGit([`--git-dir=${mirror}`, "rev-parse", branch]);

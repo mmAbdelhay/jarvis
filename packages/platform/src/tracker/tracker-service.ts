@@ -1,6 +1,8 @@
-import { existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { existsSync, realpathSync } from "node:fs";
+import { realpath } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 
@@ -12,8 +14,25 @@ import type {
   AccountProfile,
   AccountProfileInput,
   AccountProfileUpdate,
+  Action,
+  ActionApprover,
+  ActionConflictDetails,
+  ActionConflictSummary,
+  ActionEvent,
+  ActionKind,
+  ActionOutcome,
+  ActionPlan,
+  ActionPrecondition,
+  ActionPrePushSha,
+  ActionRequester,
   ActionState,
+  ActionStep,
+  ActionTarget,
+  ActivityEntry,
   AppSettings,
+  ApprovalOverrides,
+  ApprovalOverridesUpdate,
+  BranchDeletionCheck,
   BranchPresence,
   BranchTrackingResult,
   ChangeSet,
@@ -21,6 +40,7 @@ import type {
   CleanupFilter,
   CleanupItem,
   ConflictMessages,
+  DeletedBranch,
   Environment,
   EnvironmentComparison,
   EnvironmentComparisonFilter,
@@ -46,6 +66,7 @@ import type {
   MirrorSyncResult,
   NeedsAttentionItem,
   OpenSuggestion,
+  PlanConfirmation,
   PullRequest,
   PullRequestFilter,
   RepoEnvironmentBranch,
@@ -60,6 +81,7 @@ import type {
   RepositorySyncStatus,
   RepositoryUpdate,
   RepositoryUpdateResult,
+  ResolvedActionTarget,
   ReusedManualMember,
   StatusRunResult,
   SuggestionListFilter,
@@ -74,18 +96,35 @@ import type {
   WorkspaceScope,
 } from "@jarvis/core/tracker";
 
+import type { ForcePushGuardInput, ForcePushGuardResult } from "@jarvis/core/tracker";
+
 import {
   accountProfileInputSchema,
   accountProfileUpdateSchema,
+  actionIdSchema,
+  actionKindSchema,
+  actionOutcomeSchema,
+  actionRequesterSchema,
+  actionStateSchema,
+  actionTargetSchema,
+  activitySinceSchema,
+  addMilliseconds,
+  APPROVAL_LIFETIME_MILLISECONDS,
   appSettingsUpdateSchema,
+  approvalOverridesUpdateSchema,
+  assertTransition,
+  branchNameSchema,
   cleanupFilterSchema,
   compareEnvironments as compareFeatureCells,
   ConflictError,
+  DELETE_BRANCHES_KIND,
+  describeRefusal,
   entityIdSchema,
   environmentComparisonFilterSchema,
   environmentListSchema,
   environmentNameSchema,
   environmentPairSchema,
+  evaluateForcePush,
   featureEditSchema,
   featureFilterSchema,
   featureInputSchema,
@@ -93,12 +132,16 @@ import {
   fitSnapshotStatus,
   GhError,
   holdNoteSchema,
+  isUserOnlyActionKind,
   labelSchema,
   matrixFilterSchema,
   memberLinkOptionsSchema,
   memberReferenceSchema,
   memberRoleInputSchema,
   NotFoundError,
+  OPEN_ACTION_STATES,
+  PLAN_LIFETIME_MILLISECONDS,
+  planConfirmationSchema,
   profileTokenSchema,
   pullRequestFilterSchema,
   quoteForMessage,
@@ -106,8 +149,11 @@ import {
   repositoryInputSchema,
   repositoryReferenceSchema,
   repositoryUpdateSchema,
+  RESTORE_BRANCH_KIND,
+  resolveApprovalMode,
   ServiceClosedError,
   SettingsValidationError,
+  staleReason,
   StoreNotFoundError,
   suggestionIdSchema,
   suggestionListFilterSchema,
@@ -115,6 +161,7 @@ import {
   TokenUnavailableError,
   trackedBranchListOptionsSchema,
   trackedBranchNameSchema,
+  USER_ONLY_REFUSAL,
   workspaceNameSchema,
   workspaceReadScopeSchema,
   workspaceReferenceSchema,
@@ -128,23 +175,66 @@ import { listGhAccounts as readGhAccounts } from "./accounts/gh.js";
 import { profileTokenKey } from "./accounts/secret-store.js";
 import type { SecretStore } from "./accounts/secret-store.js";
 import { resolveProfileToken } from "./accounts/token.js";
+import {
+  ActionFailedWithOutcome,
+  describeActionFailure,
+  sanitizeActionOutcome,
+} from "./actions/action-failure.js";
+import type {
+  ActionTools,
+  BranchDeletion,
+  BranchHeadMove,
+  BranchRestore,
+  ConflictReference,
+  NewKeptConflict,
+  PlannedDeletionResult,
+  PlannedRestoreResult,
+  TrackerCopy,
+  TrackerCopyLink,
+  WorktreeCommitter,
+  WorktreeSession,
+} from "./actions/action-tools.js";
+import { continuedConflictOf } from "./actions/continue-conflict.js";
+import {
+  judgeDeletion,
+  plannedDeletionCount,
+  readDeletionFacts,
+} from "./actions/delete-branches.js";
+import {
+  type ActionBranch,
+  type ActionExecutor,
+  type ActionExecutorRegistry,
+  type ActionPlanDraft,
+  productionActionExecutors,
+} from "./actions/executors.js";
+import { deletePlannedBranch, restoreDeletedBranch } from "./actions/guarded-delete.js";
+import {
+  type PlannedPush,
+  pushPlannedBranch,
+  pushRewrittenBranch,
+} from "./actions/guarded-push.js";
+import { isKeptWorktreeUnchanged } from "./actions/kept-worktree.js";
+import { parseActionWorktreeId, sweepOrphanWorktrees } from "./actions/worktree-sweep.js";
 import { gitSupportsReftable } from "./git/installation.js";
 import { GitError, runGit } from "./git/run.js";
 import { parseGitVersion } from "./git/version.js";
 import { createGitHubClient } from "./github/client.js";
-import type { GitHubClient } from "./github/client.js";
+import type { GitHubClient, GitHubPullRequest } from "./github/client.js";
 import {
   activeRateLimitReset,
   cancelledSyncResult,
   emptySyncCounts,
   PULL_REQUEST_HEAD_FETCH_TIMEOUT_MILLISECONDS,
+  recordOpenedPullRequest,
   syncRepositoryPullRequests,
 } from "./github/sync.js";
 import { createChangeSetCache, runGrouping } from "./grouping/run-grouping.js";
 import { trackRepositoryBranches } from "./identity/branch-tracking.js";
 import { type ChangeSetRequest, computeChangeSet } from "./identity/change-set.js";
+import { decideBranchForkPoint, readEnvironmentLines } from "./identity/fork-point.js";
 import { findBranchPresence } from "./identity/presence.js";
-import { CommitReadError } from "./mirror/commit-reads.js";
+import { CommitReadError, findMissingCommits } from "./mirror/commit-reads.js";
+import { type DeletedBranchRef, listDeletedBranchRefs } from "./mirror/mirror-delete.js";
 import { MirrorError } from "./mirror/mirror-errors.js";
 import {
   assertMirrorRemote,
@@ -156,17 +246,40 @@ import {
   getMirrorRemote,
   INITIAL_FETCH_TIMEOUT_MILLISECONDS,
   isMirrorHealthy,
+  listCommitAuthorsNotIn,
   listMirrorBranches,
   MirrorRemoteMismatchError,
   mirrorPath,
+  readMirrorBranchSha,
   updateMirrorCommitter,
   withHookCheckScope,
 } from "./mirror/mirror-git.js";
+import { readRemoteBranchSha } from "./mirror/mirror-push.js";
+import {
+  assertWorktreeOfMirror,
+  createWorktree,
+  removeOrphanWorktreeDirectory,
+  removeWorktree,
+} from "./mirror/mirror-worktree.js";
 import { CommandError, runCommand } from "./process/run-command.js";
 import type { CommandRunner } from "./process/run-command.js";
 import { getAccessCheck, recordAccessCheck } from "./settings/access-checks.js";
 import * as accountProfiles from "./settings/account-profiles.js";
+import {
+  type ActionConflict,
+  closeActionConflict,
+  getActionConflict,
+  insertActionConflict,
+  listActionConflicts,
+  listKeptWorktreeNames,
+  listOpenActionConflicts,
+  settleConflictedAction,
+  toConflictDetails,
+  toConflictSummary,
+} from "./settings/action-conflicts.js";
+import * as actionStore from "./settings/actions.js";
 import { readAppSettings, writeAppSettings } from "./settings/app-settings.js";
+import { readApprovalOverrides, writeApprovalOverrides } from "./settings/approval-modes.js";
 import * as environments from "./settings/environments.js";
 import * as featureMembers from "./settings/feature-members.js";
 import type { MemberWrite } from "./settings/feature-members.js";
@@ -186,8 +299,11 @@ import { clearRateLimitReset, getRepositorySyncStatus } from "./settings/reposit
 import { readStatusSnapshot, writeStatusSnapshot } from "./settings/status-snapshot.js";
 import {
   getTrackedBranch,
+  listForkPointStates,
   listTrackedBranches as readTrackedBranches,
+  markTrackedBranchesDeleted,
   type TrackedBranchListOptions,
+  writeTrackedBranchSightings,
 } from "./settings/tracked-branches.js";
 import { inTransaction } from "./settings/transaction.js";
 import * as workspaces from "./settings/workspaces.js";
@@ -222,15 +338,22 @@ export interface TrackerServiceOptions {
    * launch (023). Left unset, status reads stay read-only on the store.
    */
   keepStatusSnapshot?: boolean;
-  // P4: PT's `recoverInterruptedActions` and `testing.actionExecutors` (l.341-346, 360-361) come with actions.
+  /**
+   * The app: the one process that runs actions. On open, an action still `running` had its run
+   * cut short (a crash or a kill), so it becomes `failed`. Left unset, an open never fails a run
+   * another process may have in hand.
+   */
+  recoverInterruptedActions?: boolean;
   /** For tests only; never set these in the app. */
   testing?: {
     /** Replaces the account check's real `git ls-remote`. */
     listRemote?: (remoteUrl: string) => Promise<RemoteOutcome>;
     /** Replaces a repo's effective remote for mirror syncs, so tests can clone local bare repos. */
     mirrorRemoteUrl?: (repository: Repository) => string;
-    /** The clock GitHub syncs and rate-limit waits read. */
+    /** The clock GitHub syncs, rate-limit waits and action expiry read. */
     now?: () => Date;
+    /** Replaces the action kinds the app registers, e.g. to add a kind that fails on purpose. */
+    actionExecutors?: ActionExecutorRegistry;
   };
 }
 
@@ -252,8 +375,13 @@ interface ServiceDependencies {
   mirrorRemoteUrl: ((repository: Repository) => string) | undefined;
   now: () => Date;
   keepStatusSnapshot: boolean;
+  actionExecutors: ActionExecutorRegistry;
   /** `<dataDirectory>/mirrors`: every mirror lives directly inside it. */
   mirrorsRoot: string;
+  /** `<dataDirectory>/worktrees`: each action's temporary worktrees, removed after its run. */
+  worktreesRoot: string;
+  /** Paths no action error or outcome may show: the data directory, home and temp. */
+  privatePaths: readonly string[];
 }
 
 /** What a mirror sync works from, read from the store before any git runs. */
@@ -390,14 +518,159 @@ const MIRRORS_DIRECTORY = "mirrors";
 /** The pasted-token file inside the data directory (D4). */
 const SECRETS_FILE = "secrets.json";
 
-// P4: PT imports this from actions/state-machine.ts (every state an action can still leave). Until
-// actions are ported, the same four states, so a workspace delete already refuses open actions.
-const OPEN_ACTION_STATES: readonly ActionState[] = [
-  "awaiting-approval",
-  "approved",
-  "running",
-  "conflict",
+const WORKTREES_DIRECTORY = "worktrees";
+
+const INTERRUPTED_ACTION_MESSAGE =
+  "The app stopped while this ran; check GitHub for what was pushed or opened before trying again.";
+
+const INTERRUPTED_CONFLICT_MESSAGE =
+  "The app stopped mid-run; the conflict is kept, continue or abort it.";
+
+const isOpenConflict = ({ state }: Pick<ActionConflict, "state">): boolean => state === "open";
+
+// Each spelling of a path a message could carry: as given, absolute, and with symlinks resolved.
+const pathSpellings = (path: string): string[] => {
+  const spellings = [path, resolve(path)];
+  try {
+    spellings.push(realpathSync(path));
+  } catch {
+    // Not there (yet): the other spellings stand.
+  }
+  return spellings;
+};
+
+const sameBranchRef = (first: ActionBranch, second: ActionBranch): boolean =>
+  first.repositoryId === second.repositoryId && first.branch === second.branch;
+
+const isStepOn = (step: ActionStep, branch: ActionBranch): boolean =>
+  step.repositoryId === branch.repositoryId && step.branch === branch.branch;
+
+const describeRefusals = (result: ForcePushGuardResult): string =>
+  `${result.branch} (${result.refusals.map(describeRefusal).join("; ")})`;
+
+const refusedPlanMessage = (plan: ActionPlan): string => {
+  const refused = plan.guard.filter(({ verdict }) => verdict === "refused").map(describeRefusals);
+  return `Plan ${plan.planId} would force-push ${refused.join(", ")}; the force-push guard refuses that with no override.`;
+};
+
+const confirmerOf = (confirmation: PlanConfirmation): ActionRequester =>
+  confirmation.by === "user"
+    ? { type: "user" }
+    : {
+        type: "agent",
+        ...(confirmation.agentName === undefined ? {} : { name: confirmation.agentName }),
+      };
+
+/** A new action for `plan`, `expired` until the caller says otherwise. */
+const newAction = (plan: ActionPlan, confirmedBy: ActionRequester, at: string): Action => ({
+  actionId: randomUUID(),
+  planId: plan.planId,
+  kind: plan.kind,
+  state: "expired",
+  requestedBy: plan.requestedBy,
+  confirmedBy,
+  approvedBy: null,
+  needsGuardOverride: plan.needsGuardOverride,
+  guardOverriddenAt: null,
+  createdAt: at,
+  updatedAt: at,
+  approvalExpiresAt: null,
+  decidedAt: null,
+  startedAt: null,
+  finishedAt: null,
+  outcome: null,
+  prePushShas: [],
+  error: null,
+});
+
+/** Every repo a draft touches, so none of them escapes the account list or its approval mode. */
+const draftRepositoryIds = (draft: ActionPlanDraft): string[] => [
+  ...new Set([
+    ...draft.repositoryIds,
+    ...draft.steps.flatMap(({ repositoryId }) =>
+      repositoryId === undefined ? [] : [repositoryId],
+    ),
+    ...draft.dependsOn.map(({ repositoryId }) => repositoryId),
+    ...draft.rewrites.map(({ repositoryId }) => repositoryId),
+    ...(draft.fastForwards ?? []).map(({ repositoryId }) => repositoryId),
+  ]),
 ];
+
+/** A branch the guard judges: rewritten, or only moved forward. */
+interface GuardedBranch extends ActionBranch {
+  fastForward: boolean;
+}
+
+/** Every branch a draft pushes, each as the guard must judge it. */
+const guardedBranches = (draft: ActionPlanDraft): GuardedBranch[] => [
+  ...draft.rewrites.map((rewrite) => ({ ...rewrite, fastForward: false })),
+  ...(draft.fastForwards ?? []).map((forward) => ({ ...forward, fastForward: true })),
+];
+
+/**
+ * A push the guard didn't judge would skip it, so a planner must list every pushed branch: in
+ * `rewrites`, or, for a push step marked `fastForward`, in `fastForwards`, never both.
+ */
+const assertPushesGuarded = (kind: string, draft: ActionPlanDraft): void => {
+  const forwards = draft.fastForwards ?? [];
+  const both = forwards.find((forward) =>
+    draft.rewrites.some((rewrite) => sameBranchRef(rewrite, forward)),
+  );
+  if (both !== undefined) {
+    throw new Error(
+      `The ${kind} planner listed ${both.branch} as both rewritten and fast-forwarded, so the guard can't tell which push it judges.`,
+    );
+  }
+  for (const step of draft.steps) {
+    // Screens and agents trust a note's role, so only a note may carry one.
+    if (step.note !== undefined && step.kind !== "note") {
+      throw new Error(`The ${kind} planner gave a ${step.kind} step a note role (${step.note}).`);
+    }
+    if (step.fastForward !== undefined && step.kind !== "push") {
+      throw new Error(`The ${kind} planner marked a ${step.kind} step as a fast-forward.`);
+    }
+    if (step.kind !== "push") {
+      continue;
+    }
+    const { repositoryId, branch } = step;
+    const fastForward = step.fastForward === true;
+    const listed = fastForward ? forwards : draft.rewrites;
+    if (
+      repositoryId === undefined ||
+      branch === undefined ||
+      !listed.some((entry) => sameBranchRef(entry, { repositoryId, branch }))
+    ) {
+      throw new Error(
+        `The ${kind} planner made a push step on ${branch ?? "no branch"} without listing it in ${fastForward ? "fastForwards" : "rewrites"}, so the force-push guard would skip it.`,
+      );
+    }
+  }
+};
+
+/**
+ * How the guard's verdict got worse since the plan was made, or undefined: a new refusal, or a
+ * teammate the plan didn't show the user and so no override can have covered.
+ */
+const guardWorsening = (
+  planned: readonly ForcePushGuardResult[],
+  now: readonly ForcePushGuardResult[],
+): string | undefined => {
+  const changes = now.flatMap((result) => {
+    if (result.verdict === "refused") {
+      return [`it would now refuse ${describeRefusals(result)}`];
+    }
+    if (result.verdict !== "teammate-branch") {
+      return [];
+    }
+    const before = planned.find((earlier) => sameBranchRef(earlier, result));
+    const known = new Set(before?.teammateAuthors.map((author) => author.toLowerCase()) ?? []);
+    const added = result.teammateAuthors.filter((author) => !known.has(author.toLowerCase()));
+    return added.length === 0 ? [] : [`${result.branch} now has work by ${added.join(", ")}`];
+  });
+  return changes.length === 0
+    ? undefined
+    : `The force-push guard's answer got worse: ${changes.join("; ")}. Make a new plan.`;
+};
 
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -583,7 +856,7 @@ const toSyncRun = (
  * The one facade for IPC handlers and MCP tools, so they can't behave differently. P1 and P2
  * surface: settings, profiles and tokens, the account check, repositories, environments,
  * workspaces, mirrors, GitHub sync, stored PRs, branch tracking, change identity, features,
- * grouping and status. P4 adds actions.
+ * grouping, status and actions (plan, confirm, approve, run, conflicts, branch cleanup).
  */
 export class TrackerService {
   readonly #database: DatabaseSync;
@@ -614,6 +887,13 @@ export class TrackerService {
   // Kept across skipped runs, which never reach the store's checks; a run that groups or fails clears it.
   #lastGroupingRefusal: string | undefined;
   #closed = false;
+  readonly #actionListeners = new Set<(event: ActionEvent) => void>();
+  // Runs started and not yet stored as finished, so a caller can wait for them before closing.
+  readonly #runningActions = new Map<string, Promise<void>>();
+  // Confirmations and approvals in flight, which may still start a run after the wait has begun.
+  readonly #startingActions = new Set<Promise<unknown>>();
+  #acceptingActions = true;
+  #tools: ActionTools | undefined;
 
   private constructor(database: DatabaseSync, dependencies: ServiceDependencies) {
     this.#database = database;
@@ -631,6 +911,7 @@ export class TrackerService {
     githubBaseUrl,
     baseEnvironment = process.env,
     keepStatusSnapshot = false,
+    recoverInterruptedActions = false,
     testing,
   }: TrackerServiceOptions): Promise<TrackerService> {
     return run(() => {
@@ -649,7 +930,7 @@ export class TrackerService {
         database.close();
         throw error;
       }
-      return new TrackerService(database, {
+      const service = new TrackerService(database, {
         platform,
         secretStore,
         commandRunner,
@@ -660,8 +941,21 @@ export class TrackerService {
         mirrorRemoteUrl: testing?.mirrorRemoteUrl,
         now: testing?.now ?? (() => new Date()),
         keepStatusSnapshot,
+        actionExecutors: testing?.actionExecutors ?? productionActionExecutors(),
         mirrorsRoot: join(dataDirectory, MIRRORS_DIRECTORY),
+        // Built once here; every worktree the service makes, keeps or sweeps lives directly in it.
+        worktreesRoot: join(dataDirectory, WORKTREES_DIRECTORY),
+        privatePaths: [dataDirectory, homedir(), tmpdir()].flatMap(pathSpellings),
       });
+      if (recoverInterruptedActions) {
+        try {
+          service.#failInterruptedActions();
+        } catch (error) {
+          service.close();
+          throw error;
+        }
+      }
+      return service;
     });
   }
 
@@ -1953,8 +2247,156 @@ export class TrackerService {
     );
   }
 
-  // P4: checkBranchDeletions and listDeletedBranches (PT tracker-service.ts:2264-2414) come with
-  // branch deletion.
+  /**
+   * **User only** (spec 021): whether each cleanup branch of `repo` could go in a delete plan now,
+   * and why not, with decision 3's refusals as `delete-branches` plans them. Reads the store and
+   * the mirror only. Never MCP.
+   */
+  async checkBranchDeletions(repo: string): Promise<BranchDeletionCheck[]> {
+    const repository = await this.#run(() =>
+      this.#requireRepositoryReference(parseInput(repositoryReferenceSchema, repo, "repo")),
+    );
+    const branches = (await this.#actionTools.listCleanup(repository.id)).map(
+      ({ branchName }) => branchName,
+    );
+    if (branches.length === 0) {
+      return [];
+    }
+    const facts = await readDeletionFacts(this.#actionTools, repository, branches);
+    return branches.map((branchName) => {
+      const verdict = judgeDeletion(facts, branchName);
+      return {
+        repositoryId: repository.id,
+        branchName,
+        refusal: verdict.deletable ? null : verdict.refusal,
+        activeFeatureMark: verdict.deletable ? verdict.deletion.activeFeatureMark : null,
+      };
+    });
+  }
+
+  /**
+   * **User only** (spec 021): branches the tracker deleted, newest first, from the activity log
+   * (SHA, who, when) and each mirror's restore points; one restored since is left out. A restore
+   * point the log doesn't explain (a branch found already gone) is listed without who and when.
+   * With `repository` (a label or `owner/name`), only its branches. Never MCP.
+   */
+  async listDeletedBranches(repository?: string): Promise<DeletedBranch[]> {
+    const { scope, actions, plans } = await this.#run(() => {
+      const only =
+        repository === undefined
+          ? undefined
+          : this.#requireRepositoryReference(
+              parseInput(repositoryReferenceSchema, repository, "repository"),
+            );
+      const stored = actionStore
+        .listActions(this.#database)
+        .filter(({ kind }) => kind === DELETE_BRANCHES_KIND || kind === RESTORE_BRANCH_KIND);
+      return {
+        scope: only === undefined ? repositories.listRepositories(this.#database) : [only],
+        actions: stored,
+        plans: new Map(
+          stored.flatMap(({ planId }) => {
+            const plan = actionStore.getPlan(this.#database, planId);
+            return plan === undefined ? [] : [[planId, plan] as const];
+          }),
+        ),
+      };
+    });
+    const refs = new Map<string, DeletedBranchRef[] | undefined>(
+      await Promise.all(
+        scope.map(async (each) => {
+          const mirror = await this.#run(() => this.#mirrorReadPlan(each));
+          try {
+            const kept = await this.#readFromMirror(mirror, () =>
+              listDeletedBranchRefs(mirror.path),
+            );
+            return [each.id, kept] as const;
+          } catch (error) {
+            if (error instanceof ServiceClosedError) {
+              throw error;
+            }
+            // No ready mirror: nothing to restore from, but the log still says what was deleted.
+            return [each.id, undefined] as const;
+          }
+        }),
+      ),
+    );
+    const restores = actions.flatMap((action) => {
+      const step = plans.get(action.planId)?.steps.find(({ kind }) => kind === "create-branch");
+      return action.kind === RESTORE_BRANCH_KIND &&
+        action.state === "succeeded" &&
+        step?.repositoryId !== undefined &&
+        step.branch !== undefined &&
+        step.sha !== undefined
+        ? [
+            {
+              repositoryId: step.repositoryId,
+              branch: step.branch,
+              sha: step.sha,
+              at: action.updatedAt,
+            },
+          ]
+        : [];
+    });
+    const isSame = (
+      left: { repositoryId: string; branch: string; sha: string },
+      right: { repositoryId: string; branch: string; sha: string },
+    ) =>
+      left.repositoryId === right.repositoryId &&
+      left.branch === right.branch &&
+      left.sha === right.sha;
+    const deleted: DeletedBranch[] = [];
+    const explained: Array<{ repositoryId: string; branch: string; sha: string }> = [];
+    for (const action of actions) {
+      if (action.kind !== DELETE_BRANCHES_KIND) {
+        continue;
+      }
+      const at = action.finishedAt ?? action.updatedAt;
+      for (const { repositoryId, branch, sha } of action.prePushShas) {
+        const repositoryInScope = scope.find(({ id }) => id === repositoryId);
+        if (sha === null || repositoryInScope === undefined) {
+          continue;
+        }
+        const entry = { repositoryId, branch, sha };
+        explained.push(entry);
+        if (restores.some((restore) => isSame(restore, entry) && restore.at >= at)) {
+          continue;
+        }
+        deleted.push({
+          ...entry,
+          repositoryLabel: repositoryInScope.label,
+          deletedAt: at,
+          deletedBy: action.confirmedBy,
+          actionId: action.actionId,
+          restorable:
+            refs.get(repositoryId)?.some((ref) => ref.branch === branch && ref.sha === sha) ===
+            true,
+        });
+      }
+    }
+    for (const each of scope) {
+      for (const ref of refs.get(each.id) ?? []) {
+        const entry = { repositoryId: each.id, branch: ref.branch, sha: ref.sha };
+        if (
+          explained.some((known) => isSame(known, entry)) ||
+          restores.some((restore) => isSame(restore, entry))
+        ) {
+          continue;
+        }
+        deleted.push({
+          ...entry,
+          repositoryLabel: each.label,
+          deletedAt: null,
+          deletedBy: null,
+          actionId: null,
+          restorable: true,
+        });
+      }
+    }
+    return deleted.sort((left, right) =>
+      (right.deletedAt ?? "").localeCompare(left.deletedAt ?? ""),
+    );
+  }
 
   /**
    * Two environments side by side (docs/07 §4), on each feature's rolled-up cell, from the kept
@@ -2028,7 +2470,507 @@ export class TrackerService {
     });
   }
 
-  // P4: approvals, plans, actions, conflicts and their events (PT tracker-service.ts:2488-2974).
+  /** Per-repo and per-kind overrides of `agentWriteApproval` (docs/05 "Who approves agent writes"). */
+  getApprovalOverrides(): Promise<ApprovalOverrides> {
+    return this.#run(() => readApprovalOverrides(this.#database, this.#overridableKinds()));
+  }
+
+  /** Sets each listed override, or clears it with `null`. Every repo id must exist. */
+  updateApprovalOverrides(update: ApprovalOverridesUpdate): Promise<ApprovalOverrides> {
+    return this.#run(() => {
+      const parsed = parseInput(approvalOverridesUpdateSchema, update);
+      return inTransaction(this.#database, () => {
+        for (const repositoryId of Object.keys(parsed.byRepository ?? {})) {
+          this.#requireRepository(repositoryId);
+        }
+        writeApprovalOverrides(this.#database, parsed);
+        return readApprovalOverrides(this.#database, this.#overridableKinds());
+      });
+    });
+  }
+
+  /**
+   * Plans what `kind` would do to `target` (docs/05 "Confirmation model"); nothing runs until
+   * `confirmPlan`. Reads the local mirrors, with no fetch and no GitHub call; a kind may also run a
+   * read-only `ls-remote` (send to environment checks its copy branch isn't on the remote). A plan
+   * the force-push guard refuses is still returned, with `refused`, so the user can see why.
+   */
+  async planAction(
+    kind: string,
+    target: ActionTarget = {},
+    requestedBy: ActionRequester = { type: "user" },
+  ): Promise<ActionPlan> {
+    this.#assertAcceptingActions();
+    const prepared = await this.#run(() => {
+      const kindName = parseInput(actionKindSchema, kind, "kind");
+      const executor = this.#requireExecutor(kindName);
+      const requester = parseInput(actionRequesterSchema, requestedBy, "requestedBy");
+      // Before anything is read: an agent learns nothing from planning a delete (spec 021).
+      if (isUserOnlyActionKind(kindName) && requester.type !== "user") {
+        throw new ConflictError(USER_ONLY_REFUSAL);
+      }
+      const parsedTarget = parseInput(actionTargetSchema, target, "target");
+      return { kind: kindName, executor, requester, ...this.#resolveActionTarget(parsedTarget) };
+    });
+    const now = this.#dependencies.now();
+    const draft = await prepared.executor.plan({
+      target: prepared.target,
+      repository: prepared.repository,
+      now,
+      tools: this.#actionTools,
+    });
+    assertPushesGuarded(prepared.kind, draft);
+    const preconditions = await this.#readBranchShas(draft.dependsOn);
+    const guardInputs = await this.#guardInputs(guardedBranches(draft), preconditions);
+    return this.#run(() => {
+      const guard = guardInputs.map(evaluateForcePush);
+      const createdAt = now.toISOString();
+      const plan: ActionPlan = {
+        planId: randomUUID(),
+        kind: prepared.kind as ActionKind,
+        target: prepared.target,
+        state: "planned",
+        steps: draft.steps.map((step) => {
+          const rewritten = guard.find((result) => isStepOn(step, result));
+          return step.kind === "push" && rewritten?.leaseSha != null
+            ? { ...step, leaseSha: rewritten.leaseSha }
+            : step;
+        }),
+        accounts: this.#planAccounts(draftRepositoryIds(draft)),
+        expectedConflicts: draft.expectedConflicts,
+        guard,
+        refused: guard.some(({ verdict }) => verdict === "refused"),
+        needsGuardOverride: guard.some(({ verdict }) => verdict === "teammate-branch"),
+        preconditions,
+        requestedBy: prepared.requester,
+        createdAt,
+        expiresAt: addMilliseconds(createdAt, PLAN_LIFETIME_MILLISECONDS),
+        ...(draft.executorData === undefined ? {} : { executorData: draft.executorData }),
+      };
+      actionStore.insertPlan(this.#database, plan);
+      return plan;
+    });
+  }
+
+  getPlan(planId: string): Promise<ActionPlan> {
+    return this.#run(() => this.#requirePlan(parseInput(actionIdSchema, planId, "planId")));
+  }
+
+  /**
+   * Confirms a plan, once. The branches it was made from are read again first: if one moved, or the
+   * plan is past `expiresAt`, the action is stored `expired` and nothing runs.
+   *
+   * The user's confirmation, or an agent's under `self` approval, starts the run and returns the
+   * action `running` without waiting for it: `getAction` and `onActionEvent` tell the outcome. An
+   * agent's under `user` approval, and any plan that rewrites a teammate's branch, returns it
+   * `awaiting-approval` for `approveAction` or `overrideGuard`.
+   */
+  confirmPlan(planId: string, confirmation: PlanConfirmation): Promise<Action> {
+    return this.#trackStart(this.#confirmPlan(planId, confirmation));
+  }
+
+  async #confirmPlan(planId: string, confirmation: PlanConfirmation): Promise<Action> {
+    this.#assertAcceptingActions();
+    const { plan, executor, confirmer, refusal } = await this.#run(() => {
+      const id = parseInput(actionIdSchema, planId, "planId");
+      const parsed = parseInput(planConfirmationSchema, confirmation, "confirmation");
+      const stored = this.#requirePlan(id);
+      // The plan stays open: only the user's own click may still confirm it.
+      if (
+        isUserOnlyActionKind(stored.kind) &&
+        (parsed.by !== "user" || stored.requestedBy.type !== "user")
+      ) {
+        throw new ConflictError(USER_ONLY_REFUSAL);
+      }
+      // The typed count (decision 5): a wrong one leaves the plan open to type again.
+      const expectedCount = plannedDeletionCount(stored);
+      if (
+        stored.kind === DELETE_BRANCHES_KIND &&
+        (expectedCount === undefined || parsed.by !== "user" || parsed.count !== expectedCount)
+      ) {
+        throw new SettingsValidationError(
+          "confirmation.count",
+          "Type the number of branches this plan deletes to confirm it",
+        );
+      }
+      if (stored.refused) {
+        // The first attempt is logged as an expired action, so the activity log shows why it stopped.
+        const message = refusedPlanMessage(stored);
+        const refused = inTransaction(this.#database, () => {
+          if (!actionStore.closePlan(this.#database, stored.planId, "expired")) {
+            return undefined;
+          }
+          const at = this.#dependencies.now().toISOString();
+          return actionStore.insertAction(this.#database, {
+            ...newAction(stored, confirmerOf(parsed), at),
+            decidedAt: at,
+            error: message,
+          });
+        });
+        return {
+          plan: stored,
+          executor: undefined,
+          confirmer: parsed,
+          refusal: { refused, message },
+        };
+      }
+      this.#assertPlanOpen(stored);
+      return {
+        plan: stored,
+        executor: this.#requireExecutor(stored.kind),
+        confirmer: parsed,
+        refusal: undefined,
+      };
+    });
+    if (refusal !== undefined || executor === undefined) {
+      if (refusal?.refused !== undefined) {
+        this.#emitAction(refusal.refused);
+      }
+      throw new ConflictError(refusal?.message ?? refusedPlanMessage(plan));
+    }
+    const current = await this.#readBranchShas(plan.preconditions);
+    const guardReason =
+      (await this.#guardRecheck(plan)) ?? (await this.#kindRecheck(plan, executor));
+    const action = await this.#run(() =>
+      inTransaction(this.#database, () => {
+        const now = this.#dependencies.now();
+        const at = now.toISOString();
+        const reason =
+          staleReason({
+            preconditions: plan.preconditions,
+            current,
+            expiresAt: plan.expiresAt,
+            now,
+          }) ?? guardReason;
+        if (
+          !actionStore.closePlan(
+            this.#database,
+            plan.planId,
+            reason === undefined ? "confirmed" : "expired",
+          )
+        ) {
+          // Another confirmation won the race; this throws with what it became.
+          this.#assertPlanOpen(this.#requirePlan(plan.planId));
+        }
+        // Checked again here: a shutdown may have begun while the branches were read.
+        this.#assertAcceptingActions();
+        const created = newAction(plan, confirmerOf(confirmer), at);
+        if (reason !== undefined) {
+          return actionStore.insertAction(this.#database, {
+            ...created,
+            decidedAt: at,
+            error: `The plan can no longer run. ${reason}`,
+          });
+        }
+        const approver = this.#approverFor(plan, confirmer);
+        if (approver === undefined) {
+          return actionStore.insertAction(this.#database, {
+            ...created,
+            state: "awaiting-approval",
+            approvalExpiresAt: addMilliseconds(at, APPROVAL_LIFETIME_MILLISECONDS),
+          });
+        }
+        actionStore.insertAction(this.#database, {
+          ...created,
+          state: "approved",
+          approvedBy: approver,
+          decidedAt: at,
+        });
+        return this.#beginRun(created.actionId, plan, current, at);
+      }),
+    );
+    if (action.state === "running") {
+      this.#launch(action, plan, executor);
+    }
+    this.#emitAction(action);
+    if (action.state === "awaiting-approval" && action.confirmedBy.type === "agent") {
+      this.#emitActionEvent({ type: "approval-requested", action });
+    }
+    return action;
+  }
+
+  /**
+   * **User only**: the user's own approval in the dashboard. No agent-facing path (MCP) may call it
+   * (docs/06). Re-checks the plan's branches and the request's 24-hour limit, then runs it as
+   * `confirmPlan` does. A teammate-branch action needs `overrideGuard` instead.
+   */
+  approveAction(actionId: string): Promise<Action> {
+    return this.#trackStart(this.#decideApproval(actionId, "approve"));
+  }
+
+  /**
+   * **User only**: the user's explicit override of the force-push guard's teammate-branch warning,
+   * which also approves and runs the action. Never reachable by an agent (docs/05, docs/06).
+   */
+  overrideGuard(actionId: string): Promise<Action> {
+    return this.#trackStart(this.#decideApproval(actionId, "override"));
+  }
+
+  /** **User only**: turns down an action awaiting approval. Nothing runs. */
+  async rejectAction(actionId: string): Promise<Action> {
+    const action = await this.#run(() => {
+      const id = parseInput(actionIdSchema, actionId, "actionId");
+      this.#expireOverdueApprovals();
+      this.#requireAction(id);
+      const at = this.#dependencies.now().toISOString();
+      return actionStore.transitionAction(this.#database, id, "awaiting-approval", "rejected", at, {
+        decidedAt: at,
+      });
+    });
+    this.#emitAction(action);
+    return action;
+  }
+
+  /**
+   * Aborts one part's kept conflict (docs/05 "Send to environment" step 3): removes its worktree,
+   * closes the record `aborted`, logs it, and settles the action once none of its parts is open.
+   * Local only, nothing is pushed, so there is no plan. The user can always abort; an agent only
+   * while the worktree is exactly as the conflict left it (spec 019 decision 2), and never a
+   * conflict a continue stopped on, which holds a person's earlier resolution. Refused while the
+   * owning run or a continue of that conflict is running. `repository` is a repo id, label or
+   * `owner/name`; undefined names the action's only open conflict. `requestedBy` is required: an
+   * agent must never pass as the user by omission.
+   */
+  async abortConflict(
+    actionId: string,
+    repository: string | undefined,
+    requestedBy: ActionRequester,
+  ): Promise<Action> {
+    this.#assertAcceptingActions();
+    const { conflict, requester } = await this.#run(() => {
+      const id = parseInput(actionIdSchema, actionId, "actionId");
+      const requester = parseInput(actionRequesterSchema, requestedBy, "requestedBy");
+      this.#requireAction(id);
+      if (repository === undefined) {
+        return { conflict: this.#requireOpenConflict(id, this.#onlyOpenConflictOf(id)), requester };
+      }
+      const reference = parseInput(repositoryReferenceSchema, repository, "repository");
+      const repositoryId = this.#requireRepositoryByIdOrReference(reference).id;
+      return { conflict: this.#requireOpenConflict(id, repositoryId), requester };
+    });
+    const mirror = await this.#run(() =>
+      this.#mirrorReadPlan(this.#requireRepository(conflict.repositoryId)),
+    );
+    await this.#withMirrorLock(conflict.repositoryId, async () => {
+      // Asked again under the lock: a continue holds it while it works in the worktree.
+      await this.#run(() => {
+        this.#requireOpenConflict(conflict.actionId, conflict.repositoryId);
+      });
+      if (requester.type === "agent") {
+        const fromContinue = await this.#run(
+          () => this.#requireAction(conflict.actionId).kind === "continue-conflict",
+        );
+        if (fromContinue) {
+          throw new ConflictError(
+            "This conflict stopped a continue, so its worktree holds an earlier resolution; only the user can abort it, in the app.",
+          );
+        }
+        if (
+          !(await isKeptWorktreeUnchanged(conflict, mirror.path, {
+            platform: this.#dependencies.platform,
+          }))
+        ) {
+          throw new ConflictError(
+            "The conflict's worktree changed since the conflict (someone worked on it), so only the user can abort it now, in the app.",
+          );
+        }
+      }
+      try {
+        await removeWorktree({
+          mirrorPath: mirror.path,
+          worktreesRoot: this.#dependencies.worktreesRoot,
+          path: conflict.worktreePath,
+          platform: this.#dependencies.platform,
+        });
+      } catch (error) {
+        // Paths and git output stay out of what agents read.
+        throw new ConflictError(
+          `The conflict's worktree can't be removed (${describeActionFailure(error, this.#dependencies.privatePaths)}); nothing was aborted.`,
+        );
+      }
+    });
+    const { label } = await this.#run(() => this.#requireRepository(conflict.repositoryId));
+    const by =
+      requester.type === "user"
+        ? "the user"
+        : `an agent${requester.name === undefined ? "" : ` (${requester.name})`}`;
+    const ended = await this.#run(() =>
+      inTransaction(this.#database, () => {
+        const at = this.#dependencies.now().toISOString();
+        closeActionConflict(this.#database, conflict.actionId, conflict.repositoryId, {
+          state: "aborted",
+          at,
+        });
+        actionStore.logActionEvent(this.#database, conflict.actionId, at, {
+          summary: `${label}: the conflict was aborted by ${by}.`,
+          details: [
+            `${label}: aborted the conflict on ${conflict.copyBranch}; nothing was pushed and its worktree is removed.`,
+          ],
+        });
+        return this.#settleIfDone(conflict.actionId, at) ?? this.#requireAction(conflict.actionId);
+      }),
+    );
+    this.#emitAction(ended);
+    return ended;
+  }
+
+  /** The repo of the action's one open conflict; refused with none, or with several to choose from. */
+  #onlyOpenConflictOf(actionId: string): string {
+    const open = listActionConflicts(this.#database, actionId).filter(isOpenConflict);
+    const [only] = open;
+    if (only === undefined) {
+      throw new ConflictError(`Action ${actionId} has no open conflict to abort.`);
+    }
+    if (open.length > 1) {
+      throw new SettingsValidationError(
+        "repository",
+        `Action ${actionId} has ${open.length} open conflicts; name the repo to abort`,
+      );
+    }
+    return only.repositoryId;
+  }
+
+  /**
+   * An action's conflicts, oldest first, or every open one when `actionId` is absent: the files,
+   * the picks left and the state. Never the worktree's path, so agents may read it.
+   */
+  listActionConflicts(actionId?: string): Promise<ActionConflictSummary[]> {
+    return this.#run(() => this.#conflictsOf(actionId).map(toConflictSummary));
+  }
+
+  /**
+   * As `listActionConflicts`, with each open conflict's worktree path so the user can open it.
+   * The user's own window only: never MCP.
+   */
+  listConflictDetails(actionId?: string): Promise<ActionConflictDetails[]> {
+    return this.#run(() => this.#conflictsOf(actionId).map(toConflictDetails));
+  }
+
+  #conflictsOf(actionId: string | undefined): ActionConflict[] {
+    if (actionId === undefined) {
+      return listOpenActionConflicts(this.#database);
+    }
+    const id = parseInput(actionIdSchema, actionId, "actionId");
+    this.#requireAction(id);
+    return listActionConflicts(this.#database, id);
+  }
+
+  /** The part's open conflict, or a ConflictError saying why it can't be continued or aborted. */
+  #requireOpenConflict(actionId: string, repositoryId: string): ActionConflict {
+    const conflict = getActionConflict(this.#database, actionId, repositoryId);
+    if (conflict === undefined) {
+      throw new ConflictError(`Action ${actionId} has no conflict in that repo.`);
+    }
+    if (conflict.state !== "open") {
+      throw new ConflictError(`That conflict of action ${actionId} is already ${conflict.state}.`);
+    }
+    const owner = this.#requireAction(actionId);
+    if (owner.state !== "conflict") {
+      throw new ConflictError(
+        `Action ${actionId} is still ${owner.state}; its conflicts can be aborted once it stops.`,
+      );
+    }
+    if (this.#runningContinueOf(actionId, repositoryId) !== undefined) {
+      throw new ConflictError(
+        `A continue of action ${actionId}'s conflict is running; wait for it to finish.`,
+      );
+    }
+    return conflict;
+  }
+
+  /** The id of a running continue of that conflict, if any. Needs an open store. */
+  #runningContinueOf(actionId: string, repositoryId: string): string | undefined {
+    return actionStore
+      .listActions(this.#database, "running")
+      .filter(({ kind }) => kind === "continue-conflict")
+      .find((running) => {
+        const plan = actionStore.getPlan(this.#database, running.planId);
+        const target = plan === undefined ? undefined : continuedConflictOf(plan);
+        return target?.actionId === actionId && target.repositoryId === repositoryId;
+      })?.actionId;
+  }
+
+  getAction(actionId: string): Promise<Action> {
+    return this.#run(() => {
+      const id = parseInput(actionIdSchema, actionId, "actionId");
+      this.#expireOverdueApprovals();
+      return this.#requireAction(id);
+    });
+  }
+
+  /** Newest first; `state` keeps only actions in it, e.g. the approval queue. */
+  listActions(state?: ActionState): Promise<Action[]> {
+    return this.#run(() => {
+      const wanted =
+        state === undefined ? undefined : parseInput(actionStateSchema, state, "state");
+      this.#expireOverdueApprovals();
+      return actionStore.listActions(this.#database, wanted);
+    });
+  }
+
+  /** The activity log, oldest first; `since` (ISO 8601) keeps entries at or after it. */
+  listActivity(since?: string): Promise<ActivityEntry[]> {
+    return this.#run(() => {
+      const from =
+        since === undefined ? undefined : parseInput(activitySinceSchema, since, "since");
+      this.#expireOverdueApprovals();
+      return actionStore.listActivity(this.#database, from);
+    });
+  }
+
+  /**
+   * Calls `listener` after each stored change of an action, and with `approval-requested` when an
+   * agent's action starts waiting for the user, so the app can notify. Returns the unsubscribe.
+   */
+  onActionEvent(listener: (event: ActionEvent) => void): () => void {
+    this.#actionListeners.add(listener);
+    return () => {
+      this.#actionListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Refuses every later plan, confirmation, approval and guard override, so a quit can wait for a
+   * fixed set of runs. A rejection still works: it starts nothing.
+   */
+  stopAcceptingActions(): void {
+    this.#acceptingActions = false;
+  }
+
+  /**
+   * Takes actions again after `stopAcceptingActions`: Jarvis's app paused them to hand the store
+   * to jarvisd, and the hand-over failed, so this process goes on as the one that runs actions.
+   */
+  resumeAcceptingActions(): void {
+    this.#acceptingActions = true;
+  }
+
+  /**
+   * Resolves once no action is running or about to start, e.g. before closing. Loops, since a
+   * confirmation in flight can start a run while it waits.
+   */
+  async waitForRunningActions(): Promise<void> {
+    while (this.#startingActions.size > 0 || this.#runningActions.size > 0) {
+      // Each pass waits on a new snapshot; the next only exists once this one settles.
+      // eslint-disable-next-line no-await-in-loop
+      await Promise.allSettled([...this.#startingActions, ...this.#runningActions.values()]);
+    }
+  }
+
+  #assertAcceptingActions(): void {
+    if (!this.#acceptingActions) {
+      throw new ConflictError("The tracker is shutting down; try again after it restarts.");
+    }
+  }
+
+  /** Keeps `starting` visible to `waitForRunningActions` until it settles. */
+  #trackStart<Result>(starting: Promise<Result>): Promise<Result> {
+    const tracked = starting.finally(() => {
+      this.#startingActions.delete(tracked);
+    });
+    this.#startingActions.add(tracked);
+    return tracked;
+  }
 
   /** Any write through it moves the store generation, so the kept status is dropped. */
   #run<Result>(work: () => Result): Promise<Result> {
@@ -2471,6 +3413,17 @@ export class TrackerService {
       );
     }
     return repository;
+  }
+
+  /**
+   * A repo by id, label or `owner/name`: the app names repos by id, so a label missing from its
+   * list never stands in for a narrower target. Needs an open store.
+   */
+  #requireRepositoryByIdOrReference(reference: string): Repository {
+    return (
+      repositories.getRepository(this.#database, reference) ??
+      this.#requireRepositoryReference(reference)
+    );
   }
 
   /** Every repo id in the repo list's order. Needs an open store. */
@@ -3119,6 +4072,16 @@ export class TrackerService {
     );
   }
 
+  /** Rejects as `#readFromMirror` does when the mirror isn't synced from the current remote. */
+  async #assertMirrorReady(mirror: MirrorReadPlan): Promise<void> {
+    const ready =
+      mirror.state?.lastSuccessAt !== undefined && (await this.#mirrorIsCurrent(mirror));
+    this.#assertOpen();
+    if (!ready) {
+      throw this.#mirrorOutOfDate(mirror.repository);
+    }
+  }
+
   async #syncGitHub(
     repositoryId: string,
     signal: AbortSignal | undefined,
@@ -3634,5 +4597,1199 @@ export class TrackerService {
         );
       }
     });
+  }
+
+  #actionKinds(): string[] {
+    return [...this.#dependencies.actionExecutors.keys()];
+  }
+
+  /** Kinds an approval override may hold: a stored one for a user-only kind is never read. */
+  #overridableKinds(): string[] {
+    return this.#actionKinds().filter((kind) => !isUserOnlyActionKind(kind));
+  }
+
+  #requireExecutor(kind: string): ActionExecutor {
+    const executor = this.#dependencies.actionExecutors.get(kind);
+    if (executor === undefined) {
+      throw new NotFoundError(
+        "action kind",
+        kind,
+        `There is no action kind ${quoteForMessage(kind)}; known kinds: ${this.#actionKinds().join(", ")}.`,
+      );
+    }
+    return executor;
+  }
+
+  /** Needs an open store. */
+  #requirePlan(id: string): ActionPlan {
+    const plan = actionStore.getPlan(this.#database, id);
+    if (plan === undefined) {
+      throw new NotFoundError("action plan", id, `No action plan with id ${quoteForMessage(id)}.`);
+    }
+    return plan;
+  }
+
+  /** Needs an open store. */
+  #requireAction(id: string): Action {
+    const action = actionStore.getAction(this.#database, id);
+    if (action === undefined) {
+      throw new NotFoundError("action", id, `No action with id ${quoteForMessage(id)}.`);
+    }
+    return action;
+  }
+
+  /** Throws unless the plan can still be confirmed. Needs an open store. */
+  #assertPlanOpen(plan: ActionPlan): void {
+    if (plan.state === "confirmed") {
+      const action = actionStore.getActionForPlan(this.#database, plan.planId);
+      throw new ConflictError(
+        `Plan ${plan.planId} was already confirmed${action === undefined ? "" : ` as action ${action.actionId}`}; a plan runs once.`,
+      );
+    }
+    if (plan.state === "expired") {
+      throw new ConflictError(`Plan ${plan.planId} has expired; make a new plan.`);
+    }
+  }
+
+  /** Resolves the target's references now, so the plan names exactly what it acts on. Needs an open store. */
+  #resolveActionTarget(target: z.output<typeof actionTargetSchema>): {
+    target: ResolvedActionTarget;
+    repository: Repository | undefined;
+  } {
+    const resolved: ResolvedActionTarget = {};
+    let repository: Repository | undefined;
+    if (target.action !== undefined) {
+      resolved.actionId = this.#requireAction(target.action).actionId;
+    }
+    if (target.feature !== undefined) {
+      resolved.featureId = this.#requireFeature(target.feature).id;
+    }
+    if (target.repository !== undefined) {
+      repository = this.#requireRepositoryByIdOrReference(target.repository);
+      resolved.repositoryId = repository.id;
+    }
+    if (target.repositories !== undefined) {
+      const ids = target.repositories.map(
+        (reference) => this.#requireRepositoryByIdOrReference(reference).id,
+      );
+      resolved.repositoryIds = [...new Set(ids)];
+    }
+    if (target.environment !== undefined) {
+      if (repository === undefined) {
+        this.#requireEnvironment(
+          target.environment,
+          resolved.featureId === undefined
+            ? undefined
+            : workspaces.featureWorkspaceId(this.#database, resolved.featureId),
+        );
+      } else {
+        this.#environmentBranch(repository, target.environment);
+      }
+      resolved.environment = target.environment;
+    }
+    if (target.branch !== undefined) {
+      if (repository === undefined) {
+        throw new SettingsValidationError("target.branch", "A branch needs its repository");
+      }
+      resolved.branch = target.branch;
+    }
+    if (target.branches !== undefined) {
+      if (repository === undefined) {
+        throw new SettingsValidationError("target.branches", "Branches need their repository");
+      }
+      resolved.branches = target.branches;
+    }
+    if (target.sha !== undefined) {
+      resolved.sha = target.sha;
+    }
+    return { target: resolved, repository };
+  }
+
+  /** Each branch's tip in its repo's mirror, as a sync last left it; never fetches. */
+  async #readBranchShas(branches: readonly ActionBranch[]): Promise<ActionPrecondition[]> {
+    const unique = branches.filter(
+      (branch, i) => branches.findIndex((earlier) => sameBranchRef(earlier, branch)) === i,
+    );
+    const repositoryIds = [...new Set(unique.map((branch) => branch.repositoryId))];
+    const perRepository = await Promise.all(
+      repositoryIds.map(async (repositoryId): Promise<ActionPrecondition[]> => {
+        const mirror = await this.#run(() =>
+          this.#mirrorReadPlan(this.#requireRepository(repositoryId)),
+        );
+        const names = unique
+          .filter((branch) => branch.repositoryId === repositoryId)
+          .map((branch) => parseInput(branchNameSchema, branch.branch, "branch"));
+        const tips = await this.#readFromMirror(mirror, () =>
+          Promise.all(names.map((name) => readMirrorBranchSha(mirror.path, name))),
+        );
+        return names.map((branch, i) => ({ repositoryId, branch, sha: tips[i] ?? null }));
+      }),
+    );
+    return perRepository.flat();
+  }
+
+  /** What the force-push guard needs for each branch a plan pushes: commits, PRs and identities. */
+  async #guardInputs(
+    pushed: readonly GuardedBranch[],
+    preconditions: readonly ActionPrecondition[],
+  ): Promise<ForcePushGuardInput[]> {
+    return Promise.all(pushed.map((branch) => this.#guardInput(branch, preconditions)));
+  }
+
+  /**
+   * Why the plan can't run on the guard's answer as the store and mirrors are now, at the same
+   * leases, or undefined while that answer is no worse than the plan's.
+   */
+  async #guardRecheck(plan: ActionPlan): Promise<string | undefined> {
+    const pushed = plan.guard.map(({ repositoryId, branch, fastForward }) => ({
+      repositoryId,
+      branch,
+      fastForward: fastForward === true,
+    }));
+    try {
+      const now = (await this.#guardInputs(pushed, plan.preconditions)).map(evaluateForcePush);
+      return guardWorsening(plan.guard, now);
+    } catch (error) {
+      if (error instanceof ServiceClosedError) {
+        throw error;
+      }
+      // Nothing runs on a guess: a guard that can't look again stops the action.
+      return `The force-push guard couldn't check the branches again: ${errorMessage(error)}`;
+    }
+  }
+
+  /** The kind's own reason the plan can't run any more (e.g. a kept worktree changed), or undefined. */
+  async #kindRecheck(plan: ActionPlan, executor: ActionExecutor): Promise<string | undefined> {
+    if (executor.staleReason === undefined) {
+      return undefined;
+    }
+    try {
+      const reason = await executor.staleReason(plan, this.#actionTools);
+      return reason === undefined
+        ? undefined
+        : describeActionFailure(new Error(reason), this.#dependencies.privatePaths);
+    } catch (error) {
+      if (error instanceof ServiceClosedError) {
+        throw error;
+      }
+      // Nothing runs on a guess.
+      return `The plan couldn't be checked again: ${describeActionFailure(error, this.#dependencies.privatePaths)}`;
+    }
+  }
+
+  async #guardInput(
+    rewrite: GuardedBranch,
+    preconditions: readonly ActionPrecondition[],
+  ): Promise<ForcePushGuardInput> {
+    const { fastForward } = rewrite;
+    const lease = preconditions.find((precondition) => sameBranchRef(precondition, rewrite));
+    if (lease === undefined) {
+      throw new Error(
+        `The plan ${fastForward ? "fast-forwards" : "rewrites"} ${rewrite.branch} without recording its SHA for the lease.`,
+      );
+    }
+    // A fast-forward's lease is also the tip its new one must contain, so there must be one.
+    if (fastForward && lease.sha === null) {
+      throw new Error(
+        `The plan fast-forwards ${rewrite.branch}, which isn't on the remote; a new branch is a rewrite with an absent lease.`,
+      );
+    }
+    const known = await this.#run(() => {
+      const repository = this.#requireRepository(rewrite.repositoryId);
+      return {
+        repository,
+        profile: this.#requireProfile(repository.accountProfileId),
+        mirror: this.#mirrorReadPlan(repository),
+        defaultBranch: getRepositorySyncStatus(this.#database, repository.id)?.defaultBranch,
+        // A branch that doesn't exist yet is new, not a teammate's: an "open" PR on it is stale.
+        // A fast-forward rewrites nothing of anyone's, so its PRs don't matter either.
+        openPullRequests:
+          lease.sha === null || fastForward
+            ? []
+            : this.#storedPullRequests(repository, { state: "open" }).filter(
+                (pull) => pull.headRef === rewrite.branch && this.#isOwnHead(repository, pull),
+              ),
+      };
+    });
+    const environmentBranches = known.repository.environments.map(({ branch }) => branch);
+    // The default branch too: with no environment branch in the mirror, all history would count.
+    const sharedBranches = [
+      ...new Set([
+        ...environmentBranches,
+        ...(known.defaultBranch === undefined ? [] : [known.defaultBranch]),
+      ]),
+    ];
+    const leaseSha = lease.sha;
+    const commits =
+      leaseSha === null || fastForward
+        ? []
+        : await this.#readFromMirror(known.mirror, () =>
+            listCommitAuthorsNotIn(known.mirror.path, leaseSha, sharedBranches),
+          );
+    return {
+      repositoryId: rewrite.repositoryId,
+      branch: rewrite.branch,
+      leaseSha,
+      environmentBranches,
+      // Sync doesn't read GitHub branch protection yet, so the guard treats the default branch as protected.
+      protectedBranches: undefined,
+      defaultBranch: known.defaultBranch,
+      myIdentities: known.profile.myIdentities,
+      commits,
+      openPullRequests: known.openPullRequests.map(({ number, authorLogin }) => ({
+        number,
+        authorLogin,
+      })),
+      fastForward,
+    };
+  }
+
+  /** Who each repo's part runs as, from its profile. Needs an open store. */
+  #planAccounts(repositoryIds: readonly string[]): ActionPlan["accounts"] {
+    return repositoryIds.map((repositoryId) => {
+      const repository = this.#requireRepository(repositoryId);
+      const profile = this.#requireProfile(repository.accountProfileId);
+      return {
+        repositoryId,
+        githubLogin: profile.githubLogin,
+        commitName: profile.commitName,
+        commitEmail: profile.commitEmail,
+      };
+    });
+  }
+
+  /**
+   * Who approves a confirmation now, or undefined when it must wait for the user: the user's own
+   * click approves, an agent's follows the approval mode, and a teammate branch always waits for
+   * the user's override. Needs an open store.
+   */
+  #approverFor(plan: ActionPlan, confirmer: PlanConfirmation): ActionApprover | undefined {
+    if (plan.needsGuardOverride) {
+      return undefined;
+    }
+    // Never `self`, and never an approval later: only the user's own request and confirmation.
+    if (isUserOnlyActionKind(plan.kind)) {
+      if (confirmer.by !== "user" || plan.requestedBy.type !== "user") {
+        throw new ConflictError(USER_ONLY_REFUSAL);
+      }
+      return "user";
+    }
+    if (confirmer.by === "user") {
+      return "user";
+    }
+    const modeFor = (kind: ActionKind) =>
+      resolveApprovalMode({
+        global: readAppSettings(this.#database).agentWriteApproval,
+        overrides: readApprovalOverrides(this.#database, this.#overridableKinds()),
+        kind,
+        repositoryIds: plan.accounts.map(({ repositoryId }) => repositoryId),
+        needsGuardOverride: plan.needsGuardOverride,
+      });
+    // A continue pushes what its original would have: it waits if either kind's mode says so.
+    const kinds = [
+      plan.kind,
+      ...(plan.kind === "continue-conflict" ? [this.#originalKind(plan)] : []),
+    ];
+    return kinds.every((kind) => modeFor(kind) === "self") ? "self" : undefined;
+  }
+
+  /** The kind a continue's chain started with (send or sync copy), following continues back. */
+  #originalKind(plan: ActionPlan): ActionKind {
+    let current: Pick<ActionPlan, "kind" | "executorData"> = plan;
+    // Bounded: each step goes to an earlier action, but a broken store mustn't loop.
+    for (let depth = 0; depth < 100; depth += 1) {
+      const target = continuedConflictOf(current);
+      if (target === undefined) {
+        return current.kind;
+      }
+      const action = actionStore.getAction(this.#database, target.actionId);
+      const earlier =
+        action === undefined ? undefined : actionStore.getPlan(this.#database, action.planId);
+      if (earlier === undefined) {
+        return current.kind;
+      }
+      current = earlier;
+    }
+    return current.kind;
+  }
+
+  /** Moves an approved action to `running`, recording each pushed branch's SHA. Needs an open store. */
+  #beginRun(
+    actionId: string,
+    plan: ActionPlan,
+    current: readonly ActionPrecondition[],
+    at: string,
+  ): Action {
+    const prePushShas: ActionPrePushSha[] = [];
+    for (const step of plan.steps) {
+      if (step.kind !== "push" || step.repositoryId === undefined || step.branch === undefined) {
+        continue;
+      }
+      const branch = { repositoryId: step.repositoryId, branch: step.branch };
+      if (!prePushShas.some((recorded) => sameBranchRef(recorded, branch))) {
+        const tip = current.find((precondition) => sameBranchRef(precondition, branch));
+        prePushShas.push({ ...branch, sha: tip?.sha ?? null });
+      }
+    }
+    return actionStore.transitionAction(this.#database, actionId, "approved", "running", at, {
+      startedAt: at,
+      prePushShas,
+    });
+  }
+
+  /** Runs the executor in the background; its outcome is stored and announced when it ends. */
+  #launch(action: Action, plan: ActionPlan, executor: ActionExecutor): void {
+    const run = this.#execute(action, plan, executor).finally(() => {
+      this.#runningActions.delete(action.actionId);
+    });
+    this.#runningActions.set(action.actionId, run);
+  }
+
+  async #execute(action: Action, plan: ActionPlan, executor: ActionExecutor): Promise<void> {
+    const { privatePaths } = this.#dependencies;
+    let outcome: ActionOutcome | undefined;
+    let failure: string | undefined;
+    // What a failed run did before it failed, e.g. the repos a send reached.
+    let failedOutcome: ActionOutcome | undefined;
+    try {
+      const returned: unknown = await executor.execute(plan, {
+        now: this.#dependencies.now,
+        actionId: action.actionId,
+        tools: this.#actionTools,
+      });
+      // An executor is code we trust less than the store: a value it can't hold fails the action.
+      const parsed = actionOutcomeSchema.safeParse(returned);
+      if (parsed.success) {
+        // Outcomes reach agents (get_action, activity_log): no local path or git output in them.
+        outcome = sanitizeActionOutcome(parsed.data, privatePaths);
+      } else {
+        const issues = parsed.error.issues.map(({ path, message }) =>
+          path.length === 0 ? message : `${path.map(String).join(".")}: ${message}`,
+        );
+        failure = `The action returned an outcome that can't be stored: ${issues.join("; ")}.`;
+      }
+    } catch (error) {
+      failure = describeActionFailure(error, privatePaths);
+      if (error instanceof ActionFailedWithOutcome) {
+        const parsed = actionOutcomeSchema.safeParse(error.outcome);
+        failedOutcome = parsed.success
+          ? sanitizeActionOutcome(parsed.data, privatePaths)
+          : undefined;
+      }
+    }
+    const fail = (message: string) =>
+      this.#run(() => {
+        const at = this.#dependencies.now().toISOString();
+        return actionStore.transitionAction(
+          this.#database,
+          action.actionId,
+          "running",
+          "failed",
+          at,
+          {
+            finishedAt: at,
+            error: message,
+            ...(failedOutcome === undefined ? {} : { outcome: failedOutcome }),
+          },
+        );
+      });
+    // A part that recorded a conflict keeps the action open, however the run ended: the store
+    // won't let an action with an open conflict end, so it stops in `conflict` (spec 019).
+    const stopOnConflict = () =>
+      this.#run(() =>
+        inTransaction(this.#database, () => {
+          if (!listActionConflicts(this.#database, action.actionId).some(isOpenConflict)) {
+            return undefined;
+          }
+          const at = this.#dependencies.now().toISOString();
+          const said = outcome ??
+            failedOutcome ?? { summary: failure ?? "The run stopped on a conflict.", details: [] };
+          return actionStore.transitionAction(
+            this.#database,
+            action.actionId,
+            "running",
+            "conflict",
+            at,
+            { outcome: said, ...(failure === undefined ? {} : { error: failure }) },
+          );
+        }),
+      );
+    let finished: Action;
+    try {
+      // `??` short-circuits: with a conflict recorded, nothing below runs.
+      finished =
+        (await stopOnConflict()) ??
+        (outcome === undefined
+          ? await fail(failure ?? "The action ended without an outcome.")
+          : await this.#run(() => {
+              const at = this.#dependencies.now().toISOString();
+              return actionStore.transitionAction(
+                this.#database,
+                action.actionId,
+                "running",
+                "succeeded",
+                at,
+                { finishedAt: at, outcome },
+              );
+            }));
+    } catch (error) {
+      if (error instanceof ServiceClosedError) {
+        // The service closed mid-run: the store keeps the action `running`, which is what is known.
+        return;
+      }
+      try {
+        finished = await fail(`Couldn't record the outcome: ${errorMessage(error)}`);
+      } catch {
+        // Tried once; the store can't take even the failure, so the action stays `running`.
+        return;
+      }
+    }
+    this.#emitAction(finished);
+  }
+
+  async #decideApproval(actionId: string, decision: "approve" | "override"): Promise<Action> {
+    this.#assertAcceptingActions();
+    const { action, plan, executor } = await this.#run(() => {
+      const id = parseInput(actionIdSchema, actionId, "actionId");
+      this.#expireOverdueApprovals();
+      const stored = this.#requireAction(id);
+      assertTransition(stored.state, "approved");
+      const storedPlan = this.#requirePlan(stored.planId);
+      // A user-only kind never waits for approval, so one that does was never the user's own.
+      if (isUserOnlyActionKind(storedPlan.kind) || isUserOnlyActionKind(stored.kind)) {
+        throw new ConflictError(USER_ONLY_REFUSAL);
+      }
+      // The plan's own flag counts too, so an action row can't drop the guard on its own.
+      const needsOverride = stored.needsGuardOverride || storedPlan.needsGuardOverride;
+      if (decision === "approve" && needsOverride) {
+        throw new ConflictError(
+          `Action ${id} rewrites a teammate's branch; only the force-push guard override can run it.`,
+        );
+      }
+      if (decision === "override" && !needsOverride) {
+        throw new ConflictError(
+          `Action ${id} has no teammate-branch warning to override; approve it instead.`,
+        );
+      }
+      return { action: stored, plan: storedPlan, executor: this.#requireExecutor(storedPlan.kind) };
+    });
+    const current = await this.#readBranchShas(plan.preconditions);
+    const guardReason =
+      (await this.#guardRecheck(plan)) ?? (await this.#kindRecheck(plan, executor));
+    const decided = await this.#run(() =>
+      inTransaction(this.#database, () => {
+        // Checked again here: a shutdown may have begun while the branches were read.
+        this.#assertAcceptingActions();
+        const now = this.#dependencies.now();
+        const at = now.toISOString();
+        const reason =
+          staleReason({
+            preconditions: plan.preconditions,
+            current,
+            expiresAt: action.approvalExpiresAt ?? undefined,
+            now,
+          }) ?? guardReason;
+        if (reason !== undefined) {
+          return actionStore.transitionAction(
+            this.#database,
+            action.actionId,
+            "awaiting-approval",
+            "expired",
+            at,
+            { decidedAt: at, error: `The request can no longer run. ${reason}` },
+          );
+        }
+        actionStore.transitionAction(
+          this.#database,
+          action.actionId,
+          "awaiting-approval",
+          "approved",
+          at,
+          {
+            approvedBy: "user",
+            decidedAt: at,
+            ...(decision === "override" ? { guardOverriddenAt: at } : {}),
+          },
+        );
+        return this.#beginRun(action.actionId, plan, current, at);
+      }),
+    );
+    if (decided.state === "running") {
+      this.#launch(decided, plan, executor);
+    }
+    this.#emitAction(decided);
+    return decided;
+  }
+
+  /**
+   * Runs no process has in hand any more fail, logged; their worktrees go to the next sweep. One
+   * that had already recorded a part's conflict stops in `conflict` instead, so that worktree can
+   * still be continued or aborted, with its other parts listed as unknown; `conflict` isn't final,
+   * so it gets no `finishedAt`. Actions already in `conflict` are left as they are.
+   */
+  #failInterruptedActions(): void {
+    const at = this.#dependencies.now().toISOString();
+    for (const interrupted of actionStore.listActions(this.#database, "running")) {
+      const conflicts = listActionConflicts(this.#database, interrupted.actionId);
+      if (!conflicts.some(({ state }) => state === "open")) {
+        actionStore.transitionAction(
+          this.#database,
+          interrupted.actionId,
+          "running",
+          "failed",
+          at,
+          {
+            finishedAt: at,
+            error: INTERRUPTED_ACTION_MESSAGE,
+          },
+        );
+        continue;
+      }
+      const recorded = new Set(conflicts.map(({ repositoryId }) => repositoryId));
+      const notRun = (actionStore.getPlan(this.#database, interrupted.planId)?.accounts ?? [])
+        .map(({ repositoryId }) => repositoryId)
+        .filter((repositoryId) => !recorded.has(repositoryId))
+        .map((repositoryId) => {
+          const label = repositories.getRepository(this.#database, repositoryId)?.label;
+          return `${label ?? repositoryId}: unknown, the app stopped mid-run; check GitHub before sending it again.`;
+        });
+      actionStore.transitionAction(
+        this.#database,
+        interrupted.actionId,
+        "running",
+        "conflict",
+        at,
+        {
+          error: INTERRUPTED_CONFLICT_MESSAGE,
+          outcome: { summary: INTERRUPTED_CONFLICT_MESSAGE, details: notRun },
+        },
+      );
+    }
+  }
+
+  /** Expires approval requests past their 24 hours. Needs an open store, outside a transaction. */
+  #expireOverdueApprovals(): void {
+    const now = this.#dependencies.now().toISOString();
+    for (const overdue of actionStore.listOverdueApprovals(this.#database, now)) {
+      const expired = actionStore.transitionAction(
+        this.#database,
+        overdue.actionId,
+        "awaiting-approval",
+        "expired",
+        now,
+        {
+          decidedAt: now,
+          error: `No one answered the approval request by ${overdue.approvalExpiresAt ?? now}.`,
+        },
+      );
+      this.#emitAction(expired);
+    }
+  }
+
+  /** What planners and executors read and write through, so the service's checks apply to them too. */
+  get #actionTools(): ActionTools {
+    this.#tools ??= {
+      platform: this.#dependencies.platform,
+      getFeature: (featureId) => this.getFeature(featureId),
+      getFeatureStatus: (featureId) => this.getFeatureStatus(featureId),
+      getRepository: (repositoryId) => this.#run(() => this.#requireRepository(repositoryId)),
+      getSettings: () => this.getSettings(),
+      getChangeSet: (repositoryId, branch) => this.getChangeSet(repositoryId, branch),
+      readMirror: async (repositoryId, read) => {
+        const mirror = await this.#run(() =>
+          this.#mirrorReadPlan(this.#requireRepository(repositoryId)),
+        );
+        return this.#readFromMirror(mirror, () => read(mirror.path));
+      },
+      readRemoteBranchSha: async (repositoryId, branch) => {
+        const mirror = await this.#run(() =>
+          this.#mirrorReadPlan(this.#requireRepository(repositoryId)),
+        );
+        // The mirror's remote is the repo's, so ls-remote asks the right repo as its profile's key.
+        await this.#assertMirrorReady(mirror);
+        return readRemoteBranchSha(mirror.path, branch, {
+          baseEnvironment: this.#dependencies.baseEnvironment,
+          remoteUrl: mirror.remoteUrl,
+          platform: this.#dependencies.platform,
+        });
+      },
+      inWorktree: (repositoryId, worktree, work) => this.#inWorktree(repositoryId, worktree, work),
+      inKeptWorktree: (conflict, work) => this.#inKeptWorktree(conflict, work),
+      recordConflict: (conflict, continues) => this.#recordConflict(conflict, continues),
+      listOpenConflicts: (actionId) =>
+        this.#run(() => listActionConflicts(this.#database, actionId).filter(isOpenConflict)),
+      finishContinuedConflict: (conflict, continuedBy) =>
+        this.#finishContinuedConflict(conflict, continuedBy),
+      getAction: (actionId) => this.#run(() => this.#requireAction(actionId)),
+      runningContinueOf: (actionId, repositoryId) =>
+        this.#run(() => this.#runningContinueOf(actionId, repositoryId)),
+      removeClosedConflictWorktree: async (conflict) => {
+        // The stored path, never the caller's, and only while no open record keeps that worktree.
+        const stored = await this.#run(() => {
+          const found = getActionConflict(this.#database, conflict.actionId, conflict.repositoryId);
+          if (found === undefined || found.state === "open") {
+            throw new ConflictError("Only a closed conflict’s worktree can be removed.");
+          }
+          const keptBy = listOpenActionConflicts(this.#database).find(
+            ({ worktreePath }) => resolve(worktreePath) === resolve(found.worktreePath),
+          );
+          if (keptBy !== undefined) {
+            throw new ConflictError("That worktree is kept by an open conflict.");
+          }
+          return found;
+        });
+        await this.#removeKeptWorktree(stored);
+      },
+      sweepOrphanWorktrees: (currentActionId) => this.#sweepOrphanWorktrees(currentActionId),
+      pushPlannedBranch: async (plan, push) =>
+        pushPlannedBranch(plan, await this.#checkedPush(push)),
+      pushRewrittenBranch: async (plan, push) =>
+        pushRewrittenBranch(plan, await this.#checkedPush(push)),
+      githubClient: (repositoryId) => this.#githubClient(repositoryId),
+      recordPullRequest: (repositoryId, pull: GitHubPullRequest) =>
+        this.#run(() =>
+          recordOpenedPullRequest(this.#database, this.#requireRepository(repositoryId), pull),
+        ),
+      recordTrackerCopy: (copy) => this.#run(() => this.#recordTrackerCopy(copy)),
+      recordCopyHead: (copy) =>
+        this.#run(() => {
+          this.#requireRepository(copy.repositoryId);
+          const { written } = writeTrackedBranchSightings(
+            this.#database,
+            copy.repositoryId,
+            [
+              {
+                name: copy.branch,
+                headSha: copy.headSha,
+                forkPoint: { action: "keep" },
+                expectedHeadSha: copy.fromSha,
+              },
+            ],
+            this.#dependencies.now(),
+          );
+          return written > 0;
+        }),
+      recordRebasedHead: (move) => this.#recordRebasedHead(move),
+      getRepositorySyncStatus: (repositoryId) =>
+        this.#run(() => {
+          this.#requireRepository(repositoryId);
+          return getRepositorySyncStatus(this.#database, repositoryId);
+        }),
+      describeFailure: (error) => describeActionFailure(error, this.#dependencies.privatePaths),
+      listCleanup: async (repositoryId) => {
+        await this.#run(() => this.#requireRepository(repositoryId));
+        const { cleanup } = await this.#currentStatus();
+        return cleanup.filter((item) => item.repositoryId === repositoryId);
+      },
+      listRepositoryOpenConflicts: (repositoryId) =>
+        this.#run(() =>
+          listOpenActionConflicts(this.#database).filter(
+            (conflict) => conflict.repositoryId === repositoryId,
+          ),
+        ),
+      deletePlannedBranch: (actionId, deletion) => this.#deletePlannedBranch(actionId, deletion),
+      restoreDeletedBranch: (actionId, restore) => this.#restoreDeletedBranch(actionId, restore),
+    };
+    return this.#tools;
+  }
+
+  /** The action and its stored plan, never an executor's copy: what the guarded delete checks. */
+  #storedActionAndPlan(actionId: string): { action: Action; plan: ActionPlan } {
+    const action = this.#requireAction(actionId);
+    return { action, plan: this.#requirePlan(action.planId) };
+  }
+
+  async #deletePlannedBranch(
+    actionId: string,
+    deletion: BranchDeletion,
+  ): Promise<PlannedDeletionResult> {
+    const result = await this.#withMirrorLock(deletion.repositoryId, async () => {
+      // The repo's own mirror and remote, read under the lock, whatever the executor holds.
+      const { mirror, action, plan } = await this.#run(() => ({
+        mirror: this.#mirrorReadPlan(this.#requireRepository(deletion.repositoryId)),
+        ...this.#storedActionAndPlan(actionId),
+      }));
+      await this.#assertMirrorReady(mirror);
+      return deletePlannedBranch(plan, action, {
+        repositoryId: deletion.repositoryId,
+        branch: deletion.branch,
+        expectedSha: deletion.expectedSha,
+        mirrorPath: mirror.path,
+        remoteUrl: mirror.remoteUrl,
+        baseEnvironment: this.#dependencies.baseEnvironment,
+        platform: this.#dependencies.platform,
+      });
+    });
+    if (result.kind !== "deleted") {
+      return result;
+    }
+    const recordFailure = await this.#recordAfterPush([
+      () =>
+        this.#run(() =>
+          actionStore.appendPrePushSha(this.#database, actionId, {
+            repositoryId: deletion.repositoryId,
+            branch: deletion.branch,
+            sha: deletion.expectedSha,
+          }),
+        ),
+      // Marked as a sync would once the branch is gone; its feature membership stays (decision 7).
+      () =>
+        this.#run(() =>
+          markTrackedBranchesDeleted(
+            this.#database,
+            deletion.repositoryId,
+            [deletion.branch],
+            this.#dependencies.now(),
+          ),
+        ),
+    ]);
+    return recordFailure === undefined ? result : { ...result, recordFailure };
+  }
+
+  /**
+   * Runs each store write after a push that did change the remote, each on its own, so one failing
+   * keeps the others: what failed, cleaned for the log, or undefined. Never throws, as the remote
+   * change stands either way.
+   */
+  async #recordAfterPush(
+    writes: ReadonlyArray<() => Promise<unknown>>,
+  ): Promise<string | undefined> {
+    const failures: string[] = [];
+    for (const write of writes) {
+      try {
+        // In order: the log entry first, so it survives a failed tracking write.
+        // eslint-disable-next-line no-await-in-loop
+        await write();
+      } catch (error) {
+        failures.push(describeActionFailure(error, this.#dependencies.privatePaths));
+      }
+    }
+    return failures.length === 0 ? undefined : failures.join("; ");
+  }
+
+  async #restoreDeletedBranch(
+    actionId: string,
+    restore: BranchRestore,
+  ): Promise<PlannedRestoreResult> {
+    const result = await this.#withMirrorLock(restore.repositoryId, async () => {
+      const { mirror, action, plan } = await this.#run(() => ({
+        mirror: this.#mirrorReadPlan(this.#requireRepository(restore.repositoryId)),
+        ...this.#storedActionAndPlan(actionId),
+      }));
+      await this.#assertMirrorReady(mirror);
+      return restoreDeletedBranch(plan, action, {
+        repositoryId: restore.repositoryId,
+        branch: restore.branch,
+        sha: restore.sha,
+        mirrorPath: mirror.path,
+        remoteUrl: mirror.remoteUrl,
+        baseEnvironment: this.#dependencies.baseEnvironment,
+        platform: this.#dependencies.platform,
+      });
+    });
+    if (result.kind !== "restored") {
+      return result;
+    }
+    const recordFailure = await this.#recordAfterPush([
+      () =>
+        this.#run(() =>
+          actionStore.appendPrePushSha(this.#database, actionId, {
+            repositoryId: restore.repositoryId,
+            branch: restore.branch,
+            sha: null,
+          }),
+        ),
+      () => this.#recordRestoredBranch(restore),
+    ]);
+    return recordFailure === undefined ? result : { ...result, recordFailure };
+  }
+
+  /**
+   * Tracks a restored branch again at its SHA, deciding its fork point as a sync would: kept when
+   * the stored head is that SHA, as after the tracker's own delete.
+   */
+  async #recordRestoredBranch(restore: BranchRestore): Promise<void> {
+    const { platform } = this.#dependencies;
+    const { mirror, previous, environmentBranches } = await this.#run(() => {
+      const repository = this.#requireRepository(restore.repositoryId);
+      return {
+        mirror: this.#mirrorReadPlan(repository),
+        previous: listForkPointStates(this.#database, repository.id).get(restore.branch),
+        environmentBranches: new Set(repository.environments.map(({ branch }) => branch)),
+      };
+    });
+    const forkPoint = await this.#readFromMirror(mirror, async () => {
+      const tips = (await listMirrorBranches(mirror.path)).filter(({ name }) =>
+        environmentBranches.has(name),
+      );
+      const lines = await readEnvironmentLines(mirror.path, restore.repositoryId, tips, {
+        platform,
+      });
+      const oldHead = previous?.headSha ?? null;
+      const missing =
+        oldHead === null ? [] : await findMissingCommits(mirror.path, [oldHead], { platform });
+      return decideBranchForkPoint(
+        mirror.path,
+        lines,
+        previous,
+        restore.sha,
+        oldHead !== null && missing.length === 0,
+        { platform },
+      );
+    });
+    await this.#run(() =>
+      writeTrackedBranchSightings(
+        this.#database,
+        restore.repositoryId,
+        [
+          {
+            name: restore.branch,
+            headSha: restore.sha,
+            forkPoint,
+            expectedHeadSha: previous?.headSha ?? null,
+          },
+        ],
+        this.#dependencies.now(),
+      ),
+    );
+  }
+
+  /**
+   * A rebased branch's new head, with the fork point a sync would decide for the rewrite: keeping
+   * the old one would hold it until the head moved again. Written only while the tracked head is
+   * still `fromSha`.
+   */
+  async #recordRebasedHead(move: BranchHeadMove): Promise<boolean> {
+    const { platform } = this.#dependencies;
+    const { mirror, previous, environmentBranches } = await this.#run(() => {
+      const repository = this.#requireRepository(move.repositoryId);
+      return {
+        mirror: this.#mirrorReadPlan(repository),
+        previous: listForkPointStates(this.#database, repository.id).get(move.branch),
+        environmentBranches: new Set(repository.environments.map(({ branch }) => branch)),
+      };
+    });
+    if (previous?.headSha !== move.fromSha) {
+      return false;
+    }
+    const forkPoint = await this.#readFromMirror(mirror, async () => {
+      const tips = (await listMirrorBranches(mirror.path)).filter(({ name }) =>
+        environmentBranches.has(name),
+      );
+      const lines = await readEnvironmentLines(mirror.path, move.repositoryId, tips, {
+        platform,
+      });
+      const missing = await findMissingCommits(mirror.path, [move.fromSha], { platform });
+      return decideBranchForkPoint(
+        mirror.path,
+        lines,
+        previous,
+        move.headSha,
+        missing.length === 0,
+        { platform },
+      );
+    });
+    return this.#run(() => {
+      const { written } = writeTrackedBranchSightings(
+        this.#database,
+        move.repositoryId,
+        [{ name: move.branch, headSha: move.headSha, forkPoint, expectedHeadSha: move.fromSha }],
+        this.#dependencies.now(),
+      );
+      return written > 0;
+    });
+  }
+
+  /** A push of the repo's own mirror: a path another repo's mirror pushes nothing (must-do 3). */
+  async #checkedPush(push: PlannedPush): Promise<PlannedPush> {
+    const expected = await this.#run(() =>
+      this.#mirrorReadPlan(this.#requireRepository(push.repositoryId)),
+    );
+    if (resolve(push.mirrorPath) !== resolve(expected.path)) {
+      throw new Error(
+        `The push of ${push.branch} names another repo's mirror; nothing was pushed.`,
+      );
+    }
+    // The repo's own remote, whatever the executor passed: the push checks the mirror has only it.
+    // Jarvis: and the host OS, whatever the executor passed, for the push's timed git runs.
+    return { ...push, remoteUrl: expected.remoteUrl, platform: this.#dependencies.platform };
+  }
+
+  /**
+   * Under the repo's mirror lock: a worktree of the ready mirror at `startSha`, the work, and the
+   * worktree's removal whatever the work did (docs/05 "temporary worktrees"), unless `keep` asks to
+   * keep it for the work's result: a conflict the work recorded.
+   */
+  async #inWorktree<Result>(
+    repositoryId: string,
+    {
+      id,
+      startSha,
+      committer,
+      keep,
+    }: {
+      id: string;
+      startSha: string;
+      committer: WorktreeCommitter;
+      keep?: (result: Result) => boolean;
+    },
+    work: (session: WorktreeSession) => Promise<Result>,
+  ): Promise<Result> {
+    const { worktreesRoot, baseEnvironment, platform } = this.#dependencies;
+    return this.#withMirrorLock(repositoryId, async () => {
+      const mirror = await this.#run(() =>
+        this.#mirrorReadPlan(this.#requireRepository(repositoryId)),
+      );
+      await this.#assertMirrorReady(mirror);
+      const worktreePath = await createWorktree({
+        mirrorPath: mirror.path,
+        worktreesRoot,
+        id,
+        startSha,
+        committerName: committer.name,
+        committerEmail: committer.email,
+        platform,
+      });
+      let kept = false;
+      try {
+        const result = await work({ mirrorPath: mirror.path, worktreePath, baseEnvironment });
+        kept = keep?.(result) === true;
+        return result;
+      } finally {
+        if (!kept) {
+          // A removal that fails is left for the next sweep; the work's own result stands.
+          await removeWorktree({
+            mirrorPath: mirror.path,
+            worktreesRoot,
+            path: worktreePath,
+            platform,
+          }).catch(() => undefined);
+        }
+      }
+    });
+  }
+
+  /**
+   * Under the repo's mirror lock: the work in a conflict's kept worktree, once it is checked to be
+   * directly in the worktrees directory and a worktree of the repo's ready mirror. Never removes it.
+   */
+  async #inKeptWorktree<Result>(
+    conflict: Pick<ActionConflict, "repositoryId" | "worktreePath">,
+    work: (session: WorktreeSession) => Promise<Result>,
+  ): Promise<Result> {
+    const { baseEnvironment } = this.#dependencies;
+    return this.#withMirrorLock(conflict.repositoryId, async () => {
+      const mirror = await this.#run(() =>
+        this.#mirrorReadPlan(this.#requireRepository(conflict.repositoryId)),
+      );
+      await this.#assertMirrorReady(mirror);
+      const worktreePath = await this.#keptWorktreePath(conflict.worktreePath);
+      await assertWorktreeOfMirror(mirror.path, worktreePath, {
+        platform: this.#dependencies.platform,
+      });
+      return work({ mirrorPath: mirror.path, worktreePath, baseEnvironment });
+    });
+  }
+
+  /** A kept worktree's path, if it is still a directory directly in the worktrees directory. */
+  async #keptWorktreePath(path: string): Promise<string> {
+    const { worktreesRoot } = this.#dependencies;
+    const [root, found] = await Promise.all([
+      realpath(worktreesRoot).catch(() => undefined),
+      realpath(path).catch(() => undefined),
+    ]);
+    if (root === undefined || found === undefined || dirname(found) !== root) {
+      throw new ConflictError(
+        "The conflict's worktree is gone from the worktrees directory; abort the conflict.",
+      );
+    }
+    return found;
+  }
+
+  /** Records a part's open conflict; `continues` closes the earlier one it took over, in one write. */
+  async #recordConflict(conflict: NewKeptConflict, continues?: ConflictReference): Promise<void> {
+    const settled = await this.#run(() =>
+      inTransaction(this.#database, () => {
+        const at = this.#dependencies.now().toISOString();
+        let earlier: Action | undefined;
+        if (continues !== undefined) {
+          earlier = this.#closeContinued(continues, conflict.actionId, at);
+        }
+        insertActionConflict(this.#database, { ...conflict, createdAt: at });
+        return earlier;
+      }),
+    );
+    if (settled !== undefined) {
+      this.#emitAction(settled);
+    }
+  }
+
+  /**
+   * Closes a conflict `continued` by `continuedBy` and settles its action once none of its parts
+   * is open; the settled action, if it settled. Needs an open store, inside a transaction.
+   */
+  #closeContinued(
+    conflict: ConflictReference,
+    continuedBy: string,
+    at: string,
+  ): Action | undefined {
+    closeActionConflict(this.#database, conflict.actionId, conflict.repositoryId, {
+      state: "continued",
+      at,
+      continuedBy,
+    });
+    return this.#settleIfDone(conflict.actionId, at);
+  }
+
+  /** Settles a `conflict` action once none of its parts is open. Needs an open store. */
+  #settleIfDone(actionId: string, at: string): Action | undefined {
+    const open = listActionConflicts(this.#database, actionId).some(isOpenConflict);
+    const action = this.#requireAction(actionId);
+    // A run still going settles through `#execute`; only a stopped one is settled here.
+    return open || action.state !== "conflict"
+      ? undefined
+      : settleConflictedAction(this.#database, actionId, at);
+  }
+
+  async #finishContinuedConflict(conflict: ConflictReference, continuedBy: string): Promise<void> {
+    const { settled, stored } = await this.#run(() =>
+      inTransaction(this.#database, () => ({
+        settled: this.#closeContinued(
+          conflict,
+          continuedBy,
+          this.#dependencies.now().toISOString(),
+        ),
+        stored: getActionConflict(this.#database, conflict.actionId, conflict.repositoryId),
+      })),
+    );
+    if (settled !== undefined) {
+      this.#emitAction(settled);
+    }
+    // The stored path, never the caller's.
+    if (stored !== undefined) {
+      await this.#removeKeptWorktree(stored).catch(() => undefined);
+    }
+  }
+
+  /** Removes a closed conflict's worktree under its mirror lock; the sweep gets what this can't. */
+  async #removeKeptWorktree(conflict: ConflictReference): Promise<void> {
+    const { worktreesRoot, mirrorsRoot, platform } = this.#dependencies;
+    await this.#withMirrorLock(conflict.repositoryId, () =>
+      removeWorktree({
+        mirrorPath: mirrorPath(mirrorsRoot, conflict.repositoryId),
+        worktreesRoot,
+        path: conflict.worktreePath,
+        platform,
+      }),
+    );
+  }
+
+  /** Worktrees no running action owns, left by a crash; each removed under its repo's lock. */
+  async #sweepOrphanWorktrees(currentActionId: string): Promise<void> {
+    const { worktreesRoot, mirrorsRoot, platform } = this.#dependencies;
+    const isRunning = (actionId: string) =>
+      actionId === currentActionId || this.#runningActions.has(actionId);
+    const keptNames = () => this.#run(() => new Set(listKeptWorktreeNames(this.#database)));
+    const kept = await keptNames();
+    // Asked again right before deleting: a run may have started, or kept a conflict, meanwhile.
+    const stillOrphan = async (name: string) => {
+      const owner = parseActionWorktreeId(name);
+      return owner !== undefined && !isRunning(owner.actionId) && !(await keptNames()).has(name);
+    };
+    await sweepOrphanWorktrees({
+      worktreesRoot,
+      isRunning,
+      isKept: (name) => kept.has(name),
+      remove: async (name, repositoryId) => {
+        const path = join(worktreesRoot, name);
+        const exists = await this.#run(
+          () => repositories.getRepository(this.#database, repositoryId) !== undefined,
+        );
+        // A removed repo took its mirror along: there is no record to prune, only the directory.
+        if (!exists) {
+          if (!(await stillOrphan(name))) {
+            return false;
+          }
+          await removeOrphanWorktreeDirectory(worktreesRoot, path);
+          return true;
+        }
+        return this.#withMirrorLock(repositoryId, async () => {
+          if (!(await stillOrphan(name))) {
+            return false;
+          }
+          await removeWorktree({
+            mirrorPath: mirrorPath(mirrorsRoot, repositoryId),
+            worktreesRoot,
+            path,
+            platform,
+          });
+          return true;
+        });
+      },
+    });
+  }
+
+  /**
+   * Tracks a copy the tracker just pushed, from the environment SHA it was made on, and links it as
+   * the feature's `env-copy` with strong `tracker-copy` evidence (docs/04 §3), without waiting for a
+   * sync. Needs an open store.
+   */
+  #recordTrackerCopy(copy: TrackerCopy): TrackerCopyLink {
+    const at = this.#dependencies.now();
+    return inTransaction(this.#database, () => {
+      this.#requireRepository(copy.repositoryId);
+      // `restart`: a name used before is new work now, so first seen starts again.
+      writeTrackedBranchSightings(
+        this.#database,
+        copy.repositoryId,
+        [
+          {
+            name: copy.branch,
+            headSha: copy.headSha,
+            forkPoint: {
+              action: "restart",
+              sha: copy.environmentSha,
+              forkedFrom: copy.environmentBranch,
+            },
+          },
+        ],
+        at,
+      );
+      // The copy is first seen now: an older unlink was of an earlier branch of that name, and
+      // left in place it would keep grouping refusing the copy's links and blocking its merges.
+      const branch = { repositoryId: copy.repositoryId, branchName: copy.branch };
+      featureMembers.forgetUnlinksBefore(this.#database, branch, copy.featureId, at);
+      const linked = featureMembers.setAutomaticMember(
+        this.#database,
+        {
+          featureId: copy.featureId,
+          repositoryId: copy.repositoryId,
+          branchName: copy.branch,
+          role: "env-copy",
+          forEnvironment: copy.environment,
+          sourceBranch: copy.sourceBranch,
+          parentBranch: null,
+        },
+        at,
+        { source: "auto", kind: "tracker-copy", confidence: "strong", detail: copy.detail },
+      );
+      return linked.outcome === "refused"
+        ? { linked: false, reason: linked.reason }
+        : { linked: true };
+    });
+  }
+
+  #emitAction(action: Action): void {
+    this.#emitActionEvent({ type: "action-changed", action });
+  }
+
+  #emitActionEvent(event: ActionEvent): void {
+    for (const listener of [...this.#actionListeners]) {
+      try {
+        listener(event);
+      } catch {
+        // A listener's failure (e.g. a notification that can't show) mustn't undo a stored change.
+      }
+    }
   }
 }

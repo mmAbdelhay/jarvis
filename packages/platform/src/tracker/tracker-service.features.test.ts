@@ -143,69 +143,89 @@ describe("TrackerService features", { timeout: 60_000 }, () => {
 
   const openWorkspace = async (): Promise<Workspace> => {
     const root = await mkdtemp(join(tmpdir(), "tracker-service-features-"));
-    const dataDirectory = join(root, "data");
-    await mkdir(join(root, "remotes"));
-    const remoteOverrides = new Map<string, string>();
-    const remoteFor = ({ owner, name }: Pick<Repository, "owner" | "name">) =>
-      remoteOverrides.get(`${owner}/${name}`) ?? join(root, "remotes", `${owner}-${name}.git`);
-    const server = await startFakeHttpServer();
-    const backend = await createFakeGitHubRepository("acme", "backend", server);
-    const portal = await createFakeGitHubRepository("acme", "portal", server);
-    backend.setPull({
-      number: 7,
-      title: "Wallet limits",
-      state: "open",
-      headRef: "feature/wallet",
-      headSha: heads.get("feature/wallet") ?? "",
-      baseRef: "dev",
-      updatedAt: UPDATED,
-    });
-    // A fork's PR whose branch name matches one of ours.
-    backend.setPull({
-      number: 9,
-      title: "From a fork",
-      state: "open",
-      headRef: "feature/login",
-      headSha: "f".repeat(40),
-      headRepository: "stranger/backend",
-      baseRef: "dev",
-      updatedAt: UPDATED,
-    });
-    const service = await TrackerService.open({
-      platform: process.platform,
-      dataDirectory,
-      secretStore: createMemorySecretStore(),
-      githubBaseUrl: server.url,
-      testing: { mirrorRemoteUrl: remoteFor, now: () => START },
-    });
-    const profileId = (await service.addAccountProfile({ ...workProfile, tokenSource: "keychain" }))
-      .id;
-    await service.setProfileToken(profileId, TOKEN);
-    for (const [name, fixture] of [
-      ["backend", backendFixture],
-      ["portal", portalFixture],
-    ] as const) {
-      const repository = await service.addRepository({
-        owner: "acme",
-        name,
-        label: name,
-        accountProfileId: profileId,
+    // A step that throws leaves no folder behind: the caller never gets the root to remove.
+    let server: FakeHttpServer | undefined;
+    let service: TrackerService | undefined;
+    try {
+      const dataDirectory = join(root, "data");
+      await mkdir(join(root, "remotes"));
+      const remoteOverrides = new Map<string, string>();
+      const remoteFor = ({ owner, name }: Pick<Repository, "owner" | "name">) =>
+        remoteOverrides.get(`${owner}/${name}`) ?? join(root, "remotes", `${owner}-${name}.git`);
+      server = await startFakeHttpServer();
+      const backend = await createFakeGitHubRepository("acme", "backend", server);
+      const portal = await createFakeGitHubRepository("acme", "portal", server);
+      backend.setPull({
+        number: 7,
+        title: "Wallet limits",
+        state: "open",
+        headRef: "feature/wallet",
+        headSha: heads.get("feature/wallet") ?? "",
+        baseRef: "dev",
+        updatedAt: UPDATED,
       });
-      await runGit(["clone", "--quiet", "--bare", "--", fixture.dir, remoteFor(repository)]);
-      const database = openDatabase(dataDirectory);
-      try {
-        setRepositoryEnabled(database, repository.id, true);
-      } finally {
-        database.close();
+      // A fork's PR whose branch name matches one of ours.
+      backend.setPull({
+        number: 9,
+        title: "From a fork",
+        state: "open",
+        headRef: "feature/login",
+        headSha: "f".repeat(40),
+        headRepository: "stranger/backend",
+        baseRef: "dev",
+        updatedAt: UPDATED,
+      });
+      service = await TrackerService.open({
+        platform: process.platform,
+        dataDirectory,
+        secretStore: createMemorySecretStore(),
+        githubBaseUrl: server.url,
+        testing: { mirrorRemoteUrl: remoteFor, now: () => START },
+      });
+      const profileId = (
+        await service.addAccountProfile({ ...workProfile, tokenSource: "keychain" })
+      ).id;
+      await service.setProfileToken(profileId, TOKEN);
+      for (const [name, fixture] of [
+        ["backend", backendFixture],
+        ["portal", portalFixture],
+      ] as const) {
+        const repository = await service.addRepository({
+          owner: "acme",
+          name,
+          label: name,
+          accountProfileId: profileId,
+        });
+        await runGit(["clone", "--quiet", "--bare", "--", fixture.dir, remoteFor(repository)]);
+        const database = openDatabase(dataDirectory);
+        try {
+          setRepositoryEnabled(database, repository.id, true);
+        } finally {
+          database.close();
+        }
       }
+      return { root, dataDirectory, server, backend, portal, service, remoteOverrides, remoteFor };
+    } catch (error) {
+      try {
+        service?.close();
+        await server?.close();
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+      throw error;
     }
-    return { root, dataDirectory, server, backend, portal, service, remoteOverrides, remoteFor };
   };
 
-  const closeWorkspace = async (workspace: Workspace) => {
-    workspace.service.close();
-    await workspace.server.close();
-    await rm(workspace.root, { recursive: true, force: true });
+  const closeWorkspace = async (workspace: Workspace | undefined) => {
+    if (workspace === undefined) {
+      return; // openWorkspace threw, and removed its own folder before it did.
+    }
+    try {
+      workspace.service.close();
+      await workspace.server.close();
+    } finally {
+      await rm(workspace.root, { recursive: true, force: true });
+    }
   };
 
   const resetGrouping = () => {

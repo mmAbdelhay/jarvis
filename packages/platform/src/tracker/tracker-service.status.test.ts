@@ -141,60 +141,80 @@ describe("TrackerService status", { timeout: 60_000 }, () => {
 
   const openWorkspace = async (): Promise<Workspace> => {
     const root = await mkdtemp(join(tmpdir(), "tracker-service-status-"));
-    const dataDirectory = join(root, "data");
-    await mkdir(join(root, "remotes"));
-    const remote = join(root, "remotes", "acme-backend.git");
-    await runGit(["clone", "--quiet", "--bare", "--", fixture.dir, remote]);
-    for (const name of [
-      "landed/dev",
-      "landed/uat",
-      "landed/master",
-      "later/shipped",
-      "feature/fresh",
-    ]) {
-      await runGit(["update-ref", "-d", `refs/heads/${name}`], { cwd: remote });
-    }
-    const server = await startFakeHttpServer();
-    const backend = await createFakeGitHubRepository("acme", "backend", server);
-    backend.setPull({
-      number: 7,
-      title: "Wallet limits",
-      state: "open",
-      headRef: "feature/wallet",
-      headSha: shas.get("W2") ?? "",
-      baseRef: "dev",
-      updatedAt: UPDATED,
-    });
-    const clock = { now: START };
-    const service = await TrackerService.open({
-      platform: process.platform,
-      dataDirectory,
-      secretStore: createMemorySecretStore(),
-      githubBaseUrl: server.url,
-      testing: { mirrorRemoteUrl: () => remote, now: () => clock.now },
-    });
-    const profileId = (await service.addAccountProfile({ ...workProfile, tokenSource: "keychain" }))
-      .id;
-    await service.setProfileToken(profileId, TOKEN);
-    const repository = await service.addRepository({
-      owner: "acme",
-      name: "backend",
-      label: "backend",
-      accountProfileId: profileId,
-    });
-    const database = openDatabase(dataDirectory);
+    // A step that throws leaves no folder behind: the caller never gets the root to remove.
+    let server: FakeHttpServer | undefined;
+    let service: TrackerService | undefined;
     try {
-      setRepositoryEnabled(database, repository.id, true);
-    } finally {
-      database.close();
+      const dataDirectory = join(root, "data");
+      await mkdir(join(root, "remotes"));
+      const remote = join(root, "remotes", "acme-backend.git");
+      await runGit(["clone", "--quiet", "--bare", "--", fixture.dir, remote]);
+      for (const name of [
+        "landed/dev",
+        "landed/uat",
+        "landed/master",
+        "later/shipped",
+        "feature/fresh",
+      ]) {
+        await runGit(["update-ref", "-d", `refs/heads/${name}`], { cwd: remote });
+      }
+      server = await startFakeHttpServer();
+      const backend = await createFakeGitHubRepository("acme", "backend", server);
+      backend.setPull({
+        number: 7,
+        title: "Wallet limits",
+        state: "open",
+        headRef: "feature/wallet",
+        headSha: shas.get("W2") ?? "",
+        baseRef: "dev",
+        updatedAt: UPDATED,
+      });
+      const clock = { now: START };
+      service = await TrackerService.open({
+        platform: process.platform,
+        dataDirectory,
+        secretStore: createMemorySecretStore(),
+        githubBaseUrl: server.url,
+        testing: { mirrorRemoteUrl: () => remote, now: () => clock.now },
+      });
+      const profileId = (
+        await service.addAccountProfile({ ...workProfile, tokenSource: "keychain" })
+      ).id;
+      await service.setProfileToken(profileId, TOKEN);
+      const repository = await service.addRepository({
+        owner: "acme",
+        name: "backend",
+        label: "backend",
+        accountProfileId: profileId,
+      });
+      const database = openDatabase(dataDirectory);
+      try {
+        setRepositoryEnabled(database, repository.id, true);
+      } finally {
+        database.close();
+      }
+      return { root, server, backend, service, dataDirectory, remote, clock };
+    } catch (error) {
+      try {
+        service?.close();
+        await server?.close();
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+      throw error;
     }
-    return { root, server, backend, service, dataDirectory, remote, clock };
   };
 
-  const closeWorkspace = async (workspace: Workspace) => {
-    workspace.service.close();
-    await workspace.server.close();
-    await rm(workspace.root, { recursive: true, force: true });
+  const closeWorkspace = async (workspace: Workspace | undefined) => {
+    if (workspace === undefined) {
+      return; // openWorkspace threw, and removed its own folder before it did.
+    }
+    try {
+      workspace.service.close();
+      await workspace.server.close();
+    } finally {
+      await rm(workspace.root, { recursive: true, force: true });
+    }
   };
 
   /** Merges the shipped branch everywhere and the hotfix into master, as on GitHub. */

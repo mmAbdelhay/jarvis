@@ -1175,6 +1175,10 @@ describe("trackerSettingsUi", () => {
     cantDelete: ["Shop", { kind: "repositories", count: 2 }],
     deleteWorkspaceBody: ["Shop", 2],
     movedTo: ["dev", 2, 3],
+    approvalOption: ["self"],
+    approvalMode: ["user"],
+    overrideKindName: ["delete-branches"],
+    overrideKindHint: ["rebase-stack-child"],
   };
   const SAME_IN_BOTH = new Set(["listItem", "ghState"]);
   const en = MESSAGES.trackerSettingsUi("en") as Record<string, unknown>;
@@ -1187,7 +1191,8 @@ describe("trackerSettingsUi", () => {
         typeof entry === "function"
           ? (entry as (...args: unknown[]) => unknown)(...(SAMPLES[key] ?? ["x", "y", "z"]))
           : entry;
-      return Array.isArray(value) ? value.join(" ") : String(value);
+      if (Array.isArray(value)) return value.join(" ");
+      return typeof value === "object" && value !== null ? JSON.stringify(value) : String(value);
     };
     expect(read(en)).not.toBe("");
     expect(read(ar)).not.toBe("");

@@ -587,6 +587,13 @@ describe("tracker:* policy", () => {
     expect(trackerChannels).toContain("tracker:createFeature");
     expect(trackerChannels).toContain("tracker:setHold");
     expect(trackerChannels).toContain("tracker:compareEnvironments");
+    // P4: approve, confirm and delete are never reachable over the bridge (plan-p4 safety rules).
+    expect(trackerChannels).toContain("tracker:planAction");
+    expect(trackerChannels).toContain("tracker:confirmPlan");
+    expect(trackerChannels).toContain("tracker:approveAction");
+    expect(trackerChannels).toContain("tracker:overrideGuard");
+    expect(trackerChannels).toContain("tracker:checkBranchDeletions");
+    expect(trackerChannels).toContain("tracker:takeOpenApproval");
   });
 
   it("keeps every tracker:* invoke channel desktop-only, with no remote effect", () => {
@@ -597,10 +604,13 @@ describe("tracker:* policy", () => {
     }
   });
 
-  it("keeps the tracker:changed push desktop-only", () => {
-    expect(REMOTE_PUSH_POLICY["tracker:changed"]).toBe("desktop-only");
-    expect(remotePushPolicies().has("tracker:changed")).toBe(false);
-  });
+  it.each(["tracker:changed", "tracker:actionChanged", "tracker:alert", "tracker:openApproval"])(
+    "keeps the %s push desktop-only",
+    (channel) => {
+      expect(REMOTE_PUSH_POLICY[channel as keyof typeof REMOTE_PUSH_POLICY]).toBe("desktop-only");
+      expect(remotePushPolicies().has(channel)).toBe(false);
+    },
+  );
 });
 
 // The phone's chat view of a terminal pane: a read, a verified prompt

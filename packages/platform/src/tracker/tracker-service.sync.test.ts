@@ -235,9 +235,13 @@ describe("TrackerService GitHub sync", { timeout: 30_000 }, () => {
   });
 
   afterEach(async () => {
-    service.close();
-    await server.close();
-    await rm(workspace, { recursive: true, force: true });
+    // rm runs even when beforeEach failed before the service existed.
+    try {
+      service?.close();
+      await server?.close();
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
   });
 
   describe("syncRepository", () => {

@@ -543,8 +543,11 @@ describe("commit reads", () => {
   }, 120_000);
 
   afterAll(async () => {
-    await fixture.dispose();
-    await rm(workspace, { recursive: true, force: true });
+    try {
+      await fixture?.dispose();
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
   });
 
   afterEach(() => {

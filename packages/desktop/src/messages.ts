@@ -2727,13 +2727,90 @@ export const MESSAGES = {
     };
   },
 
+  // Tracker P4 (D13): the native notifications for the action events that need the user
+  // (tracker-action-events.ts builds them, main's tracker-alerts.ts shows them). The approval
+  // request is PT's own wording ("<kind> on <repo>, asked by <agent>."); Arabic isolates the repo
+  // label and the agent name, which are Latin-script names.
+  trackerActionKind: (kind: string, language: "ar" | "en"): string => {
+    const labels: Record<string, [en: string, ar: string]> = {
+      "test-noop": ["Test action", "إجراء تجريبي"],
+      "send-to-environment": ["Send to environment", "الإرسال إلى بيئة"],
+      "continue-conflict": ["Continue conflict", "متابعة التعارض"],
+      "sync-copy": ["Sync copy", "مزامنة النسخة"],
+      "merge-stack-next": ["Merge next in stack", "دمج التالي في الحزمة"],
+      "rebase-stack-child": ["Rebase stack child", "إعادة تأسيس فرع الحزمة"],
+      "delete-branches": ["Delete branches", "حذف الفروع"],
+      "restore-branch": ["Restore branch", "استعادة الفرع"],
+    };
+    const label = Object.hasOwn(labels, kind) ? labels[kind] : undefined;
+    if (label === undefined) return kind;
+    return language === "ar" ? label[1] : label[0];
+  },
+  trackerAlert: (
+    kind: "approval" | "succeeded" | "failed" | "conflict",
+    parts: {
+      /** trackerActionKind's label. */
+      action: string;
+      repository?: string;
+      /** Who confirmed it: an agent (by name when it gave one) or the user. */
+      asker: { type: "user" } | { type: "agent"; name?: string };
+    },
+    language: "ar" | "en",
+  ): { title: string; body: string } => {
+    const ar = language === "ar";
+    const where =
+      parts.repository === undefined
+        ? ""
+        : ar
+          ? ` على ${isolateName(parts.repository)}`
+          : ` on ${parts.repository}`;
+    const what = `${parts.action}${where}`;
+    switch (kind) {
+      case "approval": {
+        const asker =
+          parts.asker.type === "user"
+            ? ar
+              ? "أنت"
+              : "you"
+            : parts.asker.name === undefined
+              ? ar
+                ? "وكيل"
+                : "an agent"
+              : ar
+                ? isolateName(parts.asker.name)
+                : parts.asker.name;
+        return ar
+          ? { title: "المتتبّع: مطلوبة موافقتك", body: `${what}، طلبه ${asker}.` }
+          : { title: "Tracker: approval needed", body: `${what}, asked by ${asker}.` };
+      }
+      case "succeeded":
+        return ar
+          ? { title: "المتتبّع: انتهى الإجراء", body: `انتهى ${what}.` }
+          : { title: "Tracker: action finished", body: `${what} finished.` };
+      case "failed":
+        return ar
+          ? { title: "المتتبّع: فشل الإجراء", body: `فشل ${what}.` }
+          : { title: "Tracker: action failed", body: `${what} failed.` };
+      case "conflict":
+        return ar
+          ? {
+              title: "المتتبّع: أُبقي تعارض",
+              body: `توقّف ${what} عند تعارض؛ أُبقيت شجرة العمل لمتابعته أو إلغائه.`,
+            }
+          : {
+              title: "Tracker: conflict kept",
+              body: `${what} stopped on a conflict; its worktree is kept to continue or abort.`,
+            };
+    }
+  },
+
   // Settings → Tracker (renderer/settings-tracker.ts; PR Tracker port Task 10). English is PR
   // Tracker's own wording (PT catalog §4.11-4.15). Core's validation and refusal messages arrive
   // already worded and are shown as they come.
   trackerSettingsUi: (language: "ar" | "en") => {
     const ar = language === "ar";
     type Part = "app" | "profiles" | "repositories" | "environments" | "workspaces";
-    type Card = "sync" | "thresholds" | "branches" | "kinds";
+    type Card = "sync" | "thresholds" | "branches" | "kinds" | "agents";
     type Kind = "feature" | "bug" | "hotfix";
     type AppKey =
       | "syncIntervalMinutes"
@@ -2744,7 +2821,8 @@ export const MESSAGES = {
       | "branchExclusions"
       | "copyBranchPattern"
       | "kindLabelMap"
-      | "kindBranchPrefixes";
+      | "kindBranchPrefixes"
+      | "agentWriteApproval";
     const partNames: Record<Part, { en: string; ar: string; enLower: string; arLower: string }> = {
       app: { en: "App settings", ar: "إعدادات التطبيق", enLower: "settings", arLower: "الإعدادات" },
       profiles: {
@@ -2807,6 +2885,15 @@ export const MESSAGES = {
           "كيف تأخذ الميزة الجديدة نوعها: أولًا من وسوم طلب الدمج، ثم من بادئة اسم فرعها.",
         ],
         saved: ["Kind rules saved.", "حُفظت قواعد الأنواع."],
+      },
+      // P4 (PT agents-card.vue).
+      agents: {
+        title: ["Agents", "الوكلاء"],
+        description: [
+          "Who approves a write an AI agent asks for. Writes you start in the app are approved by your own click. Overriding the force-push guard on a teammate's branch always needs you.",
+          "من يوافق على كتابة يطلبها وكيل ذكاء اصطناعي. الكتابات التي تبدؤها في التطبيق توافق عليها بنقرتك أنت. تجاوز حماية الدفع القسري على فرع زميل يحتاجك دائمًا.",
+        ],
+        saved: ["Agent settings saved.", "حُفظت إعدادات الوكلاء."],
       },
     };
     const fields: Record<
@@ -2878,6 +2965,11 @@ export const MESSAGES = {
         label: ["Branch prefixes", "بادئات الفروع"],
         hint: ["", ""],
         name: ["branch prefixes", "بادئات الفروع"],
+      },
+      agentWriteApproval: {
+        label: ["Agent write approval", "الموافقة على كتابات الوكلاء"],
+        hint: ["", ""],
+        name: ["agent write approval", "الموافقة على كتابات الوكلاء"],
       },
     };
     const kinds: Record<Kind, [string, string]> = {
@@ -2970,6 +3062,80 @@ export const MESSAGES = {
         ar
           ? `الفرع الذي يبدأ بإحداها من نوع ${pick(kinds[kind])}. حتى 100 حرف، بلا مسافات؛ كل بادئة لنوع واحد.`
           : `A branch starting with one of these is a ${kind}. Up to 100 characters, no spaces; each prefix belongs to one kind.`,
+
+      // Agents and approval overrides (P4; PT agents-card.vue, approval-overrides-card.vue).
+      approvalOption: (mode: "user" | "self"): { label: string; explanation: string } =>
+        mode === "user"
+          ? ar
+            ? {
+                label: "اسألني (الافتراضي)",
+                explanation: "تنتظر كتابة الوكيل على GitHub حتى توافق عليها في التطبيق.",
+              }
+            : {
+                label: "Ask me (default)",
+                explanation: "An agent's GitHub write waits until you approve it in the app.",
+              }
+          : ar
+            ? {
+                label: "الوكلاء يوافقون على كتاباتهم",
+                explanation: "الوكيل الذي يؤكد خطته بنفسه تُنفَّذ كتابته فورًا.",
+              }
+            : {
+                label: "Agents approve their own",
+                explanation: "An agent that confirms its own plan runs the write straight away.",
+              },
+      approvalMode: (mode: "user" | "self"): string =>
+        mode === "user"
+          ? ar
+            ? "اسألني"
+            : "Ask me"
+          : ar
+            ? "الوكلاء يوافقون على كتاباتهم"
+            : "Agents approve their own",
+      overridesTitle: ar ? "استثناءات الموافقة" : "Approval overrides",
+      overridesDescription: ar
+        ? "اضبط وضع موافقة مختلفًا لمستودع واحد أو لنوع واحد من الإجراءات؛ الأكثر تحديدًا يغلب (نوع الإجراء، ثم المستودع، ثم الوضع العام أعلاه)."
+        : "Set a different approval mode for one repo or one kind of action; the most specific wins (action kind, then repo, then the global mode above).",
+      overridesSaved: ar ? "حُفظت استثناءات الموافقة." : "Approval overrides saved.",
+      overridesLoading: ar ? "جارٍ تحميل الاستثناءات…" : "Loading the overrides…",
+      overridesLoadFailed: ar
+        ? "تعذّر تحميل استثناءات الموافقة"
+        : "Could not load the approval overrides",
+      overridesPerRepo: ar ? "لكل مستودع" : "Per repo",
+      overridesPerKind: ar ? "لكل نوع إجراء" : "Per action kind",
+      overridesNoRepos: ar ? "لا مستودعات بعد." : "No repositories yet.",
+      overridesNoKinds: ar
+        ? "لا إجراءات GitHub بعد؛ تظهر أنواعها هنا عندما توجد."
+        : "No GitHub actions exist yet; their kinds appear here when they do.",
+      sameAsGlobal: ar ? "مثل الوضع العام" : "Same as the global mode",
+      sameAsRepo: ar ? "مثل المستودع" : "Same as the repo",
+      overridesForcePush: ar
+        ? "تجاوز حماية الدفع القسري على فرع زميل يحتاجك دائمًا، مهما ضُبط هنا."
+        : "Overriding the force-push guard on a teammate's branch always needs you, whatever is set here.",
+      overrideKindName: (kind: string): string => {
+        const labels: Record<string, [string, string]> = {
+          "test-noop": ["Test action", "إجراء تجريبي"],
+          "send-to-environment": ["Send to environment", "الإرسال إلى بيئة"],
+          "continue-conflict": ["Continue a conflicted copy", "متابعة نسخة متعارضة"],
+          "sync-copy": ["Sync copy branch", "مزامنة فرع النسخة"],
+          "merge-stack-next": ["Merge next in a stack", "دمج التالي في حزمة"],
+          "rebase-stack-child": ["Rebase a stack branch", "إعادة تأسيس فرع في حزمة"],
+          "delete-branches": ["Delete branches", "حذف الفروع"],
+          "restore-branch": ["Restore a deleted branch", "استعادة فرع محذوف"],
+        };
+        const label = Object.hasOwn(labels, kind) ? labels[kind] : undefined;
+        return label === undefined ? kind : pick(label);
+      },
+      overrideKindHint: (kind: string): string | undefined =>
+        kind === "continue-conflict"
+          ? ar
+            ? "يُطبَّق الأشد بين هذا ونوع الإجراء الأصلي: متابعة إرسالٍ يحتاجك تحتاجك أيضًا."
+            : "The stricter of this and the original action's kind applies: a continue of a send that needs you needs you too."
+          : kind === "rebase-stack-child"
+            ? ar
+              ? "إعادة تأسيس فرع زميل تنتظر تجاوزك دائمًا، مهما ضُبط هنا."
+              : "A rebase of a teammate's branch always waits for your override, whatever is set here."
+            : undefined,
 
       // Profiles
       profilesIntro: ar

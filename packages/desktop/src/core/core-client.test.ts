@@ -74,6 +74,8 @@ function fakeCore() {
     reapplyRemote: async () => {
       lifecycle.push("reapplyRemote");
     },
+    pauseTrackerActions: async () => undefined,
+    resumeTrackerActions: () => undefined,
     setDaemonEnabled: async (enabled: boolean) => {
       lifecycle.push(`setDaemonEnabled ${enabled}`);
     },

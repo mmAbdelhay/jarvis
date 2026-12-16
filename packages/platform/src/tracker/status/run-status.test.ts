@@ -56,7 +56,8 @@ describe("runStatus", () => {
   });
 
   afterEach(async () => {
-    await h.dispose();
+    // Unset when createIdentityHarness threw: it removed what it had made before it did.
+    await (h as IdentityHarness | undefined)?.dispose();
   });
 
   it("passes the given platform to every timed git run", async () => {

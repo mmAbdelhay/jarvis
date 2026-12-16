@@ -10,6 +10,7 @@
 // time one is added through the handle. Every side effect — the open, the timer, the platform, the home
 // folder — is injected; compose.ts passes the real ones.
 import {
+  type ActionEvent,
   createSyncScheduler,
   type RepositorySyncRun,
   type SyncCycle,
@@ -25,10 +26,10 @@ import {
 import { errorMessage, MESSAGES, PRIMARY_LANGUAGE } from "./messages.js";
 
 /**
- * How long dispose() waits for a running cycle before closing the store anyway (PT
- * `STOP_TIMEOUT_MILLISECONDS`, apps/desktop/src/main/index.ts:75). The abort signal doesn't stop a
- * git fetch already running (a first clone may take up to its 30-minute timeout); the point is
- * that quitting waits a bounded time.
+ * How long dispose() waits for a running cycle and the running actions before closing the store
+ * anyway (PT `STOP_TIMEOUT_MILLISECONDS`, apps/desktop/src/main/index.ts:75). The abort signal
+ * doesn't stop a git fetch already running (a first clone may take up to its 30-minute timeout),
+ * nor a push an action has begun; the point is that quitting waits a bounded time.
  */
 export const TRACKER_STOP_TIMEOUT_MILLISECONDS = 5000;
 
@@ -73,6 +74,21 @@ const TRACKER_READ_METHODS = [
   "countNeedsAttention",
   "listCleanup",
   "compareEnvironments",
+  // P4: plans, actions, conflicts, the activity log, approval overrides and the cleanup reads.
+  // planAction stores the plan, which no screen lists until it is confirmed (PT's MCP host noted
+  // execute_plan, not plan_action, as a write). getAction, listActions and listActivity may expire
+  // an overdue approval request first: that change reaches the window as an action event
+  // (onActionEvent → tracker:actionChanged), not as a change notice.
+  "planAction",
+  "getPlan",
+  "getAction",
+  "listActions",
+  "listActivity",
+  "listActionConflicts",
+  "listConflictDetails",
+  "getApprovalOverrides",
+  "checkBranchDeletions",
+  "listDeletedBranches",
 ] as const;
 
 /**
@@ -112,15 +128,33 @@ const TRACKER_WRITE_METHODS = [
   "archiveFeature",
   "setHold",
   "releaseHold",
+  // P4: confirming, deciding and aborting (the settled ones below), and the overrides (one
+  // transaction).
+  "confirmPlan",
+  "approveAction",
+  "overrideGuard",
+  "rejectAction",
+  "abortConflict",
+  "updateApprovalOverrides",
 ] as const;
 
-/** The writes that can store rows and then reject: listeners hear after these however they end. */
+/**
+ * The writes that can store rows and then reject: listeners hear after these however they end.
+ * P4: a refused plan's confirmation is logged as an expired action before it rejects; a decision
+ * expires an overdue request before it fails on it; an abort removes the worktree before its
+ * record closes.
+ */
 const TRACKER_SETTLED_WRITE_METHODS: ReadonlySet<TrackerWriteMethod> = new Set([
   "checkRepositoryAccess",
   "syncRepositoryMirror",
   "syncAllMirrors",
   "syncRepository",
   "syncAllRepositories",
+  "confirmPlan",
+  "approveAction",
+  "overrideGuard",
+  "rejectAction",
+  "abortConflict",
 ]);
 
 type TrackerWriteMethod = (typeof TRACKER_WRITE_METHODS)[number];
@@ -133,8 +167,19 @@ export type TrackerMethod = (typeof TRACKER_METHODS)[number];
 /** What the IPC handlers (Task 9) call. */
 export type TrackerApi = Pick<TrackerService, TrackerMethod>;
 
-/** What `open` gives back: the API plus `close`, which only the handle calls. */
-export type OpenedTracker = TrackerApi & Pick<TrackerService, "close">;
+/**
+ * The service methods only the handle calls: `close` (its dispose), the action events (its
+ * onActionEvent) and the quit's refusal and wait (dispose). No channel reaches them.
+ */
+export type TrackerHandleOnlyMethod =
+  | "close"
+  | "onActionEvent"
+  | "stopAcceptingActions"
+  | "resumeAcceptingActions"
+  | "waitForRunningActions";
+
+/** What `open` gives back: the API plus what only the handle calls. */
+export type OpenedTracker = TrackerApi & Pick<TrackerService, TrackerHandleOnlyMethod>;
 
 /**
  * The scheduler has stopped for good: dispose() began, or a closed store (ServiceClosedError)
@@ -154,7 +199,24 @@ export type TrackerHandle = {
    * access check however it ended; never after dispose(). Returns the unsubscribe.
    */
   onChanged(listener: () => void): () => void;
-  /** Stops the scheduler (waiting for a running cycle), then closes the store. Never rejects. */
+  /**
+   * The service's action events (P4): each stored change of an action, and each agent's request
+   * waiting for the user. Never after dispose() began. Returns the unsubscribe.
+   */
+  onActionEvent(listener: (event: ActionEvent) => void): () => void;
+  /**
+   * Before jarvisd's core opens this store (Task 23's turn-on): refuses new actions and waits, up
+   * to TRACKER_STOP_TIMEOUT_MILLISECONDS, for the running ones to store their outcome, as jarvisd
+   * fails every action still `running` at its open. The store stays open. Never rejects.
+   */
+  pauseActions(): Promise<void>;
+  /** The hand-over failed: takes actions again. Nothing after dispose() began. */
+  resumeActions(): void;
+  /**
+   * As PT's quit: refuses new actions, stops the scheduler (waiting for a running cycle) within
+   * one bound, then waits for the running actions within another, then closes the store. Never
+   * rejects.
+   */
   dispose(): Promise<void>;
   /** False when the store would not open: every call rejects with TrackerUnavailableError. */
   available: boolean;
@@ -215,6 +277,9 @@ export const createUnavailableTracker = (
     service: service as unknown as TrackerApi,
     refresh: () => Promise.resolve({ outcome: "failed", results: [], message }),
     onChanged: () => () => undefined,
+    onActionEvent: () => () => undefined,
+    pauseActions: () => Promise.resolve(),
+    resumeActions: () => undefined,
     dispose: () => Promise.resolve(),
     available: false,
   };
@@ -228,8 +293,13 @@ export const openTrackerService = async (deps: OpenTrackerDeps): Promise<Tracker
   let opened: OpenedTracker;
   try {
     // As PT's app (service-options.ts): each status run saves the matrix the next launch shows
-    // before its first run ends.
-    opened = await open({ platform: deps.platform, dataDirectory, keepStatusSnapshot: true });
+    // before its first run ends, and a run the last quit (or a crash) cut short is failed at open.
+    opened = await open({
+      platform: deps.platform,
+      dataDirectory,
+      keepStatusSnapshot: true,
+      recoverInterruptedActions: true,
+    });
   } catch (error) {
     const reason = errorMessage(error);
     log(`tracker: unavailable, could not open ${dataDirectory}: ${reason}`);
@@ -248,6 +318,19 @@ export const openTrackerService = async (deps: OpenTrackerDeps): Promise<Tracker
       }
     }
   };
+
+  const actionListeners = new Set<(event: ActionEvent) => void>();
+  // One subscription for the handle's whole life; close() drops the service's listeners anyway.
+  opened.onActionEvent((event) => {
+    if (disposed) return;
+    for (const listener of [...actionListeners]) {
+      try {
+        listener(event);
+      } catch (error) {
+        log(`tracker: action listener failed: ${errorMessage(error)}`);
+      }
+    }
+  });
 
   const timer = deps.timer ?? unrefTimer;
   const scheduler: SyncScheduler = (deps.createScheduler ?? createSyncScheduler)({
@@ -312,6 +395,46 @@ export const openTrackerService = async (deps: OpenTrackerDeps): Promise<Tracker
     startScheduler();
   }
 
+  /** Up to TRACKER_STOP_TIMEOUT_MILLISECONDS (PT `boundedStop`): false when the bound passed. */
+  const bounded = async (work: () => Promise<void>, failed: string): Promise<boolean> => {
+    let bound: unknown;
+    const done = await Promise.race([
+      Promise.resolve()
+        .then(work)
+        .then(
+          () => true,
+          (error: unknown) => {
+            log(`tracker: ${failed}: ${errorMessage(error)}`);
+            return true;
+          },
+        ),
+      new Promise<false>((resolve) => {
+        bound = timer.set(() => resolve(false), TRACKER_STOP_TIMEOUT_MILLISECONDS);
+      }),
+    ]);
+    timer.clear(bound);
+    return done;
+  };
+  /** First, as PT's before-quit: no plan, confirmation, approval or override starts now. */
+  const refuseActions = (): void => {
+    try {
+      opened.stopAcceptingActions();
+    } catch (error) {
+      log(`tracker: refusing new actions failed: ${errorMessage(error)}`);
+    }
+  };
+  /** For the fixed set of runs refuseActions left; past the bound they go on unwaited. */
+  const waitForActions = async (): Promise<void> => {
+    if (
+      !(await bounded(
+        () => opened.waitForRunningActions(),
+        "waiting for the running actions failed",
+      ))
+    ) {
+      log("tracker: a running action did not finish in time; going on anyway");
+    }
+  };
+
   let disposing: Promise<void> | undefined;
   return {
     service: service as unknown as TrackerApi,
@@ -326,28 +449,36 @@ export const openTrackerService = async (deps: OpenTrackerDeps): Promise<Tracker
         listeners.delete(listener);
       };
     },
+    onActionEvent: (listener) => {
+      actionListeners.add(listener);
+      return () => {
+        actionListeners.delete(listener);
+      };
+    },
+    pauseActions: async () => {
+      if (disposed) return;
+      refuseActions();
+      await waitForActions();
+    },
+    resumeActions: () => {
+      if (disposed) return;
+      try {
+        opened.resumeAcceptingActions();
+      } catch (error) {
+        log(`tracker: taking actions again failed: ${errorMessage(error)}`);
+      }
+    },
     dispose: () => {
       disposing ??= (async () => {
         disposed = true;
-        // Bounded (PT `boundedStop`): past the bound the store closes under the running cycle,
-        // whose next store call then ends it with ServiceClosedError.
-        let bound: unknown;
-        const timedOut = await Promise.race([
-          scheduler.stop().then(
-            () => false,
-            (error: unknown) => {
-              log(`tracker: stopping the sync failed: ${errorMessage(error)}`);
-              return false;
-            },
-          ),
-          new Promise<boolean>((resolve) => {
-            bound = timer.set(() => resolve(true), TRACKER_STOP_TIMEOUT_MILLISECONDS);
-          }),
-        ]);
-        timer.clear(bound);
-        if (timedOut) {
+        refuseActions();
+        // Each bounded on its own, one after the other (PT's quit): past a bound the store closes
+        // under the work, and its next store call ends it with ServiceClosedError (an interrupted
+        // run is failed at the next open).
+        if (!(await bounded(() => scheduler.stop(), "stopping the sync failed"))) {
           log("tracker: the sync did not stop in time; closing the store anyway");
         }
+        await waitForActions();
         try {
           opened.close();
         } catch (error) {

@@ -136,12 +136,12 @@ describe("workspaces", { timeout: CASE_TIMEOUT }, () => {
     await a.branch("feature/pay");
     await a.commit("Pay screen", { "pay.txt": "app\n" });
     await a.checkout("main");
-  });
+  }, CASE_TIMEOUT);
 
   afterAll(async () => {
     await webFixture.dispose();
     await appFixture.dispose();
-  });
+  }, CASE_TIMEOUT);
 
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), "tracker-workspaces-"));
@@ -214,14 +214,18 @@ describe("workspaces", { timeout: CASE_TIMEOUT }, () => {
       expect(synced.outcome).toBe("synced");
       syncRuns.push(synced);
     }
-  });
+  }, CASE_TIMEOUT);
 
   afterEach(async () => {
-    // P4: PT waits for running actions here (`waitForRunningActions`); none run before actions.
-    service.close();
-    await server.close();
-    await rm(root, { recursive: true, force: true });
-  });
+    // rm runs even when beforeEach failed before the service existed.
+    try {
+      await service?.waitForRunningActions();
+      service?.close();
+      await server?.close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }, CASE_TIMEOUT);
 
   it("groups each workspace on its own: a strong cross-repo link never joins or refuses across", async () => {
     const webLogin = await featureOf("web:feature/login");
@@ -426,8 +430,42 @@ describe("workspaces", { timeout: CASE_TIMEOUT }, () => {
     );
   });
 
-  // P4: PT's "sends a feature of the second workspace through its own environment branches" needs
-  // actions (planAction, confirmPlan); it comes with them.
+  it("sends a feature of the second workspace through its own environment branches", async () => {
+    const pay = await featureOf("app:feature/pay");
+    const webLogin = await featureOf("web:feature/login");
+
+    const toBeta = await service.planAction("send-to-environment", {
+      feature: pay,
+      environment: "beta",
+    });
+    expect(toBeta.preconditions).toEqual(
+      expect.arrayContaining([expect.objectContaining({ repositoryId: app.id, branch: "beta" })]),
+    );
+    // The default workspace has no beta.
+    await expect(
+      service.planAction("send-to-environment", { feature: webLogin, environment: "beta" }),
+    ).rejects.toMatchObject({ entity: "environment" });
+
+    const made = await service.planAction("send-to-environment", {
+      feature: pay,
+      environment: "dev",
+    });
+    expect(made.steps).toEqual([
+      expect.objectContaining({ kind: "open-pr", repositoryId: app.id, branch: "feature/pay" }),
+    ]);
+    expect(made.preconditions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ repositoryId: app.id, branch: "develop" }),
+      ]),
+    );
+    const started = await service.confirmPlan(made.planId, { by: "user" });
+    await service.waitForRunningActions();
+
+    expect(await service.getAction(started.actionId)).toMatchObject({ state: "succeeded" });
+    expect(appGitHub.createdPulls).toEqual([
+      expect.objectContaining({ headRef: "feature/pay", baseRef: "develop" }),
+    ]);
+  });
 
   it("fits the stored matrix snapshot to each feature’s own workspace’s environments", async () => {
     // Runs status, which saves the snapshot.

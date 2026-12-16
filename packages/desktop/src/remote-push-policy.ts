@@ -129,6 +129,9 @@ export const REMOTE_PUSH_POLICY: {
   "office:changed": "desktop-only",
   // Tracker (D10): desktop only, its change notice too.
   "tracker:changed": "desktop-only",
+  "tracker:actionChanged": "desktop-only",
+  "tracker:alert": "desktop-only",
+  "tracker:openApproval": "desktop-only",
 
   "metrics:update": { kind: "latest" },
   "sessions:update": { kind: "latest" },

@@ -294,10 +294,14 @@ describe("workspaces migration on a version 10 store", () => {
   });
 
   afterEach(async () => {
-    if (database.isOpen) {
-      database.close();
+    // rm runs even when beforeEach failed before the database opened.
+    try {
+      if (database?.isOpen === true) {
+        database.close();
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
-    await rm(root, { recursive: true, force: true });
   });
 
   it("keeps every row of every table", () => {

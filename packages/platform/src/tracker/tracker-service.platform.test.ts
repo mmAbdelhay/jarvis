@@ -150,9 +150,13 @@ describe("TrackerService platform", { timeout: 60_000 }, () => {
   });
 
   afterEach(async () => {
-    service.close();
-    await server.close();
-    await rm(workspace, { recursive: true, force: true });
+    // rm runs even when beforeEach failed before the service existed.
+    try {
+      service?.close();
+      await server?.close();
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
   });
 
   it("passes its platform to tracking, change sets, presence, grouping and status, and to every timed git run", async () => {

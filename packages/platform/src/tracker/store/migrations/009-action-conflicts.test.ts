@@ -42,8 +42,12 @@ describe("action-conflicts migration", () => {
   });
 
   afterEach(async () => {
-    database.close();
-    await rm(root, { recursive: true, force: true });
+    // rm runs even when beforeEach failed before the database opened.
+    try {
+      database?.close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   const insertPlan = (id: string) =>

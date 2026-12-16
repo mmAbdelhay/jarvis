@@ -33,8 +33,8 @@ export const labelRow = (label = "", kind: FeatureKind = "bug"): LabelRow => ({
 });
 
 // ---------------------------------------------------------------------------------------------
-// App settings (PT app-settings-form.ts), only the P1 keys: theme, start at login, tray and MCP
-// are not shown (dropped or P5) and core refuses them in P1; agent approval waits for P4.
+// App settings (PT app-settings-form.ts), the P1 keys and P4's agent approval: theme, start at
+// login, tray and MCP are not shown (dropped or P5), and core refuses theme, start at login and MCP.
 // ---------------------------------------------------------------------------------------------
 
 export const APP_KEYS = [
@@ -47,6 +47,7 @@ export const APP_KEYS = [
   "copyBranchPattern",
   "kindLabelMap",
   "kindBranchPrefixes",
+  "agentWriteApproval",
 ] as const;
 export type AppKey = (typeof APP_KEYS)[number];
 
@@ -61,6 +62,7 @@ export interface AppForm {
   copyBranchPattern: string;
   kindLabelMap: LabelRow[];
   kindBranchPrefixes: Record<FeatureKind, ListRow[]>;
+  agentWriteApproval: Tracker.ApprovalMode;
 }
 
 export type AppValues = Pick<Tracker.AppSettings, AppKey>;
@@ -119,6 +121,7 @@ export function formFromSettings(values: AppValues): AppForm {
       bug: values.kindBranchPrefixes.bug.map((v) => listRow(v)),
       hotfix: values.kindBranchPrefixes.hotfix.map((v) => listRow(v)),
     },
+    agentWriteApproval: values.agentWriteApproval,
   };
 }
 
@@ -142,6 +145,8 @@ export function isFieldChanged(key: AppKey, opened: AppValues, form: AppForm): b
       );
     case "copyBranchPattern":
       return form.copyBranchPattern !== fresh.copyBranchPattern;
+    case "agentWriteApproval":
+      return form.agentWriteApproval !== fresh.agentWriteApproval;
     default:
       return !sameNumberText(form[key], fresh[key]);
   }
@@ -180,6 +185,8 @@ export function settingsDiff(
       edit.branchExclusions = form.branchExclusions.map((row) => row.value);
     } else if (key === "copyBranchPattern") {
       edit.copyBranchPattern = form.copyBranchPattern;
+    } else if (key === "agentWriteApproval") {
+      edit.agentWriteApproval = form.agentWriteApproval;
     } else if (key === "kindBranchPrefixes") {
       edit.kindBranchPrefixes = {
         feature: form.kindBranchPrefixes.feature.map((r) => r.value),
@@ -274,6 +281,87 @@ export function controlKeyOf(error: Tracker.TrackerError, form: AppForm): string
       return head;
   }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Approval overrides (PT lib/settings/approval-overrides-form.ts, P4)
+// ---------------------------------------------------------------------------------------------
+
+/** `inherit` follows the next level up: the repo the global mode, the kind the repo. */
+export type OverrideChoice = Tracker.ApprovalMode | "inherit";
+
+export interface ApprovalOverridesForm {
+  byRepository: Record<string, OverrideChoice>;
+  byKind: Record<string, OverrideChoice>;
+}
+
+/** Always the user's own click (spec 021): no agent plans them, so no override applies. */
+export const USER_ONLY_ACTION_KINDS: readonly Tracker.UserOnlyActionKind[] = [
+  "delete-branches",
+  "restore-branch",
+];
+
+/** Kinds a user can set an approval override for; `test-noop` never runs outside tests. */
+export const OVERRIDABLE_ACTION_KINDS: readonly Tracker.ActionKind[] = [
+  "send-to-environment",
+  "continue-conflict",
+  "sync-copy",
+  "merge-stack-next",
+  "rebase-stack-child",
+];
+
+const choicesFor = (
+  ids: readonly string[],
+  modes: Readonly<Record<string, Tracker.ApprovalMode | undefined>>,
+): Record<string, OverrideChoice> =>
+  Object.fromEntries(
+    ids.map((id) => [id, Object.hasOwn(modes, id) ? (modes[id] ?? "inherit") : "inherit"]),
+  );
+
+export const formFromOverrides = (
+  overrides: Tracker.ApprovalOverrides,
+  repositoryIds: readonly string[],
+  kinds: readonly string[],
+): ApprovalOverridesForm => ({
+  byRepository: choicesFor(repositoryIds, overrides.byRepository),
+  byKind: choicesFor(kinds, overrides.byKind),
+});
+
+/** The kinds a user can set: the known ones and any already set, each once, never a user-only one. */
+export const overrideKinds = (
+  overridable: readonly Tracker.ActionKind[],
+  overrides: Tracker.ApprovalOverrides,
+  userOnly: readonly Tracker.ActionKind[] = [],
+): Tracker.ActionKind[] =>
+  [...new Set([...overridable, ...(Object.keys(overrides.byKind) as Tracker.ActionKind[])])].filter(
+    (kind) => !userOnly.includes(kind),
+  );
+
+const changedChoices = (
+  opened: Readonly<Record<string, Tracker.ApprovalMode | undefined>>,
+  form: Readonly<Record<string, OverrideChoice>>,
+): Record<string, Tracker.ApprovalMode | null> => {
+  const changes: Record<string, Tracker.ApprovalMode | null> = {};
+  for (const [id, choice] of Object.entries(form)) {
+    const before = (Object.hasOwn(opened, id) ? opened[id] : undefined) ?? "inherit";
+    if (choice !== before) changes[id] = choice === "inherit" ? null : choice;
+  }
+  return changes;
+};
+
+/** Only what changed since the card opened, `null` clearing; null when nothing did. */
+export const overridesUpdate = (
+  opened: Tracker.ApprovalOverrides,
+  form: ApprovalOverridesForm,
+): Tracker.ApprovalOverridesUpdate | null => {
+  const byRepository = changedChoices(opened.byRepository, form.byRepository);
+  const byKind = changedChoices(opened.byKind, form.byKind);
+  const update: Tracker.ApprovalOverridesUpdate = {};
+  if (Object.keys(byRepository).length > 0) update.byRepository = byRepository;
+  if (Object.keys(byKind).length > 0) {
+    update.byKind = byKind as Tracker.ApprovalOverridesUpdate["byKind"];
+  }
+  return Object.keys(update).length === 0 ? null : update;
+};
 
 // ---------------------------------------------------------------------------------------------
 // Profiles (PT profile-form.ts)

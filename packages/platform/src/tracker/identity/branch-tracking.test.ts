@@ -133,7 +133,8 @@ describe("trackRepositoryBranches", { timeout: 120_000 }, () => {
   });
 
   afterEach(async () => {
-    await h.dispose();
+    // Unset when createIdentityHarness threw: it removed what it had made before it did.
+    await (h as IdentityHarness | undefined)?.dispose();
   });
 
   const names = () => listTrackedBranches(h.database, h.repositoryId).map(({ name }) => name);

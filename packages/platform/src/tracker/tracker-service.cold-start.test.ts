@@ -195,11 +195,15 @@ describe("TrackerService cold start", { timeout: 60_000 }, () => {
   });
 
   afterEach(async () => {
-    status.before = undefined;
-    tracking.before = undefined;
-    service.close();
-    await server.close();
-    await rm(root, { recursive: true, force: true });
+    // rm runs even when beforeEach failed before the service existed.
+    try {
+      status.before = undefined;
+      tracking.before = undefined;
+      service?.close();
+      await server?.close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("has no snapshot before any status run", async () => {

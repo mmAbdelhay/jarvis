@@ -106,8 +106,12 @@ describe("TrackerService", { timeout: 30_000 }, () => {
   });
 
   afterEach(async () => {
-    service.close();
-    await rm(dataDirectory, { recursive: true, force: true });
+    // rm runs even when beforeEach failed before the service existed.
+    try {
+      service?.close();
+    } finally {
+      await rm(dataDirectory, { recursive: true, force: true });
+    }
   });
 
   const addBackend = async (overrides: Partial<RepositoryInput> = {}) => {

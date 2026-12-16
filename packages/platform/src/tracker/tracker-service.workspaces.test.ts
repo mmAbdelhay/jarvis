@@ -10,6 +10,8 @@ import type { RepositoryInput } from "@jarvis/core/tracker";
 import { workProfile } from "./__fixtures__/test-database.js";
 
 import { ConflictError, NotFoundError, SettingsValidationError } from "@jarvis/core/tracker";
+import { insertActionConflict } from "./settings/action-conflicts.js";
+import { insertAction, insertPlan, transitionAction } from "./settings/actions.js";
 import { openSuggestion } from "./settings/grouping-suggestions.js";
 import { upsertTrackedBranches } from "./settings/tracked-branches.js";
 import { openDatabase } from "./store/database.js";
@@ -28,8 +30,12 @@ describe("TrackerService workspaces", { timeout: 30_000 }, () => {
   });
 
   afterEach(async () => {
-    service.close();
-    await rm(dataDirectory, { recursive: true, force: true });
+    // rm runs even when beforeEach failed before the service existed.
+    try {
+      service?.close();
+    } finally {
+      await rm(dataDirectory, { recursive: true, force: true });
+    }
   });
 
   const addRepository = async (name: string, overrides: Partial<RepositoryInput> = {}) => {
@@ -376,6 +382,47 @@ describe("TrackerService workspaces", { timeout: 30_000 }, () => {
     });
 
     // Plans and actions as an earlier run would have stored them, through a second connection.
+    // Plans and actions as an earlier run would have stored them, through a second connection.
+    const storePlan = (database: DatabaseSync, planId: string, featureId: string): void => {
+      insertPlan(database, {
+        planId,
+        kind: "test-noop",
+        target: { featureId },
+        state: "planned",
+        steps: [],
+        accounts: [],
+        expectedConflicts: [],
+        guard: [],
+        refused: false,
+        needsGuardOverride: false,
+        preconditions: [],
+        requestedBy: { type: "user" },
+        createdAt: at.toISOString(),
+        expiresAt: "2099-01-01T00:00:00.000Z",
+      });
+    };
+    const storeAction = (database: DatabaseSync, actionId: string, planId: string): void => {
+      insertAction(database, {
+        actionId,
+        planId,
+        kind: "test-noop",
+        state: "awaiting-approval",
+        requestedBy: { type: "user" },
+        confirmedBy: { type: "user" },
+        approvedBy: null,
+        needsGuardOverride: false,
+        guardOverriddenAt: null,
+        createdAt: at.toISOString(),
+        updatedAt: at.toISOString(),
+        approvalExpiresAt: "2099-01-01T00:00:00.000Z",
+        decidedAt: null,
+        startedAt: null,
+        finishedAt: null,
+        outcome: null,
+        prePushShas: [],
+        error: null,
+      });
+    };
     const withStore = <Result>(work: (database: DatabaseSync) => Result): Result => {
       const database = openDatabase(dataDirectory);
       try {
@@ -387,8 +434,6 @@ describe("TrackerService workspaces", { timeout: 30_000 }, () => {
     const rowCount = (sql: string, ...values: string[]): number =>
       withStore((database) => Number(database.prepare(sql).get(...values)?.count));
 
-    // P2 part of PT's case: the plan and action naming a Mobile feature (the refused delete, and the
-    // history kept after it) return in P4 with actions.
     it("deletes a workspace with its features and every row hanging off them, keeping history", async () => {
       const mobile = await service.createWorkspace("Mobile");
       const app = await addRepository("app", { workspaceId: mobile.id });
@@ -401,10 +446,14 @@ describe("TrackerService workspaces", { timeout: 30_000 }, () => {
       const merged = await newFeature([], mobile.id);
       await service.setHold(login, "dev", "after QA");
       await service.updateFeature(merged, { targetEnvironments: ["uat"] });
-      // A merged-away feature, and rows in another workspace's repo
+      const actionsBefore = await service.listActions();
+      const activityBefore = await service.listActivity();
+      // A merged-away feature, a waiting action naming one, and rows in another workspace's repo
       // that point at a Mobile feature: they outlive the repo removal, so only the delete takes them.
       withStore((database) => {
         database.prepare("UPDATE features SET merged_into = ? WHERE id = ?").run(login, merged);
+        storePlan(database, "plan-login", login);
+        storeAction(database, "action-login", "plan-login");
         database
           .prepare(
             "INSERT INTO feature_extra_repositories (feature_id, repository_id) VALUES (?, ?)",
@@ -443,6 +492,11 @@ describe("TrackerService workspaces", { timeout: 30_000 }, () => {
         features: 1,
       });
       await service.removeRepository(app.id);
+      // An action still waiting names a Mobile feature, so the delete waits for it.
+      await expect(service.deleteWorkspace(mobile.id)).rejects.toThrow(
+        /named by 1 plan, action or conflict still open/u,
+      );
+      await service.rejectAction("action-login");
       const sideRows = (): number[] =>
         [
           "feature_extra_repositories",
@@ -464,12 +518,68 @@ describe("TrackerService workspaces", { timeout: 30_000 }, () => {
       expect(
         rowCount("SELECT count(*) AS count FROM environments WHERE workspace_id = ?", mobile.id),
       ).toBe(0);
+      // History names the deleted features by id only, so every row of it stays.
+      expect(await service.listActions()).toHaveLength(actionsBefore.length + 1);
+      expect((await service.getPlan("plan-login")).target).toEqual({ featureId: login });
+      expect((await service.listActivity()).length).toBeGreaterThan(activityBefore.length);
       // Feature ids are never reused.
       expect(await newFeature([])).not.toBe(merged);
     });
 
-    // P4: PT's "refuses the delete while a plan or an open conflict names one of its features" needs
-    // the action and conflict store modules; it comes with them.
+    it("refuses the delete while a plan or an open conflict names one of its features", async () => {
+      const mobile = await service.createWorkspace("Mobile");
+      const kept = await newFeature([]);
+      const login = await newFeature([], mobile.id);
+      withStore((database) => {
+        storePlan(database, "plan-open", login);
+      });
+
+      await expect(service.deleteWorkspace(mobile.id)).rejects.toThrow(ConflictError);
+      withStore((database) => {
+        database.prepare("UPDATE action_plans SET state = 'expired' WHERE id = 'plan-open'").run();
+        // A running action of another feature whose conflict names a Mobile one.
+        storePlan(database, "plan-copy", kept);
+        storeAction(database, "action-copy", "plan-copy");
+        transitionAction(
+          database,
+          "action-copy",
+          "awaiting-approval",
+          "approved",
+          at.toISOString(),
+          {
+            approvedBy: "user",
+          },
+        );
+        transitionAction(database, "action-copy", "approved", "running", at.toISOString());
+        insertActionConflict(database, {
+          actionId: "action-copy",
+          repositoryId: "repo-x",
+          featureId: login,
+          environment: "dev",
+          environmentBranch: "dev",
+          environmentSha: "a".repeat(40),
+          copyBranch: "feature/login--dev",
+          copySha: null,
+          sourceBranch: "feature/login",
+          conflictSha: "b".repeat(40),
+          conflictingFiles: [],
+          remainingPicks: [],
+          details: {},
+          worktreePath: "/tmp/kept-worktree",
+          worktreeHead: "c".repeat(40),
+          worktreeFingerprint: "fingerprint",
+          createdAt: at.toISOString(),
+        });
+      });
+
+      await expect(service.deleteWorkspace(mobile.id)).rejects.toThrow(
+        /named by 1 plan, action or conflict still open/u,
+      );
+      expect((await service.listWorkspaces()).map(({ name }) => name)).toEqual([
+        "Default",
+        "Mobile",
+      ]);
+    });
 
     it("covers every workspace for the sync status and the attention counts", async () => {
       const mobile = await service.createWorkspace("Mobile");

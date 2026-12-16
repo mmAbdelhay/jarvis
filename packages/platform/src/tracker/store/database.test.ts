@@ -22,11 +22,15 @@ describe("openDatabase", () => {
   });
 
   afterEach(async () => {
-    if (database?.isOpen === true) {
-      database.close();
+    // rm runs even when beforeEach failed before the database opened.
+    try {
+      if (database?.isOpen === true) {
+        database.close();
+      }
+      database = undefined;
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
-    database = undefined;
-    await rm(root, { recursive: true, force: true });
   });
 
   it("creates the directory and tracker.db", () => {
@@ -77,11 +81,15 @@ describe.skipIf(process.platform === "win32")("openDatabase permissions", () => 
   });
 
   afterEach(async () => {
-    if (database?.isOpen === true) {
-      database.close();
+    // rm runs even when beforeEach failed before the database opened.
+    try {
+      if (database?.isOpen === true) {
+        database.close();
+      }
+      database = undefined;
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
-    database = undefined;
-    await rm(root, { recursive: true, force: true });
   });
 
   it("creates a new data directory as 0700", () => {

@@ -4,21 +4,19 @@ export * from "./accounts/gh.js";
 export * from "./accounts/secret-store.js";
 export * from "./accounts/ssh.js";
 export * from "./accounts/token.js";
-export * from "./actions/action-failure.js";
-export * from "./actions/action-tools.js";
-export * from "./actions/continue-conflict.js";
-export * from "./actions/delete-branches.js";
-export * from "./actions/executors.js";
-export * from "./actions/guarded-delete.js";
-export * from "./actions/guarded-push.js";
-export * from "./actions/kept-conflict.js";
-export * from "./actions/kept-worktree.js";
-export * from "./actions/merge-stack-next.js";
-export * from "./actions/rebase-stack-child.js";
-export * from "./actions/restore-branch.js";
-export * from "./actions/send-to-environment.js";
-export * from "./actions/sync-copy.js";
-export * from "./actions/worktree-sweep.js";
+// actions/ and the mirror's push/delete modules hold every remote write, reached only through an
+// action the service runs (plan → confirm); the index exports none of them, only the executor
+// types the service's options name and the do-nothing kind desktop's IPC tests register
+// (action-writes-guard.test.ts).
+export type {
+  ActionBranch,
+  ActionExecuteContext,
+  ActionExecutor,
+  ActionExecutorRegistry,
+  ActionPlanContext,
+  ActionPlanDraft,
+} from "./actions/executors.js";
+export { testNoopExecutor } from "./actions/executors.js";
 export * from "./github/client.js";
 export * from "./github/errors.js";
 export * from "./github/sync.js";
@@ -33,11 +31,9 @@ export * from "./identity/presence.js";
 export * from "./mirror/commit-reads.js";
 // Both commit-reads and mirror-worktree name one; the index keeps the commit read (P2's).
 export { listCommitsBetween } from "./mirror/commit-reads.js";
-export * from "./mirror/mirror-delete.js";
 export * from "./mirror/mirror-errors.js";
 export * from "./mirror/mirror-git.js";
 export * from "./mirror/mirror-merge.js";
-export * from "./mirror/mirror-push.js";
 export * from "./mirror/mirror-rebase.js";
 export * from "./mirror/mirror-worktree.js";
 export * from "./mirror/stack-rebase-range.js";

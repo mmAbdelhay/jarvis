@@ -318,7 +318,9 @@ export type ElectronBoundChannel =
   | "screenshot:save"
   // My GitHub photo: main fetches and caches it (collab-avatar.ts).
   | "collab:myAvatar"
-  | "collab:avatarFor";
+  | "collab:avatarFor"
+  // Tracker P4: the approval a notification click left in main (tracker-alerts.ts).
+  | "tracker:takeOpenApproval";
 
 export type TableChannel = Exclude<InvokeChannel, ElectronBoundChannel>;
 
@@ -3247,6 +3249,24 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       tracker.setHold(reference, environment, note),
     "tracker:releaseHold": ([reference, environment]) =>
       tracker.releaseHold(reference, environment),
+    // P4: one call per channel; tracker-ipc.ts asks as the user whatever the renderer sends.
+    "tracker:listActions": ([state]) => tracker.listActions(state),
+    "tracker:getAction": ([actionId]) => tracker.getAction(actionId),
+    "tracker:getPlan": ([planId]) => tracker.getPlan(planId),
+    "tracker:planAction": ([kind, target]) => tracker.planAction(kind, target),
+    "tracker:confirmPlan": ([planId, count]) => tracker.confirmPlan(planId, count),
+    "tracker:approveAction": ([actionId]) => tracker.approveAction(actionId),
+    "tracker:overrideGuard": ([actionId]) => tracker.overrideGuard(actionId),
+    "tracker:rejectAction": ([actionId]) => tracker.rejectAction(actionId),
+    "tracker:listActionConflicts": ([actionId]) => tracker.listActionConflicts(actionId),
+    "tracker:listConflictDetails": ([actionId]) => tracker.listConflictDetails(actionId),
+    "tracker:abortConflict": ([actionId, repositoryId]) =>
+      tracker.abortConflict(actionId, repositoryId),
+    "tracker:listActivity": ([since]) => tracker.listActivity(since),
+    "tracker:getApprovalOverrides": () => tracker.getApprovalOverrides(),
+    "tracker:updateApprovalOverrides": ([update]) => tracker.updateApprovalOverrides(update),
+    "tracker:checkBranchDeletions": ([repository]) => tracker.checkBranchDeletions(repository),
+    "tracker:listDeletedBranches": ([repository]) => tracker.listDeletedBranches(repository),
     "tracker:refresh": () => tracker.refresh(),
 
     "todos:snapshot": () => deps.todos.snapshot(),

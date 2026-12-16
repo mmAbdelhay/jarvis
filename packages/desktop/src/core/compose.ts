@@ -143,6 +143,7 @@ import {
 import { createReviewService } from "../review-service.js";
 import { openTodoService } from "../todo-service.js";
 import { openTrackerService } from "../tracker-service.js";
+import { createTrackerActionEvents } from "../tracker-action-events.js";
 import {
   createKeepAwake,
   IDLE_TIME_COMMAND,
@@ -517,6 +518,12 @@ export type Core = {
   /** Writes `daemon.enabled` through the core's own serialized config
    *  writer — the Settings toggle's write, in whichever core is live. */
   setDaemonEnabled(enabled: boolean): Promise<void>;
+  /** Task 23's turn-on, before jarvisd's core opens the Tracker's store:
+   *  this core's Tracker stops taking actions and waits (bounded) for the
+   *  running ones, which jarvisd would otherwise fail at its open. */
+  pauseTrackerActions(): Promise<void>;
+  /** The turn-on failed: this core's Tracker takes actions again. */
+  resumeTrackerActions(): void;
   /** The greeting, the startup health line and the capacity report —
    *  once the window has loaded. */
   announceStartup(): Promise<void>;
@@ -2060,6 +2067,18 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   reviews.onChanged((prKey) => broadcast.send("reviews:changed", prKey));
   todos.onChanged(() => broadcast.send("todos:changed", null));
   tracker.onChanged(() => broadcast.send("tracker:changed", null));
+  // Tracker P4 (D13): each action's stored change reaches the window (tracker:actionChanged), and
+  // each event that needs the user (an approval request, a run finished, failed or stopped on a
+  // conflict) is a desktop notification: local to the attached app, which shows it natively
+  // (main's tracker-alerts.ts, like collab:alert). Not the phone notifier: a push kind would touch
+  // @jarvis/wire's PUSH_KINDS and the mobile app, and the Tracker is desktop-only (D10).
+  const trackerActions = createTrackerActionEvents({
+    service: tracker.service,
+    changed: (change) => broadcast.send("tracker:actionChanged", change),
+    alert: (alert) => broadcast.local("tracker:alert", alert),
+    onError: (error) => console.error(`tracker: action alert failed: ${errorMessage(error)}`),
+  });
+  tracker.onActionEvent((event) => trackerActions.handle(event));
   reviews.onNotify((event) => notifier.review(event));
 
   // Keep awake (Task 18): the core decides when the machine must stay
@@ -2395,8 +2414,11 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     safely("session importer", () => sessionImporter.stop());
     // The review poller's timer and the delivery timers.
     safely("reviews", () => reviews.dispose());
-    // The sync scheduler stops (a running cycle is aborted between steps and
-    // waited for), then tracker.db closes. dispose() never rejects.
+    // Nothing more reaches the window or a notification about actions, then the
+    // Tracker refuses new actions, the sync scheduler stops (a running cycle is
+    // aborted between steps and waited for) beside the running actions, and
+    // tracker.db closes. dispose() never rejects.
+    safely("tracker actions", () => trackerActions.dispose());
     safely("tracker", () => {
       trackerStopped = tracker.dispose();
     });
@@ -4821,6 +4843,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       tailnetGuard.start();
     },
     reapplyRemote: () => applyFromDisk(),
+    pauseTrackerActions: () => tracker.pauseActions(),
+    resumeTrackerActions: () => tracker.resumeActions(),
     setDaemonEnabled: async (enabled) => {
       await writeConfig({ daemonEnabled: enabled });
     },
