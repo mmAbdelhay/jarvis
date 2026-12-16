@@ -1,6 +1,6 @@
 import { ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { GitError, runGit, runGitPipeline } from "./run.js";
+import { GIT_NULL_DEVICE, GitError, runGit, runGitPipeline } from "./run.js";
 
 // Passes every call through to the real spawn; it only records the options for the platform tests.
 vi.mock("node:child_process", async (importOriginal) => {
@@ -254,6 +254,38 @@ describe("runGit process groups", () => {
     expect(spawnOptions).toMatchObject({ detached: false });
     expect(groupKills).toEqual([]);
     expect(childKill).toHaveBeenCalledWith("SIGKILL");
+  });
+});
+
+// Git for Windows can't open os.devNull ("\\.\nul") as a config file, but maps "/dev/null" itself.
+describe("runGit's null device", () => {
+  afterEach(() => {
+    vi.mocked(spawn).mockClear();
+  });
+
+  it("is /dev/null on every platform, never os.devNull's Windows form", () => {
+    expect(GIT_NULL_DEVICE).toBe("/dev/null");
+  });
+
+  it("is the only null device tracker code hands to git", () => {
+    const root = join(import.meta.dirname, "..");
+    const sources = (readdirSync(root, { recursive: true }) as string[]).filter(
+      (path) =>
+        path.endsWith(".ts") && !path.endsWith(".test.ts") && !path.includes("__fixtures__"),
+    );
+    const offenders = sources.filter((path) =>
+      /import\s*\{[^}]*\bdevNull\b[^}]*\}\s*from\s*["']node:os["']/u.test(
+        readFileSync(join(root, path), "utf8"),
+      ),
+    );
+    expect(sources.length).toBeGreaterThan(10);
+    expect(offenders).toEqual([]);
+  });
+
+  it("points git's global config at it unless a config is given", async () => {
+    await runGit(["--version"]);
+    const variables = vi.mocked(spawn).mock.calls.at(-1)?.[2]?.env;
+    expect(variables?.["GIT_CONFIG_GLOBAL"]).toBe(GIT_NULL_DEVICE);
   });
 });
 
