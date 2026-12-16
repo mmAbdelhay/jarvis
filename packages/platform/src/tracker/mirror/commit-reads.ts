@@ -1,6 +1,4 @@
-import { devNull } from "node:os";
-
-import { GitError, runGit, runGitPipeline } from "../git/run.js";
+import { GIT_NULL_DEVICE, GitError, runGit, runGitPipeline } from "../git/run.js";
 import type { RunGitOptions } from "../git/run.js";
 
 /** A read over stored objects; only a broken or very large mirror comes near this. */
@@ -170,7 +168,7 @@ const STABLE_PATCH_OPTIONS = ["--patch", "--unified=3", ...STABLE_DIFF_OPTIONS];
 // it a file diffs as binary. --verbatim keeps whitespace, so diff.suppressBlankEmpty would change
 // the id. The remerge values fix the conflict text and its labels.
 const CONFIG_OVERRIDES = [
-  ...["-c", `core.attributesFile=${devNull}`],
+  ...["-c", `core.attributesFile=${GIT_NULL_DEVICE}`],
   ...["-c", "attr.tree=refs/none/none"],
   ...["-c", "core.bigFileThreshold=512m"],
   ...["-c", "core.quotePath=true"],

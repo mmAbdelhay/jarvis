@@ -55,6 +55,18 @@ const exists = async (path: string) =>
 
 const reftableAvailable = await gitSupportsReftable();
 
+// macOS and Windows temp folders ignore case by default, so the fixture remote (files refs) can't
+// hold two branch names that differ only in case.
+const tempFoldersKeepCase = await (async () => {
+  const probe = await mkdtemp(join(tmpdir(), "tracker-case-"));
+  try {
+    await writeFile(join(probe, "Case"), "");
+    return !(await exists(join(probe, "case")));
+  } finally {
+    await rm(probe, { recursive: true, force: true });
+  }
+})();
+
 const findRealGit = async (): Promise<string> => {
   const candidates = (process.env.PATH ?? "")
     .split(delimiter)
@@ -332,7 +344,8 @@ describe("mirror git operations", () => {
       });
     }
 
-    it.skipIf(!reftableAvailable)(
+    // Skipped where temp folders ignore case (macOS, Windows): the remote can't hold both names.
+    it.skipIf(!reftableAvailable || !tempFoldersKeepCase)(
       "keeps branches whose names differ only in case in a reftable mirror",
       async () => {
         await remoteGit(["branch", "Hotfix/a", tips.master ?? ""]);
