@@ -26,9 +26,13 @@ import { setRepositoryEnabled } from "./settings/repositories.js";
 import { openDatabase } from "./store/database.js";
 import { TrackerService } from "./tracker-service.js";
 
+const gitFailures = () => `${seen.gitFailures.join("\n")}`;
+
 // What each callee was handed, in call order; both guarded pushes count as "push".
 const seen = vi.hoisted(() => ({
   timedGit: [] as Array<NodeJS.Platform | undefined>,
+  // Failed git runs, so a wrong action state on another OS's CI says which command broke and why.
+  gitFailures: [] as string[],
   requests: new Map<string, Array<{ platform: NodeJS.Platform | undefined; root?: string }>>(),
 }));
 
@@ -51,7 +55,12 @@ vi.mock("./git/run.js", async (importOriginal) => {
     ...actual,
     runGit: (...args: Parameters<typeof actual.runGit>) => {
       record(args[1]);
-      return actual.runGit(...args);
+      return actual.runGit(...args).catch((error: unknown) => {
+        seen.gitFailures.push(
+          `git ${args[0].join(" ")} (cwd ${String(args[1]?.cwd)}): ${error instanceof Error ? error.message : String(error)}`,
+        );
+        throw error;
+      });
     },
     runGitPipeline: (...args: Parameters<typeof actual.runGitPipeline>) => {
       record(args[2]);
@@ -287,7 +296,7 @@ describe("TrackerService action platform", { timeout: CASE_TIMEOUT }, () => {
       await open().planAction("send-to-environment", { feature: featureId, environment: "dev" }),
     );
 
-    expect(sent.state, sent.error ?? "").toBe("succeeded");
+    expect(sent.state, `${sent.error ?? ""}\n${gitFailures()}`).toBe("succeeded");
     expect(await remoteTip("fix-c--dev")).toMatch(/^[0-9a-f]{40}$/u);
     expectPlatformEverywhere(["createWorktree", "push"]);
 
@@ -299,7 +308,7 @@ describe("TrackerService action platform", { timeout: CASE_TIMEOUT }, () => {
       await open().planAction("sync-copy", { feature: featureId, environment: "dev" }),
     );
 
-    expect(synced.state, synced.error ?? "").toBe("succeeded");
+    expect(synced.state, `${synced.error ?? ""}\n${gitFailures()}`).toBe("succeeded");
     expectPlatformEverywhere(["createWorktree", "push"]);
   });
 
@@ -354,7 +363,7 @@ describe("TrackerService action platform", { timeout: CASE_TIMEOUT }, () => {
     expect(made.refused).toBe(false);
     const action = await run(made);
 
-    expect(action.state, action.error ?? "").toBe("succeeded");
+    expect(action.state, `${action.error ?? ""}\n${gitFailures()}`).toBe("succeeded");
     expect(await remoteGit(["rev-parse", `${await remoteTip("feat-b")}^`])).toBe(squash);
     expectPlatformEverywhere(["createWorktree", "push"]);
   });
@@ -382,7 +391,7 @@ describe("TrackerService action platform", { timeout: CASE_TIMEOUT }, () => {
       await open().planAction("delete-branches", { repository: "backend", branches: ["old-1"] }),
     );
 
-    expect(deleted.state, deleted.error ?? "").toBe("succeeded");
+    expect(deleted.state, `${deleted.error ?? ""}\n${gitFailures()}`).toBe("succeeded");
     expect(await remoteGit(["for-each-ref", "refs/heads/old-1"])).toBe("");
     expectPlatformEverywhere(["deletePlannedBranch"]);
 
@@ -394,7 +403,7 @@ describe("TrackerService action platform", { timeout: CASE_TIMEOUT }, () => {
       }),
     );
 
-    expect(restored.state, restored.error ?? "").toBe("succeeded");
+    expect(restored.state, `${restored.error ?? ""}\n${gitFailures()}`).toBe("succeeded");
     expect(await remoteTip("old-1")).toBe(old);
     expectPlatformEverywhere(["restoreDeletedBranch"]);
   });
