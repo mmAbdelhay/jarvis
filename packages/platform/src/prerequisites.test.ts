@@ -131,6 +131,16 @@ describe("the catalogue", () => {
     expect(installFor("player", "darwin", "arm64")).toBeUndefined();
   });
 
+  it("lists git as an optional Tracker requirement, detected on PATH", () => {
+    // The Tracker checks the version (2.39+, for patch-id --verbatim) itself.
+    const git = PREREQUISITES.find((entry) => entry.id === "git");
+    expect(git).toMatchObject({ required: false, detect: { kind: "binary", command: "git" } });
+    expect(installFor("git", "darwin", "arm64")).toMatchObject({ kind: "run", command: "brew" });
+    expect(installFor("git", "linux", "x64")).toMatchObject({ kind: "manual", display: "git" });
+    expect(installFor("git", "win32", "x64")).toMatchObject({ kind: "run", command: "winget" });
+    expect(manualLine("git", "apt")).toBe("sudo apt install git");
+  });
+
   it("never offers to install kubectl", () => {
     for (const platform of PLATFORMS) {
       expect(installFor("kubectl", platform, "x64")).toBeUndefined();

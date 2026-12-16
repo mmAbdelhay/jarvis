@@ -21,6 +21,7 @@ const ROUTE_IDS = [
   "view-dashboard",
   "view-people",
   "view-changes",
+  "view-tracker",
   "view-session",
   "view-workspace",
   "view-settings",

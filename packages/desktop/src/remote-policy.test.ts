@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { INVOKE_CHANNELS } from "./channels.js";
 import { auditPolicyFor, CHANNEL_POLICY, isRemoteAllowed, REMOTE_EFFECT } from "./remote-policy.js";
+import { REMOTE_PUSH_POLICY, remotePushPolicies } from "./remote-push-policy.js";
 
 describe("remote policy", () => {
   it("classifies every invoke channel, and nothing else", () => {
@@ -568,6 +569,38 @@ describe("todos:* policy", () => {
       expect(auditPolicyFor(channel, () => false)).toBe("always");
     },
   );
+});
+
+describe("tracker:* policy", () => {
+  // D10: the Tracker is desktop-only. Every channel, read or write, is refused on the bridge.
+  const trackerChannels = Object.values(INVOKE_CHANNELS).filter((channel) =>
+    channel.startsWith("tracker:"),
+  );
+
+  it("has tracker channels to check", () => {
+    expect(trackerChannels).toContain("tracker:listRepositories");
+    expect(trackerChannels).toContain("tracker:setProfileToken");
+    expect(trackerChannels).toContain("tracker:refresh");
+    // P2: the feature, matrix and organise channels.
+    expect(trackerChannels).toContain("tracker:getMatrix");
+    expect(trackerChannels).toContain("tracker:getFeature");
+    expect(trackerChannels).toContain("tracker:createFeature");
+    expect(trackerChannels).toContain("tracker:setHold");
+    expect(trackerChannels).toContain("tracker:compareEnvironments");
+  });
+
+  it("keeps every tracker:* invoke channel desktop-only, with no remote effect", () => {
+    for (const channel of trackerChannels) {
+      expect(CHANNEL_POLICY[channel]).toBe("desktop-only");
+      expect(isRemoteAllowed(channel)).toBe(false);
+      expect(Object.hasOwn(REMOTE_EFFECT, channel)).toBe(false);
+    }
+  });
+
+  it("keeps the tracker:changed push desktop-only", () => {
+    expect(REMOTE_PUSH_POLICY["tracker:changed"]).toBe("desktop-only");
+    expect(remotePushPolicies().has("tracker:changed")).toBe(false);
+  });
 });
 
 // The phone's chat view of a terminal pane: a read, a verified prompt

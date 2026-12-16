@@ -80,6 +80,7 @@ describe("the channel table", () => {
       "terminal:exit",
       "terminal:layout",
       "todos:changed",
+      "tracker:changed",
       "turn:new",
       "update:state",
       "voice:hotkeys",

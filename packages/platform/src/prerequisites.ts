@@ -28,7 +28,8 @@ export type PrerequisiteId =
   | "dbgate"
   | "headlamp"
   | "docker"
-  | "kubectl";
+  | "kubectl"
+  | "git";
 
 /** How to tell whether it is already there.
  *
@@ -329,6 +330,18 @@ export const PREREQUISITES: readonly Prerequisite[] = [
     detect: { kind: "binary", command: "kubectl" },
     install: {},
   },
+  {
+    // The Tracker's mirrors and change identity. Presence only: this screen
+    // never runs a binary, so the Tracker checks 2.39+ (patch-id --verbatim) itself.
+    id: "git",
+    required: false,
+    detect: { kind: "binary", command: "git" },
+    install: {
+      darwin: { kind: "run", command: "brew", args: ["install", "git"] },
+      linux: { kind: "manual", display: "git" },
+      win32: { kind: "run", command: "winget", args: ["install", "--id", "Git.Git", "-e"] },
+    },
+  },
 ];
 
 function piperStep(platform: NodeJS.Platform, arch: string): InstallStep {
@@ -440,6 +453,7 @@ const PACKAGES: Record<string, Partial<Record<PackageManager, string>>> = {
     pacman: "pipewire | libpulse | alsa-utils",
   },
   docker: { apt: "docker.io", dnf: "docker", pacman: "docker" },
+  git: { apt: "git", dnf: "git", pacman: "git", brew: "git" },
 };
 
 /** Where the whole line is not "<verb> <package>" — a tool whose only working
@@ -464,6 +478,7 @@ const PAGES: Record<string, string> = {
   docker: "https://docs.docker.com/engine/install/",
   piper: "https://github.com/rhasspy/piper/releases",
   "code-server": "https://coder.com/docs/code-server/install",
+  git: "https://git-scm.com/downloads",
 };
 
 /**

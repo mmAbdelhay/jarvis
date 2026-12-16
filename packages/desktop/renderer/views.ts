@@ -15,6 +15,7 @@ export type ViewName =
   | "people"
   | "changes"
   | "reviews"
+  | "tracker"
   | "todos"
   | "session"
   | "workspace"
@@ -26,6 +27,7 @@ const VIEWS: Record<ViewName, string> = {
   people: "view-people",
   changes: "view-changes",
   reviews: "view-reviews",
+  tracker: "view-tracker",
   todos: "view-todos",
   session: "view-session",
   workspace: "view-workspace",
@@ -38,6 +40,7 @@ const NAV: Record<ViewName, string> = {
   people: "nav-people",
   changes: "nav-changes",
   reviews: "nav-reviews",
+  tracker: "nav-tracker",
   todos: "nav-todos",
   session: "nav-session",
   // The Office is reached from the Workspace button's menu, so Workspace
@@ -72,7 +75,7 @@ export function showView(name: ViewName): void {
       document.getElementById(id) ??
       (candidate === "dashboard"
         ? document.querySelector(
-            ".main:not(.main--people):not(.main--changes):not(.main--reviews):not(.main--todos):not(.main--session):not(.main--workspace):not(.main--office):not(.main--settings)",
+            ".main:not(.main--people):not(.main--changes):not(.main--reviews):not(.main--tracker):not(.main--todos):not(.main--session):not(.main--workspace):not(.main--office):not(.main--settings)",
           )
         : null);
     if (element instanceof HTMLElement) element.hidden = candidate !== name;

@@ -1532,6 +1532,11 @@ export const MESSAGES = {
   // same split as editorUnavailable above.
   databaseUnavailable: (language: "ar" | "en"): string =>
     language === "ar" ? "تعذّر فتح قاعدة البيانات." : "Could not open the database browser.",
+  // The Tracker's store would not open (a corrupt or newer tracker.db, a
+  // folder in its place): every Tracker call rejects with this, the store's
+  // own error after it. The rest of Jarvis keeps working.
+  trackerUnavailable: (language: "ar" | "en"): string =>
+    language === "ar" ? "تعذّر على المتتبّع فتح بياناته." : "The Tracker could not open its data.",
   // Shown when a headlamp-server instance fails to start or become ready
   // for a Cluster tab. Covers "the binary is not installed", "it never
   // began listening" and "the context is gone from the kubeconfig" alike:
@@ -2220,6 +2225,7 @@ export const MESSAGES = {
   navSession: (language: "ar" | "en"): string => (language === "ar" ? "الجلسة" : "Session"),
   navPeople: (language: "ar" | "en"): string => (language === "ar" ? "الأشخاص" : "People"),
   navReviews: (language: "ar" | "en"): string => (language === "ar" ? "المراجعات" : "Reviews"),
+  navTracker: (language: "ar" | "en"): string => (language === "ar" ? "المتتبّع" : "Tracker"),
   navTodos: (language: "ar" | "en"): string => (language === "ar" ? "المهام" : "Todos"),
   todosToday: (language: "ar" | "en"): string => (language === "ar" ? "اليوم" : "Today"),
   todosUpcoming: (language: "ar" | "en"): string => (language === "ar" ? "القادمة" : "Upcoming"),
@@ -2720,6 +2726,822 @@ export const MESSAGES = {
     };
   },
 
+  // Settings → Tracker (renderer/settings-tracker.ts; PR Tracker port Task 10). English is PR
+  // Tracker's own wording (PT catalog §4.11-4.15). Core's validation and refusal messages arrive
+  // already worded and are shown as they come.
+  trackerSettingsUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    type Part = "app" | "profiles" | "repositories" | "environments" | "workspaces";
+    type Card = "sync" | "thresholds" | "branches" | "kinds";
+    type Kind = "feature" | "bug" | "hotfix";
+    type AppKey =
+      | "syncIntervalMinutes"
+      | "firstSyncWindowDays"
+      | "staleAfterDays"
+      | "doneAfterDays"
+      | "patchIdOverlapThreshold"
+      | "branchExclusions"
+      | "copyBranchPattern"
+      | "kindLabelMap"
+      | "kindBranchPrefixes";
+    const partNames: Record<Part, { en: string; ar: string; enLower: string; arLower: string }> = {
+      app: { en: "App settings", ar: "إعدادات التطبيق", enLower: "settings", arLower: "الإعدادات" },
+      profiles: {
+        en: "Profiles",
+        ar: "الملفات الشخصية",
+        enLower: "profiles",
+        arLower: "الملفات الشخصية",
+      },
+      repositories: {
+        en: "Repositories",
+        ar: "المستودعات",
+        enLower: "repositories",
+        arLower: "المستودعات",
+      },
+      environments: {
+        en: "Environments",
+        ar: "البيئات",
+        enLower: "environments",
+        arLower: "البيئات",
+      },
+      workspaces: {
+        en: "Workspaces",
+        ar: "مساحات العمل",
+        enLower: "workspaces",
+        arLower: "مساحات العمل",
+      },
+    };
+    const cardText: Record<
+      Card,
+      { title: [string, string]; description: [string, string]; saved: [string, string] }
+    > = {
+      sync: {
+        title: ["Sync", "المزامنة"],
+        description: [
+          "How often the tracker syncs with GitHub, and how far back a repo's first sync looks.",
+          "كم مرة يزامن المتتبّع مع GitHub، وإلى أي مدى تعود أول مزامنة لمستودع.",
+        ],
+        saved: ["Sync settings saved.", "حُفظت إعدادات المزامنة."],
+      },
+      thresholds: {
+        title: ["Thresholds", "العتبات"],
+        description: [
+          "When a branch counts as stale, when a feature turns done, and how much overlap makes a copy.",
+          "متى يُعدّ الفرع قديمًا، ومتى تصبح الميزة منتهية، وكم من التداخل يجعلها نسخة.",
+        ],
+        saved: ["Thresholds saved.", "حُفظت العتبات."],
+      },
+      branches: {
+        title: ["Branches", "الفروع"],
+        description: [
+          "Branches the tracker leaves out, and how it names the copy branches it makes.",
+          "الفروع التي يتجاهلها المتتبّع، وكيف يسمّي فروع النسخ التي ينشئها.",
+        ],
+        saved: ["Branch settings saved.", "حُفظت إعدادات الفروع."],
+      },
+      kinds: {
+        title: ["Kind guessing", "تخمين النوع"],
+        description: [
+          "How a new feature gets its kind: first from its pull request's labels, then from its branch name's prefix.",
+          "كيف تأخذ الميزة الجديدة نوعها: أولًا من وسوم طلب الدمج، ثم من بادئة اسم فرعها.",
+        ],
+        saved: ["Kind rules saved.", "حُفظت قواعد الأنواع."],
+      },
+    };
+    const fields: Record<
+      AppKey,
+      { label: [string, string]; hint: [string, string]; name: [string, string] }
+    > = {
+      syncIntervalMinutes: {
+        label: ["Sync interval", "فاصل المزامنة"],
+        hint: ["Whole minutes, from 1 to 1440 (a day).", "دقائق كاملة، من 1 إلى 1440 (يوم)."],
+        name: ["sync interval", "فاصل المزامنة"],
+      },
+      firstSyncWindowDays: {
+        label: ["First sync window", "نافذة المزامنة الأولى"],
+        hint: [
+          "Whole days, from 1 to 3650: how far back the first GitHub sync of a repo looks.",
+          "أيام كاملة، من 1 إلى 3650: إلى أي مدى تعود أول مزامنة لمستودع مع GitHub.",
+        ],
+        name: ["first sync window", "نافذة المزامنة الأولى"],
+      },
+      staleAfterDays: {
+        label: ["Stale after", "قديم بعد"],
+        hint: [
+          "Whole days, at least 1, with no activity before a branch is listed in Cleanup.",
+          "أيام كاملة، يوم على الأقل، بلا نشاط قبل أن يظهر الفرع في التنظيف.",
+        ],
+        name: ["stale after", "قديم بعد"],
+      },
+      doneAfterDays: {
+        label: ["Done after", "منتهية بعد"],
+        hint: [
+          "Whole days, at least 1, with no activity before a feature in every target environment becomes done.",
+          "أيام كاملة، يوم على الأقل، بلا نشاط قبل أن تصبح الميزة الموجودة في كل بيئة مستهدفة منتهية.",
+        ],
+        name: ["done after", "منتهية بعد"],
+      },
+      patchIdOverlapThreshold: {
+        label: ["Patch-id overlap", "تداخل patch-id"],
+        hint: [
+          "Above 0% and up to 100%: the share of a branch's commits that must match another feature's to count as a copy.",
+          "أكثر من 0% وحتى 100%: نسبة إيداعات الفرع التي يجب أن تطابق إيداعات ميزة أخرى لتُعدّ نسخة.",
+        ],
+        name: ["patch-id overlap", "تداخل patch-id"],
+      },
+      branchExclusions: {
+        label: ["Branch exclusions", "الفروع المستثناة"],
+        hint: [
+          "Glob patterns, up to 200 characters each. A pattern like dependabot/* keeps matching branches out of features.",
+          "أنماط glob، حتى 200 حرف لكل منها. نمط مثل dependabot/* يُبقي الفروع المطابقة خارج الميزات.",
+        ],
+        name: ["branch exclusions", "الفروع المستثناة"],
+      },
+      copyBranchPattern: {
+        label: ["Copy branch pattern", "نمط فرع النسخة"],
+        hint: [
+          "Names a copy branch, up to 200 characters: {branch} is the source branch, {env} the environment. Use both, e.g. {branch}--{env}.",
+          "يسمّي فرع النسخة، حتى 200 حرف: ‎{branch}‎ هو الفرع المصدر و‎{env}‎ البيئة. استخدم الاثنين، مثل ‎{branch}--{env}‎.",
+        ],
+        name: ["copy branch pattern", "نمط فرع النسخة"],
+      },
+      kindLabelMap: {
+        label: ["Label map", "خريطة الوسوم"],
+        hint: [
+          "A pull request with this label gets this kind. Labels match ignoring case, up to 50 characters.",
+          "طلب الدمج الذي يحمل هذا الوسم يأخذ هذا النوع. تُطابق الوسوم دون اعتبار لحالة الأحرف، حتى 50 حرفًا.",
+        ],
+        name: ["label map", "خريطة الوسوم"],
+      },
+      kindBranchPrefixes: {
+        label: ["Branch prefixes", "بادئات الفروع"],
+        hint: ["", ""],
+        name: ["branch prefixes", "بادئات الفروع"],
+      },
+    };
+    const kinds: Record<Kind, [string, string]> = {
+      feature: ["Feature", "ميزة"],
+      bug: ["Bug", "خلل"],
+      hotfix: ["Hotfix", "إصلاح عاجل"],
+    };
+    const pick = (pair: readonly [string, string]): string => (ar ? pair[1] : pair[0]);
+    const enCount = (n: number, one: string, many: string): string =>
+      `${n} ${n === 1 ? one : many}`;
+    return {
+      title: ar ? "المتتبّع" : "Tracker",
+      intro: ar
+        ? "المتتبّع يحفظ إعداداته في مخزنه الخاص، لا في jarvis.yaml: كل بطاقة وزر هنا يحفظ فورًا."
+        : "The tracker keeps its settings in its own store, not in jarvis.yaml: each card and button here saves at once.",
+      partTitle: (part: Part): string => (ar ? partNames[part].ar : partNames[part].en),
+      loading: (part: Part): string =>
+        ar ? `جارٍ تحميل ${partNames[part].arLower}` : `Loading the ${partNames[part].enLower}`,
+      loadFailed: (part: Part): string =>
+        ar
+          ? `تعذّر تحميل ${partNames[part].arLower}`
+          : `Could not load the ${partNames[part].enLower}`,
+      reloadFailed: (part: Part): string =>
+        ar
+          ? `تعذّرت إعادة تحميل ${partNames[part].arLower}؛ يظهر آخر ما حُمّل`
+          : `Could not reload the ${partNames[part].enLower}; showing the last ones loaded`,
+      tryAgain: ar ? "أعد المحاولة" : "Try again",
+      save: ar ? "حفظ" : "Save",
+      saving: ar ? "جارٍ الحفظ…" : "Saving…",
+      cancel: ar ? "إلغاء" : "Cancel",
+      edit: ar ? "تعديل" : "Edit",
+      remove: ar ? "إزالة" : "Remove",
+      removing: ar ? "جارٍ الإزالة…" : "Removing…",
+      rename: ar ? "إعادة تسمية" : "Rename",
+      delete: ar ? "حذف" : "Delete",
+      create: ar ? "إنشاء" : "Create",
+      none: ar ? "لا شيء" : "None",
+      nothingChanged: ar ? "لم يتغير شيء." : "Nothing changed.",
+      editNamed: (name: string): string => (ar ? `تعديل ${name}` : `Edit ${name}`),
+      removeNamed: (name: string): string => (ar ? `إزالة ${name}` : `Remove ${name}`),
+      renameNamed: (name: string): string => (ar ? `إعادة تسمية ${name}` : `Rename ${name}`),
+      deleteNamed: (name: string): string => (ar ? `حذف ${name}` : `Delete ${name}`),
+      newNameFor: (name: string): string =>
+        ar ? `الاسم الجديد لـ ${name}` : `New name for ${name}`,
+      listItem: (legend: string, item: string, n: number): string =>
+        `${legend}: ${item} ${ar ? arabicDigits(n) : n}`,
+      removeItem: (item: string, which: string): string =>
+        ar ? `إزالة ${item} ${which}` : `Remove ${item} ${which}`,
+      addItem: (item: string): string => (ar ? `أضف ${item}` : `Add ${item}`),
+
+      // App settings
+      appIntro: ar
+        ? "كل بطاقة تحفظ وحدها. تغيير الاستثناءات وقواعد الأنواع والعتبات يعيد تجميع الميزات ويحدّث حالتها."
+        : "Each card saves on its own. Changes to exclusions, kind rules and thresholds regroup features and update their status.",
+      cardTitle: (card: Card): string => pick(cardText[card].title),
+      cardDescription: (card: Card): string => pick(cardText[card].description),
+      cardSaved: (card: Card): string => pick(cardText[card].saved),
+      fieldLabel: (key: AppKey): string => pick(fields[key].label),
+      fieldHint: (key: AppKey): string => pick(fields[key].hint),
+      settingName: (key: AppKey): string => pick(fields[key].name),
+      changedSince: (names: string[]): string =>
+        ar
+          ? `تغيّر منذ فتحت هذا: ${names.join("، ")}. الحفظ يستبدله.`
+          : `Changed since you opened this: ${names.join(", ")}. Saving replaces it.`,
+      unitMinutes: ar ? "دقائق" : "minutes",
+      unitDays: ar ? "أيام" : "days",
+      enterNumber: ar ? "أدخل رقمًا." : "Enter a number.",
+      labelTwice: (label: string): string =>
+        ar ? `الوسم "${label}" مذكور لنوعين` : `Label "${label}" is listed for two kinds`,
+      itemPattern: ar ? "نمط" : "pattern",
+      itemPrefix: ar ? "بادئة" : "prefix",
+      itemIdentity: ar ? "هوية" : "identity",
+      exclusionsEmpty: ar
+        ? "لا استثناءات: كل فرع يمكن أن ينضم إلى ميزة."
+        : "No exclusions: every branch can join a feature.",
+      labelsEmpty: ar
+        ? "لا وسوم: الأنواع تأتي من بادئات الفروع فقط."
+        : "No labels: kinds come from branch prefixes only.",
+      labelN: (n: number): string => (ar ? `الوسم ${arabicDigits(n)}` : `Label ${n}`),
+      kindForLabel: (label: string): string =>
+        ar ? `نوع الوسم ${label}` : `Kind for label ${label}`,
+      removeLabel: (label: string): string =>
+        ar ? `إزالة الوسم ${label}` : `Remove label ${label}`,
+      addLabel: ar ? "أضف وسمًا" : "Add label",
+      kindName: (kind: Kind): string => pick(kinds[kind]),
+      branchPrefixes: ar ? "بادئات الفروع" : "Branch prefixes",
+      prefixesLegend: (kind: Kind): string =>
+        ar ? `بادئات ${pick(kinds[kind])}` : `${pick(kinds[kind])} prefixes`,
+      prefixesHint: (kind: Kind): string =>
+        ar
+          ? `الفرع الذي يبدأ بإحداها من نوع ${pick(kinds[kind])}. حتى 100 حرف، بلا مسافات؛ كل بادئة لنوع واحد.`
+          : `A branch starting with one of these is a ${kind}. Up to 100 characters, no spaces; each prefix belongs to one kind.`,
+
+      // Profiles
+      profilesIntro: ar
+        ? "كل مستودع يستخدم ملفًا شخصيًا واحدًا: حساب GitHub والرمز ومفتاح SSH وهوية الإيداع التي يعمل بها المتتبّع. الرموز لا تُعرض أبدًا؛ يمكنك فقط استبدالها أو مسحها."
+        : "Each repository uses one profile: the GitHub account, token, SSH key and commit identity the tracker works with. Tokens are never shown; you can only replace or clear them.",
+      addProfile: ar ? "أضف ملفًا شخصيًا" : "Add a profile",
+      profilesEmptyTitle: ar ? "لا ملفات شخصية بعد" : "No profiles yet",
+      profilesEmptyBody: ar
+        ? "أضف واحدًا لكل حساب GitHub تستخدمه، ثم وجّه مستودعاتك إليه."
+        : "Add one for each GitHub account you use, then point your repositories at it.",
+      profileAdded: (label: string): string =>
+        ar ? `أُضيف الملف الشخصي ${label}.` : `Profile ${label} added.`,
+      profileSaved: (label: string): string =>
+        ar ? `حُفظ الملف الشخصي ${label}.` : `Profile ${label} saved.`,
+      profileRemoved: (label: string): string =>
+        ar ? `أُزيل الملف الشخصي ${label}.` : `Profile ${label} removed.`,
+      githubLogin: ar ? "اسم الدخول في GitHub" : "GitHub login",
+      tokenSource: ar ? "مصدر الرمز" : "Token source",
+      tokenSourceName: (source: "gh" | "keychain"): string =>
+        source === "gh"
+          ? ar
+            ? "من gh"
+            : "From gh"
+          : ar
+            ? "ملصق في هذا التطبيق"
+            : "Pasted in this app",
+      tokenSourceHint: (source: "gh" | "keychain"): string =>
+        source === "gh"
+          ? ar
+            ? "رمز GitHub CLI لهذا الحساب (gh auth login)."
+            : "The GitHub CLI's token for this login (gh auth login)."
+          : ar
+            ? "رمز تلصقه هنا، يُحفظ في ملف على هذا الجهاز لا يقرؤه غيرك."
+            : "A token you paste here, kept in a file on this machine only you can read.",
+      sshHost: ar ? "مضيف SSH" : "SSH host",
+      commitsAs: ar ? "يودِع باسم" : "Commits as",
+      meIdentities: ar ? "هوياتي" : "Me identities",
+      usedBy: ar ? "يستخدمه" : "Used by",
+      noRepositories: ar ? "لا مستودعات" : "No repositories",
+      removeProfileTitle: (label: string): string =>
+        ar ? `إزالة الملف الشخصي ${label}؟` : `Remove the profile ${label}?`,
+      removeProfileBody: (label: string, login: string, users: string[]): string => {
+        const base = ar
+          ? `يخرج ${label} (${login}) من المتتبّع، مع رمزه الملصق إن كان محفوظًا.`
+          : `${label} (${login}) goes from the tracker, with its pasted token if one is stored.`;
+        if (users.length === 0) return base;
+        return ar
+          ? `${base} يستخدمه ${users.join("، ")}: انقل تلك المستودعات إلى ملف شخصي آخر أولًا، وإلا يرفض المتتبّع.`
+          : `${base} It is used by ${users.join(", ")}: move those repositories to another profile first, or the tracker refuses.`;
+      },
+      tokenChecking: ar ? "جارٍ فحص الرمز…" : "Checking the token…",
+      tokenUnknownGh: ar ? "امسحه، فيُستخدم رمز gh." : "Clear it, then gh's token is used.",
+      tokenFromGh: ar ? "الرمز من gh" : "Token from gh",
+      tokenFromGhLeftover: ar
+        ? "الرمز من gh. هناك رمز ملصق محفوظ أيضًا لكنه غير مستخدم."
+        : "Token from gh. A pasted token is also stored but not used.",
+      tokenStoredState: ar ? "الرمز محفوظ" : "Token stored",
+      tokenNone: ar ? "لا رمز" : "No token",
+      pasteToken: ar ? "ألصق رمزًا" : "Paste a token",
+      replaceToken: ar ? "استبدل الرمز" : "Replace the token",
+      saveToken: ar ? "احفظ الرمز" : "Save token",
+      clearToken: ar ? "امسح الرمز" : "Clear token",
+      clearPastedToken: ar ? "امسح الرمز الملصق" : "Clear the pasted token",
+      clearing: ar ? "جارٍ المسح…" : "Clearing…",
+      tokenStored: ar ? "حُفظ الرمز." : "Token stored.",
+      enterToken: ar ? "أدخل رمزًا" : "Enter a token",
+      tokenCleared: ar ? "مُسح الرمز." : "Token cleared.",
+      tokenNotStored: ar
+        ? "لم يُحفظ الرمز. تحقّق منه والصقه مجددًا."
+        : "The token was not stored. Check it and paste it again.",
+      profileFormDescription: ar
+        ? "حساب GitHub ومفتاح SSH وهوية الإيداع التي يستخدمها المتتبّع لمستودع."
+        : "The GitHub account, SSH key and commit identity the tracker uses for a repo.",
+      profileField: (
+        key: "label" | "githubLogin" | "sshHost" | "commitName" | "commitEmail",
+      ): string => {
+        const names = {
+          label: ["Label", "الاسم"],
+          githubLogin: ["GitHub login", "اسم الدخول في GitHub"],
+          sshHost: ["SSH host", "مضيف SSH"],
+          commitName: ["Commit name", "اسم الإيداع"],
+          commitEmail: ["Commit email", "بريد الإيداع"],
+        } as const;
+        return pick(names[key]);
+      },
+      profileLabelHint: ar
+        ? "اسم قصير لهذا الملف الشخصي، مثل work."
+        : "A short name for this profile, e.g. work.",
+      tokenFieldset: ar ? "الرمز" : "Token",
+      sshHostHint: ar
+        ? "github.com، أو اسم Host بديل من ‎~/.ssh/config‎ مثل github-work."
+        : "github.com, or a Host alias from ~/.ssh/config such as github-work.",
+      identitiesHintAdd: ar
+        ? "أسماء دخول وعناوين بريد تُعدّ أنت. اتركها فارغة لاستخدام اسم الدخول وبريد الإيداع."
+        : "Logins and emails that count as you. Leave empty to use the login and commit email.",
+      identitiesHintEdit: ar
+        ? "أسماء دخول وعناوين بريد تُعدّ أنت."
+        : "Logins and emails that count as you.",
+      identitiesEmpty: ar ? "لا شيء مذكور." : "None listed.",
+      identitiesPlaceholder: ar ? "اسم دخول أو بريد" : "login or email",
+      ghPick: ar ? "اختر من حسابات gh" : "Pick from gh accounts",
+      ghAsking: ar ? "جارٍ سؤال gh…" : "Asking gh…",
+      ghAccounts: ar ? "حسابات gh" : "gh accounts",
+      ghActive: ar ? "نشط" : "active",
+      ghState: (state: string): string => `gh: ${state}`,
+      ghFailed: (error: string): string =>
+        ar ? `تعذّر سرد حسابات gh: ${error}` : `Could not list gh accounts: ${error}`,
+      ghNone: ar
+        ? "gh غير مسجَّل الدخول إلى أي حساب github.com. شغّل gh auth login، أو اكتب اسم الدخول."
+        : "gh isn't logged in to any github.com account. Run gh auth login, or type the login.",
+
+      // Repositories
+      repositoriesIntro: ar
+        ? "المستودعات التي يتابعها المتتبّع، كل منها عبر ملف شخصي، مع الفرع الذي يحمل كل بيئة. لا يُزامَن المستودع إلا وهو مفعّل، وتفعيله يعني اجتياز «اختبار الاتصال»: الرمز ومفتاح SSH والمصدر البعيد، ولا تُفحص إلا حين تضغط الزر."
+        : "The repositories the tracker follows, each through one profile, with the branch that holds each environment. A repository syncs only while it's on, and switching it on means passing Test connection: the token, the SSH key and the remote, checked only when you press the button.",
+      repositoriesWorkspace: (name: string): string =>
+        ar
+          ? `مساحة العمل ${name}: مبدّل الشريط العلوي يختار غيرها.`
+          : `Workspace ${name}: the switcher in the top bar picks another.`,
+      addRepository: ar ? "أضف مستودعًا" : "Add a repository",
+      needsProfile: ar
+        ? "المستودع يحتاج ملفًا شخصيًا أولًا: أضف واحدًا في «الملفات الشخصية» أعلاه."
+        : "A repository needs a profile first: add one under Profiles above.",
+      repositoriesEmptyTitle: ar ? "لا مستودعات بعد" : "No repositories yet",
+      repositoriesEmptyBody: ar
+        ? "أضف كل مستودع GitHub تريد تتبّع فروعه."
+        : "Add each GitHub repository whose branches you want to track.",
+      on: ar ? "مفعّل" : "On",
+      off: ar ? "متوقف" : "Off",
+      environmentBranches: ar ? "فروع البيئات" : "Environment branches",
+      environmentBranchesOf: (label: string): string =>
+        ar ? `فروع بيئات ${label}` : `Environment branches of ${label}`,
+      repository: ar ? "المستودع" : "Repository",
+      profile: ar ? "الملف الشخصي" : "Profile",
+      unknownProfile: ar ? "ملف شخصي غير معروف" : "Unknown profile",
+      order: ar ? "الترتيب" : "Order",
+      remote: ar ? "المصدر البعيد" : "Remote",
+      fromProfile: ar ? "من الملف الشخصي" : "From the profile",
+      branches: ar ? "الفروع" : "Branches",
+      lastSync: ar ? "آخر مزامنة" : "Last sync",
+      notSynced: ar ? "لم يُزامَن بعد" : "Not synced yet",
+      mirror: ar ? "النسخة المحلية" : "Mirror",
+      account: ar ? "الحساب" : "Account",
+      testConnection: ar ? "اختبار الاتصال" : "Test connection",
+      switchOn: ar ? "فعّل (يشغّل اختبار الاتصال)" : "Switch on (runs Test connection)",
+      checking: ar ? "جارٍ الفحص…" : "Checking…",
+      switchOff: ar ? "أوقف" : "Switch off",
+      switchingOff: ar ? "جارٍ الإيقاف…" : "Switching off…",
+      checkingHint: ar
+        ? "جارٍ فحص الرمز ومفتاح SSH والمصدر البعيد؛ قد يستغرق ذلك بضع ثوانٍ."
+        : "Checking the token, SSH key and remote; this can take a few seconds.",
+      checkReading: ar ? "جارٍ قراءة آخر اختبار اتصال…" : "Reading the last Test connection…",
+      checkNever: ar
+        ? "لم يُختبر قط. اختبار الاتصال يفحص الرمز ومفتاح SSH والمصدر البعيد."
+        : "Never tested. Test connection checks the token, the SSH key and the remote.",
+      checkUnreadable: (message: string): string =>
+        ar
+          ? `تعذّرت قراءة آخر اختبار اتصال: ${message}`
+          : `Couldn't read the last Test connection: ${message}`,
+      passedAt: (when: string): string => (ar ? `نجح ${when}` : `Passed ${when}`),
+      failedAt: (when: string): string => (ar ? `فشل ${when}` : `Failed ${when}`),
+      checkOutdated: ar
+        ? "هذه النتيجة أقدم من آخر تغيير؛ شغّل اختبار الاتصال مجددًا."
+        : "This result predates the last change; run Test connection again.",
+      checkPart: (part: "api" | "ssh" | "remote"): string =>
+        part === "api"
+          ? ar
+            ? "واجهة GitHub"
+            : "GitHub API"
+          : part === "ssh"
+            ? ar
+              ? "مفتاح SSH"
+              : "SSH key"
+            : ar
+              ? "المصدر البعيد (git ls-remote)"
+              : "Remote (git ls-remote)",
+      partPassed: ar ? " نجح،" : " passed,",
+      partFailed: ar ? " فشل،" : " failed,",
+      checkPassed: (label: string): string =>
+        ar
+          ? `نجح اختبار الاتصال، ففُعّل ${label}.`
+          : `Test connection passed, so ${label} is switched on.`,
+      checkFailedOff: (label: string): string =>
+        ar
+          ? `فشل اختبار الاتصال، فأُوقف ${label}. أصلح ما فشل أدناه، ثم شغّله مجددًا.`
+          : `Test connection failed, so ${label} is switched off. Fix what failed below, then run it again.`,
+      checkFailedStays: (label: string): string =>
+        ar
+          ? `فشل اختبار الاتصال، فيبقى ${label} متوقفًا. أصلح ما فشل أدناه، ثم شغّله مجددًا.`
+          : `Test connection failed, so ${label} stays off. Fix what failed below, then run it again.`,
+      switchedOff: (label: string): string =>
+        ar
+          ? `أُوقف ${label}؛ المزامنات تتخطاه. تفعيله يشغّل اختبار الاتصال.`
+          : `${label} is switched off; syncs skip it. Switching it on runs Test connection.`,
+      removeRepositoryTitle: (label: string): string =>
+        ar ? `إزالة المستودع ${label}؟` : `Remove the repository ${label}?`,
+      removeRepositoryBody: (fullName: string): string =>
+        ar
+          ? `يخرج ${fullName} من المتتبّع مع كل ما عرفه عنه: فروع بيئاته، ونتيجة اختبار الاتصال، وطلبات الدمج والفروع المتتبَّعة، ونسخته المحلية. تغادر فروعه كل ميزة رُبطت بها، بما فيها الروابط اليدوية؛ وتبقى الميزات نفسها. لا يتغير شيء على GitHub، ويمكنك إضافته مجددًا لاحقًا من البداية.`
+          : `${fullName} goes from the tracker with everything it knew about it: its environment branches, its Test connection result, its pull requests and tracked branches, and its local mirror. Its branches leave every feature they were linked to, manual links included; the features themselves stay. Nothing changes on GitHub, and you can add it again later, starting fresh.`,
+      repositoryRemoved: (label: string): string =>
+        ar ? `أُزيل المستودع ${label}.` : `Repository ${label} removed.`,
+      repositoryAdded: (label: string): string =>
+        ar ? `أُضيف المستودع ${label}.` : `Repository ${label} added.`,
+      repositorySaved: (label: string): string =>
+        ar ? `حُفظ المستودع ${label}.` : `Repository ${label} saved.`,
+      staysOff: (label: string): string =>
+        ar
+          ? `يبقى ${label} متوقفًا حتى ينجح اختبار الاتصال.`
+          : `${label} stays off until Test connection passes.`,
+      addRepositoryDescription: ar
+        ? "المستودع الجديد يبقى متوقفًا، ولا يُزامَن، حتى ينجح اختبار الاتصال."
+        : "A new repository stays off, and isn't synced, until Test connection passes.",
+      formWorkspace: (name: string): string => (ar ? `مساحة العمل: ${name}` : `Workspace: ${name}`),
+      fromProject: ar ? "من مشروع في Jarvis" : "From a Jarvis project",
+      fromProjectHint: ar
+        ? "يملأ المالك والاسم والتسمية من المصدر origin لمشروع Jarvis على github.com."
+        : "Fills in the owner, name and label from a Jarvis project's github.com origin.",
+      pickProject: ar ? "اختر مشروعًا" : "Pick a project",
+      repositoryField: (key: "owner" | "name" | "label" | "order" | "remoteUrl"): string => {
+        const names = {
+          owner: ["Owner", "المالك"],
+          name: ["Name", "الاسم"],
+          label: ["Label", "التسمية"],
+          order: ["Order", "الترتيب"],
+          remoteUrl: ["Remote URL", "عنوان المصدر البعيد"],
+        } as const;
+        return pick(names[key]);
+      },
+      ownerHint: ar ? "مستخدم GitHub أو المنظمة." : "The GitHub user or organisation.",
+      labelHint: ar
+        ? "اسم قصير يظهر في التطبيق، مثل backend."
+        : "A short name shown across the app, e.g. backend.",
+      profileHintAdd: ar
+        ? "حساب GitHub والرمز ومفتاح SSH المستخدمة لهذا المستودع."
+        : "The GitHub account, token and SSH key used for this repository.",
+      profileHintEdit: ar
+        ? "تغييره يوقف المستودع حتى ينجح اختبار الاتصال."
+        : "Changing it switches the repository off until Test connection passes.",
+      pickProfile: ar ? "اختر ملفًا شخصيًا" : "Pick a profile",
+      orderHint: ar
+        ? "اختياري. المستودعات ذات الترتيب تأتي أولًا، الأصغر أولًا، مثل backend قبل portal."
+        : "Optional. Repositories with an order come first, lowest first, e.g. backend before portal.",
+      orderError: ar
+        ? "أدخل عددًا صحيحًا، أو اتركه فارغًا"
+        : "Enter a whole number, or leave it empty",
+      remoteHintKnown: (url: string): string =>
+        ar
+          ? `اختياري، SSH فقط. اتركه فارغًا لاستخدام ${url}.`
+          : `Optional, SSH only. Leave it empty to use ${url}.`,
+      remoteHintHost: (host: string): string =>
+        ar
+          ? `اختياري، SSH فقط. اتركه فارغًا لاستخدام مضيف SSH للملف الشخصي: git@${host}:<owner>/<name>.git.`
+          : `Optional, SSH only. Leave it empty to use the profile's SSH host: git@${host}:<owner>/<name>.git.`,
+      remoteHintEdit: ar
+        ? "المصدر الجديد يجعل المزامنة التالية تستنسخ النسخة المحلية من جديد."
+        : "A new remote makes the next sync clone the local mirror again.",
+      renameNote: ar
+        ? "المالك أو الاسم الجديد مستودع مختلف بالنسبة إلى المتتبّع: ينسى تجميع هذا، ويسأل أولًا."
+        : "A new owner or name is a different repository to the tracker: it forgets this one's grouping, and asks first.",
+      renameTitle: (from: string): string => (ar ? `إعادة تسمية ${from}؟` : `Rename ${from}?`),
+      renameBody: (from: string, to: string): string =>
+        ar
+          ? `يصبح ${from} هو ${to}. يعامل المتتبّع ذلك مستودعًا مختلفًا وينسى ما عرفه بالاسم القديم: طلبات الدمج والفروع المتتبَّعة وpatch-ids، وكل رابط ميزة لفروعه، بما فيها اليدوية، مع أدلة الربط، وفك الروابط اليدوي، والاقتراحات المفتوحة والمرفوضة. تبقى الميزات نفسها. يُوقف حتى ينجح اختبار الاتصال. لا يتغير شيء على GitHub.`
+          : `${from} becomes ${to}. The tracker treats that as a different repository and forgets what it knew under the old name: its pull requests, tracked branches and patch-ids, and every feature link of its branches, manual ones included, with its link evidence, manual unlinks, and open and dismissed suggestions. The features themselves stay. It is switched off until Test connection passes. Nothing changes on GitHub.`,
+      renamedTo: (
+        fullName: string,
+        wiped: {
+          members: number;
+          manualMembers: number;
+          unlinks: number;
+          dismissedSuggestions: number;
+        },
+      ): string => {
+        const nothing = wiped.members + wiped.unlinks + wiped.dismissedSuggestions === 0;
+        if (ar) {
+          // Zero reads "لا …" in Arabic, not a bare "٠" before a noun form.
+          const counted = (
+            n: number,
+            zero: string,
+            ...forms: [string, string, string, string]
+          ): string => (n === 0 ? zero : arabicCounted(n, ...forms));
+          const rest = "وذهبت أدلة الربط والاقتراحات المفتوحة أيضًا.";
+          return nothing
+            ? `أُعيدت التسمية إلى ${fullName}. لم تكن له روابط ميزات ولا فك روابط يدوي ولا اقتراحات مرفوضة لينساها. ${rest}`
+            : `أُعيدت التسمية إلى ${fullName}. نُسي: ${counted(wiped.members, "لا روابط ميزات", "رابط ميزة واحد", "رابطا ميزة", "روابط ميزات", "رابط ميزة")} (${arabicDigits(wiped.manualMembers)} يدوي)، و${counted(wiped.unlinks, "لا فك ربط يدوي", "فك ربط يدوي واحد", "فكّا ربط يدويان", "حالات فك ربط يدوي", "حالة فك ربط يدوي")}، و${counted(wiped.dismissedSuggestions, "لا اقتراحات مرفوضة", "اقتراح مرفوض واحد", "اقتراحان مرفوضان", "اقتراحات مرفوضة", "اقتراحًا مرفوضًا")}. ${rest}`;
+        }
+        const rest = "Its link evidence and open suggestions went too.";
+        return nothing
+          ? `Renamed to ${fullName}. It had no feature links, manual unlinks or dismissed suggestions to forget. ${rest}`
+          : `Renamed to ${fullName}. Forgot ${enCount(wiped.members, "feature link", "feature links")} (${wiped.manualMembers} manual), ${enCount(wiped.unlinks, "manual unlink", "manual unlinks")} and ${enCount(wiped.dismissedSuggestions, "dismissed suggestion", "dismissed suggestions")}. ${rest}`;
+      },
+      switchedOffBecause: (why: "rename" | "profile" | null): string => {
+        if (why === null) {
+          return ar
+            ? "أُوقف. اختبار الاتصال يعيد تفعيله."
+            : "Switched off. Test connection switches it back on.";
+        }
+        if (ar) {
+          const what = why === "rename" ? "المالك/الاسم الجديد" : "الملف الشخصي الجديد";
+          return `أُوقف: ${what} يحتاج اختبار اتصال ناجحًا قبل أن يُزامَن المستودع مجددًا.`;
+        }
+        const what = why === "rename" ? "a new owner/name" : "a new profile";
+        return `Switched off: ${what} needs a passing Test connection before the repository syncs again.`;
+      },
+      reclones: ar
+        ? "المزامنة التالية تستنسخ النسخة المحلية من جديد من المصدر الجديد."
+        : "The next sync clones the local mirror again from the new remote.",
+      repositoryBusy: ar
+        ? "تغيير آخر لمستودع ما زال يُحفظ. أعد المحاولة حين ينتهي."
+        : "Another repository change is still being saved. Try again once it finishes.",
+      repositoryGone: (label: string): string =>
+        ar
+          ? `${label} لم يعد موجودًا؛ لم يُحفظ شيء.`
+          : `${label} no longer exists; nothing was saved.`,
+      environmentBranchesDescription: ar
+        ? "أي فرع يحمل كل بيئة. الحالة والمصفوفة والترقيات تقرأ هذا."
+        : "Which branch holds each environment. Status, the matrix and promotions read this.",
+      environmentBranchesSaved: (label: string): string =>
+        ar ? `حُفظت فروع بيئات ${label}.` : `Environment branches of ${label} saved.`,
+      branchRowsHint: ar
+        ? "الفرع الذي يحمل كل بيئة في هذا المستودع، أو «ليس في هذا المستودع»."
+        : 'The branch that holds each environment in this repository, or "not in this repo".',
+      branchRowsEmpty: ar
+        ? "لا بيئات بعد: أضفها في قسم «البيئات»."
+        : "No environments yet: add them in the Environments section.",
+      branchFor: (env: string): string => (ar ? `فرع ${env}` : `${env} branch`),
+      notInRepo: ar ? "ليس في هذا المستودع" : "Not in this repo",
+      notInRepoFor: (env: string): string =>
+        ar ? `${env} ليس في هذا المستودع` : `${env} is not in this repo`,
+
+      // Environments
+      environmentsIntro: ar
+        ? "البيئات التي يمكن لكل مستودع ربط فرع بها. ترتيبها هو ترتيب الترقية: أعمدة المصفوفة، والتحذير حين يصل تغيير إلى بيئة لاحقة دون سابقة. لا يمنع شيئًا أبدًا."
+        : "The environments every repository can map a branch to. Their order is the promotion order: the matrix columns, and the warning when a change reached a later environment but not an earlier one. It never blocks anything.",
+      environmentsWorkspace: (name: string): string =>
+        ar
+          ? `مساحة العمل ${name}: لكل مساحة عمل بيئاتها.`
+          : `Workspace ${name}: each workspace has its own environments.`,
+      addEnvironment: ar ? "أضف بيئة" : "Add an environment",
+      addEnvironmentDescription: ar
+        ? "تأتي أخيرًا في ترتيب الترقية؛ انقلها بعد ذلك إن كان مكانها قبل."
+        : "It goes last in the promotion order; move it afterwards if it belongs earlier.",
+      environmentName: ar ? "الاسم" : "Name",
+      environmentNameHint: ar
+        ? "حروف وأرقام و- و_، مثل staging. بعدها اربطها بفرع في كل مستودع ضمن «المستودعات»: لا يصل إليها شيء حتى يملكها مستودع."
+        : "Letters, digits, - and _, e.g. staging. Next, map it to a branch in each repository under Repositories: until a repository has it, nothing can reach it.",
+      environmentsEmptyTitle: ar ? "لا بيئات بعد" : "No environments yet",
+      environmentsEmptyBody: ar
+        ? "أضف البيئات التي تمر بها فروعك، مثل dev وuat وmaster."
+        : "Add the environments your branches are promoted through, e.g. dev, uat and master.",
+      promotionOrder: ar ? "ترتيب الترقية" : "Promotion order",
+      promotionOrderHint: ar
+        ? "من الأول إلى الأخير. انقلها، ثم احفظ الترتيب الجديد."
+        : "First to last. Move them, then save the new order.",
+      orderUnsaved: ar
+        ? "الترتيب الجديد لم يُحفظ بعد. احفظه أو ألغه قبل الإضافة أو إعادة التسمية أو الإزالة."
+        : "The new order isn't saved yet. Save or cancel it before adding, renaming or removing.",
+      saveOrder: ar ? "احفظ الترتيب" : "Save order",
+      moveUp: (env: string): string => (ar ? `انقل ${env} لأعلى` : `Move ${env} up`),
+      moveDown: (env: string): string => (ar ? `انقل ${env} لأسفل` : `Move ${env} down`),
+      moveUpTitle: ar ? "لأعلى" : "Move up",
+      moveDownTitle: ar ? "لأسفل" : "Move down",
+      movedTo: (name: string, position: number, count: number): string =>
+        ar
+          ? `نُقلت ${name} إلى الموضع ${arabicDigits(position)} من ${arabicDigits(count)}. لم يُحفظ بعد.`
+          : `${name} moved to position ${position} of ${count}. Not saved yet.`,
+      orderSaved: ar ? "حُفظ ترتيب الترقية." : "Promotion order saved.",
+      orderChangedElsewhere: ar
+        ? "تغيّرت البيئات منذ تحميل هذه القائمة، فلم يُحفظ شيء. القائمة تعرضها الآن كما هي؛ انقلها مجددًا."
+        : "The environments changed since this list loaded, so nothing was saved. The list now shows them as they are; move them again.",
+      orderReset: ar
+        ? "تغيّرت البيئات منذ تحميل هذه القائمة؛ أُعيد ضبط الترتيب."
+        : "The environments changed since this list loaded; the order was reset.",
+      environmentAdded: (name: string): string =>
+        ar ? `أُضيفت البيئة ${name}.` : `Environment ${name} added.`,
+      environmentRenamed: (from: string, to: string): string =>
+        ar ? `أُعيدت تسمية البيئة ${from} إلى ${to}.` : `Environment ${from} renamed to ${to}.`,
+      environmentRemoved: (name: string): string =>
+        ar ? `أُزيلت البيئة ${name}.` : `Environment ${name} removed.`,
+      environmentGone: (name: string): string =>
+        ar
+          ? `${name} لم تعد موجودة؛ القائمة تعرض البيئات الحالية الآن.`
+          : `${name} no longer exists; the list now shows the current environments.`,
+      renameEnvironmentHint: (name: string): string =>
+        ar
+          ? `روابط فروع المستودعات والتعليقات وأهداف الميزات والنسخ المصنوعة لـ ${name} كلها تتبع الاسم الجديد. أسماء الفروع في المستودعات لا تتغير.`
+          : `Repository branch mappings, holds, feature targets and copies made for ${name} all follow the new name. Branch names in the repositories don't change.`,
+      removeEnvironmentTitle: (name: string): string => (ar ? `إزالة ${name}؟` : `Remove ${name}?`),
+      removeEnvironmentBody: (
+        name: string,
+        mapped: Array<{ repository: string; branch: string }>,
+      ): string[] => {
+        const list = mapped.map((m) => `${m.repository} (${m.branch})`).join(ar ? "، " : ", ");
+        if (ar) {
+          return [
+            `تخرج ${name} من ترتيب الترقية وأعمدة المصفوفة واختيارات المقارنة. وإزالتها تحذف أيضًا، في هذا التطبيق فقط:`,
+            mapped.length === 0
+              ? "ربطها بفرع في أي مستودع (لا مستودع يربطها الآن)؛"
+              : `ربطها بفرع في ${list}. تلك الفروع لم تعد فروع بيئات، فتتتبّعها المزامنة التالية كأي فرع آخر ما لم تُستثنَ في إعدادات التطبيق؛`,
+            `كل تعليق مضبوط لـ ${name}؛`,
+            `${name} من الميزات التي تذكرها هدفًا. الميزة التي استهدفت ${name} وحدها لا تستهدف شيئًا بعدها؛ والميزات التي تستهدف كل البيئات لا تتغير.`,
+            `الميزات التي كان ينقصها ${name} وحدها قد تُعلَّم منتهية في المزامنة التالية. النسخ المصنوعة لـ ${name} تبقى مرتبطة بميزاتها والاقتراحات المفتوحة لها تبقى مفتوحة، لكن لا يسجّل أي منها لأي بيئة كان. لا يتغير شيء على GitHub أو في git. لتغيير الاسم فقط، أعد التسمية بدلًا من ذلك: فهي تحفظ كل هذا.`,
+          ];
+        }
+        return [
+          `${name} leaves the promotion order, the matrix columns and the compare picks. Removing it also deletes, in this app only:`,
+          mapped.length === 0
+            ? "its branch mapping in any repository (none maps it now);"
+            : `its branch mapping in ${list}. Those branches stop being environment branches, so the next sync tracks them like any other branch unless they're excluded under App settings;`,
+          `every hold set for ${name};`,
+          `${name} from the features that list it as a target. A feature that targeted only ${name} then targets none; features that target all environments are unchanged.`,
+          `Features that only lacked ${name} may be marked done at the next sync. Copies made for ${name} stay linked to their features and open suggestions made for it stay open, but neither records which environment it was for any more. Nothing changes on GitHub or in git. To change only the name, rename it instead: that keeps all of this.`,
+        ];
+      },
+
+      // Workspaces
+      workspacesIntro: ar
+        ? "كل مساحة عمل تحفظ مستودعاتها وبيئاتها وميزاتها، فلا تختلط فروع تطبيق بفروع آخر. الملفات الشخصية مشتركة. مبدّل الشريط العلوي يفتح مساحة عمل؛ وعدد ما يحتاج انتباهًا ومشكلات المزامنة تشملها كلها."
+        : "Each workspace keeps its own repositories, environments and features, so one app's branches never mix with another's. Profiles are shared. The top bar's switcher opens a workspace; the attention count and sync problems cover them all.",
+      defaultBadge: ar ? "الافتراضية" : "Default",
+      openBadge: ar ? "مفتوحة" : "Open",
+      defaultHint: ar
+        ? "لا يمكن حذفها: مساحة العمل الافتراضية تحمل البيانات من قبل وجود مساحات العمل. أعد تسميتها بدلًا من ذلك."
+        : "Can't be deleted: the default workspace holds the data from before workspaces. Rename it instead.",
+      workspaceDeleteNote: ar
+        ? "يمكن حذف مساحة العمل حين لا تبقى فيها مستودعات؛ وتذهب ميزاتها معها."
+        : "A workspace can be deleted once it has no repositories; its features go with it.",
+      newWorkspace: ar ? "مساحة عمل جديدة" : "New workspace",
+      workspaceBusy: ar
+        ? "تغيير آخر لمساحة عمل أو بيئة ما زال جاريًا؛ أعد المحاولة."
+        : "Another workspace change or an environment write is still running; try again.",
+      workspaceCreated: (name: string): string =>
+        ar ? `أُنشئت مساحة العمل ${name}.` : `Workspace ${name} created.`,
+      workspaceRenamed: (name: string): string =>
+        ar ? `أُعيدت تسمية مساحة العمل إلى ${name}.` : `Workspace renamed to ${name}.`,
+      cantDelete: (
+        name: string,
+        block: { kind: "default" } | { kind: "repositories"; count: number },
+      ): string => {
+        if (block.kind === "default") {
+          return ar
+            ? `لا يمكن حذف ${name}. مساحة العمل الافتراضية تحمل البيانات من قبل وجود مساحات العمل: أعد تسميتها، لكنها تبقى.`
+            : `${name} can't be deleted. The default workspace holds the data from before workspaces: rename it, but it stays.`;
+        }
+        if (ar) {
+          const count = arabicCounted(
+            block.count,
+            "مستودع واحد",
+            "مستودعان",
+            "مستودعات",
+            "مستودعًا",
+          );
+          return `لا يمكن حذف ${name}. لا يزال فيها ${count}: ${block.count === 1 ? "أزله" : "أزلها"} في الإعدادات ← المستودعات أولًا.`;
+        }
+        return `${name} can't be deleted. It still has ${enCount(block.count, "repository", "repositories")}: remove ${block.count === 1 ? "it" : "them"} in Settings → Repositories first.`;
+      },
+      deleteWorkspaceTitle: (name: string): string => (ar ? `حذف ${name}؟` : `Delete ${name}?`),
+      deleteWorkspaceBody: (name: string, features: number): string => {
+        if (ar) {
+          return features === 0
+            ? `يحذف ${name} وبيئاتها. لا يُمَسّ GitHub.`
+            : `يحذف ${name} مع ${arabicCounted(features, "ميزة واحدة", "ميزتين", "ميزات", "ميزة")} وتجميعها وتعليقاتها وأهدافها في مساحة العمل هذه. يبقى سجل الإجراءات. لا يُمَسّ GitHub.`;
+        }
+        return features === 0
+          ? `Deletes ${name} and its environments. GitHub isn't touched.`
+          : `Deletes ${name} with ${enCount(features, "feature", "features")} and their grouping, holds and targets in this workspace. The action history stays. GitHub isn't touched.`;
+      },
+      deleteWorkspace: ar ? "احذف مساحة العمل" : "Delete workspace",
+      workspaceDeleted: (name: string): string =>
+        ar ? `حُذفت مساحة العمل ${name}.` : `Workspace ${name} deleted.`,
+      workspaceDeletedOpened: (name: string, fallback: string): string =>
+        ar
+          ? `حُذفت مساحة العمل ${name}. ${fallback} مفتوحة الآن.`
+          : `Workspace ${name} deleted. ${fallback} is open now.`,
+      workspaceDeletedOpenFailed: (name: string, error: string): string =>
+        ar
+          ? `حُذفت مساحة العمل ${name}. تعذّر فتح الافتراضية: ${error}`
+          : `Workspace ${name} deleted. Opening the default failed: ${error}`,
+    };
+  },
+  // The Tracker route (renderer/tracker-view.ts; PR Tracker port Task 11). English is PR Tracker's
+  // own wording (PT catalog §4.1 top bar, §4.17 first-run guide, without the tray and MCP).
+  trackerRouteUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    type Section = "matrix" | "attention" | "unassigned" | "compare" | "cleanup" | "approvals";
+    type Step = "profile" | "repository" | "connection" | "environments" | "sync";
+    const sections: Record<Section, [string, string]> = {
+      matrix: ["Matrix", "المصفوفة"],
+      attention: ["Needs attention", "يحتاج إلى انتباه"],
+      unassigned: ["Unassigned", "غير مُسندة"],
+      compare: ["Compare", "مقارنة"],
+      cleanup: ["Cleanup", "التنظيف"],
+      approvals: ["Approvals", "الموافقات"],
+    };
+    const steps: Record<Step, { title: [string, string]; description: [string, string] }> = {
+      profile: {
+        title: ["Profile and token", "الملف الشخصي والرمز"],
+        description: [
+          "The GitHub account, token and SSH key the tracker works with. Tokens are never shown again once saved.",
+          "حساب GitHub والرمز ومفتاح SSH التي يعمل بها المتتبّع. لا تُعرض الرموز مرة أخرى بعد حفظها.",
+        ],
+      },
+      repository: {
+        title: ["Repository", "المستودع"],
+        description: [
+          "A GitHub repository whose branches you want to track, through that profile.",
+          "مستودع على GitHub تريد متابعة فروعه، عبر ذلك الملف الشخصي.",
+        ],
+      },
+      connection: {
+        title: ["Connection check", "فحص الاتصال"],
+        description: [
+          "Test connection checks the token, the SSH key and the remote, and switches the repository on when it passes.",
+          "يفحص «اختبار الاتصال» الرمز ومفتاح SSH والمستودع البعيد، ويشغّل المستودع إذا نجح.",
+        ],
+      },
+      environments: {
+        title: ["Environment branches", "فروع البيئات"],
+        description: [
+          "Which branch holds each environment. Status and the matrix read this.",
+          "أي فرع يحمل كل بيئة. تقرأ الحالة والمصفوفة هذا.",
+        ],
+      },
+      sync: {
+        title: ["First sync", "أول مزامنة"],
+        description: [
+          "Fetches the repository and its pull requests, so the matrix fills in.",
+          "يجلب المستودع وطلبات الدمج فيه، فتمتلئ المصفوفة.",
+        ],
+      },
+    };
+    const pick = ([en, arabic]: [string, string]): string => (ar ? arabic : en);
+    return {
+      title: ar ? "المتتبّع" : "Tracker",
+      workspace: ar ? "مساحة العمل" : "Workspace",
+      switchFailed: (message: string): string =>
+        ar ? `تعذّر التبديل: ${message}` : `Couldn't switch: ${message}`,
+      statusUnknown: ar ? "حالة المزامنة غير معروفة" : "Sync status unknown",
+      lastSync: (time: string): string => (ar ? `آخر مزامنة ${time}` : `Last sync ${time}`),
+      neverSynced: ar ? "لم تتم أي مزامنة" : "Never synced",
+      repoNeverSynced: ar ? "لم يُزامَن قط" : "never synced",
+      noRepositories: ar ? "لا مستودعات بعد" : "No repositories yet",
+      refresh: ar ? "تحديث" : "Refresh",
+      refreshing: ar ? "جارٍ التحديث…" : "Refreshing…",
+      syncFailed: ar ? "فشلت المزامنة" : "Sync failed",
+      statusFailed: ar ? "تعذّرت قراءة حالة المزامنة" : "Couldn't read the sync status",
+      loadFailed: ar
+        ? "تعذّرت قراءة مستودعات المتتبّع ومساحات العمل"
+        : "Couldn't read the tracker's repositories and workspaces",
+      problemsTitle: ar ? "تركت آخر مزامنة مشكلات" : "The last sync left problems",
+      failedSummary: (failed: number, enabled: number): string =>
+        ar
+          ? `فشلت مزامنة ${arabicDigits(failed)} من ${arabicCounted(enabled, "مستودع واحد", "مستودعين", "مستودعات", "مستودعًا")}`
+          : `${failed} of ${enabled} repos failed to sync`,
+      rateLimited: (time: string): string =>
+        ar ? `حدّ GitHub من الطلبات حتى ${time}` : `rate limited by GitHub until ${time}`,
+      railLabel: ar ? "أقسام المتتبّع" : "Tracker sections",
+      section: (section: Section): string => pick(sections[section]),
+      comingLater: ar ? "قادم في تحديث لاحق" : "Coming in a later update",
+      settingsLink: ar ? "إعدادات المتتبّع" : "Tracker settings",
+      setupTitle: ar ? "إعداد المتتبّع" : "Set up the Tracker",
+      setupLead: ar
+        ? "خمس خطوات قصيرة، كلها في الإعدادات ← المتتبّع. لا شيء هنا يكتب إلى GitHub."
+        : "Five short steps, all in Settings → Tracker. Nothing here writes to GitHub.",
+      stepTitle: (step: Step): string => pick(steps[step].title),
+      stepDescription: (step: Step): string => pick(steps[step].description),
+      setupAfter: ar
+        ? "بعد ذلك يزامن المتتبّع وحده كل بضع دقائق؛ وزر التحديث في الشريط العلوي يشغّل مزامنة في أي وقت."
+        : "After this, the tracker syncs on its own every few minutes; the Refresh button in the top bar runs one any time.",
+      openSettings: ar ? "افتح إعدادات المتتبّع" : "Open Tracker settings",
+    };
+  },
   collabSettingsUi: (language: "ar" | "en") => {
     const ar = language === "ar";
     return {
@@ -6207,5 +7029,9 @@ const PREREQUISITE_TEXT: Record<
   kubectl: {
     en: { name: "kubectl", unlocks: "Not needed by Jarvis; reported if present" },
     ar: { name: "kubectl", unlocks: "لا يحتاجه جارفيس؛ يُعرض إن كان موجودًا" },
+  },
+  git: {
+    en: { name: "git 2.39+", unlocks: "The Tracker route (it needs git patch-id --verbatim)" },
+    ar: { name: "git 2.39+", unlocks: "مسار المتتبّع (يحتاج git patch-id --verbatim)" },
   },
 };

@@ -21,6 +21,7 @@ const TILES = [
   ["nav-people", "i-people"],
   ["nav-changes", "i-changes"],
   ["nav-reviews", "i-reviews"],
+  ["nav-tracker", "i-tracker"],
   ["nav-todos", "i-todos"],
   ["nav-session", "i-session"],
   ["nav-workspace", "i-work"],
@@ -62,7 +63,7 @@ const $ = (id: string): HTMLElement => {
 describe("the nav tiles (markup)", () => {
   beforeEach(loadBody);
 
-  it("lists the eight tiles in the design's order, each with the design's icon over a label", () => {
+  it("lists the nine tiles in the design's order, each with the design's icon over a label", () => {
     const nav = document.querySelector(".topbar .nav") as HTMLElement;
     const ids = [...nav.querySelectorAll(".nav-tile")].map((el) => el.id);
     expect(ids).toEqual(TILES.map(([id]) => id));
@@ -149,6 +150,7 @@ describe("the nav tiles (behaviour)", () => {
       "nav-people": MESSAGES.navPeople(PRIMARY_LANGUAGE),
       "nav-changes": MESSAGES.navChanges(PRIMARY_LANGUAGE),
       "nav-reviews": MESSAGES.navReviews(PRIMARY_LANGUAGE),
+      "nav-tracker": MESSAGES.navTracker(PRIMARY_LANGUAGE),
       "nav-session": MESSAGES.navSession(PRIMARY_LANGUAGE),
       "nav-workspace": MESSAGES.navWorkspace(PRIMARY_LANGUAGE),
       "nav-settings": MESSAGES.navSettings(PRIMARY_LANGUAGE),
@@ -169,6 +171,7 @@ describe("the nav tiles (behaviour)", () => {
       "navPeople",
       "navChanges",
       "navReviews",
+      "navTracker",
       "navSession",
       "navWorkspace",
       "navSettings",

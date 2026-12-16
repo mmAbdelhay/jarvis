@@ -142,6 +142,7 @@ import {
 } from "./collab-network-settings.js";
 import { createReviewService } from "../review-service.js";
 import { openTodoService } from "../todo-service.js";
+import { openTrackerService } from "../tracker-service.js";
 import {
   createKeepAwake,
   IDLE_TIME_COMMAND,
@@ -1500,6 +1501,14 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // session's state wins over its history row.
     sessions: () => [...mergedSessions(), ...sessionStore.history()],
   });
+  // Tracker: ~/.config/jarvis/tracker/ (tracker.db, mirrors, secrets.json).
+  // Like Todos, a store that won't open leaves the Tracker unavailable and
+  // the core starting. Its sync scheduler runs here, so jarvisd keeps
+  // syncing with no window; idle until the first repo exists (D8). Like the
+  // Reviews poller, it runs in whichever core is live: only one is, bar the
+  // seconds of a hand-over to jarvisd, where WAL and the busy timeout cover
+  // the two stores and the leaving core's shutdown stops its scheduler.
+  const tracker = await openTrackerService({ platform, home: homedir() });
   const reviewStore = createReviewStore(join(homedir(), ".config/jarvis/reviews.json"));
   const reviews = createReviewService({
     shells,
@@ -2050,6 +2059,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // are cleared by reviews.dispose() at shutdown.
   reviews.onChanged((prKey) => broadcast.send("reviews:changed", prKey));
   todos.onChanged(() => broadcast.send("todos:changed", null));
+  tracker.onChanged(() => broadcast.send("tracker:changed", null));
   reviews.onNotify((event) => notifier.review(event));
 
   // Keep awake (Task 18): the core decides when the machine must stay
@@ -2301,6 +2311,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // (bounded) by shutdown() like the shells.
   let tabNamesStopped: Promise<void> = Promise.resolve();
   let ghStopped: Promise<void> = Promise.resolve();
+  // The Tracker's running sync cycle, then its store's close; awaited (bounded) the same way.
+  let trackerStopped: Promise<void> = Promise.resolve();
   // Set by shutdown({ processExiting: false }): the app's own core stopping
   // while the process lives on, its tabs handed to the daemon.
   let handingOver = false;
@@ -2383,6 +2395,11 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     safely("session importer", () => sessionImporter.stop());
     // The review poller's timer and the delivery timers.
     safely("reviews", () => reviews.dispose());
+    // The sync scheduler stops (a running cycle is aborted between steps and
+    // waited for), then tracker.db closes. dispose() never rejects.
+    safely("tracker", () => {
+      trackerStopped = tracker.dispose();
+    });
     safely("todos", () => todos.dispose());
     // Releases the stay-awake and the fallback's timers.
     safely("keep awake", () => awake.dispose());
@@ -4320,6 +4337,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     openExternal: (url) => host.openExternal(url),
     reviews,
     todos,
+    tracker,
     awake,
     tailnetPeers,
     claudeView,
@@ -4816,14 +4834,17 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       await uploadsStopped;
       // Bounded: a shell (or gh child) that ignores its kill must not hold
       // the daemon's exit. Until they exit, their cwds stay open (on
-      // Windows, locked); the tab namer's in-flight check is awaited too.
+      // Windows, locked); the tab namer's in-flight check and the Tracker's
+      // sync cycle and store close are awaited too.
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, SHELL_EXIT_WAIT_MS);
         timer.unref();
-        void Promise.allSettled([shellsStopped, tabNamesStopped, ghStopped]).then(() => {
-          clearTimeout(timer);
-          resolve();
-        });
+        void Promise.allSettled([shellsStopped, tabNamesStopped, ghStopped, trackerStopped]).then(
+          () => {
+            clearTimeout(timer);
+            resolve();
+          },
+        );
       });
       // Last: sessions killed above still persist their ended rows first.
       // The store ignores any write that lands after this.
