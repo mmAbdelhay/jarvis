@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { INVOKE_CHANNELS } from "./channels.js";
 import { auditPolicyFor, CHANNEL_POLICY, isRemoteAllowed, REMOTE_EFFECT } from "./remote-policy.js";
+import { REMOTE_PUSH_POLICY, remotePushPolicies } from "./remote-push-policy.js";
 
 describe("remote policy", () => {
   it("classifies every invoke channel, and nothing else", () => {
@@ -566,6 +567,48 @@ describe("todos:* policy", () => {
       expect(isRemoteAllowed(channel)).toBe(true);
       expect(REMOTE_EFFECT[channel as keyof typeof REMOTE_EFFECT]).toBe("mutate");
       expect(auditPolicyFor(channel, () => false)).toBe("always");
+    },
+  );
+});
+
+describe("tracker:* policy", () => {
+  // D10: the Tracker is desktop-only. Every channel, read or write, is refused on the bridge.
+  const trackerChannels = Object.values(INVOKE_CHANNELS).filter((channel) =>
+    channel.startsWith("tracker:"),
+  );
+
+  it("has tracker channels to check", () => {
+    expect(trackerChannels).toContain("tracker:listRepositories");
+    expect(trackerChannels).toContain("tracker:setProfileToken");
+    expect(trackerChannels).toContain("tracker:refresh");
+    // P2: the feature, matrix and organise channels.
+    expect(trackerChannels).toContain("tracker:getMatrix");
+    expect(trackerChannels).toContain("tracker:getFeature");
+    expect(trackerChannels).toContain("tracker:createFeature");
+    expect(trackerChannels).toContain("tracker:setHold");
+    expect(trackerChannels).toContain("tracker:compareEnvironments");
+    // P4: approve, confirm and delete are never reachable over the bridge (plan-p4 safety rules).
+    expect(trackerChannels).toContain("tracker:planAction");
+    expect(trackerChannels).toContain("tracker:confirmPlan");
+    expect(trackerChannels).toContain("tracker:approveAction");
+    expect(trackerChannels).toContain("tracker:overrideGuard");
+    expect(trackerChannels).toContain("tracker:checkBranchDeletions");
+    expect(trackerChannels).toContain("tracker:takeOpenApproval");
+  });
+
+  it("keeps every tracker:* invoke channel desktop-only, with no remote effect", () => {
+    for (const channel of trackerChannels) {
+      expect(CHANNEL_POLICY[channel]).toBe("desktop-only");
+      expect(isRemoteAllowed(channel)).toBe(false);
+      expect(Object.hasOwn(REMOTE_EFFECT, channel)).toBe(false);
+    }
+  });
+
+  it.each(["tracker:changed", "tracker:actionChanged", "tracker:alert", "tracker:openApproval"])(
+    "keeps the %s push desktop-only",
+    (channel) => {
+      expect(REMOTE_PUSH_POLICY[channel as keyof typeof REMOTE_PUSH_POLICY]).toBe("desktop-only");
+      expect(remotePushPolicies().has(channel)).toBe(false);
     },
   );
 });

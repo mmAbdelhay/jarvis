@@ -1,6 +1,6 @@
 # The routes
 
-Eight, along the top: Dashboard, People, Changes, Reviews, Todos, Session, Workspace and Settings. Only one is visible at a time, and the Workspace's hosted
+Nine, along the top: Dashboard, People, Changes, Reviews, Tracker, Todos, Session, Workspace and Settings. Only one is visible at a time, and the Workspace's hosted
 pages are native views floating over the window — which is why leaving that
 route explicitly hides them rather than merely covering them up.
 
@@ -113,6 +113,10 @@ as they do in your terminal.
 ## Reviews
 
 The pull requests Jarvis watches for you, the ones you opened and the ones waiting for your review. A card opens its PR thread. See [Shared todos and PR threads](shared-todos-and-pr-threads.md#pr-review-threads).
+
+## Tracker
+
+The branches and pull requests of the GitHub repositories you follow, and which environment each has reached. It keeps its own repositories, environments and workspaces, set up in Settings → Tracker, and syncs them every few minutes. See [Tracker](tracker.md).
 
 ## Todos
 

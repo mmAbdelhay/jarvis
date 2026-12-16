@@ -183,6 +183,9 @@ importers:
       markdown-it:
         specifier: ^15.0.1
         version: 15.0.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/markdown-it':
         specifier: ^14.2.0
@@ -330,6 +333,9 @@ importers:
       yaml:
         specifier: ^2.9.0
         version: 2.9.0
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^22.10.2
