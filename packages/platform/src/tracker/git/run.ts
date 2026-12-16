@@ -1,7 +1,12 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess, SpawnOptions } from "node:child_process";
-import { devNull } from "node:os";
 import type { Writable } from "node:stream";
+
+/**
+ * The null device as git config values and GIT_CONFIG_GLOBAL name it. Not `os.devNull`: on Windows
+ * that is `\\.\nul`, which Git for Windows can't open as a config file; it maps "/dev/null" itself.
+ */
+export const GIT_NULL_DEVICE = "/dev/null";
 
 export class GitError extends Error {
   /** True when `timeoutMilliseconds` stopped the command, not git itself. */
@@ -186,7 +191,7 @@ const startGit = (
   const environment: NodeJS.ProcessEnv = {
     ...scrubEnvironment(options.baseEnvironment ?? process.env),
     GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: options.globalConfig ?? devNull,
+    GIT_CONFIG_GLOBAL: options.globalConfig ?? GIT_NULL_DEVICE,
     GIT_ATTR_NOSYSTEM: "1",
     GIT_TERMINAL_PROMPT: "0",
     LC_ALL: "C",
