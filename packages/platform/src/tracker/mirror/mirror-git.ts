@@ -274,13 +274,25 @@ export interface MirrorBranch {
 
 export type RefFormat = "reftable" | "files";
 
+/**
+ * Reftable keeps branch names that differ only in case apart, so it's used wherever git has it,
+ * except on Windows: Git for Windows can't add a worktree to a reftable repo ("reftable:
+ * transaction failure: I/O error"), and every write action works in one.
+ */
+export const mirrorRefFormat = (
+  platform: NodeJS.Platform,
+  reftableSupported: boolean,
+): RefFormat => (reftableSupported && platform !== "win32" ? "reftable" : "files");
+
 export interface CreateMirrorOptions {
   path: string;
   remoteUrl: string;
   committerName: string;
   committerEmail: string;
-  /** Defaults to reftable when the installed git supports it (case-only branch names on macOS). */
+  /** Defaults to `mirrorRefFormat` for `platform` (reftable where git has it, off Windows). */
   refFormat?: RefFormat | undefined;
+  /** The host OS, from the entry point. Left out, reftable is used wherever git supports it. */
+  platform?: NodeJS.Platform | undefined;
 }
 
 export interface FetchMirrorOptions {
@@ -333,7 +345,13 @@ export const createMirror = async (options: CreateMirrorOptions): Promise<void> 
   await mkdir(mirrorsRoot, { recursive: true, mode: 0o700 });
   // mkdir leaves an existing root's mode alone; tighten it, but never touch its parents.
   await chmod(mirrorsRoot, 0o700);
-  const refFormat = options.refFormat ?? ((await gitSupportsReftable()) ? "reftable" : "files");
+  const refFormat =
+    options.refFormat ??
+    (options.platform === undefined
+      ? (await gitSupportsReftable())
+        ? "reftable"
+        : "files"
+      : mirrorRefFormat(options.platform, await gitSupportsReftable()));
   // Not recursive: fails with EEXIST instead of reusing someone else's directory.
   await mkdir(path, { mode: 0o700 });
   try {
