@@ -661,7 +661,8 @@ describe("feature grouping scenarios", { timeout: CASE_TIMEOUT }, () => {
     }),
   );
 
-  it(
+  // Skipped on Windows: a #!/bin/sh git wrapper (countGitCalls/runWithGitHeld)
+  it.skipIf(process.platform === "win32")(
     "7. a manual link made while the run reads is not overwritten: the write is refused",
     inScene(async (scene) => {
       const { h } = scene;
@@ -702,7 +703,8 @@ describe("feature grouping scenarios", { timeout: CASE_TIMEOUT }, () => {
     }),
   );
 
-  it(
+  // Skipped on Windows: a #!/bin/sh git wrapper (countGitCalls/runWithGitHeld)
+  it.skipIf(process.platform === "win32")(
     "a repo renamed while the run reads: nothing is written",
     inScene(async (scene) => {
       const { h } = scene;
@@ -769,7 +771,8 @@ describe("feature grouping scenarios", { timeout: CASE_TIMEOUT }, () => {
     },
   );
 
-  it.each([
+  // Skipped on Windows: a #!/bin/sh git wrapper (countGitCalls/runWithGitHeld)
+  it.skipIf(process.platform === "win32").each([
     ["the merging branch was made manual", "manual"],
     ["the merging branch moved to another feature", "moved"],
     ["the merging branch is no longer a main", "role"],
@@ -839,7 +842,8 @@ describe("feature grouping scenarios", { timeout: CASE_TIMEOUT }, () => {
     })();
   });
 
-  it(
+  // Skipped on Windows: a #!/bin/sh git wrapper (countGitCalls/runWithGitHeld)
+  it.skipIf(process.platform === "win32")(
     "7. a target archived while the run reads gets no new member",
     inScene(async (scene) => {
       const { h } = scene;
@@ -865,7 +869,8 @@ describe("feature grouping scenarios", { timeout: CASE_TIMEOUT }, () => {
     }),
   );
 
-  it(
+  // Skipped on Windows: a #!/bin/sh git wrapper (countGitCalls/runWithGitHeld)
+  it.skipIf(process.platform === "win32")(
     "7. a feature merged into another while the run reads is not refreshed onto the survivor",
     inScene(async (scene) => {
       const { h } = scene;
@@ -1000,7 +1005,8 @@ describe("feature grouping scenarios", { timeout: CASE_TIMEOUT }, () => {
     }),
   );
 
-  it(
+  // Skipped on Windows: a #!/bin/sh git wrapper (countGitCalls/runWithGitHeld)
+  it.skipIf(process.platform === "win32")(
     "a change-set cache spares unchanged and deleted branches; a new head, environment tip or fork point misses",
     inScene(async (scene) => {
       const { h } = scene;
@@ -1059,7 +1065,8 @@ describe("feature grouping scenarios", { timeout: CASE_TIMEOUT }, () => {
     }),
   );
 
-  it(
+  // Skipped on Windows: a #!/bin/sh git wrapper (countGitCalls/runWithGitHeld)
+  it.skipIf(process.platform === "win32")(
     "about 100 branches stay within a bounded number of git processes and a few seconds",
     { timeout: 240_000 },
     inScene(async (scene) => {
