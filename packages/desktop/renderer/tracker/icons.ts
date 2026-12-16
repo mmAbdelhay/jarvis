@@ -93,6 +93,37 @@ const ICONS = {
     ["rect", { width: "14", height: "14", x: "8", y: "8", rx: "2", ry: "2" }],
     p("M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"),
   ],
+  // The write actions (P4 T6): Send, RefreshCw, GitMerge, GitBranch, Trash2.
+  send: [
+    p(
+      "M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z",
+    ),
+    p("m21.854 2.147-10.94 10.939"),
+  ],
+  "refresh-cw": [
+    p("M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"),
+    p("M21 3v5h-5"),
+    p("M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"),
+    p("M8 16H3v5"),
+  ],
+  "git-merge": [
+    ["circle", { cx: "18", cy: "18", r: "3" }],
+    ["circle", { cx: "6", cy: "6", r: "3" }],
+    p("M6 21V9a9 9 0 0 0 9 9"),
+  ],
+  "git-branch": [
+    p("M6 3v12"),
+    ["circle", { cx: "18", cy: "6", r: "3" }],
+    ["circle", { cx: "6", cy: "18", r: "3" }],
+    p("M18 9a9 9 0 0 1-9 9"),
+  ],
+  trash: [
+    p("M3 6h18"),
+    p("M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"),
+    p("M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"),
+    p("M10 11v6"),
+    p("M14 11v6"),
+  ],
 } as const satisfies Record<string, readonly Shape[]>;
 
 export type TrackerIcon = keyof typeof ICONS;

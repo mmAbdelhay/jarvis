@@ -1,7 +1,7 @@
 // PT lib/feature/stack-display.ts, the read part. The words moved to MESSAGES (trackerFeatureUi):
 // ON_MAIN_LABELS → onMainLabel, COLLAPSE_LABELS → collapseLabel.
-// P4: canMergeNext, mergeNextKey, rebaseKey and describeStackPlanError come with the stack
-// actions (merge next, retarget, rebase).
+// canMergeNext, mergeNextKey, rebaseKey and describeStackPlanError are the stack actions' (P4 T6):
+// merge next (which core plans as a retarget only, when the PR must move first) and rebase.
 import type {
   StackCollapse,
   StackEnvironmentWarning,
@@ -9,6 +9,8 @@ import type {
   StackPresence,
   StackProblem,
   StackRebase,
+  StackTree,
+  TrackerError,
 } from "@jarvis/core/tracker";
 import { MESSAGES } from "../../../../src/messages.js";
 import { countCommits } from "../matrix/status-display.js";
@@ -57,4 +59,28 @@ export const describeWarning = (warning: StackEnvironmentWarning, language: Lang
     warning.state,
     warning.environmentBranch,
     warning.environmentBranch === warning.environment ? null : warning.environment,
+  );
+
+/**
+ * Whether the stack panel offers "Merge next": a node is left in merge order. Whether it can go
+ * now (or needs a retarget first) is core's call when planning, which says why it can't.
+ */
+export const canMergeNext = (tree: Pick<StackTree, "mergeOrder">): boolean =>
+  tree.mergeOrder.length > 0;
+
+/** The keys a stack plan is planned and its error kept under: one per repo, one per node. */
+export const mergeNextKey = (repositoryId: string): string => `merge-next:${repositoryId}`;
+
+export const rebaseKey = (repositoryId: string, branch: string): string =>
+  `rebase:${repositoryId}:${branch}`;
+
+/** A failed stack plan in plain words, next to its button; nothing was planned. */
+export const describeStackPlanError = (
+  action: "merge" | "rebase",
+  error: TrackerError,
+  language: Language,
+): string =>
+  MESSAGES.trackerFeatureUi(language).stackPlanFailed(
+    action,
+    error.kind === "service-closed" ? undefined : error.message,
   );

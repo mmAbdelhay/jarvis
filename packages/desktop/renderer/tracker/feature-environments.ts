@@ -1,28 +1,46 @@
 // The feature page's environments (PT components/feature/environment/environment-panel.vue,
 // repository-part.vue, copy-drift-detail.vue; catalog §4.5.7, §4.5.8b): one panel per
 // environment cell in promotion order, each repo's part with its reason, PRs and commit lists,
-// the copies' drift, then "Other copies" for drift no part shows. Read only in P3. Panels are
-// keyed by their data; a changed one is rebuilt with its lists' open states (kept by panel key)
-// and focus on the same toggle.
+// the copies' drift, then "Other copies" for drift no part shows. Panels are keyed by their data;
+// a changed one is rebuilt with its lists' open states (kept by panel key) and focus on the same
+// control. P4 T6: "Send to {env}" and each part's "Sync copy" (PT send-display.ts rules), their
+// role="alert" plan errors, and this feature's kept conflicts as conflict panels under the head.
+// What planning changes (labels, disabled, errors, the conflicts) is updated in place on every
+// redraw; the conflict panels are kept by conflict across panel rebuilds.
 import type {
+  ActionConflictDetails,
   CopyDrift,
   FeatureEnvironmentStatus,
   FeatureHold,
   FeatureStatusReport,
   RepositoryEnvironmentStatus,
+  TrackerError,
 } from "@jarvis/core/tracker";
 import { MESSAGES } from "../../src/messages.js";
+import type { ActionHub } from "./action-hub.js";
+import {
+  type ConflictPanel,
+  type ConflictPanelApi,
+  createConflictPanel,
+} from "./conflict-panel.js";
 import { el, ltr } from "./dom.js";
 import {
+  button,
   commitList,
   countedSection,
   type Keyed,
   type PartContext,
   placeChildren,
+  setButton,
   statusBadge,
+  syncAlert,
   syncKeyed,
   uid,
 } from "./feature-parts.js";
+import { createErrorState } from "./feedback.js";
+import { sameError } from "./ipc.js";
+import { conflictsInEnvironment } from "./lib/approvals/conflict-display.js";
+import { canSendTo, canSyncCopy, isCopyConflicted, syncKey } from "./lib/feature/send-display.js";
 import { describeHold } from "./lib/feature/feature-display.js";
 import {
   copyDriftOutsideParts,
@@ -35,8 +53,22 @@ import { describeUnknown, statusDescription } from "./lib/matrix/status-display.
 
 export type EnvironmentsPart = {
   readonly element: HTMLElement;
-  update(report: FeatureStatusReport, holds: readonly FeatureHold[]): void;
+  update(report: FeatureStatusReport, holds: readonly FeatureHold[], featureId: string): void;
+  dispose(): void;
 };
+
+/** What the conflict panels need beside the page's parts. */
+export type EnvironmentActions = {
+  api: ConflictPanelApi;
+  actions: ActionHub;
+  /** A repo's label, as the conflict panels name it (PT repositoryLabel). */
+  repositoryLabel(id: string): string;
+  /** A continue's plan, for the page's plan dialog. */
+  showPlan(planId: string): void;
+};
+
+/** What a panel's update reads: the feature shown and its kept conflicts. */
+type Shown = { featureId: string; conflicts: readonly ActionConflictDetails[] };
 
 /** PT CopyDriftDetail: a copy against its source, at h5 in a part or h4 under Other copies. */
 function copyDriftDetail(
@@ -100,8 +132,11 @@ function copyDriftDetail(
 }
 
 /** PT RepositoryPart: one repo's part of an environment cell. */
-function repositoryPart(context: PartContext, part: RepositoryEnvironmentStatus): HTMLElement {
-  const { F, language } = context;
+function repositoryPart(
+  context: PartContext,
+  part: RepositoryEnvironmentStatus,
+): { box: HTMLElement; update(conflicts: readonly ActionConflictDetails[]): void } {
+  const { F, language, plans } = context;
   const S = MESSAGES.trackerStatusUi(language);
   const key = `part:${part.environment}:${part.repositoryId}`;
   const box = el("div", "tracker-feature-part");
@@ -124,9 +159,30 @@ function repositoryPart(context: PartContext, part: RepositoryEnvironmentStatus)
   const flags = part.status === "in" ? [] : part.flags;
   const drifting = part.copyDrift.some((drift) => drift.behind.length > 0);
   head.append(heading, statusBadge(part.status, flags, drifting, language));
-  // P4: "Sync copy" (send-display canSyncCopy / isCopyConflicted, its role="alert" plan error
-  // and the kept-conflict reason) goes here, at the end of the head row.
   box.append(head);
+  // PT: "Sync copy" where one of its copies is behind its source.
+  const planKey = syncKey(part.environment, part.repositoryId);
+  const repo = context.repositoryName(part.repositoryId);
+  let sync: HTMLButtonElement | undefined;
+  const blocked = el("p", "tracker-feature-muted", F.syncBlocked);
+  blocked.dataset.testid = "sync-blocked";
+  blocked.id = uid("sync-blocked");
+  const syncErrorSlot = el("div");
+  if (canSyncCopy(part)) {
+    const made = button(F.syncCopy, {
+      icon: "refresh-cw",
+      testid: "sync-copy",
+      k: planKey,
+      className: "tracker-feature-push-end",
+    });
+    made.dataset.repositoryId = part.repositoryId;
+    made.addEventListener("click", () => {
+      if (!made.disabled) plans.syncCopy(part.environment, part.repositoryId);
+    });
+    sync = made;
+    head.append(made);
+    box.append(syncErrorSlot);
+  }
 
   const reason = el(
     "p",
@@ -231,7 +287,23 @@ function repositoryPart(context: PartContext, part: RepositoryEnvironmentStatus)
       ),
     );
   }
-  return box;
+  return {
+    box,
+    update(conflicts) {
+      if (sync === undefined) return;
+      const planning = plans.planning();
+      const mine = planning === planKey;
+      const isBlocked = isCopyConflicted(part, conflicts);
+      setButton(sync, mine ? F.planning : F.syncCopy, planning !== null || isBlocked);
+      const label = mine ? F.syncPlanningLabel(repo) : F.syncLabel(repo);
+      if (sync.getAttribute("aria-label") !== label) sync.setAttribute("aria-label", label);
+      if (isBlocked) sync.setAttribute("aria-describedby", blocked.id);
+      else sync.removeAttribute("aria-describedby");
+      if (isBlocked && blocked.parentElement !== box) box.insertBefore(blocked, syncErrorSlot);
+      else if (!isBlocked) blocked.remove();
+      syncAlert(syncErrorSlot, "sync-error", plans.errorFor(planKey));
+    },
+  };
 }
 
 /** PT EnvironmentPanel: one environment's cell and its repo parts. */
@@ -239,8 +311,10 @@ function environmentPanel(
   context: PartContext,
   cell: FeatureEnvironmentStatus,
   holds: readonly FeatureHold[],
-): HTMLElement {
-  const { language } = context;
+  shown: Shown,
+  panelsFor: (conflicts: readonly ActionConflictDetails[]) => HTMLElement[],
+): Keyed {
+  const { language, F, plans } = context;
   const box = el("div", "tracker-feature-card");
   box.dataset.testid = "environment-panel";
   box.dataset.environment = cell.environment;
@@ -250,11 +324,29 @@ function environmentPanel(
   heading.tabIndex = -1;
   heading.append(ltr("tracker-feature-env-name", cell.environment));
   head.append(heading, statusBadge(cell.status, cell.flags, cell.copyDrift, language));
-  // P4: "Send to {env}" (send-display canSendTo, "Planning…", its role="alert" error) goes here,
-  // at the end of the head row; the kept-conflict panels (ConflictPanel) go under the head.
   box.append(head);
-  if (cell.repositories.length > 0) {
-    for (const part of cell.repositories) box.append(repositoryPart(context, part));
+  let send: HTMLButtonElement | undefined;
+  const sendErrorSlot = el("div");
+  if (canSendTo(cell, holds)) {
+    const made = button(F.sendTo(cell.environment), {
+      icon: "send",
+      testid: "send-to-environment",
+      k: `send:${cell.environment}`,
+      className: "tracker-feature-push-end",
+    });
+    made.dataset.environment = cell.environment;
+    made.addEventListener("click", () => {
+      if (!made.disabled) plans.send(cell.environment);
+    });
+    send = made;
+    head.append(made);
+    box.append(sendErrorSlot);
+  }
+  const conflictsSlot = el("div", "tracker-feature-conflicts");
+  box.append(conflictsSlot);
+  const parts = cell.repositories.map((part) => repositoryPart(context, part));
+  if (parts.length > 0) {
+    for (const part of parts) box.append(part.box);
   } else {
     // With no repo part, the feature's own hold explains a held cell.
     box.append(el("p", "tracker-feature-muted", MESSAGES.trackerStatusUi(language).noRepository));
@@ -263,28 +355,100 @@ function environmentPanel(
       box.append(el("p", undefined, describeHold(hold.note, language)));
     }
   }
-  return box;
+  return {
+    node: box,
+    key: "",
+    update() {
+      const conflicts = conflictsInEnvironment(shown.conflicts, shown.featureId, cell.environment);
+      if (send !== undefined) {
+        const planning = plans.planning();
+        setButton(
+          send,
+          planning === cell.environment ? F.planning : F.sendTo(cell.environment),
+          planning !== null,
+        );
+        syncAlert(sendErrorSlot, "send-error", plans.errorFor(cell.environment));
+      }
+      placeChildren(conflictsSlot, panelsFor(conflicts));
+      for (const part of parts) part.update(conflicts);
+    },
+  };
 }
 
-export function createEnvironments(context: PartContext): EnvironmentsPart {
-  const { F } = context;
+export function createEnvironments(
+  context: PartContext,
+  extra: EnvironmentActions,
+): EnvironmentsPart {
+  const { F, language } = context;
   const element = el("section", "tracker-feature-block");
   element.dataset.testid = "feature-environments";
   const heading = el("h2", "tracker-feature-block-title", F.environments);
   heading.id = uid("environments-heading");
   element.setAttribute("aria-labelledby", heading.id);
-  // P4: the "Could not load the kept conflicts" error state (listConflictDetails) goes here.
+  const conflictsErrorSlot = el("div");
+  let shownConflictsError: TrackerError | undefined;
   const panelsBox = el("div", "tracker-feature-cards");
   const panels = new Map<string, Keyed>();
   const other = el("div", "tracker-feature-card");
   other.dataset.testid = "other-copies";
   let otherKey: string | undefined;
-  element.append(heading, panelsBox);
+  element.append(heading, conflictsErrorSlot, panelsBox);
+
+  // The kept conflicts' panels, by conflict: a reload or a panel rebuild keeps each one.
+  const shown: Shown = { featureId: "", conflicts: [] };
+  const conflictPanels = new Map<string, ConflictPanel>();
+  /** The environment whose panel was just aborted: its heading takes focus once it's gone. */
+  let aborted: { environment: string; key: string } | undefined;
+  const panelKey = (conflict: ActionConflictDetails): string =>
+    JSON.stringify([conflict.actionId, conflict.repositoryId]);
+  function panelsFor(conflicts: readonly ActionConflictDetails[]): HTMLElement[] {
+    return conflicts.map((conflict) => {
+      const key = panelKey(conflict);
+      const label = extra.repositoryLabel(conflict.repositoryId);
+      let panel = conflictPanels.get(key);
+      if (panel === undefined) {
+        panel = createConflictPanel({
+          conflict,
+          api: extra.api,
+          language,
+          actions: extra.actions,
+          repositoryLabel: label,
+          headingLevel: 4,
+          confirm: (options) => context.confirm(options),
+          onPlanned: (planId) => extra.showPlan(planId),
+          onAborted: () => {
+            aborted = { environment: conflict.environment, key };
+          },
+        });
+        conflictPanels.set(key, panel);
+      } else panel.update(conflict, label);
+      return panel.element;
+    });
+  }
 
   return {
     element,
-    update(report, holds) {
+    update(report, holds, featureId) {
       const names = (ids: readonly string[]): string[] => ids.map(context.repositoryName);
+      const state = extra.actions.conflicts.state();
+      shown.featureId = featureId;
+      shown.conflicts = extra.actions.conflicts
+        .conflicts()
+        .filter((conflict) => conflict.featureId === featureId);
+      if (!sameError(state.error, shownConflictsError)) {
+        shownConflictsError = state.error;
+        if (state.error === undefined) conflictsErrorSlot.replaceChildren();
+        else {
+          const box = createErrorState({
+            error: state.error,
+            title: MESSAGES.trackerApprovalsUi(language).conflictsLoadFailed,
+            onRetry: () => void extra.actions.conflicts.load(),
+            language,
+          });
+          box.dataset.testid = "feature-conflicts-error";
+          conflictsErrorSlot.replaceChildren(box);
+        }
+      }
       syncKeyed(panelsBox, panels, report.status.environments, {
         id: (cell) => cell.environment,
         key: (cell) =>
@@ -293,8 +457,27 @@ export function createEnvironments(context: PartContext): EnvironmentsPart {
             holds.filter((hold) => hold.environment === cell.environment),
             names(cell.repositories.map(({ repositoryId }) => repositoryId)),
           ]),
-        make: (cell) => ({ node: environmentPanel(context, cell, holds), key: "" }),
+        make: (cell) => environmentPanel(context, cell, holds, shown, panelsFor),
       });
+      // Panels of conflicts no longer kept go.
+      const kept = new Set(shown.conflicts.map(panelKey));
+      for (const [key, panel] of conflictPanels) {
+        if (!kept.has(key)) {
+          panel.dispose();
+          conflictPanels.delete(key);
+        }
+      }
+      // An aborted panel took its focused button with it: the environment's heading, which
+      // stays, takes focus once the panel is gone (PT environment-panel.vue focusAfterAbort).
+      if (aborted !== undefined && !kept.has(aborted.key)) {
+        const gone = aborted.environment;
+        aborted = undefined;
+        panelsBox
+          .querySelector<HTMLElement>(
+            `[data-environment="${CSS.escape(gone)}"] [data-testid="environment-heading"]`,
+          )
+          ?.focus();
+      }
 
       const outside = copyDriftOutsideParts(report);
       const key = JSON.stringify([outside, names(outside.map(({ repositoryId }) => repositoryId))]);
@@ -323,7 +506,16 @@ export function createEnvironments(context: PartContext): EnvironmentsPart {
         });
         other.replaceChildren(title, ...entries);
       }
-      placeChildren(element, [heading, panelsBox, ...(outside.length > 0 ? [other] : [])]);
+      placeChildren(element, [
+        heading,
+        conflictsErrorSlot,
+        panelsBox,
+        ...(outside.length > 0 ? [other] : []),
+      ]);
+    },
+    dispose() {
+      for (const panel of conflictPanels.values()) panel.dispose();
+      conflictPanels.clear();
     },
   };
 }

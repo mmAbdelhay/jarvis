@@ -14,10 +14,17 @@
 // control, a success is announced in the page's live region; after either, the view reloads
 // (settings, the attention count and every mounted screen, this one included). A `not-found` or
 // `conflict` failure reloads first and says so. A write on a page opened by a branch or PR ref
-// moves the address to the feature's id (context.replaceFeatureRef). P4: send to environment,
-// sync copy, the kept conflicts and the stack actions are not drawn yet; their places are marked
-// `P4:` in the parts. No innerHTML: titles, branch names and commit subjects come from git.
+// moves the address to the feature's id (context.replaceFeatureRef).
+//
+// Plans (P4 T6; PT composables/feature/use-send-to-environment.ts): Send to {env}, Sync copy, a
+// kept conflict's Continue…, Merge next and Rebase each plan through core by the feature's id,
+// then open the plan dialog (plan-dialog.ts); planning runs nothing, only the dialog's Confirm
+// does. One plan at a time; a failed plan says why next to its button (role="alert"). The kept
+// conflicts are the route's (context.actions), read on mount and kept current by the action
+// events; once a run ends the view reloads this page. No innerHTML: titles, branch names and
+// commit subjects come from git.
 import type {
+  ActionTarget,
   FeatureDetail,
   FeatureMember,
   FeatureStatusReport,
@@ -53,6 +60,7 @@ import { createStacks } from "./feature-stack.js";
 import { createSuggestions, type SuggestionActions } from "./feature-suggestions.js";
 import { createErrorState } from "./feedback.js";
 import { icon } from "./icons.js";
+import { repositoryLabel } from "./lib/approvals/approval-display.js";
 import { describeSuggestionError, RELOAD_ON_ERROR } from "./lib/attention/attention-display.js";
 import {
   type CorrectionAction,
@@ -61,7 +69,10 @@ import {
   describeUnlink,
 } from "./lib/feature/correction-display.js";
 import { linkOptions } from "./lib/feature/member-link.js";
+import { describeSendError, describeSyncError, syncKey } from "./lib/feature/send-display.js";
+import { describeStackPlanError, mergeNextKey, rebaseKey } from "./lib/feature/stack-display.js";
 import { describeStatusReadError } from "./lib/feature/status-detail-display.js";
+import { openPlanDialog, type PlanDialogApi, type PlanDialogHandle } from "./plan-dialog.js";
 import type { ScreenFactory, TrackerScreen } from "./screens.js";
 
 /** The bridge calls this screen makes; the settings come from the view (context.settings()). */
@@ -78,7 +89,8 @@ export type FeatureApi = Pick<
   | "trackerSetHold"
   | "trackerReleaseHold"
   | "trackerListUnassigned"
->;
+> &
+  PlanDialogApi;
 
 const SKELETONS = ["tracker-skeleton--title", "tracker-skeleton--block", "tracker-skeleton--tall"];
 
@@ -311,6 +323,79 @@ export const createFeatureScreen: ScreenFactory = (context, route): TrackerScree
     dismiss: (suggestion) => void runSuggestion("dismiss", suggestion),
   };
 
+  // --- the plans (PT use-send-to-environment.ts) -------------------------------------------
+  /** What is being planned: an environment for a send, else its key; or null. */
+  let planning: string | null = null;
+  let planErrors = new Map<string, string>();
+  let planDialog: PlanDialogHandle | undefined;
+
+  /** Opens the plan dialog on a plan made here or elsewhere (a conflict's continue). */
+  function showPlan(planId: string): void {
+    if (disposed) return;
+    planDialog?.close();
+    const opened = openPlanDialog(context, planId);
+    planDialog = opened;
+    void opened.closed.then(() => {
+      if (planDialog === opened) planDialog = undefined;
+    });
+  }
+
+  async function planThenShow(
+    key: string,
+    kind: string,
+    target: (featureId: string) => ActionTarget,
+    describe: (error: TrackerError) => string,
+  ): Promise<void> {
+    const id = detail?.id;
+    if (id === undefined || planning !== null || disposed) return;
+    const started = generation;
+    planning = key;
+    planErrors = new Map();
+    render();
+    const plan = await call(() => api.trackerPlanAction(kind, target(id)));
+    // Another feature shows now: an old plan never opens over it.
+    if (disposed || started !== generation) return;
+    planning = null;
+    if (plan.ok) showPlan(plan.value.planId);
+    else planErrors = new Map([[key, describe(plan.error)]]);
+    render();
+  }
+
+  const plans: PartContext["plans"] = {
+    planning: () => planning,
+    errorFor: (key) => planErrors.get(key) ?? null,
+    send: (environment) =>
+      void planThenShow(
+        environment,
+        "send-to-environment",
+        (feature) => ({ feature, environment }),
+        (failed) => describeSendError(environment, failed, language),
+      ),
+    // Always by id, which core resolves: the plan never widens to every drifted copy there.
+    syncCopy: (environment, repositoryId) =>
+      void planThenShow(
+        syncKey(environment, repositoryId),
+        "sync-copy",
+        (feature) => ({ feature, environment, repositories: [repositoryId] }),
+        (failed) => describeSyncError(failed, language),
+      ),
+    // Core picks the node, or says why none can go.
+    mergeNext: (repositoryId) =>
+      void planThenShow(
+        mergeNextKey(repositoryId),
+        "merge-stack-next",
+        (feature) => ({ feature, repositories: [repositoryId] }),
+        (failed) => describeStackPlanError("merge", failed, language),
+      ),
+    rebase: (repositoryId, branch) =>
+      void planThenShow(
+        rebaseKey(repositoryId, branch),
+        "rebase-stack-child",
+        (feature) => ({ feature, repository: repositoryId, branch }),
+        (failed) => describeStackPlanError("rebase", failed, language),
+      ),
+  };
+
   // --- the unassigned branches for the link form (PT unassigned store) ----------------------
   let unassignedRequested = false;
   let unassignedBranches: Awaited<ReturnType<FeatureApi["trackerListUnassigned"]>> | undefined;
@@ -355,6 +440,9 @@ export const createFeatureScreen: ScreenFactory = (context, route): TrackerScree
       pending = null;
       errors = new Map();
       announcement = "";
+      planning = null;
+      planErrors = new Map();
+      planDialog?.close();
     }
     shownId = next.id;
     // Errors of suggestions a reload took away stay only until the next change of the list.
@@ -440,8 +528,16 @@ export const createFeatureScreen: ScreenFactory = (context, route): TrackerScree
   box.setAttribute("role", "alertdialog");
   function confirm(options: ConfirmOptions): Promise<boolean> {
     boxTitle.textContent = options.title;
-    boxBody.replaceChildren(...options.body.map((line) => el("p", undefined, line)));
-    const yes = el("button", "tracker-btn tracker-btn--primary", options.confirm);
+    boxBody.replaceChildren(
+      ...options.body.map((line) => (typeof line === "string" ? el("p", undefined, line) : line)),
+    );
+    const yes = el(
+      "button",
+      options.destructive === true
+        ? "tracker-btn tracker-btn--danger"
+        : "tracker-btn tracker-btn--primary",
+      options.confirm,
+    );
     yes.type = "button";
     yes.dataset.testid = "confirm-action";
     yes.addEventListener("click", () => {
@@ -472,11 +568,24 @@ export const createFeatureScreen: ScreenFactory = (context, route): TrackerScree
     corrections,
     panels,
     confirm,
+    plans,
   };
   const header = createHeader(parts);
   const members = createMembers(parts, unassigned);
   const suggestions = createSuggestions(parts, suggestionActions);
-  const environments = createEnvironments(parts);
+  const environments = createEnvironments(parts, {
+    api,
+    actions: context.actions,
+    repositoryLabel: (id) =>
+      repositoryLabel(
+        new Map(
+          (context.settings()?.repositories ?? []).map((repository) => [repository.id, repository]),
+        ),
+        id,
+        language,
+      ),
+    showPlan,
+  });
   const stacks = createStacks(parts);
 
   // --- elements -----------------------------------------------------------------------------
@@ -506,8 +615,7 @@ export const createFeatureScreen: ScreenFactory = (context, route): TrackerScree
 
   const body = el("div", "tracker-feature-body");
   article.append(nav, results, body);
-  // P4: the PlanDialog (getPlan / confirmPlan) mounts here, for the send, sync copy, merge next
-  // and rebase plans the parts' P4 buttons make.
+  // The plan dialog mounts on the body, over the route (openPlanDialog).
   root.append(article, scrim);
 
   const errorBlock = el("div", "tracker-feature-failed");
@@ -622,7 +730,7 @@ export const createFeatureScreen: ScreenFactory = (context, route): TrackerScree
     if (line !== undefined) blocks.push(line);
     blocks.push(header.element, members.element, suggestions.element);
     if (report !== undefined) {
-      environments.update(report, shown.holds);
+      environments.update(report, shown.holds, shown.id);
       stacks.update(report.stackTrees);
       blocks.push(environments.element, stacks.element);
     } else if (statusError !== undefined) {
@@ -636,6 +744,9 @@ export const createFeatureScreen: ScreenFactory = (context, route): TrackerScree
     placeChildren(body, blocks);
   }
 
+  // Kept conflicts show on their environment's panel; the action events keep the list current.
+  const stopConflicts = context.actions.subscribe(() => render());
+  void context.actions.conflicts.load();
   void reloadAll();
 
   return {
@@ -643,6 +754,10 @@ export const createFeatureScreen: ScreenFactory = (context, route): TrackerScree
     reload: reloadAll,
     dispose() {
       disposed = true;
+      stopConflicts();
+      environments.dispose();
+      planDialog?.close();
+      planDialog = undefined;
       if (modal.isOpen()) modal.hide();
     },
   };

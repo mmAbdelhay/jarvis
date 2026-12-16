@@ -6,6 +6,7 @@ import type {
   ActionConflictDetails,
   ActionPlan,
   ActivityEntry,
+  DeletedBranch,
   ForcePushGuardResult,
 } from "@jarvis/core/tracker";
 import { type ActionHub, createActionHub } from "../action-hub.js";
@@ -430,4 +431,102 @@ export const emptyActionHub = (): ActionHub =>
     trackerGetPlan: async () => ({ ok: false, error: { kind: "not-found", message: "No plan." } }),
     trackerListActivity: async () => ({ ok: true, value: [] }),
     trackerListConflictDetails: async () => ({ ok: true, value: [] }),
+  });
+
+/** Backend's `feature/old`, deleted by the user's `action-9` and restorable, unless overridden. */
+export const deletedBranch = (overrides: Partial<DeletedBranch> = {}): DeletedBranch => ({
+  repositoryId: "repo-backend",
+  repositoryLabel: "backend",
+  branch: "feature/old",
+  sha: "0123456789abcdef0123456789abcdef01234567",
+  deletedAt: "2026-11-11T09:00:00.000Z",
+  deletedBy: { type: "user" },
+  actionId: "action-9",
+  restorable: true,
+  ...overrides,
+});
+
+/** A user's delete of backend's `feature/old` and `feature/older`, as core plans it. */
+export const deletePlan = (overrides: Partial<ActionPlan> = {}): ActionPlan =>
+  actionPlan({
+    planId: "plan-delete",
+    kind: "delete-branches",
+    target: { repositoryId: "repo-backend", branches: ["feature/old", "feature/older"] },
+    requestedBy: { type: "user" },
+    steps: [
+      {
+        kind: "delete-branch",
+        repositoryId: "repo-backend",
+        branch: "feature/old",
+        leaseSha: "0123456789abcdef0123456789abcdef01234567",
+        detail:
+          "Delete feature/old at 0123456789ab (inactive; last author Jane Doe; idle 64 days; 2 commits not in any environment), only while it is still there.",
+      },
+      {
+        kind: "delete-branch",
+        repositoryId: "repo-backend",
+        branch: "feature/older",
+        leaseSha: "fedcba9876543210fedcba9876543210fedcba98",
+        detail:
+          "Delete feature/older at fedcba987654 (merged into every environment; last author Sam Roe; idle 90 days; in F-0042 (active)), only while it is still there.",
+      },
+      {
+        kind: "note",
+        note: "not-sent",
+        repositoryId: "repo-backend",
+        branch: "feature/busy",
+        detail: "backend: feature/busy is not deleted: it has an open PR (#12).",
+      },
+    ],
+    executorData: {
+      repositoryId: "repo-backend",
+      expectedCount: 2,
+      branches: [
+        {
+          branch: "feature/old",
+          leaseSha: "0123456789abcdef0123456789abcdef01234567",
+          reasons: ["inactive"],
+          lastAuthor: "Jane Doe",
+          idleDays: 64,
+          unmergedCommits: 2,
+          featureId: null,
+          activeFeatureMark: null,
+        },
+        {
+          branch: "feature/older",
+          leaseSha: "fedcba9876543210fedcba9876543210fedcba98",
+          reasons: ["merged-everywhere"],
+          lastAuthor: "Sam Roe",
+          idleDays: 90,
+          unmergedCommits: 0,
+          featureId: "F-0042",
+          activeFeatureMark: "in F-0042 (active)",
+        },
+      ],
+    },
+    ...overrides,
+  });
+
+/** A user's restore of backend's `feature/old` at the SHA it was deleted at. */
+export const restorePlan = (overrides: Partial<ActionPlan> = {}): ActionPlan =>
+  actionPlan({
+    planId: "plan-restore",
+    kind: "restore-branch",
+    target: {
+      repositoryId: "repo-backend",
+      branch: "feature/old",
+      sha: "0123456789abcdef0123456789abcdef01234567",
+    },
+    requestedBy: { type: "user" },
+    steps: [
+      {
+        kind: "create-branch",
+        repositoryId: "repo-backend",
+        branch: "feature/old",
+        sha: "0123456789abcdef0123456789abcdef01234567",
+        detail:
+          "Re-create feature/old at 0123456789ab, the commit it was deleted at, only while no branch has that name.",
+      },
+    ],
+    ...overrides,
   });

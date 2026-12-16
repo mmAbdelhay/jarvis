@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 //
-// The Cleanup screen, read only (P3 T5; catalog §4.9). Every read case of PT
+// The Cleanup screen (P3 T5, P4 T6; catalog §4.9). Every case of PT
 // views/cleanup/cleanup-view.test.ts, against the createElement screen. PT's store lives in the
 // screen (its repo filter and sort survive a visit elsewhere: the view keeps the screen mounted
-// off screen); PT's refresh and local correction are the view's reload(). Left for P4 with the
-// delete and restore flows: PT's "holds every box until its repo is checked" (the Select column)
-// and all of cleanup-delete.test.ts.
+// off screen); PT's refresh and local correction are the view's reload(). The delete and restore
+// flows (PT cleanup-delete.test.ts) are in cleanup-delete.test.ts.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type * as Tracker from "@jarvis/core/tracker";
 import { MESSAGES } from "../../src/messages.js";
@@ -94,6 +93,20 @@ function fakeApi(over: Partial<FakeApi> = {}) {
     ),
     trackerListCleanup: vi.fn<FakeApi["trackerListCleanup"]>(
       over.trackerListCleanup ?? listOf([RECENT, OLD, BLANK, ANCIENT]),
+    ),
+    // No repo checked yet and nothing deleted (PT fake-tracker); no plan is ever made here.
+    trackerCheckBranchDeletions: vi.fn<FakeApi["trackerCheckBranchDeletions"]>(
+      over.trackerCheckBranchDeletions ?? (async () => ok([])),
+    ),
+    trackerListDeletedBranches: vi.fn<FakeApi["trackerListDeletedBranches"]>(
+      over.trackerListDeletedBranches ?? (async () => ok([])),
+    ),
+    trackerPlanAction: vi.fn<FakeApi["trackerPlanAction"]>(async () => failure("Not stubbed")),
+    trackerGetPlan: vi.fn<FakeApi["trackerGetPlan"]>(async () => failure("Not stubbed")),
+    trackerConfirmPlan: vi.fn<FakeApi["trackerConfirmPlan"]>(async () => failure("Not stubbed")),
+    trackerGetAction: vi.fn<FakeApi["trackerGetAction"]>(async () => failure("Not stubbed")),
+    trackerAbortConflict: vi.fn<FakeApi["trackerAbortConflict"]>(async () =>
+      failure("Not stubbed"),
     ),
   };
 }
@@ -217,10 +230,10 @@ describe("the cleanup table", () => {
   it("has a column per fact", async () => {
     await mountCleanup();
 
-    // P4: PT's first column, Select, comes with the delete flow.
     expect(
       [...document.querySelectorAll("th")].map((head) => (head.textContent ?? "").trim()),
     ).toEqual([
+      "Select",
       "Repo",
       "Branch",
       "Reasons",
@@ -360,10 +373,14 @@ describe("the cleanup table", () => {
     expect(text("cleanup-author", only)).toBe("<img src=x onerror=alert(1)>");
   });
 
-  it("draws no selection boxes or delete buttons before P4", async () => {
+  it("holds every box until its repo is checked, so nothing is ticked unchecked", async () => {
     await mountCleanup();
 
-    expect(document.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
+    const boxes = [
+      ...document.querySelectorAll<HTMLInputElement>('[data-testid="cleanup-select-box"]'),
+    ];
+    expect(boxes).toHaveLength(4);
+    expect(boxes.every((box) => box.disabled && !box.checked)).toBe(true);
     expect(exists("cleanup-delete")).toBe(false);
   });
 });
@@ -537,11 +554,11 @@ describe("the cleanup states", () => {
 });
 
 describe("the cleanup screen in Jarvis", () => {
-  it("starts with PT's hint, without the delete sentences P4 brings", async () => {
+  it("starts with PT's hint, its delete sentences included", async () => {
     await mountCleanup();
 
     expect(text("cleanup-hint")).toBe(
-      "Tracked branches that look stale: merged everywhere, or idle with no open PR.",
+      "Tracked branches that look stale: merged everywhere, or idle with no open PR. Branches merged everywhere start ticked; deleting them on GitHub always asks first, and each can be restored from the activity log.",
     );
   });
 

@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
 //
-// The Approvals screen (P4 T5; catalog §4.10): every case of PT views/approvals/
-// approvals-view.test.ts against the createElement screen, but PT's restore cases
-// (approvals-restore.test.ts: the activity log's Restore… on a delete), which come with T6's
-// Cleanup restore dialog. PT's app-wide parts (the badge, takeOpenApproval, the expiry timer) are
+// The Approvals screen (P4 T5, T6; catalog §4.10): every case of PT views/approvals/
+// approvals-view.test.ts and approvals-restore.test.ts (the activity log's Restore… on a delete,
+// with Cleanup's restore dialog) against the createElement screen. PT's app-wide parts (the badge, takeOpenApproval, the expiry timer) are
 // the view's and the action hub's: tracker-view.test.ts has those. Here the screen gets the
 // route's hub directly, and the view's pushes are hub.actionChanged().
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as Tracker from "@jarvis/core/tracker";
 import {
   action,
@@ -15,7 +14,9 @@ import {
   conflictDetails,
   continuePlan,
   deferred,
+  deletedBranch,
   rebasePlan,
+  restorePlan,
   sendPlan,
   teammateGuard,
 } from "./__fixtures__/action-fixtures.js";
@@ -91,6 +92,9 @@ function fakeApi(over: Partial<ApprovalsApi> = {}) {
       over.trackerConfirmPlan ?? unstubbed,
     ),
     trackerGetAction: vi.fn<ApprovalsApi["trackerGetAction"]>(over.trackerGetAction ?? unstubbed),
+    trackerListDeletedBranches: vi.fn<ApprovalsApi["trackerListDeletedBranches"]>(
+      over.trackerListDeletedBranches ?? (async () => ok([])),
+    ),
   };
 }
 
@@ -964,5 +968,190 @@ describe("in Arabic", () => {
     const target = get(get(document, "approval-target"), "approval-target-text");
     expect(target.dir).toBe("rtl");
     expect(target.textContent).toBe("\u2068F-0001\u2069 ← \u2068dev\u2069");
+  });
+});
+
+// PT views/approvals/approvals-restore.test.ts (spec 021): a delete's activity log entry restores
+// each branch it deleted.
+describe("restore in the activity log", () => {
+  const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve());
+  beforeEach(() => {
+    writeText.mockClear();
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  });
+
+  const DELETED = activityEntry({
+    id: 2,
+    actionId: "action-9",
+    kind: "delete-branches",
+    fromState: "running",
+    toState: "succeeded",
+    requestedBy: { type: "user" },
+    confirmedBy: { type: "user" },
+    outcome: { summary: "backend: deleted 2 of 2 branches.", details: [] },
+  });
+  const GONE = deletedBranch({
+    branch: "feature/recloned",
+    sha: "fedcba9876543210fedcba9876543210fedcba98",
+    restorable: false,
+  });
+  const running = action({ actionId: "action-10", kind: "restore-branch", state: "running" });
+
+  const mountRestore = (over: Partial<ApprovalsApi> = {}) =>
+    mountApprovals({
+      trackerListActions: async () => ok([]),
+      trackerListActivity: async () =>
+        ok([
+          // Only the finished entry offers Restore, not the one that started the run.
+          activityEntry({
+            id: 1,
+            actionId: "action-9",
+            kind: "delete-branches",
+            toState: "running",
+            requestedBy: { type: "user" },
+            confirmedBy: { type: "user" },
+          }),
+          DELETED,
+        ]),
+      trackerListDeletedBranches: async () =>
+        ok([deletedBranch(), GONE, deletedBranch({ actionId: "action-3", branch: "other" })]),
+      trackerGetPlan: async () => ok(restorePlan()),
+      trackerPlanAction: async () => ok(restorePlan()),
+      trackerConfirmPlan: async () => ok(running),
+      trackerGetAction: async () => ok(running),
+      ...over,
+    });
+
+  const entries = (): HTMLElement[] => [
+    ...document.querySelectorAll<HTMLElement>('[data-testid="activity-entry"]'),
+  ];
+  const restoreDialog = (): HTMLElement | null =>
+    document.body.querySelector<HTMLElement>('[data-testid="restore-dialog"]');
+  const inRestore = (testid: string): HTMLElement | null =>
+    restoreDialog()?.querySelector<HTMLElement>(`[data-testid="${testid}"]`) ?? null;
+
+  it("lists the delete's branches on its finished entry, Restore on those the mirror keeps", async () => {
+    await mountRestore();
+
+    // Newest first: the finished entry, then the one that started it.
+    const [finished, started] = entries();
+    expect(started?.querySelector('[data-testid="activity-deleted-branches"]')).toBeNull();
+    const list = finished?.querySelector('[data-testid="activity-deleted-branches"]');
+    expect(list?.getAttribute("aria-label")).toBe("Deleted branches");
+    const branches = [
+      ...(finished?.querySelectorAll<HTMLElement>('[data-testid="deleted-branch"]') ?? []),
+    ];
+    expect(branches.map((each) => each.dataset.branchName)).toEqual([
+      "feature/old",
+      "feature/recloned",
+    ]);
+    expect(branches[0]?.querySelector('[data-testid="deleted-branch-restore"]')).not.toBeNull();
+    expect(branches[1]?.querySelector('[data-testid="deleted-branch-restore"]')).toBeNull();
+    expect(
+      branches[1]?.querySelector('[data-testid="deleted-branch-manual-command"]')?.textContent,
+    ).toBe(
+      "git fetch origin 'fedcba9876543210fedcba9876543210fedcba98' && git push --force-with-lease='refs/heads/feature/recloned:' origin 'fedcba9876543210fedcba9876543210fedcba98:refs/heads/feature/recloned'",
+    );
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it("plans the restore, shows the branch and SHA, and confirms with no typed count", async () => {
+    const { fake } = await mountRestore();
+
+    entries()[0]?.querySelector<HTMLElement>('[data-testid="deleted-branch-restore"]')?.click();
+    await flush();
+
+    expect(fake.trackerPlanAction).toHaveBeenCalledExactlyOnceWith("restore-branch", {
+      repository: "repo-backend",
+      branch: "feature/old",
+      sha: "0123456789abcdef0123456789abcdef01234567",
+    });
+    expect(inRestore("restore-branch")?.textContent?.trim()).toBe("feature/old");
+    expect(inRestore("restore-sha")?.textContent).toBe("0123456789abcdef0123456789abcdef01234567");
+    expect(restoreDialog()?.textContent).toContain("only if the name is free");
+    expect(inRestore("restore-steps")?.textContent).toContain(
+      "Re-create feature/old at 0123456789ab",
+    );
+
+    (inRestore("restore-confirm") as HTMLButtonElement | null)?.click();
+    await flush();
+
+    expect(fake.trackerConfirmPlan).toHaveBeenCalledExactlyOnceWith("plan-restore");
+    expect(inRestore("restore-result")?.textContent).toContain("Running");
+  });
+
+  it("shows core's refusal when the restore can't be planned", async () => {
+    const { fake } = await mountRestore({
+      trackerPlanAction: async () =>
+        failure("backend has a branch named feature/old again, so restoring would overwrite it.", {
+          kind: "conflict",
+        }),
+    });
+
+    entries()[0]?.querySelector<HTMLElement>('[data-testid="deleted-branch-restore"]')?.click();
+    await flush();
+
+    expect(inRestore("restore-plan-error")?.textContent).toContain(
+      "has a branch named feature/old again",
+    );
+    expect((inRestore("restore-confirm") as HTMLButtonElement | null)?.disabled).toBe(true);
+    expect(fake.trackerConfirmPlan).not.toHaveBeenCalled();
+  });
+
+  // Jarvis only.
+  it("says the deleted branches couldn't be read, so Restore is unavailable, and retries", async () => {
+    const { fake } = await mountRestore({
+      trackerListDeletedBranches: async () => failure("The store is busy."),
+    });
+
+    const error = document.querySelector<HTMLElement>('[data-testid="activity-deleted-error"]');
+    expect(error?.textContent).toContain(
+      "Could not load the deleted branches; Restore is unavailable",
+    );
+    expect(document.querySelector('[data-testid="deleted-branch"]')).toBeNull();
+
+    fake.trackerListDeletedBranches.mockResolvedValue(ok([deletedBranch()]));
+    error?.querySelector("button")?.click();
+    await flush();
+    expect(document.querySelector('[data-testid="activity-deleted-error"]')).toBeNull();
+    expect(document.querySelector('[data-testid="deleted-branch"]')).not.toBeNull();
+  });
+
+  it("reads the deleted branches again with every activity load", async () => {
+    const { fake, hub } = await mountRestore();
+    const reads = fake.trackerListDeletedBranches.mock.calls.length;
+    expect(reads).toBeGreaterThan(0);
+
+    hub.actionChanged({ actionId: "action-10", state: "succeeded" });
+    await flush();
+
+    expect(fake.trackerListDeletedBranches.mock.calls.length).toBe(reads + 1);
+  });
+
+  it("puts focus on the Activity heading when the dialog closes with its opener gone", async () => {
+    await mountRestore();
+    const restore = entries()[0]?.querySelector<HTMLElement>(
+      '[data-testid="deleted-branch-restore"]',
+    );
+    restore?.focus();
+    restore?.click();
+    await flush();
+    restore?.remove();
+    inRestore("restore-cancel")?.click();
+    await flush();
+
+    expect(document.activeElement).toBe(
+      document.getElementById("tracker-approvals-activity-heading"),
+    );
+  });
+
+  it("plans nothing until Restore… is clicked, and runs nothing until Confirm", async () => {
+    const { fake } = await mountRestore();
+
+    expect(fake.trackerPlanAction).not.toHaveBeenCalled();
+    entries()[0]?.querySelector<HTMLElement>('[data-testid="deleted-branch-restore"]')?.click();
+    await flush();
+    expect(document.activeElement).toBe(inRestore("restore-cancel"));
+    expect(fake.trackerConfirmPlan).not.toHaveBeenCalled();
   });
 });

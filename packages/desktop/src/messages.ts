@@ -4202,6 +4202,34 @@ export const MESSAGES = {
         ar
           ? `${readReasons[reason][1]} (${isolateName(detail)})`
           : `${readReasons[reason][0]} (${detail})`,
+      // The plans the feature page starts (PT lib/feature/send-display.ts, stack-display.ts; P4
+      // T6): core's own message, which names what it refused, goes in as it is.
+      sendClosed: (environment: string): string =>
+        ar
+          ? `تعذّر تخطيط الإرسال إلى ${isolateName(environment)}: المتتبّع مغلق.`
+          : `Couldn't plan the send to ${environment}: the tracker is closed.`,
+      sendGone: (environment: string): string =>
+        ar
+          ? `تعذّر تخطيط الإرسال إلى ${isolateName(environment)}: لم تعد هذه الميزة موجودة.`
+          : `Couldn't plan the send to ${environment}: this feature is gone.`,
+      sendFailed: (message: string): string =>
+        ar ? `تعذّر تخطيط الإرسال: ${message}` : `Couldn't plan the send: ${message}`,
+      /** `message` undefined: the tracker is closed. */
+      syncFailed: (message: string | undefined): string =>
+        message === undefined
+          ? ar
+            ? "تعذّر تخطيط المزامنة: المتتبّع مغلق."
+            : "Couldn't plan the sync: the tracker is closed."
+          : ar
+            ? `تعذّر تخطيط المزامنة: ${message}`
+            : `Couldn't plan the sync: ${message}`,
+      /** `message` undefined: the tracker is closed. */
+      stackPlanFailed: (action: "merge" | "rebase", message: string | undefined): string => {
+        const what =
+          action === "merge" ? (ar ? "الدمج" : "the merge") : ar ? "إعادة التأسيس" : "the rebase";
+        const why = message ?? (ar ? "المتتبّع مغلق." : "the tracker is closed.");
+        return ar ? `تعذّر تخطيط ${what}: ${why}` : `Couldn't plan ${what}: ${why}`;
+      },
     };
   },
   // The feature page (renderer/tracker/feature*.ts; PR Tracker port P3 T3). English is PR
@@ -4440,6 +4468,33 @@ export const MESSAGES = {
       noneRightNow: ar ? "لا شيء الآن" : "none right now",
       warnings: ar ? "تحذيرات" : "Warnings",
       problems: ar ? "مشكلات" : "Problems",
+      // The plans the page starts (PT environment-panel.vue, repository-part.vue,
+      // stack-panel.vue; P4 T6). Planning runs nothing: the plan dialog's Confirm does.
+      sendTo: (environment: string): string =>
+        ar ? `أرسل إلى ${isolateName(environment)}` : `Send to ${environment}`,
+      planning: ar ? "جارٍ التخطيط…" : "Planning…",
+      syncCopy: ar ? "زامن النسخة" : "Sync copy",
+      syncLabel: (repo: string): string =>
+        ar ? `زامن نسخة ${isolateName(repo)}` : `Sync copy of ${repo}`,
+      syncPlanningLabel: (repo: string): string =>
+        ar ? `جارٍ التخطيط… لمزامنة ${isolateName(repo)}` : `Planning… the sync of ${repo}`,
+      syncBlocked: ar
+        ? "تعارض على هذه النسخة محفوظ: تابعه أو ألغِه قبل المزامنة."
+        : "A conflict on this copy is kept: continue or abort it before syncing.",
+      mergeNext: ar ? "ادمج التالي" : "Merge next",
+      mergeNextLabel: (repo: string): string =>
+        ar ? `ادمج التالي في ${isolateName(repo)}` : `Merge next in ${repo}`,
+      mergePlanningLabel: (repo: string): string =>
+        ar
+          ? `جارٍ التخطيط… للدمج التالي في ${isolateName(repo)}`
+          : `Planning… the next merge in ${repo}`,
+      rebase: ar ? "أعد التأسيس" : "Rebase",
+      rebaseLabel: (branch: string): string =>
+        ar ? `أعد تأسيس ${isolateName(branch)}` : `Rebase ${branch}`,
+      rebasePlanningLabel: (branch: string): string =>
+        ar
+          ? `جارٍ التخطيط… لإعادة تأسيس ${isolateName(branch)}`
+          : `Planning… the rebase of ${branch}`,
     };
   },
   // Shared blocks of the Tracker screens (renderer/tracker/feedback.ts, table.ts; PT §4.3).
@@ -4761,19 +4816,21 @@ export const MESSAGES = {
       sideUnknown: ar ? "مجهولة في" : "Unknown on",
     };
   },
-  // The Cleanup screen, read only (renderer/tracker/cleanup.ts; PR Tracker port P3 T5). English
-  // is PR Tracker's own (PT views/cleanup/cleanup-view.vue, components/cleanup/cleanup-table.vue,
-  // lib/cleanup/cleanup-display.ts). Deleting and restoring branches are P4.
+  // The Cleanup screen (renderer/tracker/cleanup.ts, cleanup-dialogs.ts, deleted-branches.ts;
+  // PR Tracker port P3 T5, deleting and restoring P4 T6). English is PR Tracker's own (PT
+  // views/cleanup/cleanup-view.vue, components/cleanup/**, lib/cleanup/*). Names from git and
+  // GitHub in Arabic sentences are isolated (FSI … PDI); core's own reasons go in as they are.
   trackerCleanupUi: (language: "ar" | "en") => {
     const ar = language === "ar";
     const digits = (n: number): string => (ar ? arabicDigits(n) : String(n));
+    const iso = (name: string): string => (ar ? isolateName(name) : name);
+    const branchesAr = (n: number): string =>
+      n === 0 ? "٠ فرع" : arabicCounted(n, "فرع واحد", "فرعان", "فروع", "فرعًا");
     return {
       title: ar ? "التنظيف" : "Cleanup",
-      // P4: PT's hint goes on "Branches merged everywhere start ticked; deleting them on GitHub
-      // always asks first, and each can be restored from the activity log." once deleting lands.
       hint: ar
-        ? "الفروع المتتبَّعة التي تبدو قديمة: مدموجة في كل مكان، أو خاملة بلا طلب سحب مفتوح."
-        : "Tracked branches that look stale: merged everywhere, or idle with no open PR.",
+        ? "الفروع المتتبَّعة التي تبدو قديمة: مدموجة في كل مكان، أو خاملة بلا طلب سحب مفتوح. تبدأ الفروع المدموجة في كل مكان محدّدة؛ وحذفها على GitHub يسأل أولًا دائمًا، ويمكن استعادة كلٍّ منها من سجل النشاط."
+        : "Tracked branches that look stale: merged everywhere, or idle with no open PR. Branches merged everywhere start ticked; deleting them on GitHub always asks first, and each can be restored from the activity log.",
       settingsFailed: ar ? "تعذّر تحميل الإعدادات" : "Couldn't load the settings",
       repo: ar ? "المستودع" : "Repo",
       allRepos: ar ? "كل المستودعات" : "All repos",
@@ -4831,6 +4888,127 @@ export const MESSAGES = {
       fromIt: (list: string): string => (ar ? `منه: ${list}` : `From it: ${list}`),
       intoIt: (list: string): string => (ar ? `إليه: ${list}` : `Into it: ${list}`),
       noFeature: ar ? "لا شيء" : "none",
+      // Selecting (PT cleanup-table.vue, delete-selection-bar.vue, lib/cleanup/branch-deletion.ts).
+      columnSelect: ar ? "تحديد" : "Select",
+      selectLabel: (repo: string, branch: string): string =>
+        ar ? `حدّد ${iso(repo)} ${iso(branch)} للحذف` : `Select ${repo} ${branch} to delete`,
+      cantDelete: (refusal: string): string =>
+        ar ? `لا يمكن الحذف: ${refusal}` : `Can't delete: ${refusal}`,
+      warningSeparator: ar ? "؛ " : "; ",
+      unmergedUnknown: ar
+        ? "إيداعات خارج كل البيئات: غير معروف"
+        : "commits not in any environment: unknown",
+      unmergedWarning: (n: number): string =>
+        ar
+          ? `${arabicCounted(n, "إيداع واحد", "إيداعان", "إيداعات", "إيداعًا")} خارج كل البيئات`
+          : `${n} ${n === 1 ? "commit" : "commits"} not in any environment`,
+      checkFailed: (repo: string): string =>
+        ar
+          ? `تعذّر التحقق من فروع ${iso(repo)} التي يمكن حذفها`
+          : `Could not check which branches of ${repo} can be deleted`,
+      deleteNone: ar
+        ? "حدّد فروعًا لحذفها على GitHub؛ يُحذف كل مستودع في خطته الخاصة."
+        : "Tick branches to delete them on GitHub; each repo is deleted in its own plan.",
+      deleteSelected: (repo: string, n: number): string =>
+        ar ? `احذف المحدّد في ${iso(repo)} (${digits(n)})…` : `Delete selected in ${repo} (${n})…`,
+      planning: ar ? "جارٍ التخطيط…" : "Planning…",
+      overLimit: (count: number, max: number): string =>
+        ar
+          ? `${branchesAr(count)} محدّدة: تسع خطة الحذف الواحدة ${digits(max)} على الأكثر. ألغِ تحديد ${digits(count - max)} واحذف الباقي بعد ذلك.`
+          : `${count} ${count === 1 ? "branch" : "branches"} selected: at most ${max} go in one delete plan. Untick ${count - max} and delete the rest afterwards.`,
+      planDeleteFailed: ar ? "تعذّر تخطيط الحذف" : "Could not plan the delete",
+      // The delete dialog (PT dialogs/delete-branches-dialog.vue).
+      deleteTitleLoading: ar ? "حذف الفروع" : "Delete branches",
+      deleteTitle: (n: number, repo: string): string =>
+        ar
+          ? `حذف ${branchesAr(n)} في ${iso(repo)} على GitHub`
+          : `Delete ${n} ${n === 1 ? "branch" : "branches"} in ${repo} on GitHub`,
+      deleteWarning: ar
+        ? "يحذف هذا الفروع أدناه على GitHub. يُحذف كلٌّ منها فقط ما دام عند الإيداع المعروض، ويُتخطّى إن تحرّك أو صار له طلب سحب مفتوح منذئذ. يمكن استعادة الفرع المحذوف من سجل النشاط (الموافقات ← النشاط) أو من «الفروع المحذوفة» في هذه الشاشة."
+        : "This deletes the branches below on GitHub. Each is deleted only while it is still at the commit shown, and skipped if it moved or got an open PR since. A deleted branch can be restored from the activity log (Approvals → Activity) or from Deleted branches on this screen.",
+      lastCommit: ar ? "آخر إيداع" : "Last commit",
+      by: ar ? "بواسطة" : "by",
+      notDeleted: ar ? "لم تُحذف" : "Not deleted",
+      typeCount: ar ? "اكتب عدد الفروع المراد حذفها" : "Type the number of branches to delete",
+      countHint: (n: number, expires: string): string =>
+        ar
+          ? `سيُحذف ${branchesAr(n)}؛ اكتب ${digits(n)} للتأكيد. تنتهي صلاحيتها ${expires}.`
+          : `${n} ${n === 1 ? "branch" : "branches"} will be deleted; type ${n} to confirm. Expires ${expires}.`,
+      deleteExpired: ar
+        ? "تدوم الخطط ٣٠ دقيقة؛ أغلق واحذف مجددًا."
+        : "Plans last 30 minutes; close and delete again.",
+      deleteAlready: (state: string): string =>
+        ar
+          ? `هذه الخطة ${state} بالفعل؛ أنشئ خطة جديدة لتحذف مجددًا.`
+          : `This plan is already ${state}; make a new one to delete again.`,
+      deleteConfirm: (n: number): string =>
+        ar ? `احذف ${branchesAr(n)}` : `Delete ${n} ${n === 1 ? "branch" : "branches"}`,
+      deleting: ar ? "جارٍ الحذف…" : "Deleting…",
+      deleteFailed: ar ? "تعذّر حذف الفروع" : "Could not delete the branches",
+      branchOutcome: (kind: Tracker.ActionBranchResultKind): string => {
+        const labels: Record<Tracker.ActionBranchResultKind, readonly [string, string]> = {
+          deleted: ["Deleted", "حُذف"],
+          skipped: ["Skipped", "تُخطّي"],
+          "already-gone": ["Already gone", "محذوف أصلًا"],
+          failed: ["Failed", "فشل"],
+          unknown: ["Outcome unknown", "النتيجة غير معروفة"],
+        };
+        return labels[kind][ar ? 1 : 0];
+      },
+      runStoppedFirst: (why: string): string =>
+        (ar
+          ? `لم يُحذف شيء: توقف التنفيذ قبل أي فرع. ${why}`
+          : `Nothing was deleted: the run stopped before any branch. ${why}`
+        ).trim(),
+      stoppedFirstReason: ar ? "لم يُحذف: توقف التنفيذ أولًا" : "not deleted: the run stopped first",
+      noResults: (error: string | null): string => {
+        const why = error === null ? "" : ` ${error}`;
+        return ar
+          ? `لم تُسجَّل نتيجة لكل فرع.${why} تحقق من المستودع البعيد قبل المحاولة مجددًا.`
+          : `No result per branch was recorded.${why} Check the remote before trying again.`;
+      },
+      noResultForIt: ar ? "لم تُسجَّل له نتيجة" : "no result was recorded for it",
+      // Deleted branches (PT deleted/deleted-branches-section.vue, deleted-branch-item.vue).
+      deletedHeading: ar ? "الفروع المحذوفة" : "Deleted branches",
+      deletedLoadFailed: ar ? "تعذّر تحميل الفروع المحذوفة" : "Could not load the deleted branches",
+      deletedNone: ar
+        ? "لا شيء. تظهر الفروع المحذوفة من هنا مع زر استعادة."
+        : "None. Branches deleted from here show up with a Restore.",
+      at: ar ? "عند" : "at",
+      deletedOutside: ar ? "حُذف خارج المتتبّع" : "deleted outside the tracker",
+      deletedOn: (time: string, by: string | null): string =>
+        ar
+          ? `حُذف ${time}${by === null ? "" : ` بواسطة ${by}`}`
+          : `deleted ${time}${by === null ? "" : ` by ${by}`}`,
+      restore: ar ? "استعادة…" : "Restore…",
+      restoreLabel: (repo: string, branch: string): string =>
+        ar ? `استعد ${iso(repo)} ${iso(branch)}` : `Restore ${repo} ${branch}`,
+      outsideOnly: ar
+        ? "لا يستعيد المتتبّع إلا ما حذفه بنفسه."
+        : "The tracker restores only what it deleted itself.",
+      mirrorLost: ar
+        ? "لم تعد النسخة المرآة تحتفظ بهذا الإيداع، فلا يستطيع التطبيق استعادته."
+        : "The mirror no longer keeps this commit, so the app can’t restore it.",
+      manualHint: (repo: string): string =>
+        ar
+          ? `لاستعادته يدويًا، شغّل هذا في نسخة من ${iso(repo)}. يحتاج إلى أن يبقى الإيداع على GitHub؛ وإن كانت نسختك تملكه، فالدفع بعد الجلب يكفي.`
+          : `To restore it by hand, run this in a clone of ${repo}. It needs the commit still on GitHub; if your clone already has it, the push after the fetch is enough.`,
+      // The restore dialog (PT dialogs/restore-branch-dialog.vue).
+      restoreTitle: ar ? "استعادة" : "Restore",
+      restoreDescription: (repo: string): string =>
+        ar
+          ? `يعيد إنشاء الفرع في ${iso(repo)} على GitHub عند الإيداع الذي حُذف عنده، فقط إن كان الاسم متاحًا: إن وُجد فرع بهذا الاسم الآن، فلا يتغيّر شيء.`
+          : `Re-creates the branch in ${repo} on GitHub at the commit it was deleted at, only if the name is free: if a branch of that name exists now, nothing is changed.`,
+      branch: ar ? "الفرع" : "Branch",
+      commit: ar ? "الإيداع" : "Commit",
+      restorePlanning: ar ? "جارٍ تخطيط الاستعادة…" : "Planning the restore…",
+      restorePlanFailed: ar ? "تعذّر تخطيط الاستعادة" : "Could not plan the restore",
+      restoreExpired: ar
+        ? "انتهت صلاحية هذه الخطة؛ أغلق واستعد مجددًا."
+        : "This plan expired; close and restore again.",
+      restoreConfirm: ar ? "استعد" : "Restore",
+      restoring: ar ? "جارٍ الاستعادة…" : "Restoring…",
+      restoreFailed: ar ? "تعذّرت استعادة الفرع" : "Could not restore the branch",
     };
   },
   // Approvals, the plan dialog and the conflict panels (renderer/tracker/approvals.ts,
@@ -5008,6 +5186,10 @@ export const MESSAGES = {
         ? "تعذّر تحميل التعارضات المحفوظة"
         : "Could not load the kept conflicts",
       activityLoadFailed: ar ? "تعذّر تحميل سجل النشاط" : "Could not load the activity log",
+      // A delete's entry lists its branches with Restore (PT activity-log.vue, P4 T6).
+      deletedLoadFailed: ar
+        ? "تعذّر تحميل الفروع المحذوفة؛ الاستعادة غير متاحة"
+        : "Could not load the deleted branches; Restore is unavailable",
       noActions: ar ? "لا إجراءات بعد." : "No actions yet.",
       // The request card (PT components/approvals/queue/approval-request.vue)
       teammateBadge: ar ? "فرع زميل" : "Teammate branch",

@@ -195,6 +195,13 @@ function fakeApi(over: Partial<State> = {}) {
     trackerOverrideGuard: vi.fn<TrackerViewApi["trackerOverrideGuard"]>(async () => unstubbed()),
     trackerRejectAction: vi.fn<TrackerViewApi["trackerRejectAction"]>(async () => unstubbed()),
     trackerAbortConflict: vi.fn<TrackerViewApi["trackerAbortConflict"]>(async () => unstubbed()),
+    // P4 T6: no repo checked for deleting, nothing deleted.
+    trackerCheckBranchDeletions: vi.fn<TrackerViewApi["trackerCheckBranchDeletions"]>(async () =>
+      ok([]),
+    ),
+    trackerListDeletedBranches: vi.fn<TrackerViewApi["trackerListDeletedBranches"]>(async () =>
+      ok([]),
+    ),
     trackerTakeOpenApproval: vi.fn<TrackerViewApi["trackerTakeOpenApproval"]>(async () => null),
     onTrackerActionChanged: vi.fn<TrackerViewApi["onTrackerActionChanged"]>((cb) => {
       actionChanged = cb;

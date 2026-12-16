@@ -1383,6 +1383,9 @@ describe("Tracker screen tables", () => {
     byAuthors: [["sam@example.com", "sam-dev"]],
     teammatePullRequest: [42, null],
     protectionUnknown: [["backend", "mobile"]],
+    // The feature page's plans and Cleanup's delete and restore (P4 T6).
+    stackPlanFailed: ["merge", "Nothing to merge next."],
+    syncFailed: ["Nothing to sync."],
   };
   const tables = {
     trackerStatusUi: MESSAGES.trackerStatusUi,
@@ -1480,6 +1483,27 @@ describe("Tracker screen tables", () => {
     expect(E.targetEnvironment("F-0001", "dev")).toBe("F-0001 → dev");
   });
 
+  // P4 T6: the delete's counts in Arabic digits (one and two say the noun alone), names isolated.
+  it("writes Cleanup's delete counts in Arabic digits and isolates names in Arabic", () => {
+    const iso = (text: string): string => `\u2068${text}\u2069`;
+    const C = MESSAGES.trackerCleanupUi("ar");
+    expect(C.deleteSelected("backend", 12)).toBe(`احذف المحدّد في ${iso("backend")} (١٢)…`);
+    expect(C.deleteConfirm(2)).toBe("احذف فرعان");
+    expect(C.deleteTitle(14, "backend")).toContain("١٤ فرعًا");
+    expect(C.countHint(5, "x")).toContain("٥");
+    expect(C.overLimit(51, 50)).not.toMatch(/[0-9]/);
+    expect(C.unmergedWarning(3)).toBe("٣ إيداعات خارج كل البيئات");
+    expect(C.selectLabel("backend", "feature/old")).toBe(
+      `حدّد ${iso("backend")} ${iso("feature/old")} للحذف`,
+    );
+    const E = MESSAGES.trackerCleanupUi("en");
+    expect(E.deleteConfirm(1)).toBe("Delete 1 branch");
+    expect(E.countHint(2, "x")).toBe("2 branches will be deleted; type 2 to confirm. Expires x.");
+    const F = MESSAGES.trackerFeatureScreenUi("ar");
+    expect(F.sendTo("dev")).toBe(`أرسل إلى ${iso("dev")}`);
+    expect(MESSAGES.trackerFeatureScreenUi("en").sendTo("dev")).toBe("Send to dev");
+  });
+
   it("writes PR numbers in Arabic digits in Arabic", () => {
     expect(MESSAGES.trackerStatusUi("en").pullRequestNumber(12)).toBe("#12");
     expect(MESSAGES.trackerStatusUi("ar").pullRequestNumber(12)).toBe("#١٢");
@@ -1520,6 +1544,16 @@ describe("Tracker compare and cleanup tables", () => {
     pullRequestNumbers: [[12, 14]],
     fromIt: ["#12"],
     intoIt: ["#14"],
+    // Deleting and restoring (P4 T6).
+    unmergedWarning: [3],
+    overLimit: [51, 50],
+    deleteSelected: ["backend", 2],
+    deleteTitle: [2, "backend"],
+    countHint: [2, "3 Nov 2026, 10:00"],
+    deleteConfirm: [2],
+    branchOutcome: ["already-gone"],
+    noResults: ["The store is locked."],
+    deletedOn: ["3 Nov 2026", "you"],
   };
   const tables = {
     trackerCompareUi: MESSAGES.trackerCompareUi,

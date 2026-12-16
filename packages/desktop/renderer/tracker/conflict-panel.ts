@@ -2,8 +2,8 @@
 // composables/approvals/use-conflict-actions.ts; catalog §4.10 Conflict panel): which pick
 // conflicted, the files, the commits left, the kept worktree's path with Copy path, Continue…
 // (plans a continue; the plan dialog shows it and nothing runs until its Confirm) and Abort… (asks
-// first, then aborts as the user). One call at a time. Used on Approvals and inside the plan
-// dialog here; T6 mounts it in the feature page's environment panel too. The path, branches and
+// first, then aborts as the user). One call at a time. Used on Approvals, inside the plan dialog
+// and in the feature page's environment panels. The path, branches and
 // files come from git: textContent only, left to right.
 import type { ActionConflictDetails } from "@jarvis/core/tracker";
 import { MESSAGES } from "../../src/messages.js";

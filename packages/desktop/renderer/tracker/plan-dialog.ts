@@ -8,11 +8,20 @@
 // API, for the screens' action buttons (T6): `openPlanDialog(context, planId, options)` mounts and
 // opens it at once and returns a handle: `closed` settles with the action Confirm made (its last
 // read state) or null when nothing was confirmed; `refresh()` re-checks Confirm after the caller's
-// `extra` content (the typed count) changed; `close()` closes it as Cancel would.
+// `extra` content (the typed count) changed; `close()` closes it as Cancel would. Cleanup's delete
+// and restore dialogs (cleanup-dialogs.ts) are this dialog with their own `view` (title, words,
+// the plan's rows in place of its details, the result's rows); the restore opens it with no plan
+// id and its `makePlan`, so the plan is made inside it (PT use-restore-branch.ts).
 //
 // Stale answers are dropped with tickets (the open, each plan read, each action read). No
 // innerHTML: steps, branches and messages come from git, GitHub and core.
-import type { Action, ActionPlan, ActionState, TrackerError } from "@jarvis/core/tracker";
+import type {
+  Action,
+  ActionPlan,
+  ActionState,
+  TrackerError,
+  TrackerResult,
+} from "@jarvis/core/tracker";
 import { createModal } from "../collab-modal.js";
 import { MESSAGES } from "../../src/messages.js";
 import type { TrackerActionChange } from "../../src/tracker-action-events.js";
@@ -32,6 +41,7 @@ import {
   repositoryLabel,
 } from "./lib/approvals/approval-display.js";
 import { conflictsOfAction } from "./lib/approvals/conflict-display.js";
+import { deletionCount } from "./lib/cleanup/branch-deletion.js";
 import { planTargetNode, renderPlanDetails } from "./plan-details.js";
 import type { ScreenContext } from "./screens.js";
 
@@ -58,6 +68,51 @@ export type PlanDialogOptions = {
   extra?: HTMLElement;
   /** Where the dialog mounts; default document.body. */
   host?: HTMLElement;
+  /** A dialog of its own over the same flow (Cleanup's delete and restore). */
+  view?: PlanDialogView;
+  /** With no plan id: makes the plan inside the dialog first (the restore's planAction). */
+  makePlan?: () => Promise<TrackerResult<ActionPlan>>;
+  /** Where focus goes on close when the control that opened it is gone (the screen's heading). */
+  fallbackFocus?: () => HTMLElement | null;
+};
+
+/** What the dialog shows, for a view's own parts (its `extra`) to follow. */
+export type PlanDialogState = {
+  plan: ActionPlan | null;
+  result: Action | null;
+  expired: boolean;
+};
+
+/**
+ * Cleanup's own dialogs (PT delete-branches-dialog.vue, restore-branch-dialog.vue) over this
+ * dialog's plan reads, Confirm, expiry clock and action following.
+ */
+export type PlanDialogView = {
+  /** Prefix of every test id ("delete" → delete-dialog, delete-confirm, …); default "plan". */
+  testid: string;
+  className?: string;
+  title(plan: ActionPlan | null): string | Node;
+  description: string;
+  /** Under the description, whatever the plan's state (the restore's branch and commit). */
+  lead?: HTMLElement;
+  /** In place of the plan's details. */
+  details(plan: ActionPlan): readonly Node[];
+  /** The expired notice: an alert with a title, or a line without one. */
+  expired: { title?: string; text: string };
+  alreadyState?(state: string): string;
+  /** False: no "Expires …" line, the view's own extra says it (the delete's count hint). */
+  expiryLine?: boolean;
+  confirmLabel(plan: ActionPlan | null): string;
+  confirmingLabel: string;
+  destructive?: boolean;
+  confirmErrorTitle: string;
+  /** With `makePlan`: the words while it plans and its failure's title. */
+  planning?: string;
+  planErrorTitle?: string;
+  /** In place of the outcome's lines under the result. */
+  resultDetails?(plan: ActionPlan | null, action: Action): readonly Node[];
+  /** After each redraw, with what it shows. */
+  onRender?(state: PlanDialogState): void;
 };
 
 export type PlanDialogHandle = {
@@ -69,17 +124,16 @@ export type PlanDialogHandle = {
   close(): void;
 };
 
-/** PT lib/cleanup/branch-deletion.ts deletionCount (T6 ports that file): the branches it deletes. */
-const deletionCount = (plan: ActionPlan): number =>
-  plan.steps.filter((step) => step.kind === "delete-branch").length;
-
 let opened = 0;
 
 export function openPlanDialog(
   context: Pick<ScreenContext, "api" | "language" | "actions" | "navigate" | "settings">,
-  planId: string,
+  planId: string | null,
   options: PlanDialogOptions = {},
 ): PlanDialogHandle {
+  const { view } = options;
+  const prefix = view?.testid ?? "plan";
+  const tid = (name: string): string => `${prefix}-${name}`;
   const api: PlanDialogApi = context.api;
   const { language, actions } = context;
   const T = MESSAGES.trackerApprovalsUi(language);
@@ -96,6 +150,9 @@ export function openPlanDialog(
 
   // --- state (PT use-plan-dialog.ts) ----------------------------------------------------------
   let shownPlanId = planId;
+  /** The makePlan call runs; `planError` is its failure (no plan was made). */
+  let making = false;
+  let planError: TrackerError | undefined;
   let plan: ActionPlan | null = null;
   let error: TrackerError | undefined;
   let result: Action | null = null;
@@ -134,12 +191,16 @@ export function openPlanDialog(
   const id = `tracker-plan-dialog-${opened}`;
   const scrim = el("div", "tracker-feature-scrim tracker-plan-scrim");
   scrim.hidden = true;
-  const box = el("div", "tracker-feature-dialog tracker-plan-dialog");
-  box.dataset.testid = "plan-dialog";
+  const box = el(
+    "div",
+    `tracker-feature-dialog tracker-plan-dialog ${view?.className ?? ""}`.trim(),
+  );
+  box.dataset.testid = tid("dialog");
   const title = el("h2", "tracker-feature-dialog-title");
   title.id = `${id}-title`;
   box.setAttribute("aria-labelledby", title.id);
-  const description = el("p", "tracker-plan-muted", T.planDescription);
+  const description = el("p", "tracker-plan-muted", view?.description ?? T.planDescription);
+  if (view !== undefined) description.dataset.testid = tid("warning");
   description.id = `${id}-description`;
   box.setAttribute("aria-describedby", description.id);
 
@@ -148,12 +209,12 @@ export function openPlanDialog(
   const confirmErrorSlot = el("div");
   // Always present, so screen readers announce the result appearing.
   const resultRegion = el("div", "tracker-plan-result-region");
-  resultRegion.dataset.testid = "plan-result-region";
+  resultRegion.dataset.testid = tid("result-region");
   resultRegion.setAttribute("role", "status");
   resultRegion.tabIndex = -1;
   const resultSlot = el("div");
   const announcement = el("p", "sr-only");
-  announcement.dataset.testid = "plan-conflict-announcement";
+  announcement.dataset.testid = tid("conflict-announcement");
   resultRegion.append(resultSlot, announcement);
   // Outside the live region: its buttons and path aren't announced on every change.
   const conflictsSlot = el("div", "tracker-plan-conflicts");
@@ -161,14 +222,20 @@ export function openPlanDialog(
   const footer = el("div", "tracker-feature-actions");
   const cancelButton = el("button", "tracker-btn tracker-btn--ghost");
   cancelButton.type = "button";
-  cancelButton.dataset.testid = "plan-cancel";
+  cancelButton.dataset.testid = tid("cancel");
   cancelButton.addEventListener("click", () => modal.hide());
-  const confirmButton = el("button", "tracker-btn tracker-btn--primary");
+  const confirmButton = el(
+    "button",
+    view?.destructive === true
+      ? "tracker-btn tracker-btn--danger"
+      : "tracker-btn tracker-btn--primary",
+  );
   confirmButton.type = "button";
-  confirmButton.dataset.testid = "plan-confirm";
+  confirmButton.dataset.testid = tid("confirm");
   confirmButton.addEventListener("click", () => void confirm());
   footer.append(cancelButton, confirmButton);
   main.append(
+    ...(view?.lead === undefined ? [] : [view.lead]),
     bodySlot,
     confirmErrorSlot,
     resultRegion,
@@ -180,7 +247,7 @@ export function openPlanDialog(
 
   // A panel's Abort… asks here, inside this dialog: a second modal would close this one.
   const question = el("div", "tracker-plan-question");
-  question.dataset.testid = "plan-question";
+  question.dataset.testid = tid("question");
   question.setAttribute("role", "group");
   question.hidden = true;
   box.append(title, description, main, question);
@@ -196,6 +263,7 @@ export function openPlanDialog(
     dialog: box,
     hostKey: "tracker-plan-dialog",
     onClose: () => finish(),
+    ...(options.fallbackFocus === undefined ? {} : { fallbackFocus: options.fallbackFocus }),
   });
   // PT AlertDialog: nothing runs until the user confirms (createModal sets "dialog").
   box.setAttribute("role", "alertdialog");
@@ -208,7 +276,7 @@ export function openPlanDialog(
     question.setAttribute("aria-labelledby", heading.id);
     const no = el("button", "tracker-btn tracker-btn--ghost", T.cancel);
     no.type = "button";
-    no.dataset.testid = "plan-question-cancel";
+    no.dataset.testid = tid("question-cancel");
     const yes = el(
       "button",
       asked.destructive === true
@@ -217,7 +285,7 @@ export function openPlanDialog(
       asked.confirm,
     );
     yes.type = "button";
-    yes.dataset.testid = "plan-question-confirm";
+    yes.dataset.testid = tid("question-confirm");
     const buttons = el("div", "tracker-feature-actions");
     buttons.append(no, yes);
     question.replaceChildren(
@@ -245,12 +313,32 @@ export function openPlanDialog(
   }
 
   // --- loading --------------------------------------------------------------------------------
+  /** PT use-restore-branch.ts: the plan is made here, then read like any other. */
+  async function makeThenLoad(make: () => Promise<TrackerResult<ActionPlan>>): Promise<void> {
+    const openedAt = opening;
+    making = true;
+    planError = undefined;
+    render();
+    const made = await call(make);
+    if (openedAt !== opening || isClosed) return;
+    making = false;
+    if (made.ok) {
+      shownPlanId = made.value.planId;
+      await load();
+      return;
+    }
+    planError = made.error;
+    render();
+  }
+
   async function load(): Promise<void> {
+    const asked = shownPlanId;
+    if (asked === null) return;
     planRead += 1;
     const ticket = planRead;
     now = Date.now();
     render();
-    const read = await call(() => api.trackerGetPlan(shownPlanId));
+    const read = await call(() => api.trackerGetPlan(asked));
     if (ticket !== planRead || isClosed) return;
     if (read.ok) {
       plan = read.value;
@@ -263,6 +351,8 @@ export function openPlanDialog(
 
   /** A continue's plan in place of this one: every answer meant for the old one is dropped. */
   function showPlan(next: string): void {
+    making = false;
+    planError = undefined;
     opening += 1;
     planRead += 1;
     actionRead += 1;
@@ -298,7 +388,8 @@ export function openPlanDialog(
   }
 
   async function confirm(): Promise<void> {
-    if (!canConfirm()) return;
+    const asked = shownPlanId;
+    if (!canConfirm() || asked === null) return;
     const openedAt = opening;
     const count = confirmedCount();
     confirming = true;
@@ -306,13 +397,17 @@ export function openPlanDialog(
     render();
     const answer = await call(() =>
       count === undefined || count === null
-        ? api.trackerConfirmPlan(shownPlanId)
-        : api.trackerConfirmPlan(shownPlanId, count),
+        ? api.trackerConfirmPlan(asked)
+        : api.trackerConfirmPlan(asked, count),
     );
     if (openedAt !== opening || isClosed) return;
     if (answer.ok) {
       setResult(answer.value);
       confirming = false;
+      // Confirm goes with the result (and a disabled one may have dropped focus already): focus
+      // moves to the result first, so it never falls to the page behind the dialog.
+      const active = document.activeElement;
+      if (active === confirmButton || !box.contains(active)) resultRegion.focus();
       render();
       // A completion event may have come before this reply, while nothing was followed yet.
       if (answer.value.state === "approved" || answer.value.state === "running") {
@@ -341,10 +436,28 @@ export function openPlanDialog(
     const isExpired = expired();
     // Keyed by what it shows: the role="alert" error box stays while the same error stands.
     const key = JSON.stringify(
-      plan === null ? (error ?? "loading") : [plan, isExpired, result === null],
+      plan === null
+        ? (planError ?? error ?? (making ? "making" : "loading"))
+        : [plan, isExpired, result === null],
     );
     if (key === bodyKey) return;
     bodyKey = key;
+    if (plan === null && planError !== undefined) {
+      const box2 = createErrorState({
+        error: planError,
+        title: view?.planErrorTitle ?? T.planLoadFailed,
+        language,
+      });
+      box2.dataset.testid = tid("plan-error");
+      bodySlot.replaceChildren(box2);
+      return;
+    }
+    if (plan === null && making && view?.planning !== undefined) {
+      const line = el("p", "tracker-plan-muted", view.planning);
+      line.dataset.testid = tid("planning");
+      bodySlot.replaceChildren(line);
+      return;
+    }
     if (plan === null && error !== undefined) {
       const box2 = createErrorState({
         error,
@@ -352,7 +465,7 @@ export function openPlanDialog(
         onRetry: () => void load(),
         language,
       });
-      box2.dataset.testid = "plan-load-error";
+      box2.dataset.testid = tid("load-error");
       bodySlot.replaceChildren(box2);
       return;
     }
@@ -365,37 +478,45 @@ export function openPlanDialog(
       bodySlot.replaceChildren(loading);
       return;
     }
-    const nodes: Node[] = [
-      renderPlanDetails(plan, { language, repositoryLabel: labelOf, headingLevel: 3 }),
-    ];
-    if (isExpired) {
+    const nodes: Node[] =
+      view === undefined
+        ? [renderPlanDetails(plan, { language, repositoryLabel: labelOf, headingLevel: 3 })]
+        : [...view.details(plan)];
+    const expiredTitle = view === undefined ? T.planExpiredTitle : view.expired.title;
+    if (isExpired && expiredTitle === undefined) {
+      const line = el("p", "tracker-plan-bad", view?.expired.text ?? T.planExpiredText);
+      line.dataset.testid = tid("expired");
+      nodes.push(line);
+    } else if (isExpired) {
       const alert = el("div", "tracker-alert tracker-alert--bad");
-      alert.dataset.testid = "plan-expired";
+      alert.dataset.testid = tid("expired");
       const text = el("div", "tracker-alert-body");
       text.append(
-        el("strong", "tracker-alert-title", T.planExpiredTitle),
-        el("p", undefined, T.planExpiredText),
+        el("strong", "tracker-alert-title", expiredTitle ?? T.planExpiredTitle),
+        el("p", undefined, view?.expired.text ?? T.planExpiredText),
       );
       alert.append(icon("clock", 16, "tracker-alert-icon"), text);
       nodes.push(alert);
     } else if (result === null && plan.state !== "planned") {
+      const label = planStateLabel(plan.state, language);
       const line = el(
         "p",
         "tracker-plan-muted",
-        T.planAlready(planStateLabel(plan.state, language)),
+        view?.alreadyState?.(label) ?? T.planAlready(label),
       );
-      line.dataset.testid = "plan-state";
+      line.dataset.testid = tid("state");
       nodes.push(line);
-    } else if (result === null) {
+    } else if (result === null && view?.expiryLine !== false) {
       const line = el("p", "tracker-plan-muted", T.planExpires(formatDateTime(plan.expiresAt)));
-      line.dataset.testid = "plan-expiry";
+      line.dataset.testid = tid("expiry");
       nodes.push(line);
     }
     bodySlot.replaceChildren(...nodes);
   }
 
   function renderResult(): void {
-    const key = JSON.stringify(result);
+    // The plan too: a view's result rows are the plan's branches.
+    const key = JSON.stringify([result, view?.resultDetails === undefined ? null : plan]);
     if (key === resultKey) return;
     resultKey = key;
     if (result === null) {
@@ -408,21 +529,23 @@ export function openPlanDialog(
       "div",
       `tracker-alert ${shown.state === "failed" ? "tracker-alert--bad" : "tracker-alert--info"}`,
     );
-    alert.dataset.testid = "plan-result";
+    alert.dataset.testid = tid("result");
     alert.dataset.state = shown.state;
     const content = el("div", "tracker-alert-body");
     content.append(el("strong", "tracker-alert-title", text.title));
     if (text.detail !== null && text.detail !== "") content.append(el("p", undefined, text.detail));
-    if (shown.outcome !== null && shown.outcome.details.length > 0) {
+    if (view?.resultDetails !== undefined) {
+      content.append(...view.resultDetails(plan, shown));
+    } else if (shown.outcome !== null && shown.outcome.details.length > 0) {
       const list = el("ul", "tracker-plan-list");
-      list.dataset.testid = "plan-result-details";
+      list.dataset.testid = tid("result-details");
       for (const line of shown.outcome.details) list.append(el("li", undefined, line));
       content.append(list);
     }
     if (shown.state === "awaiting-approval") {
       const link = el("a", "tracker-plan-link", T.openInApprovals);
       link.href = "#tracker/approvals";
-      link.dataset.testid = "plan-result-approvals";
+      link.dataset.testid = tid("result-approvals");
       link.addEventListener("click", (event) => {
         event.preventDefault();
         modal.hide();
@@ -499,7 +622,7 @@ export function openPlanDialog(
           onRetry: () => void actions.conflicts.load(),
           language,
         });
-        box2.dataset.testid = "plan-conflicts-error";
+        box2.dataset.testid = tid("conflicts-error");
         conflictsErrorSlot.replaceChildren(box2);
       }
     }
@@ -509,24 +632,35 @@ export function openPlanDialog(
 
   function render(): void {
     if (isClosed) return;
-    title.replaceChildren(
-      document.createTextNode(
-        plan === null ? T.planTitleLoading : T.planTitle(describeKind(plan.kind, language)),
-      ),
-    );
-    const target = plan === null ? null : describePlanTarget(plan, language);
-    if (target !== null) {
-      const span = planTargetNode(target, language);
-      span.dataset.testid = "plan-target";
-      title.append(document.createTextNode(" · "), span);
+    if (view !== undefined) {
+      const shownTitle = view.title(plan);
+      if (typeof shownTitle === "string") {
+        if (title.textContent !== shownTitle) title.textContent = shownTitle;
+      } else title.replaceChildren(shownTitle);
+    } else {
+      title.replaceChildren(
+        document.createTextNode(
+          plan === null ? T.planTitleLoading : T.planTitle(describeKind(plan.kind, language)),
+        ),
+      );
+      const target = plan === null ? null : describePlanTarget(plan, language);
+      if (target !== null) {
+        const span = planTargetNode(target, language);
+        span.dataset.testid = tid("target");
+        title.append(document.createTextNode(" · "), span);
+      }
     }
     renderBody();
     if (!sameError(confirmError, shownConfirmError)) {
       shownConfirmError = confirmError;
       if (confirmError === undefined) confirmErrorSlot.replaceChildren();
       else {
-        const box2 = createErrorState({ error: confirmError, title: T.confirmFailed, language });
-        box2.dataset.testid = "plan-confirm-error";
+        const box2 = createErrorState({
+          error: confirmError,
+          title: view?.confirmErrorTitle ?? T.confirmFailed,
+          language,
+        });
+        box2.dataset.testid = tid("confirm-error");
         confirmErrorSlot.replaceChildren(box2);
       }
     }
@@ -536,8 +670,12 @@ export function openPlanDialog(
     // Gone once there is a result (PT v-if).
     if (result === null && confirmButton.parentElement !== footer) footer.append(confirmButton);
     else if (result !== null) confirmButton.remove();
-    confirmButton.textContent = confirming ? T.confirming : T.confirm;
+    const confirmText = confirming
+      ? (view?.confirmingLabel ?? T.confirming)
+      : (view?.confirmLabel(plan) ?? T.confirm);
+    if (confirmButton.textContent !== confirmText) confirmButton.textContent = confirmText;
     confirmButton.disabled = !canConfirm();
+    view?.onRender?.({ plan, result, expired: expired() });
   }
 
   // --- live -----------------------------------------------------------------------------------
@@ -568,7 +706,8 @@ export function openPlanDialog(
   render();
   // PT AlertDialog opens on Cancel, so a stray Enter never confirms.
   modal.show(cancelButton);
-  void load();
+  if (shownPlanId !== null) void load();
+  else if (options.makePlan !== undefined) void makeThenLoad(options.makePlan);
 
   return {
     closed,

@@ -80,6 +80,9 @@ export type TrackerViewApi = Pick<
   | "trackerListConflictDetails"
   | "trackerAbortConflict"
   | "trackerListActivity"
+  // P4 T6: Cleanup's deletion checks and the deleted branches (Cleanup, the activity log).
+  | "trackerCheckBranchDeletions"
+  | "trackerListDeletedBranches"
   | "trackerTakeOpenApproval"
   | "onTrackerActionChanged"
   | "onTrackerOpenApproval"

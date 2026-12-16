@@ -51,7 +51,29 @@ export interface FeatureCorrections {
   archive(): Promise<boolean>;
 }
 
-export type ConfirmOptions = { title: string; body: readonly string[]; confirm: string };
+export type ConfirmOptions = {
+  title: string;
+  /** Paragraphs, or nodes (a branch name left to right inside a sentence). */
+  body: readonly (string | Node)[];
+  confirm: string;
+  /** PT's destructive-styled action (a conflict's abort). */
+  destructive?: boolean;
+};
+
+/**
+ * PT use-send-to-environment.ts: the plans the page starts (send, sync copy, merge next, rebase).
+ * Each plans through core, then opens the plan dialog; planning runs nothing, only the dialog's
+ * Confirm does. One plan at a time; its error is kept by its key until the next plan starts.
+ */
+export interface FeaturePlans {
+  /** What is being planned: an environment for a send, else its key (syncKey, …); or null. */
+  planning(): string | null;
+  errorFor(key: string): string | null;
+  send(environment: string): void;
+  syncCopy(environment: string, repositoryId: string): void;
+  mergeNext(repositoryId: string): void;
+  rebase(repositoryId: string, branch: string): void;
+}
 
 /** What every part of the page reads beside its own data. */
 export type PartContext = {
@@ -65,6 +87,7 @@ export type PartContext = {
   panels: Map<string, boolean>;
   /** The page's one confirmation dialog; true on Confirm. */
   confirm(options: ConfirmOptions): Promise<boolean>;
+  plans: FeaturePlans;
 };
 
 let ids = 0;
@@ -98,6 +121,26 @@ export function setButton(node: HTMLButtonElement, label: string, isDisabled: bo
   const span = node.querySelector<HTMLElement>(".tracker-btn-label");
   if (span !== null && span.textContent !== label) span.textContent = label;
   if (node.disabled !== isDisabled) node.disabled = isDisabled;
+}
+
+/**
+ * A plan's error (PT `v-if` role="alert"): added only while there is one, so it is read out as it
+ * appears; its text changes in place.
+ */
+export function syncAlert(slot: HTMLElement, testid: string, message: string | null): void {
+  const current = slot.firstElementChild;
+  if (message === null) {
+    if (current !== null) slot.replaceChildren();
+    return;
+  }
+  if (current === null) {
+    const line = el("p", "tracker-feature-plan-error", message);
+    line.dataset.testid = testid;
+    line.setAttribute("role", "alert");
+    slot.append(line);
+  } else if (current.textContent !== message) {
+    current.textContent = message;
+  }
 }
 
 /** A line whose text may change in place (a role="status" error line stays one node). */

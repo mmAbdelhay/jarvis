@@ -279,6 +279,50 @@ describe("the plan dialog", () => {
     expect((await handle.closed)?.state).toBe("succeeded");
   });
 
+  it("moves focus from Confirm to the result once it confirmed", async () => {
+    const { open } = mountDialog(actionPlan(), {
+      trackerConfirmPlan: async () => ok(action({ state: "succeeded" })),
+    });
+    open();
+    await flush();
+    confirmButton()?.focus();
+    expect(document.activeElement).toBe(confirmButton());
+
+    await clickConfirm();
+
+    expect(confirmButton()).toBeNull();
+    expect(document.activeElement).toBe(inDialog("plan-result-region"));
+  });
+
+  it("leaves focus on Confirm's failure where it was", async () => {
+    const { open } = mountDialog(actionPlan(), {
+      trackerConfirmPlan: async () => failure("No."),
+    });
+    open();
+    await flush();
+    confirmButton()?.focus();
+
+    await clickConfirm();
+
+    expect(document.activeElement).toBe(confirmButton());
+  });
+
+  it("puts focus on the fallback when its opener is gone on close", async () => {
+    const { context, opener } = mountDialog(actionPlan());
+    const heading = document.createElement("h2");
+    heading.tabIndex = -1;
+    document.body.append(heading);
+    const handle = openPlanDialog(context, "plan-1", { fallbackFocus: () => heading });
+    handles.push(handle);
+    await flush();
+    opener.remove();
+
+    inDialog("plan-cancel")?.click();
+    await handle.closed;
+
+    expect(document.activeElement).toBe(heading);
+  });
+
   it("shows a failed action with its error", async () => {
     const { open } = mountDialog(actionPlan(), {
       trackerConfirmPlan: async () =>

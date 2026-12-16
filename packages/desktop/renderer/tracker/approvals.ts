@@ -13,18 +13,21 @@
 // queue reloads after each, failed or not. Approve and Override need the plan to have shown;
 // Reject asks first, Override asks with a box to tick.
 //
-// T6: the activity log's Restore… on a delete's branches (PT approvals-restore.test.ts, the
-// deleted-branches read and RestoreBranchDialog) mounts with Cleanup's restore dialog.
+// A finished delete's entry lists the branches it deleted (spec 021; PT activity-log.vue), each
+// with Restore… (Cleanup's restore dialog, cleanup-dialogs.ts) or its command to run by hand; the
+// deleted branches are read again with every activity load (PT approvals-view.vue:98-100).
 //
 // Keyed redraws: a card, an entry or a panel is rebuilt only when what it shows changed, so a
 // background reload leaves focus and role="alert" boxes alone. No innerHTML: plans, branches and
 // messages come from git, GitHub and core.
-import type { TrackerError } from "@jarvis/core/tracker";
+import type { ActivityEntry, DeletedBranch, TrackerError } from "@jarvis/core/tracker";
 import { MESSAGES } from "../../src/messages.js";
 import type { TrackerViewApi } from "../tracker-view.js";
 import type { ApprovalRequest } from "./action-hub.js";
+import { openRestoreDialog } from "./cleanup-dialogs.js";
 import { createConfirmDialog } from "./confirm-dialog.js";
 import { createConflictPanel, type ConflictPanel } from "./conflict-panel.js";
+import { syncDeletedBranches } from "./deleted-branches.js";
 import { el, ltr } from "./dom.js";
 import { createEmptyState, createErrorState } from "./feedback.js";
 import { icon } from "./icons.js";
@@ -45,6 +48,7 @@ import {
   stepKindLabel,
   teammateGuards,
 } from "./lib/approvals/approval-display.js";
+import { deletedByAction } from "./lib/cleanup/branch-deletion.js";
 import { openPlanDialog, type PlanDialogHandle } from "./plan-dialog.js";
 import { planTargetNode, renderPlanDetails } from "./plan-details.js";
 import type { ScreenFactory, TrackerScreen } from "./screens.js";
@@ -63,6 +67,7 @@ export type ApprovalsApi = Pick<
   | "trackerAbortConflict"
   | "trackerConfirmPlan"
   | "trackerGetAction"
+  | "trackerListDeletedBranches"
 >;
 
 type DecisionFailure = { actionId: string; decision: ApprovalDecision; error: TrackerError };
@@ -163,9 +168,49 @@ export const createApprovalsScreen: ScreenFactory = (context, route): TrackerScr
   const activitySection = section("tracker-approvals-activity-heading", T.activityHeading);
   const activityErrorSlot = el("div");
   const noActions = el("p", "tracker-plan-muted", T.noActions);
+  const deletedErrorSlot = el("div");
   const activityList = el("ol", "tracker-activity-log");
   activityList.dataset.testid = "activity-log";
-  activitySection.box.append(activityErrorSlot, noActions, activityList);
+  activitySection.box.append(activityErrorSlot, noActions, deletedErrorSlot, activityList);
+
+  // --- deleted branches (PT use-deleted-branches.ts) ------------------------------------------
+  let deleted: DeletedBranch[] = [];
+  let deletedError: TrackerError | undefined;
+  let deletedTicket = 0;
+  /** The activity read the deleted branches were last read after. */
+  let deletedFor: string | undefined;
+  async function loadDeleted(): Promise<void> {
+    if (disposed) return;
+    deletedTicket += 1;
+    const ticket = deletedTicket;
+    const answer = await call(() => api.trackerListDeletedBranches());
+    if (ticket !== deletedTicket || disposed) return;
+    if (answer.ok) {
+      deleted = answer.value;
+      deletedError = undefined;
+    } else {
+      deletedError = answer.error;
+    }
+    render();
+  }
+  /** The branches a finished delete deleted and nobody restored since; else none. */
+  const deletedOf = (entry: ActivityEntry): DeletedBranch[] =>
+    entry.kind === "delete-branches" &&
+    (entry.toState === "succeeded" || entry.toState === "failed")
+      ? deletedByAction(deleted, entry.actionId)
+      : [];
+  let restoreDialog: PlanDialogHandle | undefined;
+  function showRestore(branch: DeletedBranch): void {
+    if (disposed) return;
+    // Its Restore… may be redrawn away meanwhile: focus then goes to the activity log's heading.
+    const opened = openRestoreDialog(context, branch, {
+      fallbackFocus: () => activitySection.heading,
+    });
+    restoreDialog = opened;
+    void opened.closed.then(() => {
+      if (restoreDialog === opened) restoreDialog = undefined;
+    });
+  }
 
   const confirmDialog = createConfirmDialog({
     language,
@@ -625,7 +670,20 @@ export const createApprovalsScreen: ScreenFactory = (context, route): TrackerScr
         li.append(list);
       }
     }
-    // T6: a delete's "Deleted branches" list with Restore… (PT activity-log.vue:83-96) goes here.
+    // Spec 021: each branch the delete took, with Restore while the mirror keeps it.
+    const took = deletedOf(entry);
+    if (took.length > 0) {
+      const list = el("ul", "tracker-activity-deleted");
+      list.dataset.testid = "activity-deleted-branches";
+      list.setAttribute("aria-label", MESSAGES.trackerCleanupUi(language).deletedHeading);
+      syncDeletedBranches(list, new Map(), took, {
+        language,
+        formatDateTime,
+        compact: true,
+        onRestore: showRestore,
+      });
+      li.append(list);
+    }
     if (entry.steps.length > 0) {
       const steps = el("ol", "tracker-activity-steps");
       steps.dataset.testid = "activity-steps";
@@ -677,11 +735,23 @@ export const createApprovalsScreen: ScreenFactory = (context, route): TrackerScr
       () => void approvals.loadActivity(),
     );
     noActions.hidden = !(state.lastLoadedAt !== undefined && list.length === 0);
+    // Every activity load reads what was deleted again.
+    if (state.lastLoadedAt !== undefined && state.lastLoadedAt !== deletedFor) {
+      deletedFor = state.lastLoadedAt;
+      void loadDeleted();
+    }
+    showError(
+      deletedErrorSlot,
+      deletedError,
+      T.deletedLoadFailed,
+      "activity-deleted-error",
+      () => void loadDeleted(),
+    );
     const labels = labelsKey();
     const keep = new Set<number>();
     const nodes: HTMLElement[] = [];
     for (const entry of list) {
-      const key = JSON.stringify([entry, labels]);
+      const key = JSON.stringify([entry, labels, deletedOf(entry)]);
       keep.add(entry.id);
       let kept = entries.get(entry.id);
       if (kept === undefined || kept.key !== key) {
@@ -741,6 +811,8 @@ export const createApprovalsScreen: ScreenFactory = (context, route): TrackerScr
       confirmDialog.close();
       planDialog?.close();
       planDialog = undefined;
+      restoreDialog?.close();
+      restoreDialog = undefined;
       for (const panel of panels.values()) panel.dispose();
       panels.clear();
     },

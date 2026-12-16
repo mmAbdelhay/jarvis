@@ -7,7 +7,8 @@
 // reload (settings, then every mounted screen, this one included), so PT's "reloads the feature
 // and the matrix" reads as one getFeature call more and one view reload more. PT's router moves
 // are the context's: `navigate`, and `replaceFeatureRef` for the address a write moved.
-// Not here (P4): feature-send, feature-conflicts and feature-stack-actions.
+// PT feature-send, feature-conflicts and feature-stack-actions (P4 T6) are in
+// feature-actions.test.ts.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type * as Tracker from "@jarvis/core/tracker";
 import { MESSAGES } from "../../src/messages.js";
@@ -659,27 +660,6 @@ describe("the environment panels", () => {
     expect(text(section("drift:uat:repo-backend:feature/login-uat:unknown", drift))).toContain(
       "empty commit",
     );
-  });
-
-  // P4: Send to, Sync copy and the kept-conflict panels are not drawn yet.
-  it("draws none of the write actions that come with P4", async () => {
-    await mountFeature();
-
-    for (const id of ["send-to-environment", "sync-copy", "stack-merge-next", "stack-rebase"]) {
-      expect(has(id)).toBe(false);
-    }
-  });
-
-  // By their words too, so a P4 button under another test id still shows up here.
-  it.each([
-    ["en", /^(Send to|Sync copy|Merge next|Rebase)/i],
-    ["ar", /^(أرسل إلى|إرسال إلى|زامن|مزامنة|ادمج التالي|دمج التالي|أعد التأسيس|إعادة التأسيس)/],
-  ] as const)("draws no P4 button by its words in %s", async (language, words) => {
-    await mountFeature("F-0001", {}, { language });
-    const labels = [...article().querySelectorAll("button")].map(text);
-
-    expect(labels.length).toBeGreaterThan(0);
-    expect(labels.filter((label) => words.test(label))).toEqual([]);
   });
 });
 

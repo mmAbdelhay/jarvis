@@ -1,15 +1,18 @@
-// PT lib/feature/stack-display.test.ts, the read cases. P4: the merge-next and rebase cases
-// (canMergeNext, mergeNextKey, rebaseKey, describeStackPlanError) come with the stack actions.
+// PT lib/feature/stack-display.test.ts, every case (the merge-next and rebase ones since P4 T6).
 import { describe, expect, it } from "vitest";
 
 import {
+  canMergeNext,
   collapseLabel,
   describeDepth,
   describeMerged,
   describeProblem,
   describeRebase,
+  describeStackPlanError,
   describeWarning,
+  mergeNextKey,
   onMainLabel,
+  rebaseKey,
 } from "./stack-display.js";
 
 describe("stack display", () => {
@@ -92,5 +95,34 @@ describe("stack display", () => {
     expect(onMainLabel("present", "ar")).not.toBe("On main");
     expect(collapseLabel("complete", "ar")).not.toContain("Complete");
     expect(describeMerged({ by: "pull-request", pullRequestNumber: 4 }, "ar")).toContain("٤");
+  });
+
+  it("offers merge next while a node is left in merge order, mergeable or not", () => {
+    expect(canMergeNext({ mergeOrder: ["feat-b", "feat-a"] })).toBe(true);
+    expect(canMergeNext({ mergeOrder: [] })).toBe(false);
+  });
+
+  it("keys stack plans per repo and node, and words their errors", () => {
+    expect(mergeNextKey("repo-backend")).toBe("merge-next:repo-backend");
+    expect(rebaseKey("repo-backend", "feat-b")).toBe("rebase:repo-backend:feat-b");
+    expect(
+      describeStackPlanError(
+        "merge",
+        { kind: "conflict", message: "Nothing to merge next." },
+        "en",
+      ),
+    ).toBe("Couldn't plan the merge: Nothing to merge next.");
+    expect(
+      describeStackPlanError("rebase", { kind: "service-closed", message: "closed" }, "en"),
+    ).toBe("Couldn't plan the rebase: the tracker is closed.");
+  });
+
+  it("words the stack plan errors in Arabic, core's message kept", () => {
+    const merge = describeStackPlanError("merge", { kind: "conflict", message: "core" }, "ar");
+    expect(merge).toContain("core");
+    expect(merge).not.toContain("Couldn't");
+    expect(
+      describeStackPlanError("rebase", { kind: "service-closed", message: "c" }, "ar"),
+    ).not.toBe(describeStackPlanError("merge", { kind: "service-closed", message: "c" }, "ar"));
   });
 });

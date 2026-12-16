@@ -10756,3 +10756,45 @@ button.todos-tw:hover { color: var(--text); }
 .tracker-activity-steps,
 .tracker-activity-pre-push { margin: 0; padding-inline-start: var(--s4); font-size: 12px; color: var(--text-muted); }
 .tracker-activity-pre-push { list-style: none; padding-inline-start: 0; }
+/* Tracker P4 T6: the write actions on the feature page and Cleanup's delete and restore. */
+.tracker-feature-push-end { margin-inline-start: auto; }
+.tracker-feature-plan-error { margin: 0; font-size: 13px; color: var(--bad-text); overflow-wrap: anywhere; }
+.tracker-feature-conflicts { display: flex; flex-direction: column; gap: var(--s2); }
+.tracker-feature-conflicts:empty { display: none; }
+.tracker-plan-bad { margin: 0; font-size: 13px; color: var(--bad-text); }
+.tracker-plan-dialog--wide { width: min(48rem, calc(100vw - 2 * var(--s5))); }
+.tracker-delete-branches { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; border: 1px solid var(--hairline); border-radius: 8px; font-size: 13px; }
+.tracker-delete-branch { display: flex; flex-direction: column; gap: var(--s1); padding: var(--s2); }
+.tracker-delete-branch + .tracker-delete-branch { border-block-start: 1px solid var(--hairline); }
+.tracker-delete-branch-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s3); overflow-wrap: anywhere; }
+.tracker-delete-count { display: flex; flex-direction: column; gap: var(--s1); }
+.tracker-delete-count[hidden] { display: none; }
+.tracker-delete-count-label { display: flex; flex-direction: column; gap: var(--s1); font-size: 13px; }
+.tracker-delete-count-input { width: 8rem; }
+.tracker-delete-count-input[aria-invalid="true"] { border-color: var(--bad); }
+.tracker-delete-outcomes { display: flex; flex-direction: column; gap: var(--s1); margin: var(--s1) 0 0; padding: 0; list-style: none; }
+.tracker-delete-reason { display: block; }
+.tracker-restore-facts { display: grid; grid-template-columns: auto 1fr; gap: var(--s1) var(--s3); margin: 0; font-size: 13px; }
+.tracker-restore-facts dd { margin: 0; overflow-wrap: anywhere; }
+.tracker-cleanup-heading { margin: 0; font-size: 15px; font-weight: 600; color: var(--text); }
+.tracker-cleanup-check-errors,
+.tracker-cleanup-delete-bar { display: flex; flex-direction: column; gap: var(--s2); margin-block-end: var(--s3); }
+.tracker-cleanup-check-errors:empty { display: none; }
+.tracker-cleanup-delete-bar > p { margin: 0; font-size: 13px; }
+.tracker-cleanup-delete-repo { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s1); }
+.tracker-cleanup-delete-repo .tracker-btn { display: inline-flex; align-items: center; gap: var(--s1); }
+.tracker-cleanup-warning { margin: 0; font-size: 12px; color: var(--bad-text); }
+.tracker-cleanup-warning[hidden] { display: none; }
+.tracker-cleanup-select { width: 16px; height: 16px; accent-color: var(--accent); }
+.tracker-cleanup-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tracker-cleanup-branch-box { display: flex; flex-direction: column; gap: 2px; }
+.tracker-cleanup-note { display: block; font-size: 12px; overflow-wrap: anywhere; }
+.tracker-deleted-branches { display: flex; flex-direction: column; gap: var(--s2); max-width: 48rem; margin-block-start: var(--s4); }
+.tracker-deleted-branches > p { margin: 0; font-size: 13px; }
+.tracker-deleted-branch-list,
+.tracker-activity-deleted { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; border: 1px solid var(--hairline); border-radius: 8px; font-size: 13px; }
+.tracker-deleted-branch { display: flex; flex-direction: column; gap: var(--s1); padding: var(--s2) var(--s3); }
+.tracker-deleted-branch + .tracker-deleted-branch { border-block-start: 1px solid var(--hairline); }
+.tracker-deleted-branch-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s3); overflow-wrap: anywhere; }
+.tracker-deleted-branch-sha { color: var(--text); }
+.tracker-deleted-branch-command { display: block; margin-block-start: var(--s1); padding: 2px var(--s2); border-radius: 4px; background: var(--surface-alt); color: var(--text); font-family: var(--font-mono); font-size: 12px; }
