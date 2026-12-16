@@ -230,6 +230,9 @@ export const createIdentityHarness = async (): Promise<IdentityHarness> => {
 };
 
 const findRealGit = async (): Promise<string> => {
+  if (process.platform === "win32") {
+    throw new Error("the #!/bin/sh git wrapper needs a POSIX system");
+  }
   const candidates = (process.env.PATH ?? "")
     .split(delimiter)
     .filter((directory) => directory !== "")

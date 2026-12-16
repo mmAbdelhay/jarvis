@@ -596,7 +596,8 @@ describe("environment status scenarios", { timeout: CASE_TIMEOUT }, () => {
     }),
   );
 
-  it(
+  // Skipped on Windows: a #!/bin/sh git wrapper (countGitCalls/runWithGitHeld)
+  it.skipIf(process.platform === "win32")(
     "8. stale cleanup: with ~100 branches, merged and abandoned ones land in cleanup, not in the matrix or unassigned; a second run reuses the cache",
     inScene(async (scene) => {
       const { h } = scene;
@@ -913,7 +914,8 @@ describe("environment status scenarios", { timeout: CASE_TIMEOUT }, () => {
     }),
   );
 
-  it(
+  // Skipped on Windows: a #!/bin/sh git wrapper (countGitCalls/runWithGitHeld)
+  it.skipIf(process.platform === "win32")(
     "a branch the run never reads moving meanwhile still lets the run fill its caches",
     inScene(async (scene) => {
       const { h } = scene;
@@ -938,7 +940,8 @@ describe("environment status scenarios", { timeout: CASE_TIMEOUT }, () => {
     }),
   );
 
-  it(
+  // Skipped on Windows: a #!/bin/sh git wrapper (countGitCalls/runWithGitHeld)
+  it.skipIf(process.platform === "win32")(
     "a cancel through the signal stops the run and writes nothing but the patch-id cache",
     inScene(async (scene) => {
       const { h } = scene;
