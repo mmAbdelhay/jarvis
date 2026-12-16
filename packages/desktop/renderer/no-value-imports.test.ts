@@ -9,7 +9,8 @@ import { describe, expect, it } from "vitest";
 // test running under Node would ever catch. This is the guard for that,
 // written after exactly that mistake was made in settings.ts.
 const dir = fileURLToPath(new URL(".", import.meta.url));
-const modules = readdirSync(dir).filter(
+// Subfolders too (agent-chat/, tracker/ and its lib/): a module there loads in the same page.
+const modules = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter(
   (name) => name.endsWith(".ts") && !name.endsWith(".test.ts"),
 );
 

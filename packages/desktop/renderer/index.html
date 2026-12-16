@@ -33,6 +33,7 @@
       <button id="nav-people" class="nav-btn nav-tile" type="button" aria-label="People" title="People"><svg class="nav-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.5"></circle><path d="M2.5 20a6.5 6.5 0 0 1 13 0"></path><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2a6.5 6.5 0 0 1 3.5 5.8"></path></svg><span class="nav-label">People</span><span id="nav-people-count" class="nav-count nav-count--unread mono" hidden></span></button>
       <button id="nav-changes" class="nav-btn nav-tile" type="button" aria-label="Changes" title="Changes"><svg class="nav-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="6" cy="5" r="2.2"></circle><circle cx="6" cy="19" r="2.2"></circle><circle cx="18" cy="12" r="2.2"></circle><path d="M6 7.2v9.6M8.1 5.6c5 .3 7.6 2.6 8 4.3"></path></svg><span class="nav-label">Changes</span></button>
       <button id="nav-reviews" class="nav-btn nav-tile" type="button" aria-label="Reviews" title="Reviews"><svg class="nav-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 12a9 9 0 1 1-4.2-7.6"></path><path d="m8.5 12 2.5 2.5L21 4.5"></path></svg><span class="nav-label">Reviews</span><span id="nav-reviews-count" class="nav-count mono" hidden></span></button>
+      <button id="nav-tracker" class="nav-btn nav-tile" type="button" aria-label="Tracker" title="Tracker"><svg class="nav-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 7.2V21M13 5h3a2 2 0 0 1 2 2v9.8"></path><circle cx="6" cy="5" r="2.2"></circle><circle cx="18" cy="19" r="2.2"></circle><path d="m15.5 2.5-2.5 2.5 2.5 2.5"></path></svg><span class="nav-label">Tracker</span></button>
       <button id="nav-todos" class="nav-btn nav-tile" type="button" aria-label="Todos" title="Todos"><svg class="nav-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="4" y="4" width="16" height="16" rx="3"></rect><path d="m8.5 12 2.5 2.5 4.5-5"></path></svg><span class="nav-label">Todos</span><span id="nav-todos-count" class="nav-count mono" hidden></span></button>
       <button id="nav-session" class="nav-btn nav-tile" type="button" aria-label="Session" title="Session"><svg class="nav-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="16" rx="2.5"></rect><path d="m7 10 3 2.5L7 15M12.5 15H17"></path></svg><span class="nav-label">Session</span></button>
       <!-- Workspace is a split control: the button keeps going to the tabs for
@@ -398,6 +399,41 @@
     </div>
   </div>
   <!-- /Reviews view -->
+
+  <!-- Tracker view -->
+  <!-- The Tracker route (tracker-view.ts; PR Tracker port, design.md §5): PR Tracker's top bar
+       (with its attention badge), its left rail, the pane each rail entry mounts its screen into,
+       and the first-run guide as the empty state. The skeleton is static; the
+       module fills the labels from MESSAGES and builds every row with textContent — repo labels
+       and core's messages come from the store and GitHub. -->
+  <div class="main main--tracker" id="view-tracker" hidden>
+    <div class="tracker-top">
+      <header class="tracker-header">
+        <span id="tracker-title" class="tracker-title">Tracker</span>
+        <div id="tracker-switcher" class="tracker-switcher" hidden>
+          <label for="tracker-workspace" id="tracker-workspace-label" class="tracker-muted">Workspace</label>
+          <select id="tracker-workspace" class="tracker-select"></select>
+          <span id="tracker-switch-error" class="tracker-switch-error" role="alert" hidden></span>
+        </div>
+        <div class="tracker-header-end">
+          <span class="tracker-sync">
+            <button id="tracker-last-sync" class="tracker-last-sync" type="button" aria-describedby="tracker-sync-tip"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg><span id="tracker-last-sync-text"></span></button>
+            <ul id="tracker-sync-tip" class="tracker-sync-tip" role="tooltip"></ul>
+          </span>
+          <a id="tracker-attention" class="tracker-badge" href="#tracker-attention">– items need attention</a>
+          <button id="tracker-refresh" class="tracker-btn" type="button"><svg id="tracker-refresh-icon" class="tracker-refresh-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 12a9 9 0 1 1-2.6-6.4"></path><polyline points="21 3 21 9 15 9"></polyline></svg><span id="tracker-refresh-label">Refresh</span></button>
+        </div>
+      </header>
+      <div id="tracker-errors" class="tracker-errors" hidden></div>
+      <div id="tracker-status" class="tracker-status" role="status"></div>
+    </div>
+    <section id="tracker-empty" class="tracker-empty" hidden></section>
+    <div id="tracker-body" class="tracker-body">
+      <nav id="tracker-rail" class="tracker-rail" aria-label="Tracker sections"></nav>
+      <section id="tracker-pane" class="tracker-pane"></section>
+    </div>
+  </div>
+  <!-- /Tracker view -->
 
   <!-- Todos view -->
   <!-- The Todos page (todos-view.ts): a rail of lists, the grouped points in
@@ -921,6 +957,7 @@
         <a class="settings-nav-link" href="#settings-section-docker">Docker</a>
         <a class="settings-nav-link" href="#settings-section-chat">Chat</a>
         <a id="settings-nav-reviews" class="settings-nav-link" href="#settings-section-reviews">Reviews</a>
+        <a id="settings-nav-tracker" class="settings-nav-link" href="#settings-section-tracker">Tracker</a>
         <div id="settings-nav-group-voice" class="settings-nav-group"></div>
         <a class="settings-nav-link" href="#settings-section-voice">Voice</a>
         <a class="settings-nav-link" href="#settings-section-whisper">Whisper</a>
@@ -1070,6 +1107,13 @@
       <section class="settings-section" id="settings-section-reviews">
         <div id="settings-reviews-title" class="lbl"></div>
         <div id="settings-reviews" class="settings-reviews"></div>
+      </section>
+
+      <!-- Tracker (PR Tracker port, Task 10): built by settings-tracker.ts, bilingual. Unlike the
+           rest of Settings it writes through the tracker channels at once, never the draft. -->
+      <section class="settings-section" id="settings-section-tracker">
+        <div id="settings-tracker-title" class="lbl"></div>
+        <div id="settings-tracker" class="settings-tracker"></div>
       </section>
 
       <!-- Keep awake (Task 18): built by settings.ts (renderAwake), bilingual. -->

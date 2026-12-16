@@ -34,6 +34,8 @@ import {
 import type { AgentAttachResult } from "./agent-attach.js";
 import type { TaskView } from "./core/collab-tasks.js";
 import type { PointDetail, ShareTargets, TodoSnapshot } from "./todo-service.js";
+import type { UnusedSettingsKey as UnusedTrackerSettingsKey } from "./tracker-ipc.js";
+import type * as Tracker from "@jarvis/core/tracker";
 import type { NewPoint, PointPatch } from "@jarvis/platform";
 import type { AgentChatView } from "./agent-chat-doc.js";
 import type { AgentCommandResult, AgentModeResult, AgentStopResult } from "./agent-controls.js";
@@ -1830,6 +1832,191 @@ export type RendererApi = {
   todosShareTargets(input: { pointId: string }): Promise<ShareTargets>;
   /** Something in the todos changed; re-read with todosSnapshot. */
   onTodosChanged(cb: () => void): void;
+  // Tracker (PR Tracker port, Task 9): one channel per TrackerService method (tracker-ipc.ts),
+  // all desktop-only (D10). Each answers PT's TrackerResult: a failure is data (kind, message,
+  // what it names), never a rejection. No answer carries a token (tracker-ipc.test.ts).
+  trackerGetSettings(): Promise<Tracker.TrackerResult<Tracker.AppSettings>>;
+  /**
+   * Only the keys given change; the saved settings come back. theme, startAtLogin, mcpEnabled and
+   * mcpPort are refused (`validation`): nothing in Jarvis acts on them in P1.
+   */
+  trackerUpdateSettings(
+    partial: Partial<Omit<Tracker.AppSettings, UnusedTrackerSettingsKey>>,
+  ): Promise<Tracker.TrackerResult<Tracker.AppSettings>>;
+  trackerListAccountProfiles(): Promise<Tracker.TrackerResult<Tracker.AccountProfile[]>>;
+  trackerFindAccountProfile(label: string): Promise<Tracker.TrackerResult<Tracker.AccountProfile>>;
+  trackerAddAccountProfile(
+    input: Tracker.AccountProfileInput,
+  ): Promise<Tracker.TrackerResult<Tracker.AccountProfile>>;
+  trackerUpdateAccountProfile(
+    id: string,
+    changes: Tracker.AccountProfileUpdate,
+  ): Promise<Tracker.TrackerResult<Tracker.AccountProfile>>;
+  trackerRemoveAccountProfile(id: string): Promise<Tracker.TrackerResult<void>>;
+  /** The github.com accounts `gh` is logged in to; never a token. */
+  trackerListGhAccounts(): Promise<Tracker.TrackerResult<Tracker.GhAccount[]>>;
+  /** Stores a pasted token in secrets.json; nothing comes back, and errors never echo it. */
+  trackerSetProfileToken(id: string, token: string): Promise<Tracker.TrackerResult<void>>;
+  trackerClearProfileToken(id: string): Promise<Tracker.TrackerResult<void>>;
+  trackerHasProfileToken(id: string): Promise<Tracker.TrackerResult<boolean>>;
+  /** Runs the account check; a failed check (no gh, no SSH key, …) is a value with its fix hint. */
+  trackerCheckRepositoryAccess(
+    id: string,
+  ): Promise<Tracker.TrackerResult<Tracker.RepositoryAccessCheck>>;
+  trackerGetRepositoryAccessCheck(
+    id: string,
+  ): Promise<Tracker.TrackerResult<Tracker.RepositoryAccessCheck | undefined>>;
+  trackerDisableRepository(id: string): Promise<Tracker.TrackerResult<Tracker.Repository>>;
+  trackerListRepositories(): Promise<Tracker.TrackerResult<Tracker.Repository[]>>;
+  /** By `owner/name` or label. */
+  trackerFindRepository(reference: string): Promise<Tracker.TrackerResult<Tracker.Repository>>;
+  trackerAddRepository(
+    input: Tracker.RepositoryInput,
+  ): Promise<Tracker.TrackerResult<Tracker.Repository>>;
+  trackerUpdateRepository(
+    id: string,
+    changes: Tracker.RepositoryUpdate,
+  ): Promise<Tracker.TrackerResult<Tracker.RepositoryUpdateResult>>;
+  trackerSetRepositoryEnvironments(
+    id: string,
+    mapping: Tracker.RepoEnvironmentBranch[],
+  ): Promise<Tracker.TrackerResult<Tracker.Repository>>;
+  trackerRemoveRepository(id: string): Promise<Tracker.TrackerResult<void>>;
+  trackerGetMirrorStatus(
+    id: string,
+  ): Promise<Tracker.TrackerResult<Tracker.RepositoryMirrorStatus | undefined>>;
+  trackerListRepositoryBranches(
+    id: string,
+  ): Promise<Tracker.TrackerResult<Tracker.RepositoryBranch[]>>;
+  trackerGetSyncStatus(id: string): Promise<Tracker.TrackerResult<Tracker.RepositorySyncOverview>>;
+  /** Every repo of every workspace, for the top bar. */
+  trackerGetAllSyncStatus(): Promise<Tracker.TrackerResult<Tracker.RepositorySyncOverview[]>>;
+  trackerListPullRequests(
+    id: string,
+    filter?: Tracker.PullRequestFilter,
+  ): Promise<Tracker.TrackerResult<Tracker.PullRequest[]>>;
+  trackerListWorkspaces(): Promise<Tracker.TrackerResult<Tracker.Workspace[]>>;
+  trackerGetDefaultWorkspaceId(): Promise<Tracker.TrackerResult<string>>;
+  trackerCreateWorkspace(name: string): Promise<Tracker.TrackerResult<Tracker.Workspace>>;
+  trackerRenameWorkspace(
+    id: string,
+    name: string,
+  ): Promise<Tracker.TrackerResult<Tracker.Workspace>>;
+  trackerGetWorkspaceContents(
+    id: string,
+  ): Promise<Tracker.TrackerResult<Tracker.WorkspaceContents>>;
+  trackerDeleteWorkspace(id: string): Promise<Tracker.TrackerResult<void>>;
+  trackerResolveWorkspace(
+    scope?: Tracker.WorkspaceReadScope,
+  ): Promise<Tracker.TrackerResult<Tracker.Workspace>>;
+  trackerListEnvironments(
+    workspaceId?: string,
+  ): Promise<Tracker.TrackerResult<Tracker.Environment[]>>;
+  trackerUpdateEnvironments(
+    list: Tracker.Environment[],
+    workspaceId?: string,
+  ): Promise<Tracker.TrackerResult<Tracker.Environment[]>>;
+  trackerRenameEnvironment(
+    from: string,
+    to: string,
+    workspaceId?: string,
+  ): Promise<Tracker.TrackerResult<Tracker.Environment[]>>;
+  // P2: change identity, features, the matrix and its status reads, and the organise writes.
+  // Optional arguments may be left out or null (null is "not given", as over the jarvisd socket).
+  trackerListTrackedBranches(
+    id: string,
+    options?: { includeDeleted?: boolean },
+  ): Promise<Tracker.TrackerResult<Tracker.TrackedBranch[]>>;
+  /** A tracked branch's own commits since its fork point; from the mirror, no network. */
+  trackerGetChangeSet(
+    id: string,
+    branch: string,
+  ): Promise<Tracker.TrackerResult<Tracker.ChangeSet>>;
+  /** Which of a branch's change-set commits reached `environment`, and how each matched. */
+  trackerGetBranchPresence(
+    id: string,
+    branch: string,
+    environment: string,
+  ): Promise<Tracker.TrackerResult<Tracker.BranchPresence>>;
+  trackerGetChangeSetWithPresence(
+    id: string,
+    branch: string,
+    environment: string,
+  ): Promise<Tracker.TrackerResult<Tracker.ChangeSetWithPresence>>;
+  trackerListFeatures(
+    filter?: Tracker.FeatureFilter,
+  ): Promise<Tracker.TrackerResult<Tracker.FeatureSummary[]>>;
+  /** By id, `repo:branch`, a PR or a branch name. */
+  trackerGetFeature(reference: string): Promise<Tracker.TrackerResult<Tracker.FeatureDetail>>;
+  trackerFindFeature(
+    reference: string,
+    scope?: Tracker.WorkspaceScope,
+  ): Promise<Tracker.TrackerResult<Tracker.FeatureLookup>>;
+  trackerGetFeatureWorkspace(reference: string): Promise<Tracker.TrackerResult<Tracker.Workspace>>;
+  trackerListUnassigned(
+    scope?: Tracker.WorkspaceScope,
+  ): Promise<Tracker.TrackerResult<Tracker.UnassignedBranch[]>>;
+  trackerListSuggestions(
+    filter?: Tracker.SuggestionListFilter,
+  ): Promise<Tracker.TrackerResult<Tracker.OpenSuggestion[]>>;
+  trackerCreateFeature(
+    input: Tracker.FeatureInput,
+  ): Promise<Tracker.TrackerResult<Tracker.FeatureSummary>>;
+  trackerUpdateFeature(
+    reference: string,
+    edit: Tracker.FeatureEdit,
+  ): Promise<Tracker.TrackerResult<Tracker.Feature>>;
+  /** Links `repo:branch` to a feature as main, env-copy or stack. */
+  trackerLink(
+    member: string,
+    feature: string,
+    role: Tracker.MemberRole,
+    options?: Tracker.MemberLinkOptions,
+  ): Promise<Tracker.TrackerResult<Tracker.FeatureMember>>;
+  trackerUnlink(
+    member: string,
+    feature: string,
+  ): Promise<Tracker.TrackerResult<Tracker.UnlinkResult>>;
+  trackerAcceptSuggestion(id: number): Promise<Tracker.TrackerResult<Tracker.AcceptedSuggestion>>;
+  trackerDismissSuggestion(id: number): Promise<Tracker.TrackerResult<Tracker.GroupingSuggestion>>;
+  trackerArchiveFeature(reference: string): Promise<Tracker.TrackerResult<Tracker.Feature>>;
+  /** Runs status when the kept one is stale (git reads, no network). */
+  trackerGetMatrix(
+    filter?: Tracker.MatrixFilter,
+  ): Promise<Tracker.TrackerResult<Tracker.MatrixRow[]>>;
+  /** The last launch's matrix, shown at once; null before any status run was kept. */
+  trackerGetMatrixSnapshot(
+    filter?: Tracker.MatrixFilter,
+  ): Promise<Tracker.TrackerResult<Tracker.MatrixSnapshot | null>>;
+  trackerGetFeatureStatus(
+    reference: string,
+  ): Promise<Tracker.TrackerResult<Tracker.FeatureStatusReport>>;
+  trackerListNeedsAttention(
+    scope?: Tracker.WorkspaceScope,
+  ): Promise<Tracker.TrackerResult<Tracker.NeedsAttentionItem[]>>;
+  /** Per workspace, for the rail's badges. */
+  trackerCountNeedsAttention(): Promise<Tracker.TrackerResult<Tracker.WorkspaceAttentionCount[]>>;
+  trackerListCleanup(
+    filter?: Tracker.CleanupFilter,
+  ): Promise<Tracker.TrackerResult<Tracker.CleanupItem[]>>;
+  trackerCompareEnvironments(
+    environmentA: string,
+    environmentB: string,
+    filter?: Tracker.EnvironmentComparisonFilter,
+  ): Promise<Tracker.TrackerResult<Tracker.EnvironmentComparison>>;
+  trackerSetHold(
+    reference: string,
+    environment: string,
+    note?: string,
+  ): Promise<Tracker.TrackerResult<Tracker.Feature>>;
+  trackerReleaseHold(
+    reference: string,
+    environment: string,
+  ): Promise<Tracker.TrackerResult<Tracker.HoldReleaseResult>>;
+  /** The Refresh button: a sync cycle now, or the running one joined. */
+  trackerRefresh(): Promise<Tracker.TrackerResult<Tracker.RefreshResult>>;
+  /** Something in the Tracker changed (a write, a sync cycle); re-read what is shown. */
+  onTrackerChanged(cb: () => void): void;
   /** Keep awake (Task 18): whether Jarvis holds the screen and machine
    *  awake now, and why. */
   awakeStatus(): Promise<AwakeStatus>;
