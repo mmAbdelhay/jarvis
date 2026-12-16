@@ -23,6 +23,14 @@ describe("sanitizeActionText", () => {
     ).toBe(`Couldn't remove ${LOCAL_PATH_PLACEHOLDER}\nnext line`);
   });
 
+  it("replaces a Windows path's tail after a backslash too", () => {
+    const root = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\tracker-x\\data";
+    expect(
+      sanitizeActionText(`Couldn't remove ${root}\\worktrees\\abc-def: busy\nnext`, [root]),
+    ).toBe(`Couldn't remove ${LOCAL_PATH_PLACEHOLDER}\nnext`);
+    expect(sanitizeActionText(`at ${root}`, [root])).toBe(`at ${LOCAL_PATH_PLACEHOLDER}`);
+  });
+
   it("replaces the longest root first, so the data directory never shows as home plus a tail", () => {
     const text = sanitizeActionText(`at ${dataDirectory}/mirrors/x.git`, privatePaths);
 

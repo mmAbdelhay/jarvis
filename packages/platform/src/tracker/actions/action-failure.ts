@@ -37,7 +37,8 @@ export const sanitizeActionText = (text: string, privatePaths: readonly string[]
   return roots.reduce(
     (cleaned, root) =>
       cleaned.replace(
-        new RegExp(`(?<![\\w.-])${escapeForPattern(root)}(?:/[^'"\`\\n]*|(?=\\W|$))`, "gmu"),
+        // The tail may follow "/" or, on Windows, "\".
+        new RegExp(`(?<![\\w.-])${escapeForPattern(root)}(?:[/\\\\][^'"\`\\n]*|(?=\\W|$))`, "gmu"),
         LOCAL_PATH_PLACEHOLDER,
       ),
     text,
