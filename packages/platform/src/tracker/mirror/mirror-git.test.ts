@@ -472,7 +472,14 @@ describe("mirror git operations", () => {
       ).rejects.toBeInstanceOf(MirrorRemoteMismatchError);
       expect(await listMirrorBranches(path)).toEqual([]);
 
-      await runGit([`--git-dir=${path}`, "config", "--unset", "remote.origin.url", decoy]);
+      await runGit([
+        `--git-dir=${path}`,
+        "config",
+        "--fixed-value",
+        "--unset",
+        "remote.origin.url",
+        decoy,
+      ]);
       expect(await fetchMirror({ path, timeoutMilliseconds: 60_000, remoteUrl: remote })).toEqual({
         branchCount: 3,
       });

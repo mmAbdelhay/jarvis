@@ -62,30 +62,34 @@ describe("runCommand", () => {
     expect(Date.now() - started).toBeLessThan(5000);
   });
 
-  it("stops grandchildren on timeout and does not wait for them", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "run-command-"));
-    try {
-      const pidFile = join(directory, "grandchild.pid");
-      // The grandchild inherits stdout and stderr, so `close` would wait 30 s for it.
-      const script = [
-        'const { spawn } = require("node:child_process")',
-        'const grandchild = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "inherit" })',
-        'require("node:fs").writeFileSync(process.argv[1], String(grandchild.pid))',
-        "setTimeout(() => {}, 30000)",
-      ].join("\n");
-      const started = Date.now();
-      // Generous timeout so a slow CI start still writes the pid file before the kill.
-      const run = runCommand(node, ["-e", script, pidFile], { timeoutMilliseconds: 1500 });
-      await expect(run).rejects.toMatchObject({ name: "CommandError", kind: "timeout" });
-      expect(Date.now() - started).toBeLessThan(4000);
+  // Skipped on Windows: there are no process groups, so a timeout stops only the direct child.
+  it.skipIf(process.platform === "win32")(
+    "stops grandchildren on timeout and does not wait for them",
+    async () => {
+      const directory = await mkdtemp(join(tmpdir(), "run-command-"));
+      try {
+        const pidFile = join(directory, "grandchild.pid");
+        // The grandchild inherits stdout and stderr, so `close` would wait 30 s for it.
+        const script = [
+          'const { spawn } = require("node:child_process")',
+          'const grandchild = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "inherit" })',
+          'require("node:fs").writeFileSync(process.argv[1], String(grandchild.pid))',
+          "setTimeout(() => {}, 30000)",
+        ].join("\n");
+        const started = Date.now();
+        // Generous timeout so a slow CI start still writes the pid file before the kill.
+        const run = runCommand(node, ["-e", script, pidFile], { timeoutMilliseconds: 1500 });
+        await expect(run).rejects.toMatchObject({ name: "CommandError", kind: "timeout" });
+        expect(Date.now() - started).toBeLessThan(4000);
 
-      const grandchildPid = Number(await readFile(pidFile, "utf8"));
-      expect(grandchildPid).toBeGreaterThan(0);
-      expect(await isGoneWithin(grandchildPid, 1000)).toBe(true);
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
-  });
+        const grandchildPid = Number(await readFile(pidFile, "utf8"));
+        expect(grandchildPid).toBeGreaterThan(0);
+        expect(await isGoneWithin(grandchildPid, 1000)).toBe(true);
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("stops a command whose output passes the limit", async () => {
     const run = runCommand(node, ["-e", 'process.stdout.write("x".repeat(10000))'], {
@@ -98,13 +102,17 @@ describe("runCommand", () => {
     });
   });
 
-  it("reports a command killed by a signal as failed", async () => {
-    const run = runCommand(node, ["-e", 'process.kill(process.pid, "SIGKILL")']);
-    await expect(run).rejects.toMatchObject({
-      kind: "failed",
-      message: expect.stringContaining("SIGKILL") as unknown,
-    });
-  });
+  // Skipped on Windows: it has no POSIX signals; a killed process just exits with a code.
+  it.skipIf(process.platform === "win32")(
+    "reports a command killed by a signal as failed",
+    async () => {
+      const run = runCommand(node, ["-e", 'process.kill(process.pid, "SIGKILL")']);
+      await expect(run).rejects.toMatchObject({
+        kind: "failed",
+        message: expect.stringContaining("SIGKILL") as unknown,
+      });
+    },
+  );
 
   it("reports a missing working directory as failed, not as a missing binary", async () => {
     const run = runCommand(node, ["-e", ""], { cwd: join(tmpdir(), "pr-tracker-no-such-dir") });
