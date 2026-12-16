@@ -91,7 +91,8 @@ const squashInto = async (h: IdentityHarness, target: string, branch: string, me
 
 describe("branch presence scenarios", { timeout: CASE_TIMEOUT }, () => {
   describe("spec scenarios", () => {
-    it(
+    // Skipped on Windows: a #!/bin/sh git wrapper (countGitCalls/runWithGitHeld)
+    it.skipIf(process.platform === "win32")(
       "5. merged with a merge commit: all present by SHA, a PR row changes nothing",
       inCase(async (h) => {
         await h.nb("F");
@@ -622,7 +623,8 @@ describe("branch presence scenarios", { timeout: CASE_TIMEOUT }, () => {
       }),
     );
 
-    it(
+    // Skipped on Windows: a #!/bin/sh git wrapper (countGitCalls/runWithGitHeld)
+    it.skipIf(process.platform === "win32")(
       "a squashed PR of a branch that merged the environment in matches from the merge base",
       inCase(async (h) => {
         await h.nb("F");
@@ -797,7 +799,8 @@ describe("branch presence scenarios", { timeout: CASE_TIMEOUT }, () => {
       }),
     );
 
-    it(
+    // Skipped on Windows: a #!/bin/sh git wrapper (countGitCalls/runWithGitHeld)
+    it.skipIf(process.platform === "win32")(
       "a branch that reverts its own commit, merged by merge commit, reads all at 2 processes",
       inCase(async (h) => {
         await h.nb("F");
@@ -860,7 +863,8 @@ describe("branch presence scenarios", { timeout: CASE_TIMEOUT }, () => {
       }),
     );
 
-    it(
+    // Skipped on Windows: a #!/bin/sh git wrapper (countGitCalls/runWithGitHeld)
+    it.skipIf(process.platform === "win32")(
       "checks a SHA match for reverts only when the environment has a newer single-parent commit",
       inCase(async (h) => {
         await h.nb("F");
@@ -885,7 +889,8 @@ describe("branch presence scenarios", { timeout: CASE_TIMEOUT }, () => {
   });
 
   describe("batching", () => {
-    it(
+    // Skipped on Windows: a #!/bin/sh git wrapper (countGitCalls/runWithGitHeld)
+    it.skipIf(process.platform === "win32")(
       "costs the same processes for a long environment as a short one, fewer once cached",
       inCase(async (h) => {
         await h.nb("F");

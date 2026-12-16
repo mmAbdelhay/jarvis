@@ -848,7 +848,8 @@ describe("change identity scenarios", { timeout: CASE_TIMEOUT }, () => {
   });
 
   describe("reasons for no change set", () => {
-    it(
+    // Skipped on Windows: a #!/bin/sh git wrapper (countGitCalls/runWithGitHeld)
+    it.skipIf(process.platform === "win32")(
       "no recorded fork point is no-boundary, before any git read",
       inCase(async (h) => {
         await h.nb("F");
@@ -964,7 +965,8 @@ describe("change identity scenarios", { timeout: CASE_TIMEOUT }, () => {
   });
 
   describe("batching", () => {
-    it(
+    // Skipped on Windows: a #!/bin/sh git wrapper (countGitCalls/runWithGitHeld)
+    it.skipIf(process.platform === "win32")(
       "a change set costs the same processes for 2 merges as for 8, and caches patch-ids",
       inCase(async (h) => {
         const build = async (branch: string, merges: number) => {
