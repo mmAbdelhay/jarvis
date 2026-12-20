@@ -2873,8 +2873,8 @@ export const MESSAGES = {
       workspaces: {
         en: "Project",
         ar: "المشروع",
-        enLower: "workspaces",
-        arLower: "مساحات العمل",
+        enLower: "projects",
+        arLower: "المشاريع",
       },
     };
     const cardText: Record<
@@ -3280,8 +3280,8 @@ export const MESSAGES = {
         : "The repositories the tracker follows, each through one profile, with the branch that holds each environment. A repository syncs only while it's on, and switching it on means passing Test connection: the token, the SSH key and the remote, checked only when you press the button.",
       repositoriesWorkspace: (name: string): string =>
         ar
-          ? `مساحة العمل ${name}: مبدّل الشريط العلوي يختار غيرها.`
-          : `Workspace ${name}: the switcher in the top bar picks another.`,
+          ? `المتتبّع ${isolateName(name)}: منتقي المشروع في أعلى الصفحة يختار غيره.`
+          : `Tracker ${name}: the project picker at the top of this page picks another.`,
       addRepository: ar ? "أضف مستودعًا" : "Add a repository",
       needsProfile: ar
         ? "المستودع يحتاج ملفًا شخصيًا أولًا: أضف واحدًا في «الملفات الشخصية» أعلاه."
@@ -3376,7 +3376,8 @@ export const MESSAGES = {
       addRepositoryDescription: ar
         ? "المستودع الجديد يبقى متوقفًا، ولا يُزامَن، حتى ينجح اختبار الاتصال."
         : "A new repository stays off, and isn't synced, until Test connection passes.",
-      formWorkspace: (name: string): string => (ar ? `مساحة العمل: ${name}` : `Workspace: ${name}`),
+      formWorkspace: (name: string): string =>
+        ar ? `المتتبّع: ${isolateName(name)}` : `Tracker: ${name}`,
       fromProject: ar ? "من مشروع في Jarvis" : "From a Jarvis project",
       fromProjectHint: ar
         ? "يملأ المالك والاسم والتسمية من المصدر origin لمشروع Jarvis على github.com."
@@ -3500,8 +3501,8 @@ export const MESSAGES = {
         : "The environments every repository can map a branch to. Their order is the promotion order: the matrix columns, and the warning when a change reached a later environment but not an earlier one. It never blocks anything.",
       environmentsWorkspace: (name: string): string =>
         ar
-          ? `مساحة العمل ${name}: لكل مساحة عمل بيئاتها.`
-          : `Workspace ${name}: each workspace has its own environments.`,
+          ? `المتتبّع ${isolateName(name)}: لكل متتبّع بيئاته.`
+          : `Tracker ${name}: each tracker has its own environments.`,
       addEnvironment: ar ? "أضف بيئة" : "Add an environment",
       addEnvironmentDescription: ar
         ? "تأتي أخيرًا في ترتيب الترقية؛ انقلها بعد ذلك إن كان مكانها قبل."
@@ -3581,17 +3582,9 @@ export const MESSAGES = {
 
       // Workspaces
       workspacesIntro: ar
-        ? "كل مساحة عمل تحفظ مستودعاتها وبيئاتها وميزاتها، فلا تختلط فروع تطبيق بفروع آخر. الملفات الشخصية مشتركة. مبدّل الشريط العلوي يفتح مساحة عمل؛ وعدد ما يحتاج انتباهًا ومشكلات المزامنة تشملها كلها."
-        : "Each workspace keeps its own repositories, environments and features, so one app's branches never mix with another's. Profiles are shared. The top bar's switcher opens a workspace; the attention count and sync problems cover them all.",
-      defaultBadge: ar ? "الافتراضية" : "Default",
-      openBadge: ar ? "مفتوحة" : "Open",
-      defaultHint: ar
-        ? "لا يمكن حذفها: مساحة العمل الافتراضية تحمل البيانات من قبل وجود مساحات العمل. أعد تسميتها بدلًا من ذلك."
-        : "Can't be deleted: the default workspace holds the data from before workspaces. Rename it instead.",
-      workspaceDeleteNote: ar
-        ? "يمكن حذف مساحة العمل حين لا تبقى فيها مستودعات؛ وتذهب ميزاتها معها."
-        : "A workspace can be deleted once it has no repositories; its features go with it.",
-      newWorkspace: ar ? "مساحة عمل جديدة" : "New workspace",
+        ? "كل متتبّع يحفظ مستودعاته وبيئاته وميزاته، فلا تختلط فروع تطبيق بفروع آخر. الملفات الشخصية مشتركة. منتقي المشروع يفتح متتبّعًا؛ وعدد ما يحتاج انتباهًا ومشكلات المزامنة تشملها كلها."
+        : "Each tracker keeps its own repositories, environments and features, so one app's branches never mix with another's. Profiles are shared. The project picker opens a tracker; the attention count and sync problems cover them all.",
+      newTracker: ar ? "متتبّع جديد" : "New tracker",
       projectsGroup: ar ? "المشاريع" : "Projects",
       otherGroup: ar ? "أخرى" : "Other",
       projectRemoved: (name: string): string =>
@@ -3616,20 +3609,20 @@ export const MESSAGES = {
       unlinked: (name: string): string =>
         ar ? `فُك ربط المتتبع عن ${isolateName(name)}.` : `Tracker unlinked from ${name}.`,
       workspaceBusy: ar
-        ? "تغيير آخر لمساحة عمل أو بيئة ما زال جاريًا؛ أعد المحاولة."
-        : "Another workspace change or an environment write is still running; try again.",
+        ? "تغيير آخر لمتتبّع أو بيئة ما زال جاريًا؛ أعد المحاولة."
+        : "Another tracker change or an environment write is still running; try again.",
       workspaceCreated: (name: string): string =>
-        ar ? `أُنشئت مساحة العمل ${name}.` : `Workspace ${name} created.`,
+        ar ? `أُنشئ المتتبّع ${isolateName(name)}.` : `Tracker ${name} created.`,
       workspaceRenamed: (name: string): string =>
-        ar ? `أُعيدت تسمية مساحة العمل إلى ${name}.` : `Workspace renamed to ${name}.`,
+        ar ? `أُعيدت تسمية المتتبّع إلى ${isolateName(name)}.` : `Tracker renamed to ${name}.`,
       cantDelete: (
         name: string,
         block: { kind: "default" } | { kind: "repositories"; count: number },
       ): string => {
         if (block.kind === "default") {
           return ar
-            ? `لا يمكن حذف ${name}. مساحة العمل الافتراضية تحمل البيانات من قبل وجود مساحات العمل: أعد تسميتها، لكنها تبقى.`
-            : `${name} can't be deleted. The default workspace holds the data from before workspaces: rename it, but it stays.`;
+            ? `لا يمكن حذف ${name}. المتتبّع الافتراضي يحمل البيانات من قبل وجود المتتبّعات: أعد تسميته، لكنه يبقى.`
+            : `${name} can't be deleted. The default tracker holds the data from before trackers existed: rename it, but it stays.`;
         }
         if (ar) {
           const count = arabicCounted(
@@ -3648,23 +3641,23 @@ export const MESSAGES = {
         if (ar) {
           return features === 0
             ? `يحذف ${name} وبيئاتها. لا يُمَسّ GitHub.`
-            : `يحذف ${name} مع ${arabicCounted(features, "ميزة واحدة", "ميزتين", "ميزات", "ميزة")} وتجميعها وتعليقاتها وأهدافها في مساحة العمل هذه. يبقى سجل الإجراءات. لا يُمَسّ GitHub.`;
+            : `يحذف ${name} مع ${arabicCounted(features, "ميزة واحدة", "ميزتين", "ميزات", "ميزة")} وتجميعها وتعليقاتها وأهدافها في هذا المتتبّع. يبقى سجل الإجراءات. لا يُمَسّ GitHub.`;
         }
         return features === 0
           ? `Deletes ${name} and its environments. GitHub isn't touched.`
-          : `Deletes ${name} with ${enCount(features, "feature", "features")} and their grouping, holds and targets in this workspace. The action history stays. GitHub isn't touched.`;
+          : `Deletes ${name} with ${enCount(features, "feature", "features")} and their grouping, holds and targets in this tracker. The action history stays. GitHub isn't touched.`;
       },
-      deleteWorkspace: ar ? "احذف مساحة العمل" : "Delete workspace",
+      deleteWorkspace: ar ? "احذف المتتبّع" : "Delete tracker",
       workspaceDeleted: (name: string): string =>
-        ar ? `حُذفت مساحة العمل ${name}.` : `Workspace ${name} deleted.`,
+        ar ? `حُذف المتتبّع ${isolateName(name)}.` : `Tracker ${name} deleted.`,
       workspaceDeletedOpened: (name: string, fallback: string): string =>
         ar
-          ? `حُذفت مساحة العمل ${name}. ${fallback} مفتوحة الآن.`
-          : `Workspace ${name} deleted. ${fallback} is open now.`,
+          ? `حُذف المتتبّع ${isolateName(name)}. ${isolateName(fallback)} مفتوح الآن.`
+          : `Tracker ${name} deleted. ${fallback} is open now.`,
       workspaceDeletedOpenFailed: (name: string, error: string): string =>
         ar
-          ? `حُذفت مساحة العمل ${name}. تعذّر فتح الافتراضية: ${error}`
-          : `Workspace ${name} deleted. Opening the default failed: ${error}`,
+          ? `حُذف المتتبّع ${isolateName(name)}. تعذّر فتح الافتراضي: ${error}`
+          : `Tracker ${name} deleted. Opening the default failed: ${error}`,
     };
   },
   // The Tracker route (renderer/tracker-view.ts; PR Tracker port Task 11). English is PR Tracker's
@@ -3738,8 +3731,8 @@ export const MESSAGES = {
       syncFailed: ar ? "فشلت المزامنة" : "Sync failed",
       statusFailed: ar ? "تعذّرت قراءة حالة المزامنة" : "Couldn't read the sync status",
       loadFailed: ar
-        ? "تعذّرت قراءة مستودعات المتتبّع ومساحات العمل"
-        : "Couldn't read the tracker's repositories and workspaces",
+        ? "تعذّرت قراءة مستودعات المتتبّع ومتتبّعاته"
+        : "Couldn't read the tracker's repositories and trackers",
       problemsTitle: ar ? "تركت آخر مزامنة مشكلات" : "The last sync left problems",
       failedSummary: (failed: number, enabled: number): string =>
         ar
@@ -4318,7 +4311,7 @@ export const MESSAGES = {
         if (ar) return `لا يطابق هذا المرجع أيُّ ${word ?? isolateName(entity)}`;
         return `No ${word ?? entity} matches this ref`;
       },
-      workspace: ar ? "مساحة العمل" : "Workspace",
+      workspace: ar ? "المشروع" : "Project",
       notOpenWorkspace: ar
         ? "(ليست المفتوحة؛ يفتحها المبدّل في الشريط العلوي)"
         : "(not the one open; the switcher in the top bar opens it)",

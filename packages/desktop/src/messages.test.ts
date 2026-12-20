@@ -1203,6 +1203,41 @@ describe("trackerSettingsUi", () => {
     if (!SAME_IN_BOTH.has(key)) expect(read(ar)).not.toBe(read(en));
   });
 
+  // The Tracker UI says "project" and "tracker", never "workspace". Core's own error wording
+  // (`noEntityMatches`' entity table) is not one of these tables, so it keeps its word.
+  it("no Tracker UI string says 'workspace' in English", () => {
+    const flatten = (table: Record<string, unknown>, samples: Record<string, unknown[]>) =>
+      Object.entries(table).map(([key, entry]): [string, string] => {
+        const call = (args: unknown[]): unknown =>
+          typeof entry === "function" ? (entry as (...a: unknown[]) => unknown)(...args) : entry;
+        let value: unknown;
+        try {
+          value = call(samples[key] ?? ["x", "y", "z"]);
+        } catch {
+          // A helper that wants a list (not a string) as its first argument.
+          value = call([["x"], ["x"], ["x"]]);
+        }
+        return [key, typeof value === "object" ? JSON.stringify(value) : String(value)];
+      });
+    const settings = flatten(MESSAGES.trackerSettingsUi("en") as Record<string, unknown>, {
+      ...SAMPLES,
+      reloadFailed: ["environments"],
+    });
+    const route = flatten(MESSAGES.trackerRouteUi("en") as Record<string, unknown>, {
+      section: ["compare"],
+      stepTitle: ["connection"],
+      stepDescription: ["environments"],
+      failedSummary: [3, 5],
+      featureTitle: ["F-0042"],
+    });
+    const feature = flatten(MESSAGES.trackerFeatureScreenUi("en") as Record<string, unknown>, {});
+    // Allow-listed: none. (`noEntityMatches("workspace")` is a core token in, not a table value.)
+    const offenders = [...settings, ...route, ...feature]
+      .filter(([, text]) => /workspace/i.test(text))
+      .map(([key]) => key);
+    expect(offenders).toEqual([]);
+  });
+
   it("writes positions and numbered names in Arabic digits, as the counted strings do", () => {
     const T = MESSAGES.trackerSettingsUi("ar");
     expect(T.movedTo("dev", 2, 3)).toContain("٢");

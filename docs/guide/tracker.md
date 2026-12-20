@@ -1,6 +1,6 @@
 ---
 title: Tracker
-description: "Follow GitHub branches and pull requests across your repositories: set up profiles, repositories, environments and workspaces, and keep them synced."
+description: "Follow GitHub branches and pull requests across your repositories: set up a tracker for each Jarvis project, with its profiles, repositories and environments, and keep them synced."
 ---
 
 # Tracker
@@ -14,7 +14,7 @@ This first version sets up the data and keeps it in sync. The matrix, feature gr
 The Tracker is on by default, but it does nothing until you add a repository. The route shows the setup steps while there are none; **Open Tracker settings** takes you to **Settings → Tracker**. There are five steps:
 
 1. **Profile and token.** Add a profile under **Profiles**.
-2. **Repository.** Add a repository under **Repositories** and pick its profile.
+2. **Repository.** Add a repository under **Repositories** and pick its profile. For a Jarvis project, **Set up tracker** in **Settings → Projects** does this step for you; see [Projects and trackers](#projects-and-trackers).
 3. **Connection check.** Press **Test connection**. A repository syncs only after it passes.
 4. **Environment branches.** Add your environments, then say which branch holds each one in every repository.
 5. **First sync.** The first sync fetches the repository and its pull requests.
@@ -23,7 +23,7 @@ The Tracker keeps its settings in its own store, not in `jarvis.yaml`. Each card
 
 ## Profiles
 
-A profile is the GitHub account the Tracker uses for a repository: the GitHub login, the token, the SSH host and the commit identity. Add one for each GitHub account you use. Profiles are shared by every workspace.
+A profile is the GitHub account the Tracker uses for a repository: the GitHub login, the token, the SSH host and the commit identity. Add one for each GitHub account you use. Profiles are shared by every tracker.
 
 The token comes from one of two places:
 
@@ -54,15 +54,38 @@ Environments are the steps your branches are promoted through, for example `dev`
 
 After adding an environment, map it to a branch in each repository under **Environment branches**. A repository that has no branch for an environment shows **Not in this repo**.
 
-## Workspaces
+## Projects and trackers
 
-A workspace keeps its own repositories, environments and features, so one app's branches never mix with another's. Profiles are shared. Use **New workspace** to add one. The **Default** workspace can't be deleted, but you can rename it. Another workspace can be deleted once it has no repositories.
+A tracker keeps its own repositories, environments and features, so one app's branches never mix with another's. Profiles are shared. Each tracker can be linked to one of your Jarvis projects (the project's GitHub origin is the link, so renaming the project or moving its folder keeps it). A linked tracker shows the project's current name. A tracker with no link shows its own name and is grouped under **Other**; the **Default** tracker, and anything set up before projects had trackers, start there. If a linked project is later removed from `jarvis.yaml`, the tracker shows its stored name followed by "(project removed)".
+
+### From Settings → Projects
+
+Each project row has a tracker button. Which one you see depends on where the project's repository already is:
+
+- **Tracker**: a tracker is already linked to this project. The button opens it in Settings → Tracker.
+- **In X's tracker**: the project's repository is already tracked by the tracker linked to project X. The button opens X's tracker. A repository belongs to exactly one tracker, and Jarvis never moves it.
+- **Make this the project's tracker**: the repository is in a tracker that has no project (for example **Default**). The button links that tracker to this project and opens it.
+- **Set up tracker**: nothing tracks the repository yet. The button creates a tracker named after the project, links it and adds the project's repository, then opens it. A name that is already taken gets a suffix: `Shop (2)`. If you have one profile, set-up uses it; with several it asks which one (an SSH alias preselects its profile); with none it opens the profiles card first, with a note to add one.
+
+The button is disabled, with a tooltip saying why, when the project has no GitHub origin, when its origin isn't github.com or one of your profiles' SSH aliases, or when the row is new or renamed and not yet saved (**Save settings first**). Two projects with the same origin share one tracker; the first one in `jarvis.yaml` gives it the name.
+
+### In Settings → Tracker
+
+The page opens on one project's tracker. A **project picker** at the top lists linked projects first, then the **Other** trackers. Below it:
+
+- **Environments** and **Repositories** for the picked tracker. The repositories card lists your other Jarvis projects first when you add one; typing an owner and name still works for repositories that aren't Jarvis projects.
+- **Branches by environment**: a table of repository × environment showing the branch for each. A new tracker starts with `dev`, `uat` and `master`, and its branches empty until you set them.
+- **Link to project…** for an **Other** tracker, which lists the projects that have no tracker. **Link** confirms it. **Unlink** takes a linked tracker back to **Other**. The Default tracker can be linked and unlinked too.
+- **New tracker** adds an unlinked tracker.
+- **Delete tracker**. It is refused, with the reason beside the disabled button, for the Default tracker ("The default tracker can't be deleted") and while the tracker still has repositories ("Remove its 2 repos first"). Otherwise it deletes the tracker with its features, grouping, holds and targets; the action history stays and GitHub isn't touched.
+
+The global cards (profiles and tokens, sync, thresholds, branch rules and agent approvals) sit below a divider, because they apply to every tracker.
 
 ## The top bar
 
 The Tracker route has its own top bar:
 
-- **Workspace**: switch between workspaces.
+- **Project**: switch between projects. Linked projects come first, then the **Other** trackers. It is the same open tracker as in Settings → Tracker.
 - **Last sync**: when the last sync finished. Hover it to see each repository. Before the first one it says **Never synced**.
 - **Refresh**: run a sync now. While it runs, the button says **Refreshing…**. Pressing it again joins the sync that is running instead of starting a second one.
 - **Sync problems**: if the last sync left problems, a box under the bar lists them, one line per repository with the reason.

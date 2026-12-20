@@ -3330,7 +3330,7 @@ export function renderTrackerSettings(
     input.addEventListener("input", () => {
       wsUi.create = input.value;
     });
-    const label = el("label", "settings-tracker-caption", T.newWorkspace);
+    const label = el("label", "settings-tracker-caption", T.newTracker);
     label.htmlFor = input.id;
     const submit = makeButton(`+ ${T.create}`, () => {}, {
       kind: "primary",

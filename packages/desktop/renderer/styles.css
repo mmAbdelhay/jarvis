@@ -10124,7 +10124,7 @@ button.todos-tw:hover { color: var(--text); }
 .settings-tracker-card { display: flex; flex-direction: column; gap: var(--s2); align-self: stretch; max-width: 680px; padding: var(--s3) var(--s4); border: 1px solid var(--hairline-soft); border-radius: var(--r-panel); background: var(--surface-raised); }
 .settings-tracker-card h4 { margin: 0; font-size: 14px; font-weight: 700; color: var(--text); }
 .settings-tracker-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }
-.settings-tracker-head .spacer, .settings-tracker-env-row .spacer, .settings-tracker-workspace .spacer { flex: 1; }
+.settings-tracker-head .spacer, .settings-tracker-env-row .spacer { flex: 1; }
 .settings-tracker-field { display: flex; flex-direction: column; gap: var(--s1); }
 .settings-tracker-caption { font-size: 13px; font-weight: 600; color: var(--text); }
 .settings-tracker-box { display: flex; align-items: center; gap: var(--s2); }
@@ -10140,7 +10140,7 @@ button.todos-tw:hover { color: var(--text); }
 .settings-tracker-warn { margin: 0; font-size: 12px; font-weight: 600; color: var(--warn-text); }
 .settings-tracker-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }
 .settings-tracker-list { display: flex; flex-direction: column; gap: var(--s1); margin: 0; padding: 0; border: 0; }
-.settings-tracker-list ul, .settings-tracker-gh-list, .settings-tracker-parts, .settings-tracker-envs, .settings-tracker-workspaces { display: flex; flex-direction: column; gap: var(--s1); margin: 0; padding: 0; list-style: none; }
+.settings-tracker-list ul, .settings-tracker-gh-list, .settings-tracker-parts, .settings-tracker-envs { display: flex; flex-direction: column; gap: var(--s1); margin: 0; padding: 0; list-style: none; }
 .settings-tracker-legend { margin: 0; font-size: 13px; font-weight: 600; color: var(--text); }
 .settings-tracker-list-row, .settings-tracker-branch-row, .settings-tracker-radio-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }
 .settings-tracker-list-row .settings-tracker-error, .settings-tracker-branch-row .settings-tracker-error { flex-basis: 100%; }
@@ -10161,9 +10161,8 @@ button.todos-tw:hover { color: var(--text); }
 .settings-tracker-parts li { font-size: 13px; color: var(--text); }
 .settings-tracker-part-ok .settings-tracker-mark { color: var(--good); }
 .settings-tracker-part-bad .settings-tracker-mark { color: var(--bad); }
-.settings-tracker-env-row, .settings-tracker-workspace { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); padding: var(--s2) 0; border-block-end: 1px solid var(--hairline-soft); }
+.settings-tracker-env-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); padding: var(--s2) 0; border-block-end: 1px solid var(--hairline-soft); }
 .settings-tracker-env-row .settings-tracker-status { flex-basis: 100%; }
-.settings-tracker-workspace .settings-note { flex-basis: 100%; }
 .settings-tracker-pos { min-width: 1.5rem; font-variant-numeric: tabular-nums; color: var(--text-muted); }
 .settings-tracker-swatch { width: 12px; height: 12px; border: 1px solid var(--border); border-radius: 999px; }
 .settings-tracker-inline-form { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }

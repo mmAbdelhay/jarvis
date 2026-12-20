@@ -2220,7 +2220,7 @@ describe("the workspace line", () => {
     });
 
     expect(text(testid("feature-workspace"))).toBe(
-      "Workspace Shop (not the one open; the switcher in the top bar opens it)",
+      "Project Shop (not the one open; the switcher in the top bar opens it)",
     );
     // A feature of another workspace lists its own workspace's environments, from its status.
     expect(byTestId("hold-row").map((row) => row.dataset.environment)).toEqual([

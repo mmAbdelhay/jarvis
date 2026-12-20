@@ -1408,7 +1408,7 @@ describe("Repositories", () => {
       environments: { "ws-1": [], "ws-2": [{ workspaceId: "ws-2", name: "prod", order: 0 }] },
     });
     expect(text(part("repositories"))).toContain("No repositories yet");
-    expect(text(part("repositories"))).toContain("Workspace Shop");
+    expect(text(part("repositories"))).toContain("Tracker Shop");
   });
 });
 
@@ -1769,26 +1769,26 @@ describe("Project picker", () => {
 
   it("creates a workspace and lists it, and shows core's refusal of a name", async () => {
     const { api } = await mount();
-    type(control(part("workspaces"), "New workspace"), "Ops");
+    type(control(part("workspaces"), "New tracker"), "Ops");
     button(part("workspaces"), "+ Create").click();
     await flush();
     expect(api.trackerCreateWorkspace).toHaveBeenCalledWith("Ops");
     expect(optionTexts()).toContain("Ops");
-    expect(control(part("workspaces"), "New workspace").value).toBe("");
+    expect(control(part("workspaces"), "New tracker").value).toBe("");
     expect(text(part("workspaces").querySelector('[data-role="announcement"]'))).toBe(
-      "Workspace Ops created.",
+      "Tracker Ops created.",
     );
 
     api.trackerCreateWorkspace.mockResolvedValueOnce(
       fail({ kind: "conflict", message: "A workspace named Ops already exists" }),
     );
-    type(control(part("workspaces"), "New workspace"), "ops");
+    type(control(part("workspaces"), "New tracker"), "ops");
     button(part("workspaces"), "+ Create").click();
     await flush();
     expect(text(part("workspaces").querySelector('[data-testid="workspaces-error"]'))).toBe(
       "A workspace named Ops already exists",
     );
-    expect(control(part("workspaces"), "New workspace").value).toBe("ops");
+    expect(control(part("workspaces"), "New tracker").value).toBe("ops");
   });
 
   it("renames the open unlinked tracker, the default too, and not a linked one", async () => {
@@ -1813,12 +1813,12 @@ describe("Project picker", () => {
     await flush();
     expect(text(dialog())).toContain("Delete Shop?");
     expect(text(dialog())).toContain(
-      "Deletes Shop with 2 features and their grouping, holds and targets in this workspace. The action history stays. GitHub isn't touched.",
+      "Deletes Shop with 2 features and their grouping, holds and targets in this tracker. The action history stays. GitHub isn't touched.",
     );
-    expect(button(dialog(), "Delete workspace").classList.contains("settings-add--danger")).toBe(
+    expect(button(dialog(), "Delete tracker").classList.contains("settings-add--danger")).toBe(
       true,
     );
-    button(dialog(), "Delete workspace").click();
+    button(dialog(), "Delete tracker").click();
     await flush();
     expect(api.trackerDeleteWorkspace).toHaveBeenCalledWith("ws-2");
   });
@@ -1836,12 +1836,12 @@ describe("Project picker", () => {
     const { api } = await mount(TWO);
     button(part("workspaces"), "Delete tracker").click();
     await flush();
-    button(dialog(), "Delete workspace").click();
+    button(dialog(), "Delete tracker").click();
     await flush();
     expect(api.trackerDeleteWorkspace).toHaveBeenCalledWith("ws-2");
     expect(api.trackerUpdateSettings).toHaveBeenCalledWith({ openWorkspaceId: null });
     expect(text(part("workspaces").querySelector('[data-role="announcement"]'))).toBe(
-      "Workspace Shop deleted. Default is open now.",
+      "Tracker Shop deleted. Default is open now.",
     );
   });
 });
@@ -1941,10 +1941,10 @@ describe("Fix round", () => {
       type(control(profileCard("home"), "Paste a token"), "ghp_abc");
       button(profileCard("home"), "Save token").click();
       await flush();
-      control(part("workspaces"), "New workspace").focus();
+      control(part("workspaces"), "New tracker").focus();
       slow.release(ok(undefined));
       await flush();
-      expect(document.activeElement).toBe(control(part("workspaces"), "New workspace"));
+      expect(document.activeElement).toBe(control(part("workspaces"), "New tracker"));
     });
   });
 
@@ -2034,7 +2034,7 @@ describe("Fix round", () => {
       // Other parts follow the push.
       expect(text(part("workspaces"))).toContain("Ops");
       // Once focus leaves, the held part catches up.
-      control(part("workspaces"), "New workspace").focus();
+      control(part("workspaces"), "New tracker").focus();
       await flush();
       expect(text(part("profiles"))).toContain("octo-home");
       expect(control(part("profiles"), "Label").value).toBe("half");
@@ -2042,7 +2042,7 @@ describe("Fix round", () => {
 
     it("leaves parts whose data did not change alone", async () => {
       const { store, push } = await mount();
-      const before = control(part("workspaces"), "New workspace");
+      const before = control(part("workspaces"), "New tracker");
       store.profiles.push({ ...PASTED });
       push();
       await flush();
