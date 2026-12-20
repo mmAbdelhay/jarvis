@@ -350,12 +350,12 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
   }
 
   /** Not per poll: collabProjects runs git for every project. A failure keeps the last list. */
-  async function loadProjects(): Promise<void> {
-    if (api.collabProjects === undefined) return;
+  async function readProjects(): Promise<ProjectRef[] | undefined> {
+    if (api.collabProjects === undefined) return undefined;
     try {
-      projects = await api.collabProjects();
+      return await api.collabProjects();
     } catch {
-      // The list read last stands.
+      return undefined; // The list read last stands.
     }
   }
 
@@ -381,16 +381,21 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
               : api.trackerListEnvironments(open.id),
           )
         : undefined;
+    // Read before the seq check, committed after it: an overtaken pass leaves the flag and the
+    // signature for the newer one.
+    const signature = listed.ok
+      ? JSON.stringify(listed.value.map(({ id, projectKey }) => [id, projectKey]))
+      : undefined;
+    const wantProjects =
+      signature !== undefined && (projectsStale || signature !== projectsSignature);
+    const readList = wantProjects ? await readProjects() : undefined;
     if (seq !== restSeq) return;
     restLoaded = true;
     if (listed.ok) workspaces = listed.value;
-    if (listed.ok) {
-      const signature = JSON.stringify(workspaces.map(({ id, projectKey }) => [id, projectKey]));
-      if (projectsStale || signature !== projectsSignature) {
-        projectsStale = false;
-        projectsSignature = signature;
-        await loadProjects();
-      }
+    if (wantProjects) {
+      projectsStale = false;
+      projectsSignature = signature;
+      if (readList !== undefined) projects = readList;
     }
     if (read.ok) settings = read.value;
     if (repos.ok) repositories = repos.value;
@@ -438,7 +443,6 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
       return reloading;
     }
     reloadsStarted += 1;
-    projectsStale = true;
     reloading = (async () => {
       // Screens mounted by this pass's render read on their own when they are made.
       const before = [...mountedScreens()];
@@ -996,7 +1000,11 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
   };
 
   return {
-    refresh: reload,
+    // The route shown again: the one reload that re-reads the projects (a push or a write doesn't).
+    refresh: () => {
+      projectsStale = true;
+      return reload();
+    },
     showFeature: (ref) => showRoute({ screen: "feature", ref }),
     route: () => cloneRoute(route),
   };

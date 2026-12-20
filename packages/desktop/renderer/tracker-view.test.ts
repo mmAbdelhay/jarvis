@@ -763,6 +763,50 @@ describe("Tracker route — workspace switcher", () => {
       expect(api.collabProjects).toHaveBeenCalledTimes(1);
     });
 
+    it("re-reads the projects when a workspace gains a link", async () => {
+      vi.useFakeTimers();
+      const api = fakeApi({ workspaces: ok([DEFAULT, { id: "ws-api", name: "api" }]) });
+      await start(api);
+      expect(api.collabProjects).toHaveBeenCalledTimes(1);
+      api.state.workspaces = ok([DEFAULT, LINKED]);
+      api.state.sync = ok([
+        overview({ status: { lastAttemptAt: "2026-12-09T00:00:00Z" } } as never),
+      ]);
+      await vi.advanceTimersByTimeAsync(SYNC_POLL_INTERVAL_MS);
+      expect(api.collabProjects).toHaveBeenCalledTimes(2);
+    });
+
+    it("doesn't re-read the projects on a tracker:changed push", async () => {
+      const api = fakeApi({ workspaces: ok([DEFAULT, LINKED]) });
+      await start(api);
+      api.changed();
+      await flush();
+      expect(api.trackerListWorkspaces.mock.calls.length).toBeGreaterThan(1);
+      expect(api.collabProjects).toHaveBeenCalledTimes(1);
+    });
+
+    it("lets a newer load's results stand when an older projects read finishes last", async () => {
+      vi.useFakeTimers();
+      const api = fakeApi({ workspaces: ok([DEFAULT, { id: "ws-api", name: "api" }]) });
+      const { view } = await start(api);
+      let finishOld: (v: never) => void = () => {};
+      api.collabProjects.mockImplementationOnce(() => new Promise((r) => (finishOld = r)));
+      // A: a poll that sees a sync and a new link, stuck on the projects read.
+      api.state.workspaces = ok([DEFAULT, LINKED]);
+      api.state.sync = ok([
+        overview({ status: { lastAttemptAt: "2026-12-09T00:00:00Z" } } as never),
+      ]);
+      await vi.advanceTimersByTimeAsync(SYNC_POLL_INTERVAL_MS);
+      // B: the route shown again, with a newer workspace list and a renamed project.
+      api.state.workspaces = ok([DEFAULT, LINKED, { id: "ws-new", name: "New" }]);
+      api.collabProjects.mockResolvedValue(project("Newer"));
+      await view.refresh();
+      await flush();
+      finishOld([] as never);
+      await flush();
+      expect(optionTexts()).toEqual(["Newer", "Default", "New"]);
+    });
+
     it("shows a renamed project's new name after the route is shown again", async () => {
       const api = fakeApi({ workspaces: ok([DEFAULT, LINKED]) });
       api.collabProjects.mockResolvedValueOnce(project("API Server"));
