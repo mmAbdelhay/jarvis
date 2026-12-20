@@ -1,6 +1,7 @@
 import type * as Tracker from "@jarvis/core/tracker";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { trackerOptions, type ProjectRef } from "./project-trackers.js";
 import { detectLanguage } from "./format.js";
 import { createActionHub } from "./tracker/action-hub.js";
 import { icon } from "./tracker/icons.js";
@@ -36,57 +37,58 @@ import { currentView, onViewChange, type ViewName } from "./views.js";
 // core's messages come from the store and GitHub: no innerHTML anywhere in this file — every
 // string goes in through textContent.
 
-export type TrackerViewApi = Pick<
-  RendererApi,
-  | "trackerGetAllSyncStatus"
-  | "trackerListWorkspaces"
-  | "trackerGetSettings"
-  | "trackerUpdateSettings"
-  | "trackerListRepositories"
-  | "trackerCountNeedsAttention"
-  | "trackerRefresh"
-  // The screens' reads (tracker/*.ts).
-  | "trackerListEnvironments"
-  | "trackerListNeedsAttention"
-  | "trackerGetMatrix"
-  | "trackerGetMatrixSnapshot"
-  // The feature page's reads and writes (tracker/feature.ts).
-  | "trackerGetFeature"
-  | "trackerGetFeatureStatus"
-  | "trackerUpdateFeature"
-  | "trackerLink"
-  | "trackerUnlink"
-  | "trackerAcceptSuggestion"
-  | "trackerDismissSuggestion"
-  | "trackerArchiveFeature"
-  | "trackerSetHold"
-  | "trackerReleaseHold"
-  | "trackerListUnassigned"
-  // Needs attention and Unassigned (tracker/attention.ts, tracker/unassigned.ts).
-  | "trackerCreateFeature"
-  // Compare and Cleanup (tracker/compare.ts, tracker/cleanup.ts).
-  | "trackerCompareEnvironments"
-  | "trackerListCleanup"
-  | "onTrackerChanged"
-  // P4: the approval queue, the plan dialog, the conflicts and the notification click.
-  | "trackerListActions"
-  | "trackerGetAction"
-  | "trackerGetPlan"
-  | "trackerPlanAction"
-  | "trackerConfirmPlan"
-  | "trackerApproveAction"
-  | "trackerOverrideGuard"
-  | "trackerRejectAction"
-  | "trackerListConflictDetails"
-  | "trackerAbortConflict"
-  | "trackerListActivity"
-  // P4 T6: Cleanup's deletion checks and the deleted branches (Cleanup, the activity log).
-  | "trackerCheckBranchDeletions"
-  | "trackerListDeletedBranches"
-  | "trackerTakeOpenApproval"
-  | "onTrackerActionChanged"
-  | "onTrackerOpenApproval"
->;
+export type TrackerViewApi = Partial<Pick<RendererApi, "collabProjects">> &
+  Pick<
+    RendererApi,
+    | "trackerGetAllSyncStatus"
+    | "trackerListWorkspaces"
+    | "trackerGetSettings"
+    | "trackerUpdateSettings"
+    | "trackerListRepositories"
+    | "trackerCountNeedsAttention"
+    | "trackerRefresh"
+    // The screens' reads (tracker/*.ts).
+    | "trackerListEnvironments"
+    | "trackerListNeedsAttention"
+    | "trackerGetMatrix"
+    | "trackerGetMatrixSnapshot"
+    // The feature page's reads and writes (tracker/feature.ts).
+    | "trackerGetFeature"
+    | "trackerGetFeatureStatus"
+    | "trackerUpdateFeature"
+    | "trackerLink"
+    | "trackerUnlink"
+    | "trackerAcceptSuggestion"
+    | "trackerDismissSuggestion"
+    | "trackerArchiveFeature"
+    | "trackerSetHold"
+    | "trackerReleaseHold"
+    | "trackerListUnassigned"
+    // Needs attention and Unassigned (tracker/attention.ts, tracker/unassigned.ts).
+    | "trackerCreateFeature"
+    // Compare and Cleanup (tracker/compare.ts, tracker/cleanup.ts).
+    | "trackerCompareEnvironments"
+    | "trackerListCleanup"
+    | "onTrackerChanged"
+    // P4: the approval queue, the plan dialog, the conflicts and the notification click.
+    | "trackerListActions"
+    | "trackerGetAction"
+    | "trackerGetPlan"
+    | "trackerPlanAction"
+    | "trackerConfirmPlan"
+    | "trackerApproveAction"
+    | "trackerOverrideGuard"
+    | "trackerRejectAction"
+    | "trackerListConflictDetails"
+    | "trackerAbortConflict"
+    | "trackerListActivity"
+    // P4 T6: Cleanup's deletion checks and the deleted branches (Cleanup, the activity log).
+    | "trackerCheckBranchDeletions"
+    | "trackerListDeletedBranches"
+    | "trackerTakeOpenApproval"
+    | "onTrackerActionChanged"
+    | "onTrackerOpenApproval"
+  >;
 
 export type TrackerViewDeps = {
   api: TrackerViewApi;
@@ -204,6 +206,12 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
   let syncError: string | undefined;
   let syncLoaded = false;
   let workspaces: Tracker.Workspace[] = [];
+  /** Undefined until read: trackers then keep their stored names and are never "removed". */
+  let projects: ProjectRef[] | undefined;
+  /** The workspaces' ids and links when the projects were last read. */
+  let projectsSignature: string | undefined;
+  /** Set by a reload (the route shown again): the next loadRest reads the projects. */
+  let projectsStale = false;
   let settings: Tracker.AppSettings | undefined;
   /** Undefined until read: an unread list is not "no repos". */
   let repositories: Tracker.Repository[] | undefined;
@@ -257,7 +265,8 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
   const workspaceOf = (repositoryId: string): string | undefined => {
     if (workspaces.length < 2) return undefined;
     const workspaceId = repositories?.find(({ id }) => id === repositoryId)?.workspaceId;
-    return workspaces.find(({ id }) => id === workspaceId)?.name;
+    return trackerOptions(workspaces, projects).find((option) => option.workspaceId === workspaceId)
+      ?.label;
   };
 
   // ISO 8601 strings in UTC compare correctly as text.
@@ -340,6 +349,16 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
     return true;
   }
 
+  /** Not per poll: collabProjects runs git for every project. A failure keeps the last list. */
+  async function loadProjects(): Promise<void> {
+    if (api.collabProjects === undefined) return;
+    try {
+      projects = await api.collabProjects();
+    } catch {
+      // The list read last stands.
+    }
+  }
+
   /** What a sync or a write can change beside the sync status. */
   async function loadRest(): Promise<void> {
     const seq = ++restSeq;
@@ -365,6 +384,14 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
     if (seq !== restSeq) return;
     restLoaded = true;
     if (listed.ok) workspaces = listed.value;
+    if (listed.ok) {
+      const signature = JSON.stringify(workspaces.map(({ id, projectKey }) => [id, projectKey]));
+      if (projectsStale || signature !== projectsSignature) {
+        projectsStale = false;
+        projectsSignature = signature;
+        await loadProjects();
+      }
+    }
     if (read.ok) settings = read.value;
     if (repos.ok) repositories = repos.value;
     const failure = [listed, read, repos].find((result) => !result.ok);
@@ -411,6 +438,7 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
       return reloading;
     }
     reloadsStarted += 1;
+    projectsStale = true;
     reloading = (async () => {
       // Screens mounted by this pass's render read on their own when they are made.
       const before = [...mountedScreens()];
@@ -515,17 +543,38 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
 
   function renderSwitcher(): void {
     switcher.hidden = workspaces.length === 0;
-    const nextOptions = JSON.stringify(workspaces.map(({ id, name }) => [id, name]));
+    const choices = trackerOptions(workspaces, projects);
+    const nextOptions = JSON.stringify(
+      choices.map(({ workspaceId, label, group, projectRemoved }) => [
+        workspaceId,
+        label,
+        group,
+        projectRemoved,
+      ]),
+    );
     const open = openWorkspace()?.id ?? "";
     if (nextOptions !== optionsKey) {
       optionsKey = nextOptions;
       openKey = undefined;
-      const options = workspaces.map((workspace) => {
-        const option = el("option", undefined, workspace.name);
-        option.value = workspace.id;
-        return option;
+      const groups = (["projects", "other"] as const).flatMap((group) => {
+        const members = choices.filter((choice) => choice.group === group);
+        if (members.length === 0) return [];
+        const optgroup = document.createElement("optgroup");
+        optgroup.label = group === "projects" ? T.projectsGroup : T.otherGroup;
+        optgroup.append(
+          ...members.map((choice) => {
+            const option = el(
+              "option",
+              undefined,
+              choice.projectRemoved ? T.projectRemoved(choice.label) : choice.label,
+            );
+            option.value = choice.workspaceId;
+            return option;
+          }),
+        );
+        return [optgroup];
       });
-      select.replaceChildren(...options);
+      select.replaceChildren(...groups);
     }
     if (open !== openKey) {
       openKey = open;

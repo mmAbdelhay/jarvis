@@ -1306,6 +1306,14 @@ describe("trackerRouteUi", () => {
     expect(read(ar)).not.toBe(read(en));
   });
 
+  it("names the switcher by project and isolates a removed project's name", () => {
+    expect(MESSAGES.trackerRouteUi("en").workspace).toBe("Project");
+    expect(MESSAGES.trackerRouteUi("en").acrossWorkspaces).toBe("Across every project");
+    expect(MESSAGES.trackerRouteUi("ar").projectRemoved("api")).toBe(
+      "\u2068api\u2069 (أُزيل المشروع)",
+    );
+  });
+
   it("keeps PR Tracker's English wording", () => {
     const T = MESSAGES.trackerRouteUi("en");
     expect(T.failedSummary(1, 3)).toBe("1 of 3 repos failed to sync");

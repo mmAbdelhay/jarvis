@@ -175,6 +175,7 @@ function fakeApi(over: Partial<State> = {}) {
         }),
     ),
     trackerListCleanup: vi.fn<TrackerViewApi["trackerListCleanup"]>(async () => ok([])),
+    collabProjects: vi.fn<NonNullable<TrackerViewApi["collabProjects"]>>(async () => []),
     onTrackerChanged: vi.fn<TrackerViewApi["onTrackerChanged"]>((cb) => {
       changed = cb;
     }),
@@ -709,6 +710,69 @@ describe("Tracker route — workspace switcher", () => {
     const select = $("tracker-workspace") as HTMLSelectElement;
     expect([...select.options].map((o) => o.textContent)).toEqual(["Main", "Shop"]);
     expect(select.value).toBe(WS_SHOP.id);
+  });
+
+  describe("project switcher", () => {
+    const LINKED: Tracker.Workspace = {
+      id: "ws-api",
+      name: "api",
+      projectKey: "github.com/acme/api",
+    };
+    const DEFAULT: Tracker.Workspace = { id: "ws-default", name: "Default" };
+    const project = (name: string) => [{ name, key: "github.com/acme/api" }] as never;
+    const optionTexts = (): (string | null)[] =>
+      [...($("tracker-workspace") as HTMLSelectElement).options].map((o) => o.textContent);
+
+    it("labels the switcher Project and names linked trackers by project, Other last", async () => {
+      const api = fakeApi({ workspaces: ok([DEFAULT, LINKED]) });
+      api.collabProjects.mockResolvedValue(project("API Server"));
+      await start(api);
+      expect(text("tracker-workspace-label")).toBe("Project");
+      const select = $("tracker-workspace") as HTMLSelectElement;
+      expect([...select.querySelectorAll("optgroup")].map((g) => g.label)).toEqual([
+        "Projects",
+        "Other",
+      ]);
+      expect(optionTexts()).toEqual(["API Server", "Default"]);
+    });
+
+    it("keeps stored names, unmarked, when the projects can't be read", async () => {
+      const api = fakeApi({ workspaces: ok([DEFAULT, LINKED]) });
+      api.collabProjects.mockRejectedValue(new Error("no git"));
+      await start(api);
+      expect(optionTexts()).toEqual(["api", "Default"]);
+    });
+
+    it("marks a linked tracker whose project is gone, once the projects loaded", async () => {
+      const api = fakeApi({ workspaces: ok([DEFAULT, LINKED]) });
+      await start(api);
+      expect(optionTexts()).toEqual([T.projectRemoved("api"), "Default"]);
+    });
+
+    it("reads the projects once per workspace change, not per poll", async () => {
+      vi.useFakeTimers();
+      const api = fakeApi({ workspaces: ok([DEFAULT, LINKED]) });
+      await start(api);
+      expect(api.collabProjects).toHaveBeenCalledTimes(1);
+      for (let i = 0; i < 2; i += 1) {
+        api.state.sync = ok([
+          overview({ status: { lastAttemptAt: `2026-12-0${i + 1}T00:00:00Z` } } as never),
+        ]);
+        await vi.advanceTimersByTimeAsync(SYNC_POLL_INTERVAL_MS);
+      }
+      expect(api.collabProjects).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows a renamed project's new name after the route is shown again", async () => {
+      const api = fakeApi({ workspaces: ok([DEFAULT, LINKED]) });
+      api.collabProjects.mockResolvedValueOnce(project("API Server"));
+      const { view } = await start(api);
+      expect(optionTexts()).toEqual(["API Server", "Default"]);
+      api.collabProjects.mockResolvedValue(project("API"));
+      await view.refresh();
+      await flush();
+      expect(optionTexts()).toEqual(["API", "Default"]);
+    });
   });
 
   it("keeps its option nodes across a reload with the same workspaces", async () => {

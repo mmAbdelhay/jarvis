@@ -3721,7 +3721,11 @@ export const MESSAGES = {
     const pick = ([en, arabic]: [string, string]): string => (ar ? arabic : en);
     return {
       title: ar ? "المتتبّع" : "Tracker",
-      workspace: ar ? "مساحة العمل" : "Workspace",
+      workspace: ar ? "المشروع" : "Project",
+      projectsGroup: ar ? "المشاريع" : "Projects",
+      otherGroup: ar ? "أخرى" : "Other",
+      projectRemoved: (name: string): string =>
+        ar ? `${isolateName(name)} (أُزيل المشروع)` : `${name} (project removed)`,
       switchFailed: (message: string): string =>
         ar ? `تعذّر التبديل: ${message}` : `Couldn't switch: ${message}`,
       statusUnknown: ar ? "حالة المزامنة غير معروفة" : "Sync status unknown",
@@ -3758,7 +3762,7 @@ export const MESSAGES = {
         : "After this, the tracker syncs on its own every few minutes; the Refresh button in the top bar runs one any time.",
       openSettings: ar ? "افتح إعدادات المتتبّع" : "Open Tracker settings",
       // The top bar's attention badge (PT top-bar.vue); its count is attention-display's.
-      acrossWorkspaces: ar ? "عبر كل مساحات العمل" : "Across every workspace",
+      acrossWorkspaces: ar ? "عبر كل المشاريع" : "Across every project",
       attentionFailed: ar ? "تعذّر تحميل ما يحتاج إلى انتباه" : "Couldn't load what needs attention",
       /** The feature page's placeholder heading until the feature screen (P3 T3) lands. */
       featureTitle: (ref: string): string => (ar ? `الميزة ${ref}` : `Feature ${ref}`),
