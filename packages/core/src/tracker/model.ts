@@ -74,6 +74,20 @@ export interface GhAccount {
 export interface Workspace {
   id: string;
   name: string;
+  /** Home Jarvis project's origin key (`host/owner/name`, lowercase); absent when unlinked. */
+  projectKey?: string;
+}
+
+/** Sets up a tracker for a Jarvis project: a workspace linked to it, with the project's repo. */
+export interface ProjectTrackerSetUpInput {
+  projectKey: string;
+  projectName: string;
+  profileId?: string;
+}
+
+export interface ProjectTrackerSetUp {
+  workspace: Workspace;
+  repository: Repository;
 }
 
 /** What a workspace holds, for the delete dialog: merged-away features aren't counted. */

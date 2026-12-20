@@ -210,3 +210,29 @@ export const toConflictError = (error: unknown, messages: ConflictMessages): unk
   }
   return error;
 };
+
+/** The repo is already tracked, in another workspace than the one asked for. */
+export class RepositoryTrackedError extends ConflictError {
+  readonly workspaceId: string;
+  readonly workspaceName: string;
+
+  constructor(owner: string, name: string, workspaceId: string, workspaceName: string) {
+    super(`Repository ${owner}/${name} is already tracked in ${quoteForMessage(workspaceName)}.`);
+    this.name = "RepositoryTrackedError";
+    this.workspaceId = workspaceId;
+    this.workspaceName = workspaceName;
+  }
+}
+
+/** The Jarvis project is already linked to a workspace. */
+export class ProjectTrackerExistsError extends ConflictError {
+  readonly workspaceId: string;
+
+  constructor(projectKey: string, workspaceId: string, workspaceName: string) {
+    super(
+      `Project ${quoteForMessage(projectKey)} already has a tracker: ${quoteForMessage(workspaceName)}.`,
+    );
+    this.name = "ProjectTrackerExistsError";
+    this.workspaceId = workspaceId;
+  }
+}

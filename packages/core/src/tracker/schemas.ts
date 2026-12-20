@@ -648,3 +648,19 @@ export const actionOutcomeSchema = z.strictObject({
     ),
   ),
 });
+
+/** A Jarvis project's origin key: `host/owner/name`, lowercase. */
+export const projectKeySchema = z
+  .string()
+  .trim()
+  .min(1, { error: "Use a project key: host/owner/name, lowercase" })
+  .max(300, { error: "Use a project key: host/owner/name, lowercase" })
+  .regex(/^[a-z0-9._-]+(?:\/[a-z0-9._-]+){2,}$/u, {
+    error: "Use a project key: host/owner/name, lowercase",
+  });
+
+export const projectTrackerSetUpSchema = z.strictObject({
+  projectKey: projectKeySchema,
+  projectName: z.string().trim().min(1, { error: "Enter a project name" }).max(200),
+  profileId: entityIdSchema.exactOptional(),
+});

@@ -11,6 +11,7 @@ import { actionsMigration } from "./008-actions.js";
 import { actionConflictsMigration } from "./009-action-conflicts.js";
 import { statusSnapshotMigration } from "./010-status-snapshot.js";
 import { workspacesMigration } from "./011-workspaces.js";
+import { workspaceProjectMigration } from "./012-workspace-project.js";
 
 /** Every schema migration the tracker knows, in version order. */
 export const trackerMigrations: readonly Migration[] = [
@@ -25,4 +26,5 @@ export const trackerMigrations: readonly Migration[] = [
   actionConflictsMigration,
   statusSnapshotMigration,
   workspacesMigration,
+  workspaceProjectMigration,
 ];

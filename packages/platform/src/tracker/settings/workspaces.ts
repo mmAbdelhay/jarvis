@@ -8,6 +8,7 @@ import { inTransaction } from "./transaction.js";
 interface WorkspaceRow {
   id: string;
   name: string;
+  project_key: string | null;
 }
 
 /** A new workspace starts with the same environments as a new store. */
@@ -23,16 +24,20 @@ export const DEFAULT_WORKSPACE_SQL = "(SELECT id FROM workspaces ORDER BY positi
 export const featureWorkspaceSql = (featureColumn: string): string =>
   `(SELECT workspace_id FROM features WHERE features.id = ${featureColumn})`;
 
-const toWorkspace = (row: WorkspaceRow): Workspace => ({ id: row.id, name: row.name });
+const toWorkspace = (row: WorkspaceRow): Workspace => ({
+  id: row.id,
+  name: row.name,
+  ...(row.project_key === null ? {} : { projectKey: row.project_key }),
+});
 
 export const listWorkspaces = (database: DatabaseSync): Workspace[] =>
   database
-    .prepare("SELECT id, name FROM workspaces ORDER BY position")
+    .prepare("SELECT id, name, project_key FROM workspaces ORDER BY position")
     .all()
     .map((row) => toWorkspace(row as unknown as WorkspaceRow));
 
 export const getWorkspace = (database: DatabaseSync, id: string): Workspace | undefined => {
-  const row = database.prepare("SELECT id, name FROM workspaces WHERE id = ?").get(id);
+  const row = database.prepare("SELECT id, name, project_key FROM workspaces WHERE id = ?").get(id);
   return row === undefined ? undefined : toWorkspace(row as unknown as WorkspaceRow);
 };
 
@@ -41,7 +46,9 @@ export const findWorkspaceByName = (
   database: DatabaseSync,
   name: string,
 ): Workspace | undefined => {
-  const row = database.prepare("SELECT id, name FROM workspaces WHERE name = ?").get(name);
+  const row = database
+    .prepare("SELECT id, name, project_key FROM workspaces WHERE name = ?")
+    .get(name);
   return row === undefined ? undefined : toWorkspace(row as unknown as WorkspaceRow);
 };
 
@@ -64,7 +71,7 @@ export const insertWorkspace = (database: DatabaseSync, name: string): Workspace
     STARTING_ENVIRONMENTS.forEach((environment, i) => {
       insertEnvironment.run(id, environment, i + 1);
     });
-    return toWorkspace({ id, name });
+    return toWorkspace({ id, name, project_key: null });
   });
 
 export const renameWorkspace = (database: DatabaseSync, id: string, name: string): boolean =>

@@ -6,6 +6,8 @@ import {
   ChangeSetUnavailableError,
   ConflictError,
   EnvironmentBranchUnreadableError,
+  ProjectTrackerExistsError,
+  RepositoryTrackedError,
   SettingsValidationError,
   StoreNotFoundError,
   toConflictError,
@@ -109,5 +111,23 @@ describe("StoreNotFoundError", () => {
     const error = new StoreNotFoundError("/data/tracker.db");
     expect(error.message).toBe("No tracker store at /data/tracker.db.");
     expect(error.path).toBe("/data/tracker.db");
+  });
+});
+
+describe("RepositoryTrackedError", () => {
+  it("is a conflict that names the workspace holding the repo", () => {
+    const error = new RepositoryTrackedError("acme", "api", "ws-2", "Shop");
+    expect(error).toBeInstanceOf(ConflictError);
+    expect(error.workspaceId).toBe("ws-2");
+    expect(error.message).toBe('Repository acme/api is already tracked in "Shop".');
+  });
+});
+
+describe("ProjectTrackerExistsError", () => {
+  it("is a conflict that names the project's tracker", () => {
+    const error = new ProjectTrackerExistsError("github.com/acme/api", "ws-2", "Shop");
+    expect(error).toBeInstanceOf(ConflictError);
+    expect(error.workspaceId).toBe("ws-2");
+    expect(error.message).toBe('Project "github.com/acme/api" already has a tracker: "Shop".');
   });
 });
