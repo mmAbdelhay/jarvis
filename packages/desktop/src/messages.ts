@@ -2816,8 +2816,8 @@ export const MESSAGES = {
       noOrigin: ar ? "لا يوجد أصل GitHub لهذا المشروع" : "This project has no GitHub origin",
       notGithub: (host: string): string =>
         ar
-          ? `أصل هذا المشروع على ${isolateName(host)}، وهو ليس GitHub`
-          : `This project's origin is on ${host}, not GitHub`,
+          ? `أصل هذا المشروع على ${isolateName(host)}، وهو ليس GitHub. أضف ملفًا شخصيًا مضيف SSH فيه ${isolateName(host)}.`
+          : `This project's origin is on ${host}, not GitHub. Or add a profile whose SSH host is ${host}.`,
       unsaved: ar ? "احفظ الإعدادات أولًا" : "Save settings first",
       pickProfile: ar ? "ملف الحساب" : "Account profile",
       confirmSetUp: ar ? "إعداد" : "Set up",
@@ -2873,8 +2873,8 @@ export const MESSAGES = {
       workspaces: {
         en: "Project",
         ar: "المشروع",
-        enLower: "projects",
-        arLower: "المشاريع",
+        enLower: "trackers",
+        arLower: "المتتبّعات",
       },
     };
     const cardText: Record<
@@ -3284,8 +3284,8 @@ export const MESSAGES = {
           : `Tracker ${name}: the project picker at the top of this page picks another.`,
       addRepository: ar ? "أضف مستودعًا" : "Add a repository",
       needsProfile: ar
-        ? "المستودع يحتاج ملفًا شخصيًا أولًا: أضف واحدًا في «الملفات الشخصية» أعلاه."
-        : "A repository needs a profile first: add one under Profiles above.",
+        ? "المستودع يحتاج ملفًا شخصيًا أولًا: أضف واحدًا في «الإعدادات العامة ← الملفات الشخصية»."
+        : "A repository needs a profile first: add one under Global settings → Profiles.",
       repositoriesEmptyTitle: ar ? "لا مستودعات بعد" : "No repositories yet",
       repositoriesEmptyBody: ar
         ? "أضف كل مستودع GitHub تريد تتبّع فروعه."
@@ -4314,7 +4314,7 @@ export const MESSAGES = {
       },
       workspace: ar ? "المتتبّع" : "Tracker",
       notOpenWorkspace: ar
-        ? "(ليس المفتوح؛ يفتحها المبدّل في الشريط العلوي)"
+        ? "(ليس المفتوح؛ يفتحه المبدّل في الشريط العلوي)"
         : "(not the one open; the switcher in the top bar opens it)",
       environments: ar ? "البيئات" : "Environments",
       otherCopies: ar ? "نسخ أخرى" : "Other copies",

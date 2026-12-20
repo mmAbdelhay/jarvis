@@ -3192,20 +3192,22 @@ export function renderTrackerSettings(
     }
     const block = workspaceDeleteBlock(workspace.id, workspaces, contents.value);
     if (block !== null) {
-      wsUi.error = T.cantDelete(workspace.name, block);
+      wsUi.error = T.cantDelete(trackerLabel(workspace), block);
       render("workspaces");
       return;
     }
     const yes = await confirmDialog({
       part: "workspaces",
-      title: T.deleteWorkspaceTitle(workspace.name),
-      body: [T.deleteWorkspaceBody(workspace.name, contents.value.features)],
+      title: T.deleteWorkspaceTitle(trackerLabel(workspace)),
+      body: [T.deleteWorkspaceBody(trackerLabel(workspace), contents.value.features)],
       confirm: T.deleteWorkspace,
       destructive: true,
     });
     if (!yes) return;
     const wasOpen = openWorkspace()?.id === workspace.id;
     const fallback = workspaces[0];
+    const deletedLabel = trackerLabel(workspace);
+    const fallbackLabel = fallback === undefined ? "" : trackerLabel(fallback);
     await workspaceWrite(async () => {
       const result = await call(() => api.trackerDeleteWorkspace(workspace.id));
       if (!result.ok) {
@@ -3213,14 +3215,13 @@ export function renderTrackerSettings(
         return;
       }
       if (!wasOpen) {
-        announce("workspaces", T.workspaceDeleted(workspace.name));
+        announce("workspaces", T.workspaceDeleted(deletedLabel));
         return;
       }
       // The open one went: open the default (stored as null, PT workspace-display).
       const opened = await call(() => api.trackerUpdateSettings({ openWorkspaceId: null }));
-      if (opened.ok)
-        announce("workspaces", T.workspaceDeletedOpened(workspace.name, fallback?.name ?? ""));
-      else wsUi.error = T.workspaceDeletedOpenFailed(workspace.name, opened.error.message);
+      if (opened.ok) announce("workspaces", T.workspaceDeletedOpened(deletedLabel, fallbackLabel));
+      else wsUi.error = T.workspaceDeletedOpenFailed(deletedLabel, opened.error.message);
     });
   }
 

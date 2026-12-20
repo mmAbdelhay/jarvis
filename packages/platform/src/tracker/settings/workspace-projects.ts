@@ -20,7 +20,7 @@ import {
   insertRepository,
 } from "./repositories.js";
 import { inTransaction } from "./transaction.js";
-import { findWorkspaceByName, insertWorkspace } from "./workspaces.js";
+import { findWorkspaceByName, getWorkspace, insertWorkspace } from "./workspaces.js";
 
 /** Links a workspace to a Jarvis project, or with null clears the link. False for an unknown id. */
 export const setWorkspaceProject = (
@@ -150,14 +150,12 @@ export const setUpProjectTracker = (
 
     const holder = findRepositoryByOwnerAndName(database, owner, name);
     if (holder !== undefined) {
-      const holderWorkspace = database
-        .prepare("SELECT id, name FROM workspaces WHERE id = ?")
-        .get(holder.workspaceId);
+      const holderWorkspace = getWorkspace(database, holder.workspaceId);
       throw new RepositoryTrackedError(
         owner,
         name,
-        String(holderWorkspace?.id ?? holder.workspaceId),
-        String(holderWorkspace?.name ?? ""),
+        holder.workspaceId,
+        holderWorkspace?.name ?? holder.workspaceId,
       );
     }
 

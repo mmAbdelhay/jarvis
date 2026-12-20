@@ -1311,6 +1311,10 @@ describe("projectTrackerUi", () => {
     const T = MESSAGES.projectTrackerUi("ar");
     expect(T.inOther("API")).toContain("\u2068API\u2069");
     expect(T.notGithub("gitlab.com")).toContain("\u2068gitlab.com\u2069");
+    expect(T.notGithub("github-work")).toContain("SSH");
+    expect(MESSAGES.projectTrackerUi("en").notGithub("github-work")).toContain(
+      "add a profile whose SSH host is github-work",
+    );
     expect(T.addProfileFirst("api")).toContain("\u2068api\u2069");
   });
 });

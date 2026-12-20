@@ -24,8 +24,11 @@ describe("migration 012 (workspace project key)", () => {
   });
 
   afterEach(async () => {
-    database.close();
-    await rm(directory, { recursive: true, force: true });
+    try {
+      database?.close();
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   const insert = (id: string, position: number, key: string | null): void => {

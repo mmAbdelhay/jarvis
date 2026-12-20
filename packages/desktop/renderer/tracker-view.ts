@@ -262,11 +262,18 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
   const openWorkspace = (): Tracker.Workspace | undefined =>
     workspaces.find(({ id }) => id === settings?.openWorkspaceId) ?? workspaces[0];
 
+  /** A tracker's name as the switcher shows it, "(project removed)" marker included. */
+  const trackerLabelOf = (workspaceId: string | undefined): string | undefined => {
+    const option = trackerOptions(workspaces, projects).find(
+      (candidate) => candidate.workspaceId === workspaceId,
+    );
+    if (option === undefined) return undefined;
+    return option.projectRemoved ? T.projectRemoved(option.label) : option.label;
+  };
+
   const workspaceOf = (repositoryId: string): string | undefined => {
     if (workspaces.length < 2) return undefined;
-    const workspaceId = repositories?.find(({ id }) => id === repositoryId)?.workspaceId;
-    return trackerOptions(workspaces, projects).find((option) => option.workspaceId === workspaceId)
-      ?.label;
+    return trackerLabelOf(repositories?.find(({ id }) => id === repositoryId)?.workspaceId);
   };
 
   // ISO 8601 strings in UTC compare correctly as text.
@@ -713,6 +720,7 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
     },
     settings: () => snapshot,
     settingsError: () => settingsError,
+    trackerLabel: ({ id, name }) => trackerLabelOf(id) ?? name,
     reloadSettings: () => reload(),
   };
   /**

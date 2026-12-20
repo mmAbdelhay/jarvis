@@ -1614,6 +1614,23 @@ describe("Project picker", () => {
     expect(text(part("environments"))).toContain("Tracker API Server:");
   });
 
+  it("names a linked tracker by its project in the Delete tracker dialog", async () => {
+    const fake = fakeTracker({
+      ...LINKED,
+      workspaces: [
+        { id: "ws-1", name: "Default" },
+        { id: "ws-2", name: "Mobile", projectKey: "github.com/acme/api" },
+      ],
+    });
+    withProjects(fake);
+    renderTrackerSettings(root, fake.api, { language: "en" });
+    await flush();
+    button(part("workspaces"), "Delete tracker").click();
+    await flush();
+    expect(text(dialog())).toContain("API Server");
+    expect(text(dialog())).not.toContain("Mobile");
+  });
+
   it("labels a linked tracker whose project is gone '(project removed)'", async () => {
     await mount(LINKED);
     expect(optionTexts()).toContain("api (project removed)");

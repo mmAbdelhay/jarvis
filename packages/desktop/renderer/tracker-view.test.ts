@@ -400,6 +400,23 @@ describe("Tracker route — Last sync", () => {
     expect(rows[0]?.querySelector(".tracker-tip-repo")?.getAttribute("dir")).toBe("ltr");
   });
 
+  it("marks a removed project in the tooltip as the switcher does", async () => {
+    const linked: Tracker.Workspace = {
+      id: "ws-api",
+      name: "api",
+      projectKey: "github.com/acme/api",
+    };
+    const api = fakeApi({
+      workspaces: ok([WS_MAIN, linked]),
+      repositories: ok([repository({ id: "r2", label: "web", workspaceId: linked.id })]),
+      sync: ok([overview({ repositoryId: "r2", label: "web" })]),
+    });
+    await start(api);
+    expect([...$("tracker-sync-tip").querySelectorAll("li")][0]?.textContent).toContain(
+      `${T.projectRemoved("api")} ·`,
+    );
+  });
+
   it("leaves the workspace out of the tooltip with one workspace", async () => {
     const api = fakeApi();
     await start(api);

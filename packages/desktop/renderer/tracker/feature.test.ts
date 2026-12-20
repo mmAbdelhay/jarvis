@@ -171,7 +171,7 @@ function fakeSettings(fake: Fake) {
 
 let mounted: (TrackerScreen & { context: ScreenContext }) | undefined;
 
-type MountOptions = { language?: "ar" | "en" };
+type MountOptions = { language?: "ar" | "en"; trackerLabel?: ScreenContext["trackerLabel"] };
 
 async function mountFeature(
   reference = "F-0001",
@@ -193,6 +193,7 @@ async function mountFeature(
     navigate: vi.fn(),
     settings: () => view.state.snapshot,
     settingsError: () => view.state.error,
+    ...(options.trackerLabel === undefined ? {} : { trackerLabel: options.trackerLabel }),
     reloadSettings,
     replaceFeatureRef: vi.fn(),
     actions: emptyActionHub(),
@@ -2230,6 +2231,21 @@ describe("the workspace line", () => {
       "master",
       "sandbox",
     ]);
+  });
+
+  it("shows the project-derived name the switcher shows", async () => {
+    const shop: Tracker.Workspace = { id: "workspace-shop", name: "Stored", projectKey: "k" };
+    await mountFeature(
+      "F-0001",
+      {
+        trackerListWorkspaces: async () => ok([DEFAULT_WORKSPACE, shop]),
+        trackerGetFeature: async () => ok(richDetail({ workspaceId: "workspace-shop" })),
+      },
+      { trackerLabel: ({ id }) => (id === "workspace-shop" ? "Backend" : "x") },
+    );
+    expect(text(testid("feature-workspace"))).toBe(
+      "Tracker Backend (not the one open; the switcher in the top bar opens it)",
+    );
   });
 
   // A workspace name is the user's own text, in either script: isolated, with its own direction.

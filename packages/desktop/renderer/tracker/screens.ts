@@ -129,6 +129,8 @@ export type ScreenContext = {
   settings(): TrackerSettingsSnapshot | undefined;
   /** Why the view's last settings read failed; undefined once one worked. */
   settingsError(): TrackerError | undefined;
+  /** A tracker's name as the switcher shows it (its project's name); the view's own, optional in tests. */
+  trackerLabel?(workspace: { id: string; name: string }): string;
   /** A screen's "Try again" on the settings: the view reads again, then reloads every screen. */
   reloadSettings(): Promise<void>;
 };

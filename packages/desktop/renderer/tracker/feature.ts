@@ -683,12 +683,13 @@ export const createFeatureScreen: ScreenFactory = (context, route): TrackerScree
       return undefined;
     }
     const open = workspace.id === read.openWorkspaceId;
-    const key = JSON.stringify([workspace, open]);
+    const label = context.trackerLabel?.(workspace) ?? workspace.name;
+    const key = JSON.stringify([workspace, open, label]);
     if (key !== workspaceKey) {
       workspaceKey = key;
       workspaceLine.replaceChildren(
         document.createTextNode(`${F.workspace} `),
-        strongName(workspace.name),
+        strongName(label),
         ...(open ? [] : [document.createTextNode(` ${F.notOpenWorkspace}`)]),
       );
     }
