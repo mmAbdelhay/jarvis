@@ -254,6 +254,13 @@ function fakeTracker(seed: Seed = {}) {
       store.environments[workspace.id] = [];
       return ok(structuredClone(workspace));
     }),
+    trackerLinkWorkspaceProject: vi.fn(async (id: string, projectKey: string | null) => {
+      const workspace = store.workspaces.find((w) => w.id === id);
+      if (workspace === undefined) return fail({ kind: "not-found", message: "gone" });
+      if (projectKey === null) delete workspace.projectKey;
+      else workspace.projectKey = projectKey;
+      return ok(structuredClone(workspace));
+    }),
     trackerRenameWorkspace: vi.fn(async (id: string, name: string) => {
       const workspace = store.workspaces.find((w) => w.id === id);
       if (workspace === undefined) return fail({ kind: "not-found", message: "gone" });
@@ -1551,7 +1558,7 @@ describe("Environments", () => {
 // Workspaces (§4.15)
 // ---------------------------------------------------------------------------------------------
 
-describe("Workspaces", () => {
+describe("Project picker", () => {
   const TWO: Seed = {
     workspaces: [
       { id: "ws-1", name: "Default" },
@@ -1560,23 +1567,141 @@ describe("Workspaces", () => {
     settings: { openWorkspaceId: "ws-2" },
     environments: { "ws-1": [], "ws-2": [] },
   };
-  const row = (name: string): HTMLElement => {
-    const found = [...part("workspaces").querySelectorAll<HTMLElement>("li")].find(
-      (li) => li.getAttribute("data-workspace-name") === name,
-    );
-    if (found === undefined) throw new Error(`no workspace ${name}`);
+  const LINKED: Seed = {
+    ...TWO,
+    workspaces: [
+      { id: "ws-1", name: "Default" },
+      { id: "ws-2", name: "api", projectKey: "github.com/acme/api" },
+    ],
+  };
+  const picker = (): HTMLSelectElement => {
+    const found = part("workspaces").querySelector<HTMLSelectElement>('[data-k="ws:pick"]');
+    if (found === null) throw new Error("no picker");
     return found;
   };
+  const optionTexts = (): string[] => [...picker().options].map((o) => text(o));
+  const choose = (select: HTMLSelectElement, value: string): void => {
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  const withProjects = (fake: {
+    api: { collabProjects: { mockResolvedValue: (v: never) => void } };
+  }) =>
+    fake.api.collabProjects.mockResolvedValue([
+      { name: "API Server", key: "github.com/acme/api" },
+      { name: "Web", key: "github.com/acme/web" },
+    ] as never);
 
-  it("lists every workspace, marking the default and the open one; the default can't be deleted", async () => {
-    await mount(TWO);
-    expect(text(row("Default"))).toContain("Default");
-    expect(text(row("Shop"))).toContain("Open");
-    expect(hasButton(row("Default"), "Delete Default")).toBe(false);
-    expect(text(row("Default"))).toContain(
-      "Can't be deleted: the default workspace holds the data from before workspaces. Rename it instead.",
+  it("lists linked projects by their current name first, then Other", async () => {
+    const fake = fakeTracker(LINKED);
+    withProjects(fake);
+    renderTrackerSettings(root, fake.api, { language: "en" });
+    await flush();
+    expect([...picker().querySelectorAll("optgroup")].map((g) => g.label)).toEqual([
+      "Projects",
+      "Other",
+    ]);
+    expect(optionTexts()).toEqual(["API Server", "Default"]);
+  });
+
+  it("labels a linked tracker whose project is gone '(project removed)'", async () => {
+    await mount(LINKED);
+    expect(optionTexts()).toContain("api (project removed)");
+  });
+
+  it("picking another tracker stores it, null for the default", async () => {
+    const { api } = await mount(TWO);
+    choose(picker(), "ws-1");
+    await flush();
+    expect(api.trackerUpdateSettings).toHaveBeenLastCalledWith({ openWorkspaceId: null });
+    choose(picker(), "ws-2");
+    await flush();
+    expect(api.trackerUpdateSettings).toHaveBeenLastCalledWith({ openWorkspaceId: "ws-2" });
+  });
+
+  it("links an Other tracker to a project without one, and unlinks it", async () => {
+    const fake = fakeTracker({
+      ...TWO,
+      workspaces: [
+        { id: "ws-1", name: "Default", projectKey: "github.com/acme/web" },
+        { id: "ws-2", name: "Shop" },
+      ],
+    });
+    withProjects(fake);
+    renderTrackerSettings(root, fake.api, { language: "en" });
+    await flush();
+    button(part("workspaces"), "Link to project…").click();
+    await flush();
+    const list = control<HTMLSelectElement>(part("workspaces"), "Link to project…");
+    expect([...list.options].map((o) => o.value)).toEqual(["github.com/acme/api"]);
+    button(part("workspaces"), "Link").click();
+    await flush();
+    expect(fake.api.trackerLinkWorkspaceProject).toHaveBeenCalledWith(
+      "ws-2",
+      "github.com/acme/api",
     );
-    expect(hasButton(row("Shop"), "Delete Shop")).toBe(true);
+    expect(hasButton(part("workspaces"), "Link to project…")).toBe(false);
+    button(part("workspaces"), "Unlink").click();
+    await flush();
+    expect(fake.api.trackerLinkWorkspaceProject).toHaveBeenLastCalledWith("ws-2", null);
+  });
+
+  it("disables Delete tracker with 'Remove its 2 repos first', and for the default", async () => {
+    const { store } = await mount({
+      ...TWO,
+      repositories: [
+        { ...BACKEND, id: "r-2", workspaceId: "ws-2", label: "shop" },
+        { ...BACKEND, id: "r-3", workspaceId: "ws-2", label: "shop2" },
+      ],
+    });
+    expect(button(part("workspaces"), "Delete tracker").disabled).toBe(true);
+    expect(text(part("workspaces").querySelector('[data-testid="delete-reason"]'))).toBe(
+      "Remove its 2 repos first",
+    );
+    expect(store.workspaces).toHaveLength(2);
+  });
+
+  it("disables Delete tracker for the default", async () => {
+    await mount({ ...TWO, settings: {} });
+    expect(button(part("workspaces"), "Delete tracker").disabled).toBe(true);
+    expect(text(part("workspaces").querySelector('[data-testid="delete-reason"]'))).toBe(
+      "The default tracker can't be deleted",
+    );
+  });
+
+  it("shows the open tracker's branch table, '—' where not in the repo", async () => {
+    await mount({
+      repositories: [
+        {
+          ...BACKEND,
+          environments: [
+            { environment: "dev", branch: "develop" },
+            { environment: "master", branch: "main" },
+          ],
+        },
+      ],
+    });
+    const cells = [
+      ...part("repositories").querySelectorAll(".settings-tracker-branch-table tbody td"),
+    ].map((c) => text(c));
+    expect(cells).toEqual(["develop", "—", "main"]);
+  });
+
+  it("draws the tracker parts above a Global settings divider", async () => {
+    await mount();
+    expect(
+      [...root.querySelectorAll("[data-tracker-part]")].map((p) =>
+        p.getAttribute("data-tracker-part"),
+      ),
+    ).toEqual(["workspaces", "environments", "repositories", "profiles", "app"]);
+    const divider = root.querySelector(".settings-tracker-divider");
+    expect(text(divider)).toBe("Global settings");
+    expect(divider?.nextElementSibling).toBe(part("profiles"));
+  });
+
+  it("titles the first part 'Project'", async () => {
+    await mount();
+    expect(text(part("workspaces").querySelector("h3"))).toBe("Project");
   });
 
   it("open() stores the workspace as open, with null for the default, and focuses the heading", async () => {
@@ -1602,7 +1727,7 @@ describe("Workspaces", () => {
     button(part("workspaces"), "+ Create").click();
     await flush();
     expect(api.trackerCreateWorkspace).toHaveBeenCalledWith("Ops");
-    expect(text(row("Ops"))).toContain("Ops");
+    expect(optionTexts()).toContain("Ops");
     expect(control(part("workspaces"), "New workspace").value).toBe("");
     expect(text(part("workspaces").querySelector('[data-role="announcement"]'))).toBe(
       "Workspace Ops created.",
@@ -1620,21 +1745,25 @@ describe("Workspaces", () => {
     expect(control(part("workspaces"), "New workspace").value).toBe("ops");
   });
 
-  it("renames a workspace, the default too", async () => {
+  it("renames the open unlinked tracker, the default too, and not a linked one", async () => {
     const { api } = await mount();
-    button(row("Default"), "Rename Default").click();
+    button(part("workspaces"), "Rename Default").click();
     await flush();
     type(control(part("workspaces"), "New name for Default"), "Main");
     button(part("workspaces"), "Save").click();
     await flush();
     expect(api.trackerRenameWorkspace).toHaveBeenCalledWith("ws-1", "Main");
-    expect(text(row("Main"))).toContain("Main");
+    expect(optionTexts()).toContain("Main");
+    document.body.replaceChildren(root);
+    root.replaceChildren();
+    await mount(LINKED);
+    expect(hasButton(part("workspaces"), "Rename api")).toBe(false);
   });
 
   it("names what a delete removes, styles it destructive, and deletes on confirm", async () => {
-    const { api } = await mount({ ...TWO, settings: {} });
+    const { api } = await mount(TWO);
     api.trackerGetWorkspaceContents.mockResolvedValueOnce(ok({ repositories: 0, features: 2 }));
-    button(row("Shop"), "Delete Shop").click();
+    button(part("workspaces"), "Delete tracker").click();
     await flush();
     expect(text(dialog())).toContain("Delete Shop?");
     expect(text(dialog())).toContain(
@@ -1646,37 +1775,20 @@ describe("Workspaces", () => {
     button(dialog(), "Delete workspace").click();
     await flush();
     expect(api.trackerDeleteWorkspace).toHaveBeenCalledWith("ws-2");
-    expect(text(part("workspaces").querySelector('[data-role="announcement"]'))).toBe(
-      "Workspace Shop deleted.",
-    );
   });
 
   it("cancelling the dialog deletes nothing", async () => {
     const { api } = await mount(TWO);
-    button(row("Shop"), "Delete Shop").click();
+    button(part("workspaces"), "Delete tracker").click();
     await flush();
     button(dialog(), "Cancel").click();
     await flush();
     expect(api.trackerDeleteWorkspace).not.toHaveBeenCalled();
   });
 
-  it("refuses a workspace that still has repos, without a dialog", async () => {
-    const { api } = await mount({
-      ...TWO,
-      repositories: [BACKEND, { ...BACKEND, id: "r-2", workspaceId: "ws-2", label: "shop" }],
-    });
-    button(row("Shop"), "Delete Shop").click();
-    await flush();
-    expect(dialogOpen()).toBe(false);
-    expect(text(part("workspaces").querySelector('[data-testid="workspaces-error"]'))).toBe(
-      "Shop can't be deleted. It still has 1 repository: remove it in Settings → Repositories first.",
-    );
-    expect(api.trackerDeleteWorkspace).not.toHaveBeenCalled();
-  });
-
   it("deletes the open workspace, then opens the default", async () => {
     const { api } = await mount(TWO);
-    button(row("Shop"), "Delete Shop").click();
+    button(part("workspaces"), "Delete tracker").click();
     await flush();
     button(dialog(), "Delete workspace").click();
     await flush();
@@ -1831,6 +1943,7 @@ describe("Fix round", () => {
           { id: "ws-1", name: "Default" },
           { id: "ws-2", name: "Shop" },
         ],
+        settings: { openWorkspaceId: "ws-2" },
         environments: { "ws-1": [], "ws-2": [] },
       });
       button(part("workspaces"), "Rename Shop").click();

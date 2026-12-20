@@ -2871,8 +2871,8 @@ export const MESSAGES = {
         arLower: "البيئات",
       },
       workspaces: {
-        en: "Workspaces",
-        ar: "مساحات العمل",
+        en: "Project",
+        ar: "المشروع",
         enLower: "workspaces",
         arLower: "مساحات العمل",
       },
@@ -3592,6 +3592,29 @@ export const MESSAGES = {
         ? "يمكن حذف مساحة العمل حين لا تبقى فيها مستودعات؛ وتذهب ميزاتها معها."
         : "A workspace can be deleted once it has no repositories; its features go with it.",
       newWorkspace: ar ? "مساحة عمل جديدة" : "New workspace",
+      projectsGroup: ar ? "المشاريع" : "Projects",
+      otherGroup: ar ? "أخرى" : "Other",
+      projectRemoved: (name: string): string =>
+        ar ? `${isolateName(name)} (أُزيل المشروع)` : `${name} (project removed)`,
+      linkToProject: ar ? "اربط بمشروع…" : "Link to project…",
+      link: ar ? "اربط" : "Link",
+      unlink: ar ? "فك الربط" : "Unlink",
+      deleteTracker: ar ? "احذف المتتبع" : "Delete tracker",
+      cantDeleteReason: (
+        block: { kind: "default" } | { kind: "repositories"; count: number },
+      ): string => {
+        if (block.kind === "default")
+          return ar ? "لا يمكن حذف المتتبع الافتراضي" : "The default tracker can't be deleted";
+        return ar
+          ? `أزل ${arabicCounted(block.count, "مستودعه الواحد", "مستودعيه", "مستودعات", "مستودعًا")} أولًا`
+          : `Remove its ${enCount(block.count, "repo", "repos")} first`;
+      },
+      globalSettings: ar ? "الإعدادات العامة" : "Global settings",
+      branchTableTitle: ar ? "الفروع حسب البيئة" : "Branches by environment",
+      linked: (name: string): string =>
+        ar ? `رُبط المتتبع بالمشروع ${isolateName(name)}.` : `Tracker linked to ${name}.`,
+      unlinked: (name: string): string =>
+        ar ? `فُك ربط المتتبع عن ${isolateName(name)}.` : `Tracker unlinked from ${name}.`,
       workspaceBusy: ar
         ? "تغيير آخر لمساحة عمل أو بيئة ما زال جاريًا؛ أعد المحاولة."
         : "Another workspace change or an environment write is still running; try again.",

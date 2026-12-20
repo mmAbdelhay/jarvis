@@ -10167,6 +10167,12 @@ button.todos-tw:hover { color: var(--text); }
 .settings-tracker-pos { min-width: 1.5rem; font-variant-numeric: tabular-nums; color: var(--text-muted); }
 .settings-tracker-swatch { width: 12px; height: 12px; border: 1px solid var(--border); border-radius: 999px; }
 .settings-tracker-inline-form { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }
+.settings-tracker-divider { display: flex; flex-direction: column; gap: var(--s1); margin-block-start: var(--s3); padding-block-start: var(--s3); border-block-start: 2px solid var(--border); }
+.settings-tracker-branches { overflow-x: auto; }
+.settings-tracker-branch-table { border-collapse: collapse; font-size: 13px; color: var(--text); }
+.settings-tracker-branch-table caption { text-align: start; font-weight: 600; padding-block-end: var(--s1); }
+.settings-tracker-branch-table th, .settings-tracker-branch-table td { padding: var(--s1) var(--s2); text-align: start; border-block-end: 1px solid var(--hairline-soft); }
+.settings-tracker-branch-table thead th { color: var(--text-dim); font-weight: 600; }
 .settings-tracker-empty { display: flex; flex-direction: column; gap: var(--s1); align-self: stretch; max-width: 680px; padding: var(--s3) var(--s4); border: 1px dashed var(--border); border-radius: var(--r-panel); }
 .settings-tracker-alert { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); align-self: stretch; max-width: 680px; padding: var(--s2) var(--s3); font-size: 13px; color: var(--bad-text); border: 1px solid var(--bad); border-radius: var(--r-control); background: var(--bad-quiet); }
 .settings-tracker-scrim { position: fixed; inset: var(--topbar-h) 0 0 0; z-index: 60; align-items: flex-start; justify-content: center; padding-top: 72px; overflow-y: auto; background: var(--scrim); }

@@ -26,6 +26,13 @@ import type * as Tracker from "@jarvis/core/tracker";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { createModal } from "./collab-modal.js";
+import {
+  branchTable,
+  linkableProjects,
+  type ProjectRef,
+  trackerOptions,
+} from "./project-trackers.js";
+import { renderBranchTable, renderTrackerPicker } from "./settings-tracker-picker.js";
 import { onViewChange } from "./views.js";
 import {
   type ApprovalOverridesForm,
@@ -54,7 +61,6 @@ import {
   emptyRepositoryForm,
   formFromOverrides,
   formFromSettings,
-  isDefaultWorkspace,
   isFieldChanged,
   labelRow,
   listInOrder,
@@ -117,6 +123,7 @@ export type TrackerSettingsApi = Pick<
   | "trackerListWorkspaces"
   | "trackerCreateWorkspace"
   | "trackerRenameWorkspace"
+  | "trackerLinkWorkspaceProject"
   | "trackerGetWorkspaceContents"
   | "trackerDeleteWorkspace"
   | "trackerListEnvironments"
@@ -146,7 +153,7 @@ type Part = "app" | "profiles" | "repositories" | "environments" | "workspaces";
 type Loaded<T> = { value?: T; error?: string };
 type Status = { text: string; error: boolean } | undefined;
 
-const PARTS: readonly Part[] = ["app", "profiles", "repositories", "environments", "workspaces"];
+const PARTS: readonly Part[] = ["workspaces", "environments", "repositories", "profiles", "app"];
 
 // ----------------------------------------------------------------------------------------------
 // DOM helpers
@@ -462,7 +469,8 @@ export function renderTrackerSettings(
     sync: [] as Tracker.RepositorySyncOverview[],
     tokens: new Map<string, TokenStatus>(),
     checks: new Map<string, CheckState>(),
-    projects: [] as Array<{ name: string; key?: string }>,
+    /** undefined = never loaded (or no channel): a linked tracker then keeps its stored name. */
+    projects: undefined as ProjectRef[] | undefined,
   };
   const openWorkspace = (): Tracker.Workspace | undefined =>
     resolveOpenWorkspace(data.settings.value?.openWorkspaceId, data.workspaces.value ?? []);
@@ -522,6 +530,7 @@ export function renderTrackerSettings(
   const wsUi = {
     renaming: undefined as { id: string; name: string; value: string } | undefined,
     create: "",
+    linking: false,
     error: "",
     pending: false,
   };
@@ -550,7 +559,7 @@ export function renderTrackerSettings(
       case "environments":
         return envUi.add !== undefined || envUi.renaming !== undefined;
       case "workspaces":
-        return wsUi.renaming !== undefined || wsUi.create !== "";
+        return wsUi.renaming !== undefined || wsUi.create !== "" || wsUi.linking;
     }
   }
 
@@ -574,6 +583,7 @@ export function renderTrackerSettings(
     envUi.orderStatus = undefined;
     wsUi.renaming = undefined;
     wsUi.create = "";
+    wsUi.linking = false;
     wsUi.error = "";
     for (const region of announcers.values()) region.textContent = "";
     focusRequest = undefined;
@@ -633,11 +643,18 @@ export function renderTrackerSettings(
   /** Parts a pushed reload held back (focus in an open form); drawn once focus leaves. */
   const stale = new Set<Part>();
   const intro = el("p", "settings-note", T.intro);
+  const dividers: HTMLElement[] = [];
   const parts = PARTS.map((name) => {
     const wrap = el("div", "settings-tracker-part");
     wrap.dataset["trackerPart"] = name;
     const heading = el("h3", "settings-tracker-h", T.partTitle(name));
     heading.tabIndex = -1;
+    if (name === "profiles") {
+      // Everything above belongs to the open tracker; everything below is shared by all of them.
+      const divider = el("div", "settings-tracker-divider");
+      divider.append(el("h3", "settings-tracker-h", T.globalSettings));
+      dividers.push(divider);
+    }
     const region = el("p", "sr-only");
     region.setAttribute("role", "status");
     region.dataset["role"] = "announcement";
@@ -732,7 +749,15 @@ export function renderTrackerSettings(
     });
   };
 
-  host.replaceChildren(intro, ...parts, scrim);
+  const [divider] = dividers;
+  const profilesAt = PARTS.indexOf("profiles");
+  host.replaceChildren(
+    intro,
+    ...parts.slice(0, profilesAt),
+    ...(divider === undefined ? [] : [divider]),
+    ...parts.slice(profilesAt),
+    scrim,
+  );
 
   // --- rendering ------------------------------------------------------------------------------
   type FocusRequest = { part: Part; keys: string[]; scope?: () => Element | null };
@@ -794,7 +819,7 @@ export function renderTrackerSettings(
           envUi.orderStatus,
         ]);
       case "workspaces":
-        return JSON.stringify([data.workspaces, open]);
+        return JSON.stringify([data.workspaces, open, data.projects, data.repositories]);
     }
   };
   const drawn = new Map<Part, string>();
@@ -2259,6 +2284,15 @@ export function renderTrackerSettings(
     const state = loadState(data.repositories, "repositories");
     if (state !== "ready") return [...out, ...state];
     out.push(...reloadError("repositories", data.repositories.error));
+    if (open !== undefined && openRepositories().length > 0) {
+      out.push(
+        renderBranchTable(
+          branchTable(data.repositories.value ?? [], data.environments.value ?? [], open.id),
+          T,
+          el,
+        ),
+      );
+    }
     const profiles = data.profiles.value;
     const busy = repoUi.write !== undefined;
     const form = repoUi.form;
@@ -2485,7 +2519,7 @@ export function renderTrackerSettings(
       const f = state.form;
       if (state.kind === "add") {
         const suggestions = projectSuggestions(
-          data.projects,
+          data.projects ?? [],
           data.repositories.value ?? [],
           data.profiles.value ?? [],
         );
@@ -3175,6 +3209,37 @@ export function renderTrackerSettings(
     });
   }
 
+  /** Opens another tracker, stored as null for the first one (PT workspace-display). */
+  const pickTracker = (id: string): Promise<void> =>
+    workspaceWrite(async () => {
+      const first = data.workspaces.value?.[0]?.id;
+      wsUi.renaming = undefined;
+      wsUi.linking = false;
+      focus("ws:pick");
+      const result = await call(() =>
+        api.trackerUpdateSettings({ openWorkspaceId: id === first ? null : id }),
+      );
+      if (!result.ok) wsUi.error = result.error.message;
+    });
+
+  const linkTracker = (workspace: Tracker.Workspace, projectKey: string | null): Promise<void> =>
+    workspaceWrite(async () => {
+      const options = trackerOptions(data.workspaces.value ?? [], data.projects);
+      const before = options.find((o) => o.workspaceId === workspace.id)?.label ?? workspace.name;
+      const result = await call(() => api.trackerLinkWorkspaceProject(workspace.id, projectKey));
+      if (!result.ok) {
+        wsUi.error = result.error.message;
+        return;
+      }
+      wsUi.linking = false;
+      if (projectKey === null) announce("workspaces", T.unlinked(before));
+      else {
+        const name = data.projects?.find((p) => p.key === projectKey)?.name ?? projectKey;
+        announce("workspaces", T.linked(name));
+      }
+      focus(projectKey === null ? "ws:link" : "ws:unlink");
+    });
+
   function renderWorkspaces(): Node[] {
     const out: Node[] = [el("p", "settings-note", T.workspacesIntro)];
     const state = loadState(data.workspaces, "workspaces");
@@ -3182,55 +3247,70 @@ export function renderTrackerSettings(
     out.push(...reloadError("workspaces", data.workspaces.error));
     const workspaces = data.workspaces.value ?? [];
     const open = openWorkspace();
-    const ul = el("ul", "settings-tracker-workspaces");
-    ul.dataset["testid"] = "workspaces";
-    for (const workspace of workspaces) {
-      const li = el("li", "settings-tracker-workspace");
-      li.dataset["workspaceName"] = workspace.name;
-      const renaming = wsUi.renaming;
-      if (renaming !== undefined && renaming.id === workspace.id) {
-        li.append(renderRenameWorkspace(renaming));
-        ul.append(li);
-        continue;
-      }
-      li.append(el("strong", undefined, workspace.name));
-      const isDefault = isDefaultWorkspace(workspace.id, workspaces);
-      if (isDefault)
-        li.append(
-          " ",
-          el("span", "settings-tracker-badge settings-tracker-badge--on", T.defaultBadge),
-        );
-      if (open?.id === workspace.id)
-        li.append(" ", el("span", "settings-tracker-badge", T.openBadge));
-      li.append(el("span", "spacer"));
-      const rename = makeButton(
-        `✎ ${T.rename}`,
-        () => {
+    const linking = wsUi.linking && open !== undefined && open.projectKey === undefined;
+    out.push(
+      ...renderTrackerPicker({
+        el,
+        makeButton,
+        T,
+        options: trackerOptions(workspaces, data.projects),
+        openId: open?.id,
+        projectRemovedLabel: T.projectRemoved,
+        linkable: linkableProjects(data.projects ?? [], workspaces),
+        linking,
+        pending: wsUi.pending,
+        deleteBlock:
+          open === undefined
+            ? null
+            : workspaceDeleteBlock(open.id, workspaces, {
+                repositories: (data.repositories.value ?? []).filter(
+                  (r) => r.workspaceId === open.id,
+                ).length,
+                features: 0,
+              }),
+        onPick: (id) => void pickTracker(id),
+        onStartLink: () => {
           if (wsUi.pending) return;
-          wsUi.renaming = { id: workspace.id, name: workspace.name, value: workspace.name };
-          focus("ws:rename-box");
+          wsUi.linking = true;
+          focus("ws:link-pick");
           render("workspaces");
         },
-        { aria: T.renameNamed(workspace.name), k: `ws:rename:${workspace.id}` },
-      );
-      rename.disabled = wsUi.pending;
-      li.append(rename);
-      if (isDefault) {
-        const hint = el("p", "settings-note", T.defaultHint);
-        hint.id = uid("wsdefault");
-        rename.setAttribute("aria-describedby", hint.id);
-        li.append(hint);
-      } else {
-        const del = makeButton(`🗑 ${T.delete}`, () => void deleteWorkspace(workspace), {
-          aria: T.deleteNamed(workspace.name),
-          k: `ws:delete:${workspace.id}`,
-        });
-        del.disabled = wsUi.pending;
-        li.append(del);
+        onCancelLink: () => {
+          wsUi.linking = false;
+          focus("ws:link");
+          render("workspaces");
+        },
+        onLink: (key) => {
+          if (open !== undefined) void linkTracker(open, key);
+        },
+        onUnlink: () => {
+          if (open !== undefined) void linkTracker(open, null);
+        },
+        onDelete: () => {
+          if (open !== undefined) void deleteWorkspace(open);
+        },
+      }),
+    );
+    // A linked tracker is named by its project, so only an unlinked one is renamed here.
+    if (open !== undefined && open.projectKey === undefined) {
+      const renaming = wsUi.renaming;
+      if (renaming !== undefined && renaming.id === open.id)
+        out.push(renderRenameWorkspace(renaming));
+      else {
+        const rename = makeButton(
+          `✎ ${T.rename}`,
+          () => {
+            if (wsUi.pending) return;
+            wsUi.renaming = { id: open.id, name: open.name, value: open.name };
+            focus("ws:rename-box");
+            render("workspaces");
+          },
+          { aria: T.renameNamed(open.name), k: `ws:rename:${open.id}` },
+        );
+        rename.disabled = wsUi.pending;
+        out.push(rename);
       }
-      ul.append(li);
     }
-    out.push(ul, el("p", "settings-note", T.workspaceDeleteNote));
     const create = el("form", "settings-tracker-inline-form");
     create.noValidate = true;
     const input = el("input");
