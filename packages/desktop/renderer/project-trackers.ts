@@ -84,8 +84,17 @@ export function projectTrackerState(
   const linked = context.workspaces.find((w) => w.projectKey === project.key);
   if (linked !== undefined) return { kind: "tracker", workspaceId: linked.id };
   const [host = "", owner = "", name = "", ...rest] = project.key.split("/");
-  const alias = context.profiles.find((p) => p.sshHost.toLowerCase() === host);
-  if (rest.length > 0 || name === "" || (host !== "github.com" && alias === undefined)) {
+  const alias =
+    host === "github.com"
+      ? undefined
+      : context.profiles.find((p) => p.sshHost.toLowerCase() === host);
+  if (
+    rest.length > 0 ||
+    host === "" ||
+    owner === "" ||
+    name === "" ||
+    (host !== "github.com" && alias === undefined)
+  ) {
     return { kind: "no-origin", reason: "not-github", host };
   }
   const holder = context.repositories.find(
@@ -106,14 +115,16 @@ export function projectTrackerState(
       projectKey: project.key,
     };
   }
-  const only = context.profiles.length === 1 ? context.profiles[0] : undefined;
-  const chosen = alias ?? only;
-  const profile: ProfileChoice =
-    chosen !== undefined
-      ? { kind: "one", profileId: chosen.id }
-      : context.profiles.length === 0
-        ? { kind: "none" }
-        : { kind: "choose" };
+  const profiles = context.profiles;
+  let profile: ProfileChoice;
+  if (alias !== undefined) profile = { kind: "one", profileId: alias.id };
+  else if (profiles.length === 0) profile = { kind: "none" };
+  else if (profiles.length === 1 && profiles[0] !== undefined)
+    profile = { kind: "one", profileId: profiles[0].id };
+  else {
+    const gh = profiles.find((p) => p.sshHost.toLowerCase() === "github.com");
+    profile = gh !== undefined ? { kind: "choose", preselect: gh.id } : { kind: "choose" };
+  }
   return { kind: "set-up", projectKey: project.key, profile };
 }
 

@@ -175,6 +175,12 @@ describe("projectTrackerState", () => {
       projectKey: key,
       profile: { kind: "choose" },
     });
+    const GH = { id: "p-gh", label: "GH", sshHost: "github.com" } as Tracker.AccountProfile;
+    expect(st([GH, WORK])).toEqual({
+      kind: "set-up",
+      projectKey: key,
+      profile: { kind: "choose", preselect: GH.id },
+    });
     const aliasKey = "github-work/acme/new";
     expect(
       projectTrackerState(
@@ -185,6 +191,13 @@ describe("projectTrackerState", () => {
       kind: "set-up",
       projectKey: aliasKey,
       profile: { kind: "one", profileId: WORK.id },
+    });
+  });
+  it("rejects a key with an empty owner", () => {
+    expect(projectTrackerState({ name: "web", saved: true }, ctx(web("github.com//api")))).toEqual({
+      kind: "no-origin",
+      reason: "not-github",
+      host: "github.com",
     });
   });
   it("rejects a key with extra segments", () => {
