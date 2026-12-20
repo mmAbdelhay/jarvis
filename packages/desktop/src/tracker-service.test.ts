@@ -83,6 +83,11 @@ const createFakeService = (initialRepos: unknown[] = []) => {
       repos.push(input);
       return input;
     }),
+    setUpProjectTracker: vi.fn(async (input: unknown) => {
+      calls.push("setUpProjectTracker");
+      repos.push(REPO);
+      return input;
+    }),
     updateSettings: vi.fn(async () => {
       calls.push("updateSettings");
       return { syncIntervalMinutes: 3 };
@@ -566,6 +571,21 @@ describe("openTrackerService with the store open", () => {
     await handle.service.addRepository({ ...REPO, id: "r2" } as never);
     await settle();
     expect(fake.service.syncAllRepositories).toHaveBeenCalledTimes(2);
+    await handle.dispose();
+  });
+
+  it("starts the scheduler the first time a project's tracker is set up", async () => {
+    const fake = createFakeService();
+    const { timer } = createManualTimer();
+    const handle = await openWith(fake, timer);
+
+    await handle.service.setUpProjectTracker({
+      projectKey: "github.com/me/jarvis",
+      projectName: "jarvis",
+    } as never);
+    await settle();
+
+    expect(fake.service.syncAllRepositories).toHaveBeenCalledTimes(1);
     await handle.dispose();
   });
 

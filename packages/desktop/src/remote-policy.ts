@@ -597,6 +597,8 @@ export const CHANNEL_POLICY = {
   "tracker:renameWorkspace": "desktop-only",
   "tracker:getWorkspaceContents": "desktop-only",
   "tracker:deleteWorkspace": "desktop-only",
+  "tracker:linkWorkspaceProject": "desktop-only",
+  "tracker:setUpProjectTracker": "desktop-only",
   "tracker:resolveWorkspace": "desktop-only",
   "tracker:listEnvironments": "desktop-only",
   "tracker:updateEnvironments": "desktop-only",

@@ -594,6 +594,8 @@ describe("tracker:* policy", () => {
     expect(trackerChannels).toContain("tracker:overrideGuard");
     expect(trackerChannels).toContain("tracker:checkBranchDeletions");
     expect(trackerChannels).toContain("tracker:takeOpenApproval");
+    expect(trackerChannels).toContain("tracker:setUpProjectTracker");
+    expect(trackerChannels).toContain("tracker:linkWorkspaceProject");
   });
 
   it("keeps every tracker:* invoke channel desktop-only, with no remote effect", () => {

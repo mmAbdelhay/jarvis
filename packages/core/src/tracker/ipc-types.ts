@@ -17,7 +17,7 @@ export type TrackerErrorKind = "not-found" | "conflict" | "validation" | "servic
 export interface TrackerError {
   kind: TrackerErrorKind;
   message: string;
-  /** `not-found` from a lookup: what was looked for, e.g. `feature`. */
+  /** `not-found` from a lookup: what was looked for, e.g. `feature`; also `conflict` naming the workspace that holds it. */
   entity?: string;
   /** `not-found` from a lookup: the id or label that wasn't found. */
   id?: string;

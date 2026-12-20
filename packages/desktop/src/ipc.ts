@@ -1907,6 +1907,13 @@ export type RendererApi = {
     id: string,
   ): Promise<Tracker.TrackerResult<Tracker.WorkspaceContents>>;
   trackerDeleteWorkspace(id: string): Promise<Tracker.TrackerResult<void>>;
+  trackerLinkWorkspaceProject(
+    id: string,
+    projectKey: string | null,
+  ): Promise<Tracker.TrackerResult<Tracker.Workspace>>;
+  trackerSetUpProjectTracker(
+    input: Tracker.ProjectTrackerSetUpInput,
+  ): Promise<Tracker.TrackerResult<Tracker.ProjectTrackerSetUp>>;
   trackerResolveWorkspace(
     scope?: Tracker.WorkspaceReadScope,
   ): Promise<Tracker.TrackerResult<Tracker.Workspace>>;

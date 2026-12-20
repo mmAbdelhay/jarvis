@@ -562,6 +562,8 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     trackerRenameWorkspace: vi.fn(async () => undefined as never),
     trackerGetWorkspaceContents: vi.fn(async () => undefined as never),
     trackerDeleteWorkspace: vi.fn(async () => undefined as never),
+    trackerLinkWorkspaceProject: vi.fn(async () => undefined as never),
+    trackerSetUpProjectTracker: vi.fn(async () => undefined as never),
     trackerResolveWorkspace: vi.fn(async () => undefined as never),
     trackerListEnvironments: vi.fn(async () => undefined as never),
     trackerUpdateEnvironments: vi.fn(async () => undefined as never),

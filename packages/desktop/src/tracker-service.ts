@@ -116,6 +116,8 @@ const TRACKER_WRITE_METHODS = [
   "createWorkspace",
   "renameWorkspace",
   "deleteWorkspace",
+  "linkWorkspaceProject",
+  "setUpProjectTracker",
   "updateEnvironments",
   "renameEnvironment",
   // P2: the organise writes (docs/06 "Organise"), each one transaction: a rejection stored nothing.
@@ -381,7 +383,7 @@ export const openTrackerService = async (deps: OpenTrackerDeps): Promise<Tracker
     service[method] = async (...args: unknown[]) => {
       const result = await call.apply(opened, args);
       // The first repo starts the background sync (D8); start() ignores later calls.
-      if (method === "addRepository") startScheduler();
+      if (method === "addRepository" || method === "setUpProjectTracker") startScheduler();
       changed();
       return result;
     };

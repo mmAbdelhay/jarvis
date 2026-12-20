@@ -44,6 +44,9 @@ import {
   memberRoleInputSchema,
   NotFoundError,
   profileTokenSchema,
+  ProjectTrackerExistsError,
+  projectKeySchema,
+  projectTrackerSetUpSchema,
   pullRequestFilterSchema,
   type PlanConfirmation,
   type RefreshResult,
@@ -51,6 +54,7 @@ import {
   repositoryEnvironmentListSchema,
   repositoryInputSchema,
   repositoryReferenceSchema,
+  RepositoryTrackedError,
   repositoryUpdateSchema,
   ServiceClosedError,
   SettingsValidationError,
@@ -231,6 +235,9 @@ const errorKind = (error: unknown): TrackerError["kind"] => {
 
 /** What the error names, so the UI can point at it without parsing the message. */
 const errorSubject = (error: unknown): Pick<TrackerError, "entity" | "id" | "field" | "reason"> => {
+  if (error instanceof RepositoryTrackedError || error instanceof ProjectTrackerExistsError) {
+    return { entity: "workspace", id: error.workspaceId };
+  }
   if (error instanceof NotFoundError) {
     return { entity: error.entity, id: error.id };
   }
@@ -407,6 +414,15 @@ export const createTrackerHandlers = (tracker: TrackerIpcDeps): TrackerHandlers 
     getWorkspaceContents: (id) =>
       answer(() => service.getWorkspaceContents(parse(entityIdSchema, id, "id"))),
     deleteWorkspace: (id) => answer(() => service.deleteWorkspace(parse(entityIdSchema, id, "id"))),
+    linkWorkspaceProject: (id, projectKey) =>
+      answer(() =>
+        service.linkWorkspaceProject(
+          parse(entityIdSchema, id, "id"),
+          parse(projectKeySchema.nullable(), projectKey, "projectKey"),
+        ),
+      ),
+    setUpProjectTracker: (input) =>
+      answer(() => service.setUpProjectTracker(parse(projectTrackerSetUpSchema, input, ""))),
     resolveWorkspace: (scope) =>
       answer(() => service.resolveWorkspace(optional(workspaceReadScopeSchema, scope, "scope"))),
     listEnvironments: (workspaceId) =>

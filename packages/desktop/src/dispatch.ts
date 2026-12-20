@@ -3211,6 +3211,9 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "tracker:renameWorkspace": ([id, name]) => tracker.renameWorkspace(id, name),
     "tracker:getWorkspaceContents": ([id]) => tracker.getWorkspaceContents(id),
     "tracker:deleteWorkspace": ([id]) => tracker.deleteWorkspace(id),
+    "tracker:linkWorkspaceProject": ([id, projectKey]) =>
+      tracker.linkWorkspaceProject(id, projectKey),
+    "tracker:setUpProjectTracker": ([input]) => tracker.setUpProjectTracker(input),
     "tracker:resolveWorkspace": ([scope]) => tracker.resolveWorkspace(scope),
     "tracker:listEnvironments": ([workspaceId]) => tracker.listEnvironments(workspaceId),
     "tracker:updateEnvironments": ([list, workspaceId]) =>

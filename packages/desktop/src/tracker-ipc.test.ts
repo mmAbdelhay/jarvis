@@ -7,6 +7,8 @@
 import {
   ChangeSetUnavailableError,
   ConflictError,
+  ProjectTrackerExistsError,
+  RepositoryTrackedError,
   EnvironmentBranchUnreadableError,
   NotFoundError,
   type RepositoryAccessCheck,
@@ -207,6 +209,17 @@ const WORKSPACE_CASES: Array<[ServiceMethod, unknown[], unknown[]]> = [
   ["renameWorkspace", ["ws-mobile", " Phones "], ["ws-mobile", "Phones"]],
   ["getWorkspaceContents", ["ws-mobile"], ["ws-mobile"]],
   ["deleteWorkspace", ["ws-mobile"], ["ws-mobile"]],
+  [
+    "linkWorkspaceProject",
+    ["ws-mobile", " github.com/acme/api "],
+    ["ws-mobile", "github.com/acme/api"],
+  ],
+  ["linkWorkspaceProject", ["ws-mobile", null], ["ws-mobile", null]], // null survives: unlink
+  [
+    "setUpProjectTracker",
+    [{ projectKey: "github.com/acme/api", projectName: " api " }],
+    [{ projectKey: "github.com/acme/api", projectName: "api" }],
+  ],
 ];
 
 // The 010 channels behind the settings screen.
@@ -478,6 +491,13 @@ describe("tracker handlers", () => {
     ["createWorkspace", ["   "], "name"],
     ["renameWorkspace", ["", "Phones"], "id"],
     ["deleteWorkspace", [7], "id"],
+    ["linkWorkspaceProject", ["ws-mobile", "GitHub.com/a/b"], "projectKey"],
+    ["linkWorkspaceProject", ["ws-mobile", undefined], "projectKey"],
+    [
+      "setUpProjectTracker",
+      [{ projectKey: "github.com/a/b", projectName: "x", extra: 1 }],
+      "extra",
+    ],
     ["updateSettings", [{ syncIntervalMinutes: 0 }], "syncIntervalMinutes"],
     ["updateSettings", [{ colour: "red" }], "colour"],
     ["addAccountProfile", [{ ...PROFILE_INPUT, tokenSource: "vault" }], "tokenSource"],
@@ -628,6 +648,14 @@ describe("tracker handlers", () => {
     ],
     [new StoreNotFoundError("/nowhere/tracker.db"), { kind: "not-found" }],
     [new ConflictError("A repository labelled backend already exists."), { kind: "conflict" }],
+    [
+      new RepositoryTrackedError("acme", "api", "ws-2", "Shop"),
+      { kind: "conflict", entity: "workspace", id: "ws-2" },
+    ],
+    [
+      new ProjectTrackerExistsError("github.com/acme/api", "ws-3", "api"),
+      { kind: "conflict", entity: "workspace", id: "ws-3" },
+    ],
     [
       new SettingsValidationError("filter.state", "Pick a state"),
       { kind: "validation", field: "filter.state" },
