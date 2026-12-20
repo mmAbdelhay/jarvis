@@ -1243,6 +1243,39 @@ describe("trackerSettingsUi", () => {
   });
 });
 
+// Settings → Projects Tracker button (renderer/settings-project-tracker.ts): same rule.
+describe("projectTrackerUi", () => {
+  const SAMPLES: Record<string, unknown[]> = {
+    inOther: ["API"],
+    notGithub: ["gitlab.com"],
+    failed: ["x"],
+    addProfileFirst: ["api"],
+  };
+  const en = MESSAGES.projectTrackerUi("en") as Record<string, unknown>;
+  const ar = MESSAGES.projectTrackerUi("ar") as Record<string, unknown>;
+
+  it.each(Object.keys(en))("%s has a distinct Arabic and English form", (key) => {
+    const read = (table: Record<string, unknown>): string => {
+      const entry = table[key];
+      const value =
+        typeof entry === "function"
+          ? (entry as (...args: unknown[]) => unknown)(...(SAMPLES[key] ?? ["x"]))
+          : entry;
+      return String(value);
+    };
+    expect(read(en)).not.toBe("");
+    expect(read(ar)).not.toBe("");
+    expect(read(ar)).not.toBe(read(en));
+  });
+
+  it("isolates names and hosts in Arabic", () => {
+    const T = MESSAGES.projectTrackerUi("ar");
+    expect(T.inOther("API")).toContain("\u2068API\u2069");
+    expect(T.notGithub("gitlab.com")).toContain("\u2068gitlab.com\u2069");
+    expect(T.addProfileFirst("api")).toContain("\u2068api\u2069");
+  });
+});
+
 // The Tracker route (renderer/tracker-view.ts): same rule as trackerSettingsUi.
 describe("trackerRouteUi", () => {
   const SAMPLES: Record<string, unknown[]> = {

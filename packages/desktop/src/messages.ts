@@ -2804,6 +2804,33 @@ export const MESSAGES = {
     }
   },
 
+  // Settings → Projects: the Tracker button on each project row (renderer/settings-project-tracker.ts).
+  projectTrackerUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      setUp: ar ? "إعداد المتتبع" : "Set up tracker",
+      open: ar ? "المتتبع" : "Tracker",
+      inOther: (holder: string): string =>
+        ar ? `في متتبع ${isolateName(holder)}` : `In ${holder}'s tracker`,
+      makeThis: ar ? "اجعله متتبع المشروع" : "Make this the project's tracker",
+      noOrigin: ar ? "لا يوجد أصل GitHub لهذا المشروع" : "This project has no GitHub origin",
+      notGithub: (host: string): string =>
+        ar
+          ? `أصل هذا المشروع على ${isolateName(host)}، وهو ليس GitHub`
+          : `This project's origin is on ${host}, not GitHub`,
+      unsaved: ar ? "احفظ الإعدادات أولًا" : "Save settings first",
+      pickProfile: ar ? "ملف الحساب" : "Account profile",
+      confirmSetUp: ar ? "إعداد" : "Set up",
+      cancel: ar ? "إلغاء" : "Cancel",
+      failed: (message: string): string =>
+        ar ? `تعذّر إعداد المتتبع: ${message}` : `Tracker failed: ${message}`,
+      addProfileFirst: (project: string): string =>
+        ar
+          ? `أضف ملف حساب أولًا ثم أعدّ متتبع ${isolateName(project)}.`
+          : `Add an account profile first, then set up ${project}'s tracker.`,
+    };
+  },
+
   // Settings → Tracker (renderer/settings-tracker.ts; PR Tracker port Task 10). English is PR
   // Tracker's own wording (PT catalog §4.11-4.15). Core's validation and refusal messages arrive
   // already worded and are shown as they come.

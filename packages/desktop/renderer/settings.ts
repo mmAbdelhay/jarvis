@@ -22,7 +22,15 @@ import { latestRemoteStatus, onRemoteStatusChange, withNameInBdi } from "./remot
 import { remoteDeviceClient, remoteWebState, remoteWebUrl } from "../src/remote-web.js";
 import { encodeQr, qrToCanvas } from "./vendor/qr.js";
 import { syncPrayerSettings } from "./prayer.js";
-import { renderTrackerSettings, type TrackerSettingsView } from "./settings-tracker.js";
+import {
+  type ProjectTrackerButtons,
+  createProjectTrackerButtons,
+} from "./settings-project-tracker.js";
+import {
+  renderTrackerSettings,
+  type TrackerSettingsOpen,
+  type TrackerSettingsView,
+} from "./settings-tracker.js";
 import { setTerminalFontBase } from "./terminal-font.js";
 import { isTerminalFontSize } from "../src/terminal-font-size.js";
 
@@ -264,6 +272,7 @@ export async function openSettings(): Promise<void> {
     trackerView !== undefined && trackerHost === document.getElementById("settings-tracker");
   renderSettings();
   if (trackerWasMounted) void trackerView?.reload();
+  void projectTrackers?.load();
 
   void loadVoices();
   void loadReviewsStatus();
@@ -1241,8 +1250,22 @@ function addRoutingRule(): void {
 
 // --------------------------------------------------------------- Projects
 
+// The Tracker button on each project row: made on the first draw, from window.jarvis (null per row
+// when the bridge has no tracker API). Its redraw touches only #settings-projects.
+let projectTrackers: ProjectTrackerButtons | undefined;
+
+function openTrackerFor(request: TrackerSettingsOpen): void {
+  document.getElementById("settings-nav-tracker")?.click();
+  void trackerView?.open(request);
+}
+
 function renderProjects(): void {
   if (draft === undefined) return;
+  projectTrackers ??= createProjectTrackerButtons(window.jarvis, {
+    language: PRIMARY_LANGUAGE,
+    onChange: renderProjects,
+    openTracker: openTrackerFor,
+  });
   const container = $("settings-projects");
   container.replaceChildren();
   for (const [name, path] of Object.entries(draft.projects)) {
@@ -1255,12 +1278,11 @@ function renderProjectRow(name: string, path: string): HTMLElement {
   row.className = "settings-row";
   const nameField = fieldInput("name", name, (value) => renameProject(name, value));
   const pathField = fieldPath("path", path, "directory", (value) => updateProject(name, value));
-  row.append(
-    nameField,
-    pathField,
-    spacer(),
-    removeControl(() => removeProject(name)),
-  );
+  const saved = path !== "" && savedBaseline?.projects[name] === path;
+  const tracker = projectTrackers?.button({ name, saved }) ?? null;
+  row.append(nameField, pathField, spacer());
+  if (tracker !== null) row.append(tracker);
+  row.append(removeControl(() => removeProject(name)));
   return row;
 }
 
@@ -3601,6 +3623,10 @@ export async function saveSettings(): Promise<void> {
     status.classList.add("settings-status--error");
   } else {
     savedBaseline = sent;
+    // compose.ts merges a saved config in place, so collab:projects reflects it at once.
+    if (JSON.stringify(sent.projects) !== JSON.stringify(before?.projects)) {
+      void projectTrackers?.load();
+    }
     if (
       !wasUndo &&
       before !== undefined &&

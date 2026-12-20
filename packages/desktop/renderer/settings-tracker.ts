@@ -128,9 +128,16 @@ export type TrackerSettingsApi = Pick<
   // channel answers whether or not collaboration is on (compose.ts reads config.projects).
   Partial<Pick<RendererApi, "collabProjects">>;
 
+/** What the Projects screen asks of this one: show a workspace, or start adding a profile. */
+export type TrackerSettingsOpen =
+  | { workspaceId: string }
+  | { addProfileFor: string /* project name */ };
+
 export type TrackerSettingsView = {
   /** Settings reopened: every form starts afresh (PT remount), then everything is re-read. */
   reload(): Promise<void>;
+  /** Opens a workspace (re-read first), or the add-profile form with a note for the project. */
+  open(request: TrackerSettingsOpen): Promise<void>;
 };
 
 type Language = "ar" | "en";
@@ -478,6 +485,8 @@ export function renderTrackerSettings(
     removing: undefined as string | undefined,
     refusals: new Map<string, string>(),
     tokens: new Map<string, TokenUi>(),
+    /** Shown above the add form while it is open (a project that needs a profile first). */
+    note: undefined as string | undefined,
   };
   /**
    * Each pasted-token profile's password box, kept across redraws so what is typed stays in the
@@ -551,6 +560,7 @@ export function renderTrackerSettings(
     if (overridesCard?.pending !== true) overridesCard = undefined;
     if (profilesUi.form?.pending !== true) profilesUi.form = undefined;
     profilesUi.refusals.clear();
+    profilesUi.note = undefined;
     for (const [id, ui] of profilesUi.tokens)
       if (ui.pending === undefined) profilesUi.tokens.delete(id);
     for (const id of [...tokenInputs.keys()]) dropTokenInput(id);
@@ -1639,8 +1649,10 @@ export function renderTrackerSettings(
     out.push(...reloadError("profiles", data.profiles.error));
     const busy = profilesBusy();
     const form = profilesUi.form;
-    if (form?.mode === "add") out.push(renderProfileForm(form));
-    else {
+    if (form?.mode === "add") {
+      if (profilesUi.note !== undefined) out.push(el("p", "settings-note", profilesUi.note));
+      out.push(renderProfileForm(form));
+    } else {
       const add = makeButton(
         T.addProfile,
         () => {
@@ -3375,6 +3387,32 @@ export function renderTrackerSettings(
     reload: () => {
       resetUi();
       return load({ all: true });
+    },
+    open: async (request) => {
+      if ("workspaceId" in request) {
+        const first = data.workspaces.value?.[0]?.id;
+        await call(() =>
+          api.trackerUpdateSettings({
+            openWorkspaceId: request.workspaceId === first ? null : request.workspaceId,
+          }),
+        );
+        await load({ all: true });
+        headings.get("workspaces")?.focus();
+        return;
+      }
+      profilesUi.note = MESSAGES.projectTrackerUi(language).addProfileFirst(request.addProfileFor);
+      if (profilesUi.form === undefined && !profilesBusy()) {
+        profilesUi.form = {
+          mode: "add",
+          form: emptyProfileForm(),
+          errors: {},
+          status: undefined,
+          pending: false,
+          gh: { asking: false },
+        };
+      }
+      focus("profiles:form:label");
+      render("profiles");
     },
   };
 }

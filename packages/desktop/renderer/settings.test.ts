@@ -39,6 +39,7 @@ vi.mock("./settings-tracker.js", () => ({
         tracker.reloads += 1;
         return Promise.resolve();
       },
+      open: vi.fn(),
     };
   },
 }));
@@ -4768,5 +4769,17 @@ describe("Settings → Tracker host", () => {
       ?.dispatchEvent(new Event("change", { bubbles: true }));
     await flush();
     expect(status.textContent).toBe(MESSAGES.settingsUnfinishedRow(PRIMARY_LANGUAGE));
+  });
+
+  it("adds no Tracker button to a project row when the bridge has no tracker API", async () => {
+    harness();
+    addTrackerHost();
+    initSettings();
+    await openSettings();
+    const rows = document.querySelectorAll("#settings-projects .settings-row");
+    expect(rows.length).toBeGreaterThan(0);
+    expect(document.querySelector("#settings-projects .settings-project-tracker")).toBeNull();
+    // name, path, spacer, remove: nothing added between them.
+    for (const row of rows) expect(row.children).toHaveLength(4);
   });
 });
