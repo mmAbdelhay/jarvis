@@ -3391,13 +3391,14 @@ export function renderTrackerSettings(
     open: async (request) => {
       if ("workspaceId" in request) {
         const first = data.workspaces.value?.[0]?.id;
-        await call(() =>
+        const opened = await call(() =>
           api.trackerUpdateSettings({
             openWorkspaceId: request.workspaceId === first ? null : request.workspaceId,
           }),
         );
+        wsUi.error = opened.ok ? "" : opened.error.message;
         await load({ all: true });
-        headings.get("workspaces")?.focus();
+        if (opened.ok) headings.get("workspaces")?.focus();
         return;
       }
       profilesUi.note = MESSAGES.projectTrackerUi(language).addProfileFirst(request.addProfileFor);

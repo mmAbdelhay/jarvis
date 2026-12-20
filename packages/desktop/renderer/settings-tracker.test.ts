@@ -1579,6 +1579,23 @@ describe("Workspaces", () => {
     expect(hasButton(row("Shop"), "Delete Shop")).toBe(true);
   });
 
+  it("open() stores the workspace as open, with null for the default, and focuses the heading", async () => {
+    const { api, view } = await mount(TWO);
+    await view.open({ workspaceId: "ws-1" });
+    expect(api.trackerUpdateSettings).toHaveBeenLastCalledWith({ openWorkspaceId: null });
+    expect(document.activeElement).toBe(part("workspaces").querySelector("h3"));
+  });
+
+  it("open() shows a failed write in the workspaces part and doesn't move focus", async () => {
+    const { api, view } = await mount(TWO);
+    api.trackerUpdateSettings.mockResolvedValueOnce(fail({ kind: "other", message: "disk full" }));
+    await view.open({ workspaceId: "ws-2" });
+    expect(text(part("workspaces").querySelector('[data-testid="workspaces-error"]'))).toBe(
+      "disk full",
+    );
+    expect(document.activeElement).not.toBe(part("workspaces").querySelector("h3"));
+  });
+
   it("creates a workspace and lists it, and shows core's refusal of a name", async () => {
     const { api } = await mount();
     type(control(part("workspaces"), "New workspace"), "Ops");

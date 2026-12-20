@@ -177,6 +177,70 @@ describe("project tracker buttons", () => {
     });
   });
 
+  it("an SSH-alias key with two profiles sets up directly with the alias profile", async () => {
+    const t = setup({
+      profiles: [WORK, HOME],
+      projects: [{ name: "new", key: "github-work/acme/new" }],
+    });
+    await t.buttons.load();
+    const wrap = t.draw("new");
+    t.click(wrap);
+    await flush();
+    expect(wrap.querySelector("select")).toBeNull();
+    expect(t.api.trackerSetUpProjectTracker).toHaveBeenCalledWith({
+      projectKey: "github-work/acme/new",
+      projectName: "new",
+      profileId: "p-work",
+    });
+  });
+
+  it("a repo inside another project's tracker shows In {holder}'s tracker and opens it", async () => {
+    const t = setup({
+      workspaces: [DEFAULT_WS, { id: "ws-3", name: "x", projectKey: "github.com/acme/other" }],
+      repositories: [repo("acme", "new", "ws-3")],
+      projects: [
+        { name: "other", key: "github.com/acme/other" },
+        { name: "new", key: "github.com/acme/new" },
+      ],
+    });
+    await t.buttons.load();
+    const wrap = t.draw("new");
+    expect(wrap.querySelector("button")?.textContent).toBe("In other's tracker");
+    t.click(wrap);
+    expect(t.openTracker).toHaveBeenCalledWith({ workspaceId: "ws-3" });
+  });
+
+  it("the button drawn while a set-up is pending is disabled", async () => {
+    const t = setup();
+    await t.buttons.load();
+    t.click(t.draw("new"));
+    expect(t.draw("new").querySelector("button")?.disabled).toBe(true);
+    await flush();
+  });
+
+  it("a row drawn unsaved becomes Set up tracker once drawn saved and loaded again", async () => {
+    const t = setup();
+    await t.buttons.load();
+    expect(t.draw("new", false).querySelector("button")?.textContent).toBe("Set up tracker");
+    expect(t.draw("new", false).querySelector("button")?.disabled).toBe(true);
+    t.onChange.mockClear();
+    t.draw("new", true);
+    await t.buttons.load();
+    expect(t.draw("new").querySelector("button")?.disabled).toBe(false);
+  });
+
+  it("survives a rejected tracker read and still redraws after a write", async () => {
+    const t = setup();
+    await t.buttons.load();
+    (t.api.trackerListWorkspaces as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error("ipc down"),
+    );
+    t.click(t.draw("new"));
+    await flush();
+    expect(t.openTracker).toHaveBeenCalled();
+    expect(t.onChange).toHaveBeenCalled();
+  });
+
   it("Cancel closes the picker", async () => {
     const t = setup({ profiles: [WORK, HOME] });
     await t.buttons.load();

@@ -3625,6 +3625,8 @@ export async function saveSettings(): Promise<void> {
     savedBaseline = sent;
     // compose.ts merges a saved config in place, so collab:projects reflects it at once.
     if (JSON.stringify(sent.projects) !== JSON.stringify(before?.projects)) {
+      // Redrawn first: the rows are now saved, which the Tracker button reads.
+      renderProjects();
       void projectTrackers?.load();
     }
     if (

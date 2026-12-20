@@ -77,14 +77,24 @@ export function createProjectTrackerButtons(
   };
 
   async function readTracker(): Promise<void> {
+    const read = async <T>(
+      run: (() => Promise<Tracker.TrackerResult<T>>) | undefined,
+    ): Promise<T | undefined> => {
+      try {
+        const result = await run?.();
+        return result?.ok ? result.value : undefined;
+      } catch {
+        return undefined;
+      }
+    };
     const [w, r, p] = await Promise.all([
-      api.trackerListWorkspaces?.(),
-      api.trackerListRepositories?.(),
-      api.trackerListAccountProfiles?.(),
+      read(api.trackerListWorkspaces),
+      read(api.trackerListRepositories),
+      read(api.trackerListAccountProfiles),
     ]);
-    if (w?.ok) workspaces = w.value;
-    if (r?.ok) repositories = r.value;
-    if (p?.ok) profiles = p.value;
+    if (w !== undefined) workspaces = w;
+    if (r !== undefined) repositories = r;
+    if (p !== undefined) profiles = p;
   }
 
   async function readProjects(): Promise<void> {
