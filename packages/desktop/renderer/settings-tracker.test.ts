@@ -1604,6 +1604,16 @@ describe("Project picker", () => {
     expect(optionTexts()).toEqual(["API Server", "Default"]);
   });
 
+  it("names the open tracker by its project's current name in the repositories and environments notes", async () => {
+    const fake = fakeTracker({ ...LINKED, settings: { openWorkspaceId: "ws-2" } });
+    withProjects(fake);
+    renderTrackerSettings(root, fake.api, { language: "en" });
+    await flush();
+    expect(text(part("repositories"))).toContain("Tracker API Server:");
+    expect(text(part("repositories"))).not.toContain("Tracker api:");
+    expect(text(part("environments"))).toContain("Tracker API Server:");
+  });
+
   it("labels a linked tracker whose project is gone '(project removed)'", async () => {
     await mount(LINKED);
     expect(optionTexts()).toContain("api (project removed)");

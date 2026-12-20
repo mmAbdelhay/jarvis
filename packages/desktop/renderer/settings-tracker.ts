@@ -2284,10 +2284,17 @@ export function renderTrackerSettings(
     )?.focus();
   }
 
+  /** A tracker's name as the picker shows it: its project's current name, else the stored one. */
+  const trackerLabel = (workspace: Tracker.Workspace): string =>
+    trackerOptions(data.workspaces.value ?? [], data.projects).find(
+      (option) => option.workspaceId === workspace.id,
+    )?.label ?? workspace.name;
+
   function renderRepositories(): Node[] {
     const out: Node[] = [el("p", "settings-note", T.repositoriesIntro)];
     const open = openWorkspace();
-    if (open !== undefined) out.push(el("p", "settings-note", T.repositoriesWorkspace(open.name)));
+    if (open !== undefined)
+      out.push(el("p", "settings-note", T.repositoriesWorkspace(trackerLabel(open))));
     const state = loadState(data.repositories, "repositories");
     if (state !== "ready") return [...out, ...state];
     out.push(...reloadError("repositories", data.repositories.error));
@@ -2522,7 +2529,7 @@ export function renderTrackerSettings(
           ? openWorkspace()
           : data.workspaces.value?.find((w) => w.id === repo?.workspaceId);
       if (workspace !== undefined)
-        form.append(el("p", "settings-note", T.formWorkspace(workspace.name)));
+        form.append(el("p", "settings-note", T.formWorkspace(trackerLabel(workspace))));
       const f = state.form;
       if (state.kind === "add") {
         const suggestions = projectSuggestions(
@@ -2925,7 +2932,8 @@ export function renderTrackerSettings(
   function renderEnvironments(): Node[] {
     const out: Node[] = [el("p", "settings-note", T.environmentsIntro)];
     const open = openWorkspace();
-    if (open !== undefined) out.push(el("p", "settings-note", T.environmentsWorkspace(open.name)));
+    if (open !== undefined)
+      out.push(el("p", "settings-note", T.environmentsWorkspace(trackerLabel(open))));
     const message = statusLine(
       envUi.message === "" ? undefined : { text: envUi.message, error: false },
     );

@@ -2808,11 +2808,11 @@ export const MESSAGES = {
   projectTrackerUi: (language: "ar" | "en") => {
     const ar = language === "ar";
     return {
-      setUp: ar ? "إعداد المتتبع" : "Set up tracker",
-      open: ar ? "المتتبع" : "Tracker",
+      setUp: ar ? "إعداد المتتبّع" : "Set up tracker",
+      open: ar ? "المتتبّع" : "Tracker",
       inOther: (holder: string): string =>
-        ar ? `في متتبع ${isolateName(holder)}` : `In ${holder}'s tracker`,
-      makeThis: ar ? "اجعله متتبع المشروع" : "Make this the project's tracker",
+        ar ? `في متتبّع ${isolateName(holder)}` : `In ${holder}'s tracker`,
+      makeThis: ar ? "اجعله متتبّع المشروع" : "Make this the project's tracker",
       noOrigin: ar ? "لا يوجد أصل GitHub لهذا المشروع" : "This project has no GitHub origin",
       notGithub: (host: string): string =>
         ar
@@ -2823,7 +2823,7 @@ export const MESSAGES = {
       confirmSetUp: ar ? "إعداد" : "Set up",
       cancel: ar ? "إلغاء" : "Cancel",
       failed: (message: string): string =>
-        ar ? `تعذّر إعداد المتتبع: ${message}` : `Tracker failed: ${message}`,
+        ar ? `تعذّر إعداد المتتبّع: ${message}` : `Tracker failed: ${message}`,
       addProfileFirst: (project: string): string =>
         ar
           ? `أضف ملف حساب أولًا ثم أعدّ متتبع ${isolateName(project)}.`
@@ -3592,12 +3592,12 @@ export const MESSAGES = {
       linkToProject: ar ? "اربط بمشروع…" : "Link to project…",
       link: ar ? "اربط" : "Link",
       unlink: ar ? "فك الربط" : "Unlink",
-      deleteTracker: ar ? "احذف المتتبع" : "Delete tracker",
+      deleteTracker: ar ? "احذف المتتبّع" : "Delete tracker",
       cantDeleteReason: (
         block: { kind: "default" } | { kind: "repositories"; count: number },
       ): string => {
         if (block.kind === "default")
-          return ar ? "لا يمكن حذف المتتبع الافتراضي" : "The default tracker can't be deleted";
+          return ar ? "لا يمكن حذف المتتبّع الافتراضي" : "The default tracker can't be deleted";
         return ar
           ? `أزل ${arabicCounted(block.count, "مستودعه الواحد", "مستودعيه", "مستودعات", "مستودعًا")} أولًا`
           : `Remove its ${enCount(block.count, "repo", "repos")} first`;
@@ -3605,9 +3605,9 @@ export const MESSAGES = {
       globalSettings: ar ? "الإعدادات العامة" : "Global settings",
       branchTableTitle: ar ? "الفروع حسب البيئة" : "Branches by environment",
       linked: (name: string): string =>
-        ar ? `رُبط المتتبع بالمشروع ${isolateName(name)}.` : `Tracker linked to ${name}.`,
+        ar ? `رُبط المتتبّع بالمشروع ${isolateName(name)}.` : `Tracker linked to ${name}.`,
       unlinked: (name: string): string =>
-        ar ? `فُك ربط المتتبع عن ${isolateName(name)}.` : `Tracker unlinked from ${name}.`,
+        ar ? `فُك ربط المتتبّع عن ${isolateName(name)}.` : `Tracker unlinked from ${name}.`,
       workspaceBusy: ar
         ? "تغيير آخر لمتتبّع أو بيئة ما زال جاريًا؛ أعد المحاولة."
         : "Another tracker change or an environment write is still running; try again.",
@@ -3621,7 +3621,7 @@ export const MESSAGES = {
       ): string => {
         if (block.kind === "default") {
           return ar
-            ? `لا يمكن حذف ${name}. المتتبّع الافتراضي يحمل البيانات من قبل وجود المتتبّعات: أعد تسميته، لكنه يبقى.`
+            ? `لا يمكن حذف ${isolateName(name)}. المتتبّع الافتراضي يحمل البيانات من قبل وجود المتتبّعات: أعد تسميته، لكنه يبقى.`
             : `${name} can't be deleted. The default tracker holds the data from before trackers existed: rename it, but it stays.`;
         }
         if (ar) {
@@ -3632,16 +3632,17 @@ export const MESSAGES = {
             "مستودعات",
             "مستودعًا",
           );
-          return `لا يمكن حذف ${name}. لا يزال فيها ${count}: ${block.count === 1 ? "أزله" : "أزلها"} في الإعدادات ← المستودعات أولًا.`;
+          return `لا يمكن حذف ${isolateName(name)}. لا يزال فيه ${count}: ${block.count === 1 ? "أزله" : "أزلها"} في الإعدادات ← المستودعات أولًا.`;
         }
         return `${name} can't be deleted. It still has ${enCount(block.count, "repository", "repositories")}: remove ${block.count === 1 ? "it" : "them"} in Settings → Repositories first.`;
       },
-      deleteWorkspaceTitle: (name: string): string => (ar ? `حذف ${name}؟` : `Delete ${name}?`),
+      deleteWorkspaceTitle: (name: string): string =>
+        ar ? `حذف ${isolateName(name)}؟` : `Delete ${name}?`,
       deleteWorkspaceBody: (name: string, features: number): string => {
         if (ar) {
           return features === 0
-            ? `يحذف ${name} وبيئاتها. لا يُمَسّ GitHub.`
-            : `يحذف ${name} مع ${arabicCounted(features, "ميزة واحدة", "ميزتين", "ميزات", "ميزة")} وتجميعها وتعليقاتها وأهدافها في هذا المتتبّع. يبقى سجل الإجراءات. لا يُمَسّ GitHub.`;
+            ? `يحذف ${isolateName(name)} وبيئاته. لا يُمَسّ GitHub.`
+            : `يحذف ${isolateName(name)} مع ${arabicCounted(features, "ميزة واحدة", "ميزتين", "ميزات", "ميزة")} وتجميعها وتعليقاتها وأهدافها في هذا المتتبّع. يبقى سجل الإجراءات. لا يُمَسّ GitHub.`;
         }
         return features === 0
           ? `Deletes ${name} and its environments. GitHub isn't touched.`
@@ -4311,9 +4312,9 @@ export const MESSAGES = {
         if (ar) return `لا يطابق هذا المرجع أيُّ ${word ?? isolateName(entity)}`;
         return `No ${word ?? entity} matches this ref`;
       },
-      workspace: ar ? "المشروع" : "Project",
+      workspace: ar ? "المتتبّع" : "Tracker",
       notOpenWorkspace: ar
-        ? "(ليست المفتوحة؛ يفتحها المبدّل في الشريط العلوي)"
+        ? "(ليس المفتوح؛ يفتحها المبدّل في الشريط العلوي)"
         : "(not the one open; the switcher in the top bar opens it)",
       environments: ar ? "البيئات" : "Environments",
       otherCopies: ar ? "نسخ أخرى" : "Other copies",
