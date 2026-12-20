@@ -1669,6 +1669,52 @@ describe("Project picker", () => {
     );
   });
 
+  it("the delete reason is tied to the disabled button", async () => {
+    await mount({ ...TWO, settings: {} });
+    const reason = part("workspaces").querySelector('[data-testid="delete-reason"]');
+    expect(button(part("workspaces"), "Delete tracker").getAttribute("aria-describedby")).toBe(
+      reason?.id,
+    );
+    expect(reason?.id).not.toBe("");
+  });
+
+  it("keeps Delete tracker disabled while the repositories aren't loaded", async () => {
+    const fake = fakeTracker(TWO);
+    fake.api.trackerListRepositories.mockResolvedValue(
+      fail({ kind: "other", message: "no repos" }),
+    );
+    renderTrackerSettings(root, fake.api, { language: "en" });
+    await flush();
+    expect(button(part("workspaces"), "Delete tracker").disabled).toBe(true);
+  });
+
+  it("still shows the service's refusal when it knows of repos the list lacks", async () => {
+    const { api } = await mount(TWO);
+    api.trackerGetWorkspaceContents.mockResolvedValueOnce(ok({ repositories: 1, features: 0 }));
+    button(part("workspaces"), "Delete tracker").click();
+    await flush();
+    expect(dialogOpen()).toBe(false);
+    expect(text(part("workspaces").querySelector('[data-testid="workspaces-error"]'))).toBe(
+      "Shop can't be deleted. It still has 1 repository: remove it in Settings → Repositories first.",
+    );
+    expect(api.trackerDeleteWorkspace).not.toHaveBeenCalled();
+  });
+
+  it("drops an open link form when a push links the tracker", async () => {
+    const fake = fakeTracker(TWO);
+    withProjects(fake);
+    renderTrackerSettings(root, fake.api, { language: "en" });
+    await flush();
+    button(part("workspaces"), "Link to project…").click();
+    await flush();
+    const ws2 = fake.store.workspaces.find((w) => w.id === "ws-2");
+    if (ws2) ws2.projectKey = "github.com/acme/api";
+    fake.push();
+    await flush();
+    expect(part("workspaces").querySelector('[data-k="ws:link-pick"]')).toBeNull();
+    expect(hasButton(part("workspaces"), "Unlink")).toBe(true);
+  });
+
   it("shows the open tracker's branch table, '—' where not in the repo", async () => {
     await mount({
       repositories: [

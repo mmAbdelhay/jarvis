@@ -24,6 +24,8 @@ export interface PickerDeps {
   linkable: Array<{ name: string; key: string }>;
   linking: boolean;
   pending: boolean;
+  /** The repo count isn't known yet: Delete stays disabled, with no reason. */
+  deleteUnknown?: boolean;
   deleteBlock: { kind: "default" } | { kind: "repositories"; count: number } | null;
   onPick(workspaceId: string): void;
   onStartLink(): void;
@@ -101,12 +103,14 @@ export function renderTrackerPicker(deps: PickerDeps): Node[] {
     kind: "danger",
     k: "ws:delete",
   });
-  del.disabled = deps.pending || deps.deleteBlock !== null;
+  del.disabled = deps.pending || deps.deleteBlock !== null || deps.deleteUnknown === true;
   actions.append(del);
   out.push(actions);
   if (deps.deleteBlock !== null) {
     const note = el("p", "settings-note", T.cantDeleteReason(deps.deleteBlock));
     note.dataset["testid"] = "delete-reason";
+    note.id = `settings-tracker-delete-reason`;
+    del.setAttribute("aria-describedby", note.id);
     out.push(note);
   }
   return out;

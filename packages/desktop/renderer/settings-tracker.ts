@@ -626,6 +626,13 @@ export function renderTrackerSettings(
     }
     const wsRenaming = wsUi.renaming;
     const workspaces = data.workspaces.value;
+    if (wsUi.linking && workspaces !== undefined) {
+      const open = openWorkspace();
+      if (open === undefined || open.projectKey !== undefined) {
+        wsUi.linking = false;
+        stale.add("workspaces");
+      }
+    }
     if (wsRenaming !== undefined && workspaces !== undefined) {
       if (!workspaces.some((w) => w.id === wsRenaming.id)) {
         wsUi.renaming = undefined;
@@ -3259,8 +3266,9 @@ export function renderTrackerSettings(
         linkable: linkableProjects(data.projects ?? [], workspaces),
         linking,
         pending: wsUi.pending,
+        deleteUnknown: data.repositories.value === undefined,
         deleteBlock:
-          open === undefined
+          open === undefined || data.repositories.value === undefined
             ? null
             : workspaceDeleteBlock(open.id, workspaces, {
                 repositories: (data.repositories.value ?? []).filter(
