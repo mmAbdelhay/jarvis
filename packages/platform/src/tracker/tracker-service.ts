@@ -89,6 +89,8 @@ import type {
   TrackedBranch,
   UnassignedBranch,
   UnlinkResult,
+  ProjectTrackerSetUp,
+  ProjectTrackerSetUpInput,
   Workspace,
   WorkspaceAttentionCount,
   WorkspaceContents,
@@ -143,6 +145,9 @@ import {
   PLAN_LIFETIME_MILLISECONDS,
   planConfirmationSchema,
   profileTokenSchema,
+  ProjectTrackerExistsError,
+  projectKeySchema,
+  projectTrackerSetUpSchema,
   pullRequestFilterSchema,
   quoteForMessage,
   repositoryEnvironmentListSchema,
@@ -307,6 +312,7 @@ import {
   writeTrackedBranchSightings,
 } from "./settings/tracked-branches.js";
 import { inTransaction } from "./settings/transaction.js";
+import * as workspaceProjects from "./settings/workspace-projects.js";
 import * as workspaces from "./settings/workspaces.js";
 import { createPresenceCache, runStatus, type StatusResult } from "./status/run-status.js";
 import { openDatabase, TRACKER_DATABASE_FILE } from "./store/database.js";
@@ -758,6 +764,8 @@ const profileLabelTaken = (label: string): string =>
   `An account profile labelled "${label}" already exists.`;
 
 const repositoryTaken = "A repository with this owner/name or label already exists.";
+
+const projectTrackerTaken = "That project already has a tracker.";
 
 const workspaceNameTaken = (name: string): string => `A workspace named "${name}" already exists.`;
 
@@ -1985,6 +1993,39 @@ export class TrackerService {
         );
         return this.#requireWorkspace(workspaceId);
       });
+    });
+  }
+
+  /** Sets (or with null clears) a workspace's home project. Refuses a key linked to another workspace. */
+  linkWorkspaceProject(id: string, projectKey: string | null): Promise<Workspace> {
+    return this.#run(() => {
+      const workspaceId = parseInput(entityIdSchema, id, "id");
+      const key = parseInput(projectKeySchema.nullable(), projectKey, "projectKey");
+      return inTransaction(this.#database, () => {
+        this.#requireWorkspace(workspaceId);
+        if (key !== null) {
+          const holder = workspaceProjects.findWorkspaceByProject(this.#database, key);
+          if (holder !== undefined && holder.id !== workspaceId) {
+            throw new ProjectTrackerExistsError(key, holder.id, holder.name);
+          }
+        }
+        withConflicts({ exists: projectTrackerTaken }, () =>
+          workspaceProjects.setWorkspaceProject(this.#database, workspaceId, key),
+        );
+        return this.#requireWorkspace(workspaceId);
+      });
+    });
+  }
+
+  /** One transaction: a workspace named after the project, linked, holding the project's repo (stored disabled). */
+  setUpProjectTracker(input: ProjectTrackerSetUpInput): Promise<ProjectTrackerSetUp> {
+    return this.#run(() => {
+      const parsed = parseInput(projectTrackerSetUpSchema, input);
+      return withConflicts({ exists: projectTrackerTaken }, () =>
+        workspaceProjects.setUpProjectTracker(this.#database, parsed, (id) =>
+          this.#requireProfile(id),
+        ),
+      );
     });
   }
 
