@@ -62,6 +62,8 @@ A tracker keeps its own repositories, environments and features, so one app's br
 
 Each project row has a tracker button. Which one you see depends on where the project's repository already is:
 
+![Settings → Projects: each project row ends with its tracker button. Three projects open their trackers, infra's GitLab origin leaves Set up tracker disabled, and admin-portal is ready to set up.](../media/shots/tracker-projects-tracker-buttons.webp)
+
 - **Tracker**: a tracker is already linked to this project. The button opens it in Settings → Tracker.
 - **In X's tracker**: the project's repository is already tracked by the tracker linked to project X. The button opens X's tracker. A repository belongs to exactly one tracker, and Jarvis never moves it.
 - **Make this the project's tracker**: the repository is in a tracker that has no project (for example **Default**). The button links that tracker to this project and opens it.
@@ -72,6 +74,10 @@ The button is disabled, with a tooltip saying why, when the project has no GitHu
 ### In Settings → Tracker
 
 The page opens on one project's tracker. A **project picker** at the top lists linked projects first, then the **Other** trackers. Below it:
+
+![Settings → Tracker opened on storefront's tracker: the project picker, Unlink, and Delete tracker disabled with its reason.](../media/shots/tracker-settings-tracker-picker.webp)
+
+![The Repositories card: the branches-by-environment table maps storefront's dev, uat and master to develop, staging and main.](../media/shots/tracker-settings-branch-table.webp)
 
 - **Environments** and **Repositories** for the picked tracker. The repositories card lists your other Jarvis projects first when you add one; typing an owner and name still works for repositories that aren't Jarvis projects.
 - **Branches by environment**: a table of repository × environment showing the branch for each. A new tracker starts with `dev`, `uat` and `master`, and its branches empty until you set them.
