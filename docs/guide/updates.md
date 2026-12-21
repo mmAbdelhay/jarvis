@@ -49,7 +49,7 @@ systemd unit or launcher pointing at it keeps working. The AppImage's folder
 has to be one you can write to. A Jarvis run any other way gets the release
 page link.
 
-**Windows** — the 0.3.0 release has no Windows download, and a source run never installs an
+**Windows** — the 0.4.0 release has no Windows download, and a source run never installs an
 update. Update by pulling the repository and running it again.
 
 **From source** — a development run (not the packaged app) never installs an

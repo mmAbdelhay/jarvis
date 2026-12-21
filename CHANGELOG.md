@@ -8,6 +8,16 @@ version and the downloads. This file is the index.
 
 ## Unreleased
 
+## [0.4.0] — 2026-12-21
+
+- Tracker: a port of PR Tracker by Mohamed Gaber. A feature × environment matrix of your GitHub branches and
+  pull requests, with Needs attention, Unassigned, Compare and Cleanup screens and a page per feature. Write
+  actions show their plan and run only when you confirm, and an AI agent's GitHub write waits for your
+  approval. Needs git 2.39 or newer. Laptop only.
+- One tracker per project: Set up tracker from Settings → Projects, your own environments and promotion
+  order, the branch for each environment in each repository, a project picker with Link and Unlink, and a
+  Project switcher on the Tracker page. Profiles are shared.
+
 ## [0.3.0] — 2026-12-14
 
 - Todos: lists per project or your own, sub-tasks up to 3 levels, comments, tags, priorities and due

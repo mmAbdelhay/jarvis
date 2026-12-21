@@ -22,6 +22,15 @@ import { latestRemoteStatus, onRemoteStatusChange, withNameInBdi } from "./remot
 import { remoteDeviceClient, remoteWebState, remoteWebUrl } from "../src/remote-web.js";
 import { encodeQr, qrToCanvas } from "./vendor/qr.js";
 import { syncPrayerSettings } from "./prayer.js";
+import {
+  type ProjectTrackerButtons,
+  createProjectTrackerButtons,
+} from "./settings-project-tracker.js";
+import {
+  renderTrackerSettings,
+  type TrackerSettingsOpen,
+  type TrackerSettingsView,
+} from "./settings-tracker.js";
 import { setTerminalFontBase } from "./terminal-font.js";
 import { isTerminalFontSize } from "../src/terminal-font-size.js";
 
@@ -184,7 +193,13 @@ export function initSettings(): void {
     for (const type of ["change", "click"]) {
       document.addEventListener(type, (event) => {
         const view = document.getElementById("view-settings");
-        if (view === null || (event.target instanceof Node && view.contains(event.target))) {
+        const target = event.target instanceof Node ? event.target : null;
+        // Settings → Tracker writes through its own channels at once and never edits the
+        // draft, so nothing inside it is a jarvis.yaml edit.
+        if (target !== null && document.getElementById("settings-tracker")?.contains(target)) {
+          return;
+        }
+        if (view === null || (target !== null && view.contains(target))) {
           scheduleAutosave();
         }
       });
@@ -251,7 +266,13 @@ export async function openSettings(): Promise<void> {
   // Awaited before the first render so the Enable switch is never drawn
   // enabled and then snapped shut a moment later.
   await refreshOwnerStatus();
+  // Reopening Settings re-reads the tracker (PT reloads each Settings screen on mount); the
+  // first open mounts it inside renderSettings, which reads it already.
+  const trackerWasMounted =
+    trackerView !== undefined && trackerHost === document.getElementById("settings-tracker");
   renderSettings();
+  if (trackerWasMounted) void trackerView?.reload();
+  void projectTrackers?.load();
 
   void loadVoices();
   void loadReviewsStatus();
@@ -285,7 +306,28 @@ function renderSettings(): void {
   renderWhisper();
   renderRemote();
   renderReviews();
+  renderTracker();
   renderAwake();
+}
+
+// Tracker (PR Tracker port, Task 10): its own module, mounted once and kept. It writes through
+// the tracker channels at once and never touches `draft`, so renderSettings' wholesale redraws
+// (one per draft edit) must not rebuild it: that would drop a half-filled tracker form. Looked up
+// without `$()`, like Reviews: the test harness lays down Settings without this section.
+let trackerView: TrackerSettingsView | undefined;
+let trackerHost: HTMLElement | undefined;
+
+function renderTracker(): void {
+  const host = document.getElementById("settings-tracker");
+  if (host === null) return;
+  const title = MESSAGES.trackerSettingsUi(PRIMARY_LANGUAGE).title;
+  const heading = document.getElementById("settings-tracker-title");
+  if (heading !== null) heading.textContent = title;
+  const navLink = document.getElementById("settings-nav-tracker");
+  if (navLink !== null) navLink.textContent = title;
+  if (trackerView !== undefined && trackerHost === host) return;
+  trackerHost = host;
+  trackerView = renderTrackerSettings(host, window.jarvis);
 }
 
 function renderTerminal(): void {
@@ -1208,8 +1250,22 @@ function addRoutingRule(): void {
 
 // --------------------------------------------------------------- Projects
 
+// The Tracker button on each project row: made on the first draw, from window.jarvis (null per row
+// when the bridge has no tracker API). Its redraw touches only #settings-projects.
+let projectTrackers: ProjectTrackerButtons | undefined;
+
+function openTrackerFor(request: TrackerSettingsOpen): void {
+  document.getElementById("settings-nav-tracker")?.click();
+  void trackerView?.open(request);
+}
+
 function renderProjects(): void {
   if (draft === undefined) return;
+  projectTrackers ??= createProjectTrackerButtons(window.jarvis, {
+    language: PRIMARY_LANGUAGE,
+    onChange: renderProjects,
+    openTracker: openTrackerFor,
+  });
   const container = $("settings-projects");
   container.replaceChildren();
   for (const [name, path] of Object.entries(draft.projects)) {
@@ -1222,12 +1278,11 @@ function renderProjectRow(name: string, path: string): HTMLElement {
   row.className = "settings-row";
   const nameField = fieldInput("name", name, (value) => renameProject(name, value));
   const pathField = fieldPath("path", path, "directory", (value) => updateProject(name, value));
-  row.append(
-    nameField,
-    pathField,
-    spacer(),
-    removeControl(() => removeProject(name)),
-  );
+  const saved = path !== "" && savedBaseline?.projects[name] === path;
+  const tracker = projectTrackers?.button({ name, saved }) ?? null;
+  row.append(nameField, pathField, spacer());
+  if (tracker !== null) row.append(tracker);
+  row.append(removeControl(() => removeProject(name)));
   return row;
 }
 
@@ -3568,6 +3623,12 @@ export async function saveSettings(): Promise<void> {
     status.classList.add("settings-status--error");
   } else {
     savedBaseline = sent;
+    // compose.ts merges a saved config in place, so collab:projects reflects it at once.
+    if (JSON.stringify(sent.projects) !== JSON.stringify(before?.projects)) {
+      // Redrawn first: the rows are now saved, which the Tracker button reads.
+      renderProjects();
+      void projectTrackers?.load();
+    }
     if (
       !wasUndo &&
       before !== undefined &&

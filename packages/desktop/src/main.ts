@@ -95,6 +95,7 @@ import { appImageOf } from "./daemon/service-linux.js";
 import { claimSingleInstance } from "./single-instance.js";
 import { openBridgeWebUrl } from "./open-external-guard.js";
 import { createDesktopAlerts } from "./desktop-alerts.js";
+import { createPendingApproval, createTrackerAlerts } from "./tracker-alerts.js";
 import type { CollabAlert } from "./collab-alert-types.js";
 import type { RemoteStatus } from "@jarvis/remote";
 
@@ -697,8 +698,34 @@ function createDesktopHost(client: CoreClient) {
     },
   });
   unreadBadge.refresh();
+  // Tracker P4 (D13): the core's action alerts, shown natively; a click opens Tracker → Approvals
+  // on that action (tracker-alerts.ts). The pending approval outlives a page reload.
+  const trackerApproval = createPendingApproval();
+  const trackerAlerts = createTrackerAlerts({
+    supported: () => Notification.isSupported(),
+    create: (options) => new Notification(options),
+    isFocused: () => window.isFocused() || popouts.anyFocused(),
+    focus: () => {
+      if (window.isDestroyed()) return;
+      if (window.isMinimized()) window.restore();
+      window.show();
+      window.focus();
+    },
+    pending: trackerApproval,
+    // Once the page has loaded (PT sendWhenLoaded); a page still loading takes it on start.
+    send: (actionId) => {
+      if (window.isDestroyed()) return;
+      if (window.webContents.isLoading()) {
+        window.webContents.once("did-finish-load", () => local("tracker:openApproval", actionId));
+        return;
+      }
+      local("tracker:openApproval", actionId);
+    },
+    log: (line) => console.error(line),
+  });
   const stopAlerts = client.onPush((channel, payload) => {
     if (channel === "collab:alert") alerts.handle(payload as CollabAlert);
+    trackerAlerts.handle(channel, payload);
     unreadBadge.handle(channel, payload);
   });
   window.on("closed", stopAlerts);
@@ -729,6 +756,7 @@ function createDesktopHost(client: CoreClient) {
     callMedia,
     clipMedia,
     alerts,
+    trackerApproval,
   };
 }
 
@@ -893,6 +921,14 @@ app.whenReady().then(async () => {
         });
         return answer.response === 0 ? "in-app" : "quit";
       },
+      // The in-process Tracker's hand-over to jarvisd (createCore's
+      // pauseTrackerActions); no in-process core, nothing to pause.
+      pauseInProcessActions: async () => {
+        await inProcessCore?.pauseTrackerActions();
+      },
+      resumeInProcessActions: () => {
+        inProcessCore?.resumeTrackerActions();
+      },
       async stopInProcess() {
         const core = inProcessCore;
         inProcessCore = undefined;
@@ -960,6 +996,7 @@ app.whenReady().then(async () => {
       callMedia,
       clipMedia,
       alerts,
+      trackerApproval,
     } = createDesktopHost(client);
     appWindow = window;
     appPopouts = popouts;
@@ -1180,6 +1217,7 @@ app.whenReady().then(async () => {
         log: (token) => console.error(token),
       }),
       alerts,
+      trackerApproval,
       myAvatar: async () => {
         const status = (await client.invoke("collab:status", [])) as {
           state?: unknown;

@@ -146,6 +146,10 @@ async function setup(
       events.push("fallback");
       return options.fallback ?? "quit";
     },
+    pauseInProcessActions: async () => {
+      events.push("pauseActions");
+    },
+    resumeInProcessActions: () => void events.push("resumeActions"),
     stopInProcess: async () => {
       events.push("stopInProcess");
     },

@@ -51,6 +51,8 @@ type Options = {
   answersFor?: number;
   uninstallFails?: boolean;
   useInProcessFails?: boolean;
+  /** pauseInProcessActions throws. */
+  pauseFails?: boolean;
   /** Writes go through daemonSettingWriter to the last link, as main.ts's. */
   routeWrites?: boolean;
   /** The installed service names another binary (a moved app). */
@@ -131,6 +133,11 @@ function harness(options: Options = {}) {
       events.push(`fallback? ${failure.reason} | ${failure.lastLogLine}`);
       return options.fallback ?? "in-app";
     },
+    pauseInProcessActions: async () => {
+      events.push("pauseActions");
+      if (options.pauseFails) throw new Error("store gone");
+    },
+    resumeInProcessActions: () => void events.push("resumeActions"),
     stopInProcess: record("stopInProcess"),
     useDaemon: (link) => void events.push(`useDaemon ${link.name}`),
     useInProcess: async () => {
@@ -432,6 +439,8 @@ describe("daemon mode: turning it on", () => {
     expect(await h.mode.setEnabled(true)).toEqual({ ok: true });
     expect(noLogs(h.events)).toEqual([
       "confirm enable",
+      // Before jarvisd's core opens the store, which fails any action still running.
+      "pauseActions",
       "config true",
       "install",
       "connect(10000)",
@@ -451,8 +460,9 @@ describe("daemon mode: turning it on", () => {
     const h = harness({ installStarts: false });
     await h.mode.launch({ inAppThisSession: false });
     await h.mode.setEnabled(true);
-    expect(noLogs(h.events).slice(0, 5)).toEqual([
+    expect(noLogs(h.events).slice(0, 6)).toEqual([
       "confirm enable",
+      "pauseActions",
       "config true",
       "install",
       "start",
@@ -464,6 +474,7 @@ describe("daemon mode: turning it on", () => {
     const h = harness({ confirm: false });
     await h.mode.launch({ inAppThisSession: false });
     expect(await h.mode.setEnabled(true)).toEqual({ ok: false, reason: "cancelled" });
+    // Nothing paused: the in-process core keeps taking actions.
     expect(h.events).toEqual(["confirm enable"]);
     expect(h.enabled()).toBe(false);
   });
@@ -478,12 +489,15 @@ describe("daemon mode: turning it on", () => {
     });
     expect(noLogs(h.events)).toEqual([
       "confirm enable",
+      "pauseActions",
       "config true",
       "install",
       "connect(10000)",
       "stop",
       "uninstall",
       "config false",
+      // The in-process core goes on, and takes actions again.
+      "resumeActions",
     ]);
     expect(h.enabled()).toBe(false);
     expect(await h.mode.status()).toEqual({
@@ -510,6 +524,7 @@ describe("daemon mode: turning it on", () => {
     expect((await h.mode.setEnabled(true)).ok).toBe(false);
     expect(noLogs(h.events)).toEqual([
       "confirm enable",
+      "pauseActions",
       "config true",
       "install",
       "start",
@@ -518,6 +533,7 @@ describe("daemon mode: turning it on", () => {
       "daemon:stop",
       "uninstall",
       "config false",
+      "resumeActions",
     ]);
   });
 
@@ -536,6 +552,17 @@ describe("daemon mode: turning it on", () => {
     });
     expect(noLogs(h.events)).not.toContain("uninstall");
     expect(noLogs(h.events)).not.toContain("useDaemon link1");
+    // A daemon may still run beside it: the in-process core takes no action meanwhile.
+    expect(noLogs(h.events)).toContain("pauseActions");
+    expect(noLogs(h.events)).not.toContain("resumeActions");
+  });
+
+  it("turns on even when pausing the in-process actions fails, and says so", async () => {
+    const h = harness({ pauseFails: true });
+    await h.mode.launch({ inAppThisSession: false });
+    expect(await h.mode.setEnabled(true)).toEqual({ ok: true });
+    expect(h.events).toContain("log pausing the in-process actions failed: store gone");
+    expect(noLogs(h.events)).toContain("stopInProcess");
   });
 
   it("refuses a second change while one is running, and reports starting meanwhile", async () => {

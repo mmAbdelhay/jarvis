@@ -103,6 +103,33 @@ describe("desktop-only registrations", () => {
     expect(await listener("collab:testNotification")({})).toEqual({ supported: true });
   });
 
+  // Tracker P4: the approval a notification click left in main, taken once (PT takeOpenApproval).
+  it("answers tracker:takeOpenApproval from main's pending approval, ignoring any arguments", async () => {
+    const pending: Array<string | null> = ["action-7", null];
+    const trackerApproval = { take: vi.fn(() => pending.shift() ?? null) };
+    const handle = vi.fn();
+    registerDesktopOnly({ ...fakeDesktopDeps(), trackerApproval, handle });
+    const listener = handle.mock.calls.find(([c]) => c === "tracker:takeOpenApproval")![1] as (
+      event: unknown,
+      ...args: unknown[]
+    ) => Promise<unknown>;
+
+    expect(await listener({}, "action-9")).toBe("action-7");
+    expect(await listener({})).toBeNull();
+    expect(trackerApproval.take).toHaveBeenCalledTimes(2);
+    expect(CHANNEL_POLICY["tracker:takeOpenApproval"]).toBe("desktop-only");
+  });
+
+  it("answers tracker:takeOpenApproval with null when main keeps no pending approval", async () => {
+    const handle = vi.fn();
+    registerDesktopOnly({ ...fakeDesktopDeps(), handle });
+    const listener = handle.mock.calls.find(([c]) => c === "tracker:takeOpenApproval")![1] as (
+      event: unknown,
+    ) => Promise<unknown>;
+
+    expect(await listener({})).toBeNull();
+  });
+
   it("routes the update channels to the updater, ignoring any arguments", async () => {
     const deps = fakeDesktopDeps();
     const handle = vi.fn();

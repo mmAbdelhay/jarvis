@@ -61,6 +61,8 @@ export type NodeModeDeps = Omit<
   DaemonModeDeps<SocketCoreClient>,
   | "confirm"
   | "chooseFallback"
+  | "pauseInProcessActions"
+  | "resumeInProcessActions"
   | "stopInProcess"
   | "useDaemon"
   | "useInProcess"

@@ -20,6 +20,7 @@ import {
 } from "./changes.js";
 import { currentView, onViewChange, setMachineShown, showView, syncHostedView } from "./views.js";
 import { initReviews, listTerminalPanes, type ReviewsView } from "./reviews-view.js";
+import { initTracker, type TrackerView } from "./tracker-view.js";
 import { initTodos, type TodosView } from "./todos-view.js";
 import {
   focusTerminalPane,
@@ -474,6 +475,28 @@ function reportViewing(): void {
   }
 }
 
+/**
+ * Jarvis Settings, scrolled to its Tracker section (the Tracker route's links; cf.
+ * openCollabSettings), and to one of its parts when asked (Compare's "Open Settings → Tracker →
+ * Environments"): that part's heading takes focus, so a screen reader lands there too.
+ */
+function openTrackerSettings(section?: "environments"): void {
+  document.getElementById("nav-settings")?.click();
+  document.getElementById("settings-nav-tracker")?.click();
+  if (section === undefined) return;
+  const reveal = (): boolean => {
+    const part = document.querySelector<HTMLElement>(
+      `#settings-tracker [data-tracker-part="${section}"]`,
+    );
+    if (part === null) return false;
+    part.scrollIntoView?.({ block: "start" });
+    part.querySelector<HTMLElement>(".settings-tracker-h")?.focus({ preventScroll: true });
+    return true;
+  };
+  // Settings may draw the Tracker section only once it has shown.
+  if (!reveal()) requestAnimationFrame(() => void reveal());
+}
+
 function wireNav(): void {
   // Contacts' GitHub photos on every avatar: main fetches them (collab-avatar.ts) as data: URLs.
   if (typeof window.jarvis?.collabAvatarFor === "function")
@@ -662,6 +685,30 @@ function wireNav(): void {
     releaseVoice();
     showView("reviews");
     void reviews?.open(prKey);
+  });
+  // The Tracker route (PR Tracker port, Task 11). Guarded like Reviews: a minimal harness may
+  // lay down none of its markup. It reads once now, then on every tracker:changed push and its
+  // own 60 s sync-status poll while the route is on screen. "Tracker settings" opens Settings on
+  // its Tracker section, the way openCollabSettings opens Collaboration.
+  let tracker: TrackerView | undefined;
+  try {
+    tracker = initTracker({
+      api: window.jarvis,
+      openSettings: openTrackerSettings,
+      // P4: a Tracker notification click opens Approvals on its request.
+      onOpenApproval: () => {
+        releaseVoice();
+        showView("tracker");
+      },
+    });
+    void tracker.refresh();
+  } catch {
+    // The Tracker route's own markup is absent in this harness.
+  }
+  document.getElementById("nav-tracker")?.addEventListener("click", () => {
+    releaseVoice();
+    showView("tracker");
+    void tracker?.refresh();
   });
   // The Todos page: guarded like Reviews. It reads once now so the nav badge
   // counts today's work before the page is opened, then on every push.

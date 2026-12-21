@@ -23,6 +23,27 @@ vi.mock("./vendor/qr.js", () => ({
   qrToCanvas: vi.fn(),
 }));
 
+// Settings → Tracker is tested on its own (settings-tracker.test.ts); here only how settings.ts
+// mounts it, reloads it and keeps its events out of the jarvis.yaml autosave.
+const tracker = vi.hoisted(() => ({ mounts: 0, reloads: 0 }));
+vi.mock("./settings-tracker.js", () => ({
+  renderTrackerSettings: (host: HTMLElement) => {
+    tracker.mounts += 1;
+    const button = document.createElement("button");
+    button.id = "tracker-inner";
+    const box = document.createElement("input");
+    box.id = "tracker-inner-box";
+    host.replaceChildren(button, box);
+    return {
+      reload: () => {
+        tracker.reloads += 1;
+        return Promise.resolve();
+      },
+      open: vi.fn(),
+    };
+  },
+}));
+
 // jsdom implements no canvas context and logs a "not implemented" warning
 // on every getContext("2d") call otherwise — settings.ts's clear-on-closed
 // path calls it on every non-open pairing render, which is most tests in
@@ -4690,5 +4711,75 @@ describe("Tailscale access", () => {
         [...el("settings-remote-tailnet-command").children].map((row) => row.textContent),
       ).toEqual(["tailscale serve --tcp=7717 off", "tailscale serve --tcp=7718 off"]);
     });
+  });
+});
+
+describe("Settings → Tracker host", () => {
+  const addTrackerHost = (): HTMLElement => {
+    const host = document.createElement("div");
+    host.id = "settings-tracker";
+    document.body.append(host);
+    return host;
+  };
+
+  it("mounts the tracker once, however often Settings redraws", async () => {
+    harness();
+    addTrackerHost();
+    initSettings();
+    const before = tracker.mounts;
+    await openSettings();
+    expect(tracker.mounts).toBe(before + 1);
+    // A draft edit redraws the whole page (renderSettings); the tracker stays as it is.
+    document.querySelector<HTMLElement>("#settings-agents .settings-row-remove")?.click();
+    await flush();
+    expect(document.querySelectorAll("#settings-agents .settings-row")).toHaveLength(1);
+    expect(tracker.mounts).toBe(before + 1);
+    expect(document.getElementById("tracker-inner")).not.toBeNull();
+  });
+
+  it("reloads the tracker each time Settings is reopened, not on the first open", async () => {
+    harness();
+    addTrackerHost();
+    initSettings();
+    const before = tracker.reloads;
+    await openSettings();
+    expect(tracker.reloads).toBe(before);
+    await openSettings();
+    expect(tracker.reloads).toBe(before + 1);
+  });
+
+  it("never runs the jarvis.yaml autosave for a click or change inside the tracker", async () => {
+    harness();
+    addTrackerHost();
+    initSettings();
+    await openSettings();
+    // A row still being filled in makes every autosave say so in the status line.
+    document.getElementById("settings-docker-add")?.click();
+    await flush();
+    const status = document.getElementById("settings-status") as HTMLElement;
+    expect(status.textContent).toBe(MESSAGES.settingsUnfinishedRow(PRIMARY_LANGUAGE));
+    status.textContent = "";
+    document.getElementById("tracker-inner")?.click();
+    change(document.getElementById("tracker-inner-box") as HTMLElement);
+    await flush();
+    expect(status.textContent).toBe("");
+    // The same event outside the tracker still saves.
+    document
+      .getElementById("settings-tools")
+      ?.dispatchEvent(new Event("change", { bubbles: true }));
+    await flush();
+    expect(status.textContent).toBe(MESSAGES.settingsUnfinishedRow(PRIMARY_LANGUAGE));
+  });
+
+  it("adds no Tracker button to a project row when the bridge has no tracker API", async () => {
+    harness();
+    addTrackerHost();
+    initSettings();
+    await openSettings();
+    const rows = document.querySelectorAll("#settings-projects .settings-row");
+    expect(rows.length).toBeGreaterThan(0);
+    expect(document.querySelector("#settings-projects .settings-project-tracker")).toBeNull();
+    // name, path, spacer, remove: nothing added between them.
+    for (const row of rows) expect(row.children).toHaveLength(4);
   });
 });
