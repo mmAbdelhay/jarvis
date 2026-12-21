@@ -7,7 +7,7 @@ description: "Follow GitHub branches and pull requests across your repositories:
 
 The Tracker route follows the branches and pull requests of your GitHub repositories, so you can see what reached which environment (`dev`, `uat`, `master`, …). It is a port of PR Tracker into Jarvis. This page is for anyone who wants to set it up: it covers Settings → Tracker, the route's top bar, syncing and where the data lives.
 
-This first version sets up the data and keeps it in sync. The matrix, feature grouping, write actions and the MCP tools for agents come in later updates. In this version the Tracker only reads from GitHub: it never writes to GitHub.
+Write actions, such as sending a feature to an environment or cleaning up branches, show their plan first and run only when you confirm. A GitHub write that an AI agent asks for waits for your approval on the Approvals screen.
 
 ## Set it up
 
@@ -96,7 +96,7 @@ The Tracker route has its own top bar:
 - **Refresh**: run a sync now. While it runs, the button says **Refreshing…**. Pressing it again joins the sync that is running instead of starting a second one.
 - **Sync problems**: if the last sync left problems, a box under the bar lists them, one line per repository with the reason.
 
-The left rail lists the screens that later updates bring: Matrix, Needs attention, Unassigned, Compare, Cleanup and Approvals. Until then, they say **Coming in a later update**.
+The left rail lists the screens: Matrix, Needs attention, Unassigned, Compare, Cleanup and Approvals.
 
 ## Syncing
 
