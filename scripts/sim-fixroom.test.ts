@@ -19,6 +19,7 @@ function world(state = "joined", rooms = true) {
           return sessionBearer === undefined ? undefined : { bearer: sessionBearer };
         },
         run: (...a: unknown[]) => {
+          if (sql.startsWith("DELETE")) return;
           inserts.push(a);
           sessionBearer = a[3] as string;
         },
