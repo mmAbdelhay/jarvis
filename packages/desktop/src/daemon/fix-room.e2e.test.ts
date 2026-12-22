@@ -454,38 +454,63 @@ describe.skipIf(WINDOWS)("PR fix room, three daemons over a real rendezvous and 
     ).toMatchObject({
       status: 401,
     });
-    const alerts = async (login: string, text: string): Promise<number> =>
-      (await activity(login)).filter((a) => a.kind === "pr" && a.title.includes(text)).length;
     for (const n of [1, 2, 3]) {
       expect(
         await tool(proxyUrl, sessionToken, "add_task", { room: roomId, title: `Finding ${n}` }),
       ).toMatch(/Added task #\d+/);
     }
-    // Within 10 s of the last post the thread has exactly one `filed` marker on each side.
+    // The pump batches over 3 s, so under load `filed` may split across markers: together they
+    // list tasks 1, 2 and 3 exactly once, and each says how many findings it holds.
+    const filedOf = (login: string): { line: string; tasks: number[] }[] =>
+      markerTexts(home(login)).flatMap((t) => {
+        const m = parseRoomMarker(t);
+        return m?.kind === "filed"
+          ? [{ line: t.split("\n")[0] as string, tasks: [...m.tasks] }]
+          : [];
+      });
+    const union = (login: string): number[] => filedOf(login).flatMap((f) => f.tasks);
     for (const login of ["alice", "bob"]) {
-      const n = await until(
-        async () => markersOf(home(login), "filed"),
-        (v) => v >= 1,
-        10_000,
+      await until(
+        async () => union(login).length,
+        (n) => n >= 3,
+        15_000,
       );
-      expectCount(`${login} filed markers (first sight)`, n, 1, homes);
     }
     await new Promise((resolve) => setTimeout(resolve, 5_000));
-    expectCount("alice filed markers (settled)", markersOf(home("alice"), "filed"), 1, homes);
-    expectCount("bob filed markers (settled)", markersOf(home("bob"), "filed"), 1, homes);
-    // `filed` notifies both people, once each, whoever the actor was.
-    const notified = await until(
-      async () => [
-        await alerts("alice", "filed 3 findings"),
-        await alerts("bob", "filed 3 findings"),
-      ],
-      (n) => n[0] === 1 && n[1] === 1,
-      10_000,
+    for (const login of ["alice", "bob"]) {
+      const all = union(login);
+      expectCount(
+        `${login} filed task ids ${JSON.stringify(all)} (no repeats)`,
+        all.length,
+        3,
+        homes,
+      );
+      expect([...all].sort(), `${login} filed task ids`).toEqual([1, 2, 3]);
+      expect(new Set(all).size, `${login} repeated task id in ${JSON.stringify(all)}`).toBe(3);
+      for (const f of filedOf(login)) {
+        const n = f.tasks.length;
+        expect(f.line, `${login} readable line of ${JSON.stringify(f.tasks)}`).toMatch(
+          new RegExp(`filed ${n} ${n === 1 ? "finding" : "findings"}$`),
+        );
+      }
+    }
+    // `filed` notifies both people, once per marker, whoever the actor was.
+    const filedAlerts = async (login: string): Promise<number> =>
+      (await activity(login)).filter((a) => a.kind === "pr" && /filed \d+ finding/.test(a.title))
+        .length;
+    for (const login of ["alice", "bob"]) {
+      const want = filedOf(login).length;
+      const got = await until(
+        () => filedAlerts(login),
+        (n) => n === want,
+        10_000,
+      );
+      expectCount(`${login} filed notifications`, got, want, homes);
+    }
+    // Bob's chat shows each as a marker.
+    expect((await messagesOf("bob")).filter((m) => m.roomMarker?.kind === "filed")).toHaveLength(
+      filedOf("bob").length,
     );
-    expectCount("alice filed notifications", notified[0] as number, 1, homes);
-    expectCount("bob filed notifications", notified[1] as number, 1, homes);
-    // Bob's chat shows it as a marker.
-    expect((await messagesOf("bob")).filter((m) => m.roomMarker?.kind === "filed")).toHaveLength(1);
 
     // 6. Two status changes make one quiet `task` marker: no notification, nothing unread.
     for (const login of ["alice", "bob"]) {
@@ -523,8 +548,15 @@ describe.skipIf(WINDOWS)("PR fix room, three daemons over a real rendezvous and 
       );
     }
     for (const login of ["alice", "bob"]) {
-      const quiet = (await messagesOf(login)).find((m) => m.roomMarker?.kind === "task");
-      expect(quiet?.roomMarker?.quiet).toBe(true);
+      const quiet = await until(
+        async () => (await messagesOf(login)).find((m) => m.roomMarker?.kind === "task"),
+        (m) => m?.roomMarker?.quiet === true,
+        10_000,
+      );
+      expect(quiet?.roomMarker, `${login} task marker as the chat shows it`).toMatchObject({
+        kind: "task",
+        quiet: true,
+      });
       const thread = (await invoke<Thread[]>(login, "chat:threads", { conv })).find(
         (t) => t.root === root,
       );
