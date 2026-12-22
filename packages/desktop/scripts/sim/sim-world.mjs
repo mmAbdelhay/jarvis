@@ -212,13 +212,13 @@ async function seedHomes(github, rendezvous, bridge) {
   await mkdir(GABER_AGENT_CFG, { recursive: true });
   const gaberText = await readFile(gaberYaml, "utf8");
   if (!gaberText.includes("claude-sim:")) {
-    await writeFile(
-      gaberYaml,
-      gaberText.replace(
-        /^agents:\n/m,
-        `agents:\n  claude-sim: { command: claude, configDir: ${JSON.stringify(GABER_AGENT_CFG)}, vendor: anthropic }\n`,
-      ),
+    const patched = gaberText.replace(
+      /^agents:\n/m,
+      `agents:\n  claude-sim: { command: claude, configDir: ${JSON.stringify(GABER_AGENT_CFG)}, vendor: anthropic }\n`,
     );
+    if (patched === gaberText)
+      throw new Error(`${gaberYaml} has no "agents:" line: add one, or start with --fresh`);
+    await writeFile(gaberYaml, patched);
   }
   const youYaml = join(YOU_HOME, ".config", "jarvis", "jarvis.yaml");
   if (!(await exists(youYaml))) {

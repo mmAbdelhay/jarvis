@@ -472,9 +472,10 @@ The reviewer confirms it. A person must approve every push.
 
 **Open one.** On a PR thread you track, **Open fix room** (laptop only) asks who
 joins. Only people with the agent-chat role on the project can be picked. The
-room's host is the PR's author (from your own `gh` data) or, when that is not
-known, the earliest person in the thread who tracked it. The host must be a
-current member of the conversation. Edited messages never count. Each person you
+Only the PR's author (from your own `gh` data) or the person who first tracked
+the PR in the thread can open a room, and whoever opens it is its host. They must
+be a current member of the conversation, and edited messages never count. Other
+people's Jarvis accept a room only from such a host. Each person you
 add gets a notification and **Join** or **Decline** under the PR. The header then
 shows **Room · 3/7 confirmed**.
 
@@ -494,7 +495,8 @@ disguised ones. When the agent is done it asks to push. The **author** gets a
 notification and an Inbox request, on the laptop or the phone. **Push** makes
 Jarvis do the push itself: it copies only the approved commit from the session's
 worktree into a temporary repository of its own, with hooks off, and pushes it to
-the PR's branch on github.com with your own `gh` sign-in. It never forces. If
+the PR's branch on github.com with your normal git credentials. Your `gh` data
+only picks the repository and branch. It never forces. If
 the branch moved on GitHub, the push is refused and you see why. **Not yet**
 tells the agent to keep working and not push. A request expires if nobody answers.
 

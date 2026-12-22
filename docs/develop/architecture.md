@@ -484,7 +484,8 @@ row is gone. The Jarvis guard (`fix-guard.ts`, `fix-guard-hook.ts`) is a `claude
 hook that denies any `git push` form, plus a push-less git/gh environment
 (`fix-spawn.ts`). Neither is a sandbox. The gate (`fix-push.ts`) is the only way a
 commit leaves: on approval Jarvis copies the approved commit into its own bare
-repository and pushes it with the author's `gh` data, never forced.
+repository and pushes it with the user's normal git credentials, never forced. The gh data only
+chooses the target repository and branch.
 
 ## Phone and wide layouts
 

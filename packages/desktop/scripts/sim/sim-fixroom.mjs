@@ -40,6 +40,8 @@ export function makeFixroom({ g, db, servers, call, you, dir, sleep }) {
 
   const join = async () => {
     const { team, state } = room();
+    if (state !== "offered" && state !== "joined")
+      throw new Error(`Sim Gaber's room is ${state}: open a new fix room from the PR thread`);
     if (state === "joined") return { team, joined: true };
     const result = await g("fixroom:join", { team });
     if (result?.error) throw new Error(`join refused: ${result.error}`);
@@ -50,10 +52,16 @@ export function makeFixroom({ g, db, servers, call, you, dir, sleep }) {
   const session = (team) => {
     const found = db((d) =>
       d
-        .prepare("SELECT bearer FROM fix_sessions WHERE team = ? AND memberName = ?")
+        .prepare(
+          "SELECT bearer FROM fix_sessions WHERE team = ? AND memberName = ? AND state = 'active'",
+        )
         .get(team, MEMBER),
     );
     if (found) return found.bearer;
+    // A revoked row of the same name is replaced, not reused.
+    db((d) =>
+      d.prepare("DELETE FROM fix_sessions WHERE team = ? AND memberName = ?").run(team, MEMBER),
+    );
     const bearer = randomBytes(32).toString("hex");
     db((d) =>
       d
@@ -91,7 +99,9 @@ export function makeFixroom({ g, db, servers, call, you, dir, sleep }) {
 
   const open = async () => {
     const r = room();
-    if (r.state !== "joined") throw new Error("Sim Gaber has not joined the room: `fixroom join`");
+    if (r.state === "offered") throw new Error("Sim Gaber has not joined the room: `fixroom join`");
+    if (r.state !== "joined")
+      throw new Error(`Sim Gaber's room is ${r.state}: open a new fix room from the PR thread`);
     const bearer = session(r.team);
     const url = await endpoint(r.projectKey);
     return (tool, args) => call(url, bearer, tool, { room: r.roomId, ...args });

@@ -46,7 +46,7 @@ Gaber, toward `you`:
 | `fixroom join` | Gaber joins the newest fix room that offers him a place (open one from a PR thread with him as a member first) |
 | `fixroom file <n>` | as the reviewer, file n findings (tasks) in the room |
 | `fixroom status <task> claimed\|done\|confirmed\|open` | take that step on a task as Gaber: claim, done (he must hold it), confirm (he must have filed it), release |
-| `fixroom block <task> "<reason>"` | files the reason as a task and makes the task wait for it, so the room marks it blocked ("needs a human") |
+| `fixroom block <task> "<reason>"` | files the reason as a task and makes the task wait for it, so the room marks it blocked ("needs a human"). Works only on a task Gaber filed or holds, and until it is done |
 | `edit-last <text>`, `react <emoji>` | edit his last message, react to yours |
 | `auto on\|off` | auto-reply ("got it: ...", in the thread when you replied in one) after 2 s, except to task lines; on by default |
 | `rpc <channel> [json]` | a raw call to the `you` daemon, for scripting checks |
