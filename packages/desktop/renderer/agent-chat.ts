@@ -28,6 +28,7 @@ import { type ContextInfo, contextOf, createStatusStrip } from "./agent-chat/sta
 import { createQuestion } from "./agent-chat/question.js";
 import { createSearch } from "./agent-chat/search.js";
 import { createShell, type Mode } from "./agent-chat/shell.js";
+import { createWidthControl } from "./agent-chat/width.js";
 
 export type AgentChatOptions = {
   paneKey: string;
@@ -355,7 +356,8 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
     visible: isShown,
   });
 
-  shell.actions.append(search.toggle, side.toggle);
+  const width = createWidthControl({ t, panel, storage });
+  shell.actions.append(search.toggle, width.toggle, side.toggle);
   shell.top.append(search.element);
   shell.main.insertBefore(feed.element, shell.lower);
   shell.lower.append(question.element, side.chips, note, composer.element, strip.element);
@@ -395,6 +397,7 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
     mode = next;
     shell.setSelected(next);
     panel.hidden = next !== "chat";
+    width.sync(next === "chat", paneWidth());
     // One panel, moved to where this mode draws it.
     (next === "chat" ? shell.side : termSide).append(side.aside);
     if (next === "chat") {
@@ -528,8 +531,9 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
   function layout(view: AgentOf): void {
     // The header names the agent in Term too, where its panel now shows.
     shell.setIdentity(VENDOR_NAMES[view.vendor], view.title);
-    const width = paneWidth();
-    const narrow = width > 0 && width < NARROW_PX;
+    const paneWide = paneWidth();
+    const narrow = paneWide > 0 && paneWide < NARROW_PX;
+    width.sync(mode === "chat", paneWide);
     panel.dataset["narrow"] = String(narrow);
     showProgress(view);
     strip.update(view.status, contextOf(view));
@@ -848,8 +852,8 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
       }
       // In Term only crossing the narrow width changes the layout; the pane's
       // own observer refits the terminal to whatever room it has.
-      const width = paneWidth();
-      const narrow = width > 0 && width < NARROW_PX;
+      const paneWide = paneWidth();
+      const narrow = paneWide > 0 && paneWide < NARROW_PX;
       if (String(narrow) !== panel.dataset["narrow"]) layout(agent);
     });
     sizeObserver.observe(host);
@@ -878,6 +882,7 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
       cancelWatch?.();
       stopDetecting();
       sizeObserver?.disconnect();
+      width.dispose();
       feed.dispose();
       composer.dispose();
       drawer.close();

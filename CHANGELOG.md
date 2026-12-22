@@ -8,6 +8,11 @@ version and the downloads. This file is the index.
 
 ## Unreleased
 
+- Agent chat: a width button in the chat's header steps the messages and the box through Normal, Wide and
+  Full, so a large screen is no longer mostly margin. One choice for every agent chat on the computer.
+- Fixed: the terminal's font zoom keys (⌘+, ⌘-, ⌘0; Ctrl+Shift with =, - and 0 elsewhere) now also scale
+  the agent's Chat view, where they changed only the terminal hidden under it.
+
 ## [0.4.1] — 2026-12-22
 
 - Workspace: a Vertical tree layout (Settings → General → Workspace layout), by Mohamed Gaber. Every
