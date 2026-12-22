@@ -142,6 +142,8 @@ export type PrGhSnapshot = {
   isDraft: boolean;
   title: string;
   author: string;
+  /** The PR's head branch (`headRefName`). */
+  headRefName?: string;
   reviewDecision?: string;
   reviews: PrReview[];
   /** Logins asked for a review. */

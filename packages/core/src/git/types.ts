@@ -180,6 +180,10 @@ export interface GitWorktrees {
   /** A new worktree of `repoPath`'s repository on a new branch from HEAD,
    *  named from `label`. */
   create(repoPath: string, label: string): Promise<GitOutcome<GitWorktree>>;
+  /** A worktree on an existing branch (a PR's head), after `git fetch origin <branch>`.
+   *  The main checkout's own path when the branch is already checked out there. A name that
+   *  fails `git check-ref-format --branch` (or starts with `-`) is refused. */
+  checkout(repoPath: string, branch: string): Promise<GitOutcome<GitWorktree>>;
   /** What `path` is a worktree of — null when it is a main checkout (or no
    *  repository's at all, which is the same "nothing to merge back"). */
   info(path: string): Promise<GitOutcome<GitWorktreeInfo | null>>;

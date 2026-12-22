@@ -7,7 +7,13 @@ import { join } from "node:path";
 import type { AgentConfig, Session } from "@jarvis/core";
 import { type CollabStore, createSqliteCollabStore, type FixRoomRow } from "@jarvis/platform";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createFixSessions, type FixSessions, pushlessEnv, STILL_RUNNING } from "./fix-sessions.js";
+import {
+  createFixSessions,
+  fixBrief,
+  type FixSessions,
+  pushlessEnv,
+  STILL_RUNNING,
+} from "./fix-sessions.js";
 import { createRoomsMember, type RoomsMember } from "./rooms-member.js";
 
 const HOST_TEAM = "j-hostteam0001";
@@ -64,6 +70,35 @@ type Started = {
 function harness(base: string) {
   const store: CollabStore = createSqliteCollabStore(":memory:");
   store.putFixRoom(room({}));
+  const base0 = room({});
+  store.putConversation({
+    id: base0.conv,
+    kind: "direct",
+    members: ["me", "gaber"],
+    creator: "me",
+    createdAt: 1,
+    readSeq: 0,
+  });
+  store.putPrThread({
+    conv: base0.conv,
+    root: base0.root,
+    repo: "acme/api",
+    number: 7,
+    title: "",
+    mode: "tracking",
+    offeredBy: "",
+    gh: JSON.stringify({ headRefName: "fix/sync" }),
+    ghState: "ok",
+    checkedAt: 0,
+    status: "waiting-review",
+    turn: "none",
+    round: 1,
+    author: "",
+    manual: "",
+    events: "[]",
+  });
+  const checkouts: [string, string][] = [];
+  let checkoutError: string | undefined;
   const sessions = new Map<string, Session>();
   const listeners = new Set<(s: Session[]) => void>();
   const exits = new Map<string, () => void>();
@@ -186,6 +221,10 @@ function harness(base: string) {
     rows: () => [...sessions.values(), ...external],
     agents: () => [AGENT, COPILOT],
     project: async () => ({ name: "api", path: PATH }),
+    checkout: async (path, branch) => {
+      checkouts.push([path, branch]);
+      return checkoutError === undefined ? { path: `/wt/${branch}` } : { error: checkoutError };
+    },
     self: () => "me",
     dir: base,
     platform: "darwin",
@@ -199,6 +238,10 @@ function harness(base: string) {
   fs.onResult((r) => results.push(r));
   return {
     store,
+    checkouts,
+    setCheckoutError: (e: string | undefined) => {
+      checkoutError = e;
+    },
     fs,
     sessions,
     external,
@@ -302,7 +345,7 @@ describe("fix sessions", () => {
     // the killed process's exit did not revoke the new row (F4)
     expect(h.rowOf(UUID_A)?.state).toBe("pending-guard");
     expect(h.sent[0]?.[1]).toBe(
-      'You are now connected to fix room "Fix · acme/api#7". Read the findings in the fix room "Fix · acme/api#7", claim one at a time, fix it, commit, and mark it done. Never push without approval.',
+      'You are now connected to fix room "Fix · acme/api#7". Read the findings in room "Fix · acme/api#7". Claim one at a time, fix it, run the tests, commit locally, then mark it done and request a push. Never push yourself: Jarvis pushes after the author approves.',
     );
   });
 
@@ -321,6 +364,7 @@ describe("fix sessions", () => {
       rows: () => [],
       agents: () => [AGENT],
       project: async () => ({ name: "api", path: PATH }),
+      checkout: async (_path, branch) => ({ path: `/wt/${branch}` }),
       self: () => "me",
       dir: base,
       platform: "darwin",
@@ -523,6 +567,52 @@ describe("fix sessions", () => {
     });
   });
 
+  it("new session: checks out the chosen branch and starts in the returned path", async () => {
+    const r = await h.fs.connect(HOST_TEAM, {
+      kind: "new",
+      agentId: AGENT.id,
+      worktree: "",
+      brief: "b",
+    });
+    expect("sessionId" in r).toBe(true);
+    expect(h.checkouts).toEqual([[PATH, "fix/sync"]]);
+    expect((await h.fs.options(HOST_TEAM)).defaultWorktree).toBe("fix/sync");
+    const again = await h.fs.connect(HOST_TEAM, {
+      kind: "new",
+      agentId: AGENT.id,
+      worktree: "other",
+      brief: "b",
+    });
+    expect("sessionId" in again).toBe(true);
+    expect(h.checkouts[1]).toEqual([PATH, "other"]);
+  });
+
+  it("new session: a failed checkout is no-checkout and starts nothing", async () => {
+    h.setCheckoutError("not there");
+    const r = await h.fs.connect(HOST_TEAM, {
+      kind: "new",
+      agentId: AGENT.id,
+      worktree: "",
+      brief: "b",
+    });
+    expect(r).toEqual({ error: "no-checkout" });
+    expect(h.started).toEqual([]);
+  });
+
+  it("fixBrief author never says push is allowed", () => {
+    expect(fixBrief("author", "T", "en")).toContain("Never push");
+    expect(fixBrief("author", "T", "en")).toContain("Jarvis pushes after the author approves");
+    expect(fixBrief("reviewer", "T", "en")).toContain("file:line");
+    expect(fixBrief("author", "T", "ar")).toContain("T");
+    expect(fixBrief("reviewer", "T", "ar")).not.toBe(fixBrief("reviewer", "T", "en"));
+  });
+
+  it("options picks the author brief for the PR author, the reviewer brief otherwise", async () => {
+    expect((await h.fs.options(HOST_TEAM)).brief).toContain("Never push");
+    h.store.putFixRoom(room({ author: "gaber" }));
+    expect((await h.fs.options(HOST_TEAM)).brief).toContain("file:line");
+  });
+
   it("fix-room sessions spawn with a push-less git/gh environment, others do not", async () => {
     h.add(session(UUID_B));
     const r = await h.fs.connect(HOST_TEAM, {
@@ -704,7 +794,7 @@ describe("fix sessions", () => {
     expect(opts.sessions.map((s) => s.id)).toEqual([UUID_A]);
     expect(opts.sessions[0]).toMatchObject({ owner: "jarvis", agoMs: 999 });
     expect(opts.accounts).toEqual([{ agentId: AGENT.id, label: AGENT.id, isDefault: false }]);
-    expect(opts.brief).toMatch(/fix room/);
+    expect(opts.brief).toMatch(/Read the findings in room/);
   });
 
   it("the session's git config keeps safe keys and drops urls, http, credentials, includes, gpg", async () => {

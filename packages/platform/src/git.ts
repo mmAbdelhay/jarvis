@@ -869,6 +869,45 @@ export function createGitWorktrees(options: GitWorktreeOptions): GitWorktrees {
 
     info,
 
+    async checkout(repoPath, branch): Promise<GitOutcome<GitWorktree>> {
+      try {
+        const git = gitAt(repoPath);
+        if (!(await git.checkIsRepo())) return failure("not-a-repo", repoPath);
+        // A name git would not accept as a branch, or one that could pass for an option.
+        if (branch.startsWith("-")) return failure("invalid-branch", branch);
+        try {
+          await git.raw(["check-ref-format", "--branch", branch]);
+        } catch {
+          return failure("invalid-branch", branch);
+        }
+        const top = (await git.revparse(["--show-toplevel"])).trim();
+        const prefix = (await git.revparse(["--show-prefix"])).trim();
+        const inside = prefix.replace(/\/+$/, "");
+        let fetchDetail = "";
+        try {
+          await git.raw(["fetch", "origin", "--", branch]);
+        } catch (error) {
+          fetchDetail = gitErrorDetail(error, timeoutMs);
+        }
+        const local = (await git.raw(["branch", "--list", "--", branch])).trim() !== "";
+        // A branch that is neither local nor fetchable is not there at all.
+        if (fetchDetail !== "" && !local) return failure("failed", fetchDetail);
+        if ((await gitAt(top).raw(["branch", "--show-current"])).trim() === branch) {
+          return { ok: true, value: { path: repoPath, branch } };
+        }
+        const dir = join(options.root, `${slugify(basename(top))}-${slugify(branch)}`);
+        await mkdir(options.root, { recursive: true });
+        await git.raw(
+          local
+            ? ["worktree", "add", "--", dir, branch]
+            : ["worktree", "add", "--track", "-b", branch, "--", dir, `origin/${branch}`],
+        );
+        return { ok: true, value: { path: inside === "" ? dir : join(dir, inside), branch } };
+      } catch (error) {
+        return failure("failed", gitErrorDetail(error, timeoutMs));
+      }
+    },
+
     async mergeBack(path): Promise<GitOutcome<{ into: string }>> {
       const found = await info(path);
       if (!found.ok) return found;

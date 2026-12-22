@@ -72,7 +72,13 @@ export type FixSessions = {
 export type FixSessionsDeps = {
   store: Pick<
     CollabStore,
-    "fixRoom" | "fixRooms" | "fixRoomJoin" | "fixSessions" | "putFixSession" | "deleteFixSession"
+    | "fixRoom"
+    | "fixRooms"
+    | "fixRoomJoin"
+    | "fixSessions"
+    | "putFixSession"
+    | "deleteFixSession"
+    | "prThread"
   >;
   rooms: Pick<RoomsHost, "fixSessionMember" | "activateFixSession" | "dropFixSession" | "port">;
   member: Pick<RoomsMember, "ensureProxy" | "dropBearer">;
@@ -97,6 +103,9 @@ export type FixSessionsDeps = {
   project(projectKey: string): Promise<{ name: string; path: string } | undefined>;
   /** Our own login. */
   self(): string | undefined;
+  /** A worktree of the project on the PR's head branch (Jarvis's own git, with the user's normal
+   *  credentials — the fix session itself gets none). */
+  checkout(projectPath: string, branch: string): Promise<{ path: string } | { error: string }>;
   /** `~/.config/jarvis/fix-rooms`. */
   dir: string;
   platform: "darwin" | "linux" | "win32";
@@ -189,16 +198,29 @@ const readGitGlobal = (): Promise<string> =>
     );
   });
 
+const BRIEFS = {
+  en: {
+    author: (t: string) =>
+      `Read the findings in room "${t}". Claim one at a time, fix it, run the tests, commit locally, then mark it done and request a push. Never push yourself: Jarvis pushes after the author approves.`,
+    reviewer: (t: string) =>
+      `File each finding in room "${t}" as a task: title, file:line, and why. When the room says a commit was pushed, re-check the done tasks and confirm each, or reopen it with a reason. Mark a task blocked with a reason ("needs human") if you disagree or need a person.`,
+  },
+  ar: {
+    author: (t: string) =>
+      `اقرأ الملاحظات في الغرفة "${t}". استلم ملاحظة واحدة كل مرة، وأصلحها، وشغّل الاختبارات، واعمل commit محلياً، ثم علّمها منجزة واطلب push. لا تعمل push بنفسك أبداً: Jarvis يدفع بعد موافقة صاحب الـ PR.`,
+    reviewer: (t: string) =>
+      `سجّل كل ملاحظة في الغرفة "${t}" كمهمة: العنوان، الملف:السطر، والسبب. عندما تقول الغرفة إن commit قد دُفع، أعد فحص المهام المنجزة وأكّد كل واحدة، أو أعد فتحها مع السبب. علّم المهمة كمحجوبة مع السبب ("تحتاج إنساناً") إذا لم توافق أو احتجت إلى شخص.`,
+  },
+} as const;
+
+/** The first message a fix-room session gets: the author side fixes and asks for pushes, the
+ *  reviewer side files findings and re-checks. */
+export function fixBrief(side: "author" | "reviewer", title: string, lang: "en" | "ar"): string {
+  return BRIEFS[lang][side](title);
+}
+
 function defaultBrief(room: FixRoomRow, author: boolean, lang: "en" | "ar"): string {
-  const t = titleOf(room);
-  if (lang === "ar") {
-    return author
-      ? `اقرأ الملاحظات في غرفة الإصلاح "${t}"، واستلم ملاحظة واحدة كل مرة، وأصلحها، واعمل commit، ثم علّمها منجزة. لا تعمل push دون موافقة.`
-      : `سجّل كل ملاحظة كمهمة في غرفة الإصلاح "${t}" (العنوان، الملف:السطر، السبب). عند إبلاغك بدفع commit، أعد فحص المهام المنجزة وأكّدها أو أعد فتحها مع السبب.`;
-  }
-  return author
-    ? `Read the findings in the fix room "${t}", claim one at a time, fix it, commit, and mark it done. Never push without approval.`
-    : `File each finding in the fix room "${t}" as a task (title, file:line, why). When told a commit is pushed, re-check the done tasks and confirm or reopen them with a reason.`;
+  return fixBrief(author ? "author" : "reviewer", titleOf(room), lang);
 }
 
 function noticeOf(room: FixRoomRow, brief: string, lang: "en" | "ar"): string {
@@ -529,6 +551,18 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
     }
   }
 
+  /** The PR's head branch from the stored `gh pr view` snapshot, or "" when not known. */
+  const headBranchOf = (room: FixRoomRow): string => {
+    const json = store.prThread(room.conv, room.root)?.gh ?? "";
+    if (json === "") return "";
+    try {
+      const v = (JSON.parse(json) as { headRefName?: unknown }).headRefName;
+      return typeof v === "string" ? v : "";
+    } catch {
+      return "";
+    }
+  };
+
   const isAuthor = (room: FixRoomRow): boolean => {
     const me = deps.self();
     return me !== undefined && normalizeLogin(me) === normalizeLogin(room.author);
@@ -674,10 +708,18 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
     if (!isClaude(agent)) return { error: "not-claude" };
     const project = await deps.project(a.room.projectKey);
     if (project === undefined) return { error: "no-checkout" };
+    // The PR's head branch, in a worktree of its own unless the user chose another branch.
+    const worktree = t.worktree.trim() === "" ? headBranchOf(a.room) : t.worktree.trim();
+    if (worktree === "") return { error: "no-checkout" };
+    const tree = await deps.checkout(project.path, worktree);
+    if ("error" in tree) {
+      log(`checkout: ${tree.error}`);
+      return { error: "no-checkout" };
+    }
     const id = newId();
     const err = await startInto(a, id, {
       project: project.name,
-      projectPath: project.path,
+      projectPath: tree.path,
       agent,
       resume: false,
       text: t.brief,
@@ -722,7 +764,7 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
       return {
         sessions,
         accounts,
-        defaultWorktree: "",
+        defaultWorktree: room === undefined ? "" : headBranchOf(room),
         brief: room === undefined ? "" : defaultBrief(room, isAuthor(room), lang()),
       };
     },

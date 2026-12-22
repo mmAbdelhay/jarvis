@@ -333,6 +333,7 @@ describe("createGhPrState", () => {
     isDraft: false,
     title: "Fix sync",
     author: { login: "gaber" },
+    headRefName: "fix/sync",
     reviewDecision: "CHANGES_REQUESTED",
     reviews: [
       { author: { login: "me" }, state: "CHANGES_REQUESTED", submittedAt: "2026-12-10T09:40:00Z" },
@@ -354,6 +355,7 @@ describe("createGhPrState", () => {
     });
     const r = await port.prState(ref);
     expect(calls[0]?.slice(0, 5)).toEqual(["pr", "view", "412", "--repo", "acme/api"]);
+    expect(calls[0]?.at(-1)).toContain("headRefName");
     expect(r).toEqual({
       kind: "ok",
       snapshot: {
@@ -361,6 +363,7 @@ describe("createGhPrState", () => {
         isDraft: false,
         title: "Fix sync",
         author: "gaber",
+        headRefName: "fix/sync",
         reviewDecision: "CHANGES_REQUESTED",
         reviews: [
           { author: "me", state: "CHANGES_REQUESTED", at: Date.parse("2026-12-10T09:40:00Z") },

@@ -1225,6 +1225,45 @@ describe("createGitWorktrees", () => {
     expect((await simpleGit(repo).status()).isClean()).toBe(true);
   });
 
+  it("checkout uses the main checkout when the branch is already out there", async () => {
+    const { repo, worktrees } = await setup();
+    const out = await worktrees.checkout(repo, "main");
+    expect(out).toEqual({ ok: true, value: { path: repo, branch: "main" } });
+  });
+
+  it("checkout makes a worktree on an existing branch, fetched from origin", async () => {
+    const { repo, root, worktrees } = await setup();
+    const origin = await makeRepo();
+    await simpleGit(origin).checkoutLocalBranch("feat/x");
+    await commitFile(origin, "pr.txt", "p\n");
+    await simpleGit(origin).checkout("main");
+    await simpleGit(repo).addRemote("origin", origin);
+
+    const out = await worktrees.checkout(repo, "feat/x");
+    if (!out.ok) throw new Error(out.error.detail);
+    expect(out.value.branch).toBe("feat/x");
+    expect(out.value.path.startsWith(root)).toBe(true);
+    expect(await readCheckedOut(join(out.value.path, "pr.txt"))).toBe("p\n");
+  });
+
+  it('checkout refuses "--x"', async () => {
+    const { repo, worktrees } = await setup();
+    const out = await worktrees.checkout(repo, "--x");
+    expect(out.ok ? "ok" : out.error.code).toBe("invalid-branch");
+  });
+
+  it('checkout refuses "a..b"', async () => {
+    const { repo, worktrees } = await setup();
+    const out = await worktrees.checkout(repo, "a..b");
+    expect(out.ok ? "ok" : out.error.code).toBe("invalid-branch");
+  });
+
+  it("checkout fails for a branch that exists neither here nor on origin", async () => {
+    const { repo, worktrees } = await setup();
+    const out = await worktrees.checkout(repo, "nope");
+    expect(out.ok ? "ok" : out.error.code).toBe("failed");
+  });
+
   it("runs a project configured as a subdirectory in the same subdirectory", async () => {
     const { repo, worktrees } = await setup();
     await mkdir(join(repo, "app"));

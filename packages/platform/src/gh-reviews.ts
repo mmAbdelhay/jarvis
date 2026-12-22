@@ -282,6 +282,7 @@ type GhPrView = {
   isDraft?: boolean;
   title?: string;
   author?: { login?: string };
+  headRefName?: string;
   reviewDecision?: string;
   reviews?: { author?: { login?: string }; state?: string; submittedAt?: string }[];
   reviewRequests?: { login?: string }[];
@@ -291,7 +292,7 @@ type GhPrView = {
 };
 
 const PR_VIEW_FIELDS =
-  "state,reviewDecision,reviews,reviewRequests,author,mergedAt,closedAt,isDraft,commits,title";
+  "state,reviewDecision,reviews,reviewRequests,author,mergedAt,closedAt,isDraft,commits,title,headRefName";
 const REVIEW_STATES = new Set([
   "APPROVED",
   "CHANGES_REQUESTED",
@@ -346,6 +347,9 @@ export function createGhPrState({ gh }: { gh: GhRunner }): PrGhPort {
           isDraft: view.isDraft === true,
           title: typeof view.title === "string" ? view.title.slice(0, 300) : "",
           author: view.author?.login || "",
+          ...(typeof view.headRefName === "string" && view.headRefName !== ""
+            ? { headRefName: view.headRefName.slice(0, 250) }
+            : {}),
           ...(view.reviewDecision ? { reviewDecision: view.reviewDecision } : {}),
           reviews: (view.reviews ?? []).flatMap((r) => {
             const at = ms(r.submittedAt);

@@ -561,6 +561,7 @@ describe("createGitHandlers' branch, pull, push and pull-request calls", () => {
       },
       worktrees: {
         create: async () => ({ ok: true, value: { path: "/wt", branch: "jarvis/x" } }),
+        checkout: async (_repo, branch) => ({ ok: true, value: { path: "/wt", branch } }),
         info: async () => ({ ok: true, value: null }),
         mergeBack: async () => ({ ok: true, value: { into: "main" } }),
         remove: async (path) => {
