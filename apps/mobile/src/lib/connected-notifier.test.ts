@@ -403,3 +403,48 @@ describe("connected notifier: requests", () => {
     expect(t.shown[0]?.body).toContain("@bob");
   });
 });
+
+describe("connected notifier: fix-room pushes", () => {
+  const req = (id: string) => ({
+    id,
+    team: "j-0123456789ab",
+    agent: "bob-agent",
+    branch: "fix/x",
+    head: "abcdef1234",
+    commits: 2,
+    tasks: [3],
+    at: 1,
+  });
+
+  it("connected notifier alerts on a new pending push, once", async () => {
+    const t = setup();
+    t.rpc.answer("fixroom:pending", () => [req("A".repeat(22))]);
+    t.notifier.start();
+    await flush();
+    // Already waiting when we connected: silent.
+    expect(t.rpc.subscribed.has("fixroom:update")).toBe(true);
+    expect(t.shown).toEqual([]);
+    const update = { pending: [req("A".repeat(22)), req("B".repeat(22))] };
+    t.rpc.pushTo("fixroom:update", update);
+    t.rpc.pushTo("fixroom:update", update);
+    await flush();
+    expect(t.shown).toHaveLength(1);
+    expect(t.shown[0]).toMatchObject({
+      id: `push:${"B".repeat(22)}`,
+      channel: "requests",
+      title: "Fix room push request",
+      data: { kind: "inbox" },
+    });
+    expect(t.shown[0]?.body).toBe("bob-agent wants to push 2 commits to fix/x (fixes #3)");
+  });
+
+  it("shows no request detail with previews off", async () => {
+    const t = setup({ previews: false });
+    t.notifier.start();
+    await flush();
+    t.rpc.pushTo("fixroom:update", { pending: [] });
+    t.rpc.pushTo("fixroom:update", { pending: [req("C".repeat(22))] });
+    await flush();
+    expect(t.shown[0]?.body).toBe("only you can approve");
+  });
+});

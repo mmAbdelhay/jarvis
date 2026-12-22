@@ -41,7 +41,24 @@ export type RoomTask = {
   title: string;
   holder?: string;
 };
-export type Selected = { projectKey: string; host?: string; roomId: string; title: string };
+export type Selected = {
+  projectKey: string;
+  host?: string;
+  roomId: string;
+  title: string;
+  /** A PR fix room, named by its team (`j-` + 12 hex): read and posted through `{ fix }`, the
+   *  laptop resolves the room itself (no project key, host or room id from the phone). */
+  fix?: string;
+};
+
+/** A fix room's team name (`j-` + 12 hex), as the laptop checks it. */
+export const FIX_TEAM = /^j-[0-9a-f]{12}$/;
+
+/** The room a `?fix=<team>` route names, or undefined when it is not a team name. */
+export function fixSelection(team: string | undefined, title: string): Selected | undefined {
+  if (team === undefined || !FIX_TEAM.test(team)) return undefined;
+  return { projectKey: "", roomId: "", title, fix: team };
+}
 /** A member name the laptop resolved (memberName(), which may hash) to a contact's person or agent. */
 export type RoomPerson = { name: string; login: string; kind: "user" | "agent" };
 
@@ -140,7 +157,8 @@ export function parsePeople(v: unknown): RoomPerson[] | undefined {
   return out;
 }
 
-const draftKey = (sel: Selected): string => `${sel.host ?? ""}\n${sel.roomId}`;
+const draftKey = (sel: Selected): string =>
+  sel.fix === undefined ? `${sel.host ?? ""}\n${sel.roomId}` : `fix\n${sel.fix}`;
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -334,11 +352,14 @@ export function createRoomsStore(deps: {
     if (state.selected !== undefined) void load(state.selected, 0);
   }
 
-  const where = (sel: Selected) => ({
-    projectKey: sel.projectKey,
-    ...(sel.host === undefined ? {} : { host: sel.host }),
-    roomId: sel.roomId,
-  });
+  const where = (sel: Selected) =>
+    sel.fix !== undefined
+      ? { fix: sel.fix }
+      : {
+          projectKey: sel.projectKey,
+          ...(sel.host === undefined ? {} : { host: sel.host }),
+          roomId: sel.roomId,
+        };
 
   const mergePeople = (more: RoomPerson[]): RoomPerson[] => {
     const known = new Map(state.people.map((p) => [p.name, p]));

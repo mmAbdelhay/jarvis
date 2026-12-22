@@ -9,7 +9,8 @@
 // baseline. The first read of each is silent: only what is NEW afterwards notifies.
 
 import { type CallView, parseCallEvent } from "./call-store";
-import { parseConversations, parseThreads } from "./chat-store";
+import { parseConversations, parsePushRequest, parseThreads } from "./chat-store";
+import { pushWantsLabel } from "./pr-model";
 import { parseRequests } from "./collab-store";
 import { hideMarkerLines } from "./chat-markup";
 import type { Language } from "./i18n";
@@ -83,7 +84,13 @@ export type Notifier = {
   setKeepAlive(on: boolean): void;
 };
 
-const FEEDS = ["chat:update", "call:event", "collab:update", "work:update"] as const;
+const FEEDS = [
+  "chat:update",
+  "call:event",
+  "collab:update",
+  "work:update",
+  "fixroom:update",
+] as const;
 
 /** "Name: preview", or the fixed line when previews are off or there is nothing to show. */
 export function messageBody(
@@ -119,6 +126,7 @@ export function createConnectedNotifier(deps: NotifierDeps): Notifier {
   let beforeThreadPart = new Map<string, number>();
   let seenRequests: Set<string> | undefined;
   let seenCards: Set<string> | undefined;
+  let seenPushes: Set<string> | undefined;
   const ringing = new Map<string, { caller: string; video: boolean }>();
   let listGeneration = 0;
   let keepAlive = false;
@@ -328,12 +336,40 @@ export function createConnectedNotifier(deps: NotifierDeps): Notifier {
     }
   }
 
+  /** A fix-room push request waiting for the author: one note per new request id. */
+  function notePushes(value: unknown): void {
+    const list = isRecord(value) && !Array.isArray(value) ? value.pending : value;
+    if (!Array.isArray(list)) return;
+    const waiting = list.flatMap((x) => {
+      const r = parsePushRequest(x);
+      return r === undefined ? [] : [r];
+    });
+    const before = seenPushes;
+    seenPushes = new Set(waiting.map((r) => r.id));
+    if (before === undefined || deps.volume() === "none") return;
+    for (const r of waiting) {
+      if (before.has(r.id)) continue;
+      emit({
+        id: `push:${r.id}`,
+        channel: "requests",
+        title: t(lang(), "fix.push.kind"),
+        body: deps.previews() ? pushWantsLabel(r, lang()) : t(lang(), "fix.push.onlyYou"),
+        data: { kind: "inbox" },
+      });
+    }
+  }
+
   async function baseline(): Promise<void> {
-    const [requests, cards] = await Promise.all([call("collab:requests"), call("work:cards")]);
+    const [requests, cards, pushes] = await Promise.all([
+      call("collab:requests"),
+      call("work:cards"),
+      call("fixroom:pending"),
+    ]);
     if (!running) return;
     // Silent: what is already waiting was never "new".
     if (requests.ok && seenRequests === undefined) noteRequests(requests.value);
     if (cards.ok && seenCards === undefined) noteCards(cards.value);
+    if (pushes.ok && seenPushes === undefined) notePushes(pushes.value);
     await checkChats();
   }
 
@@ -348,6 +384,7 @@ export function createConnectedNotifier(deps: NotifierDeps): Notifier {
           if (isRecord(p) && "requests" in p) noteRequests(p.requests);
         }),
         deps.client.onPush("work:update", noteCards),
+        deps.client.onPush("fixroom:update", notePushes),
         deps.client.onState((s) => {
           if (s === "open") {
             wasOpen = true;
@@ -403,6 +440,7 @@ export function createConnectedNotifier(deps: NotifierDeps): Notifier {
       beforeThreadPart = new Map();
       seenRequests = undefined;
       seenCards = undefined;
+      seenPushes = undefined;
     },
   };
 }

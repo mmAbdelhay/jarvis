@@ -12,6 +12,7 @@ import { createRpcClient } from "./rpc-client";
 import {
   createRoomsStore,
   displayName,
+  fixSelection,
   parsePeople,
   parseMessagesResult,
   parseRoomsUpdate,
@@ -431,5 +432,38 @@ describe("rooms parsing", () => {
       "You no longer have access to @gaber's rooms for this project",
     );
     expect(t("ar", "rooms.banner.notAllowed", { host: "gaber" })).toContain("\u2066@gaber\u2069");
+  });
+});
+
+describe("fix rooms", () => {
+  it("rooms-store reads a fix room by team", async () => {
+    const { store, socket } = await openLoaded();
+    const sel = fixSelection("j-0123456789ab", "Fix room");
+    expect(sel).toBeDefined();
+    store.select(sel);
+    await flush();
+    expect(reqs(socket, "rooms:messages")[0]?.a).toEqual([{ fix: "j-0123456789ab" }]);
+    expect(reqs(socket, "rooms:tasks")[0]?.a).toEqual([{ fix: "j-0123456789ab" }]);
+    await answer(socket, "rooms:messages", messages([{ seq: 1, from: "gaber-user", text: "hi" }]));
+    expect(store.get().messages.map((m) => m.text)).toEqual(["hi"]);
+    const done = store.post("looks good");
+    await flush();
+    expect(reqs(socket, "rooms:post")[0]?.a).toEqual([
+      { fix: "j-0123456789ab", text: "looks good" },
+    ]);
+    await answer(socket, "rooms:post", { seq: 2 });
+    await answer(
+      socket,
+      "rooms:messages",
+      messages([{ seq: 2, from: "me-user", text: "looks good" }]),
+      1,
+    );
+    expect(await done).toBe(true);
+  });
+
+  it("only a well-formed team names a fix room", () => {
+    expect(fixSelection(undefined, "x")).toBeUndefined();
+    expect(fixSelection("../etc", "x")).toBeUndefined();
+    expect(fixSelection("j-0123456789AB", "x")).toBeUndefined();
   });
 });

@@ -322,5 +322,41 @@ export const PHONE2_STRINGS = {
   "pr.ev.pushed": { en: "{who} pushed fixes · re-review", ar: "{who} دفع تعديلات · إعادة مراجعة" },
   "pr.ev.merged": { en: "Merged", ar: "تم الدمج" },
   "pr.ev.closed": { en: "Closed", ar: "أُغلق" },
+  // PR fix rooms on the phone (wording mirrors the desktop's fixRoomUi in messages.ts).
+  "fix.room.progress": { en: "Room · {n}/{m} confirmed", ar: "الغرفة · {n}/{m} مؤكدة" },
+  "fix.room.onLaptop": { en: "Open on your laptop", ar: "افتح على حاسوبك" },
+  "fix.room.notAllowed": {
+    en: "You no longer have access to this fix room",
+    ar: "لم يعد لديك وصول إلى غرفة الإصلاح هذه",
+  },
+  "fix.room.private": { en: "private fix room", ar: "غرفة إصلاح خاصة" },
+  "fix.room.title": { en: "Fix room", ar: "غرفة إصلاح" },
+  "fix.push.kind": { en: "Fix room push request", ar: "طلب دفع من غرفة إصلاح" },
+  "fix.push.wants": {
+    en: "{agent} wants to push {n} commits to {branch}{fixes}",
+    ar: "{agent} يريد دفع {n} commits إلى {branch}{fixes}",
+  },
+  "fix.push.fixes": { en: " (fixes {list})", ar: " (يصلح {list})" },
+  "fix.push.onlyYou": { en: "only you can approve", ar: "فقط أنت تستطيع الموافقة" },
+  "fix.push.push": { en: "Push", ar: "دفع" },
+  "fix.push.notYet": { en: "Not yet", ar: "ليس الآن" },
+  "fix.push.pushed": { en: "Pushed{sha} · re-check asked", ar: "تم الدفع{sha} · طُلبت إعادة الفحص" },
+  "fix.push.held": { en: "Not yet: nothing was pushed", ar: "ليس الآن: لن يُدفع شيء" },
+  "fix.push.err.unknown": { en: "That request is gone", ar: "هذا الطلب لم يعد موجودًا" },
+  "fix.push.err.expired": {
+    en: "That request expired — the agent will ask again",
+    ar: "انتهى الطلب — سيطلب الوكيل مجددًا",
+  },
+  "fix.push.err.moved": {
+    en: "New commits since the request — Jarvis will ask again",
+    ar: "توجد commits جديدة منذ الطلب — سيسأل Jarvis مجددًا",
+  },
+  "fix.push.err.rejected": {
+    en: "GitHub refused the push (someone pushed first?)",
+    ar: "رفض GitHub الدفع (هل دفع أحد قبلك؟)",
+  },
+  "fix.push.err.failed": { en: "The push failed", ar: "فشل الدفع" },
+  "fix.push.err.closed": { en: "This fix room is closed", ar: "غرفة الإصلاح هذه مغلقة" },
+  "fix.push.err.generic": { en: "Something went wrong", ar: "حدث خطأ" },
   "chat.sheet.trackPr": { en: "Track as PR review", ar: "تتبع كمراجعة PR" },
 } as const satisfies Record<string, Record<"en" | "ar", string>>;

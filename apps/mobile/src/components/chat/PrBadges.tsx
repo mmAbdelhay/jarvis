@@ -11,6 +11,7 @@ import {
   isDonePr,
   isTrackedPr,
   type PrTone,
+  fixRoomHeader,
   prEventLabel,
   prHeaderActions,
   prMarkerLabel,
@@ -113,8 +114,11 @@ export function PrHeader(props: {
   self?: string;
   onSetState(state: PrManualState): void;
   onTrack(on: boolean): void;
+  /** Opens this PR's fix room (the Rooms screen, by team). */
+  onOpenRoom?(team: string): void;
 }) {
   const { pr, language } = props;
+  const room = fixRoomHeader(pr, language);
   const [more, setMore] = useState(false);
   const title = pr.title ?? props.rootText;
   if (!isTrackedPr(pr)) {
@@ -150,6 +154,14 @@ export function PrHeader(props: {
       )}
       {pr.checkedAt !== undefined && (
         <Text style={styles.round}>{t(language, "pr.checked", { time: hhmm(pr.checkedAt) })}</Text>
+      )}
+      {(room.progress !== undefined || room.laptopNote !== undefined) && (
+        <View style={styles.acts}>
+          {room.progress !== undefined && room.team !== undefined && (
+            <Btn label={room.progress} onPress={() => props.onOpenRoom?.(room.team as string)} />
+          )}
+          {room.laptopNote !== undefined && <Text style={styles.note}>{room.laptopNote}</Text>}
+        </View>
       )}
       <View style={styles.acts}>
         {actions.approve && (

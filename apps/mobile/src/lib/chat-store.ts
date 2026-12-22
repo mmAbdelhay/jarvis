@@ -63,6 +63,9 @@ export type ChatMessage = {
   /** A reply that is a shared-task marker (`text` is its readable line); quiet ones are the
    *  routine syncs. */
   taskLine?: { quiet: boolean };
+  /** A reply that is a fix-room marker (`text` is its readable line); quiet ones are routine.
+   *  `pushId` is the request a `push` line is about. */
+  roomMarker?: { kind: string; quiet: boolean; pushId?: string };
 };
 
 /** One thread I am in (started, replied in, or mentioned in), for the Threads list. */
@@ -95,6 +98,30 @@ export type PrInfo = {
   github?: "ok" | "unavailable" | "unknown";
   checkedAt?: number;
   events?: PrEventInfo[];
+  /** This PR's fix room, as the laptop describes it (own side only for the waiting push). */
+  fixRoom?: FixRoomInfo;
+};
+
+/** A push an agent asks the PR's author to approve: only what the card shows (no path, URL,
+ *  command or token ever reaches the phone). */
+export type PushRequest = {
+  id: string;
+  team: string;
+  agent: string;
+  branch: string;
+  head: string;
+  commits: number;
+  tasks: number[];
+  at: number;
+};
+export type FixRoomState = "offered" | "joined" | "declined" | "denied" | "open" | "closed";
+export type FixRoomInfo = {
+  team: string;
+  state: FixRoomState;
+  confirmed: number;
+  total: number;
+  hosted: boolean;
+  pendingPush?: PushRequest;
 };
 
 export type ThreadSummary = {
@@ -345,6 +372,66 @@ const PR_EVENTS = new Set<string>([
   "closed",
 ]);
 
+const ROOM_KINDS = new Set<string>([
+  "open",
+  "members",
+  "filed",
+  "task",
+  "push",
+  "push-held",
+  "pushed",
+  "human",
+  "done",
+  "closed",
+]);
+const FIX_TEAM_RE = /^j-[0-9a-f]{12}$/;
+const PUSH_ID_RE = /^[A-Za-z0-9_-]{22}$/;
+const FIX_STATES = new Set<string>(["offered", "joined", "declined", "denied", "open", "closed"]);
+const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,39}$/;
+const BRANCH_RE = /^[A-Za-z0-9._/-]{1,200}$/;
+
+/** One waiting push request, field by field; undefined when any field is out of range. */
+export function parsePushRequest(v: unknown, team?: string): PushRequest | undefined {
+  if (!isRecord(v)) return undefined;
+  const t = team ?? v.team;
+  if (typeof t !== "string" || !FIX_TEAM_RE.test(t)) return undefined;
+  if (typeof v.id !== "string" || !PUSH_ID_RE.test(v.id)) return undefined;
+  if (typeof v.agent !== "string" || !NAME_RE.test(v.agent)) return undefined;
+  if (typeof v.branch !== "string" || !BRANCH_RE.test(v.branch)) return undefined;
+  if (typeof v.head !== "string" || !/^[0-9a-f]{7,40}$/.test(v.head)) return undefined;
+  if (!isCount(v.commits) || v.commits > 100_000) return undefined;
+  const tasks = Array.isArray(v.tasks) ? v.tasks : undefined;
+  if (tasks === undefined || tasks.length > 100) return undefined;
+  if (!tasks.every((n) => Number.isSafeInteger(n) && (n as number) >= 1)) return undefined;
+  return {
+    id: v.id,
+    team: t,
+    agent: v.agent,
+    branch: v.branch,
+    head: v.head,
+    commits: v.commits,
+    tasks: tasks as number[],
+    at: isCount(v.at) ? v.at : 0,
+  };
+}
+
+export function parseFixRoom(v: unknown): FixRoomInfo | undefined {
+  if (!isRecord(v) || typeof v.team !== "string" || !FIX_TEAM_RE.test(v.team)) return undefined;
+  if (typeof v.state !== "string" || !FIX_STATES.has(v.state)) return undefined;
+  if (!isCount(v.confirmed) || !isCount(v.total) || v.confirmed > v.total || v.total > 100) {
+    return undefined;
+  }
+  const pending = v.pendingPush === undefined ? undefined : parsePushRequest(v.pendingPush, v.team);
+  return {
+    team: v.team,
+    state: v.state as FixRoomState,
+    confirmed: v.confirmed,
+    total: v.total,
+    hosted: v.hosted === true,
+    ...(pending === undefined ? {} : { pendingPush: pending }),
+  };
+}
+
 /** The PR view a laptop sends; undefined when it is not one (an older laptop sends none). */
 export function parsePr(v: unknown): PrInfo | undefined {
   if (
@@ -390,6 +477,9 @@ export function parsePr(v: unknown): PrInfo | undefined {
       : {}),
     ...(isCount(v.checkedAt) ? { checkedAt: v.checkedAt } : {}),
     ...(events === undefined ? {} : { events }),
+    ...(parseFixRoom(v.fixRoom) === undefined
+      ? {}
+      : { fixRoom: parseFixRoom(v.fixRoom) as FixRoomInfo }),
   };
 }
 
@@ -474,6 +564,20 @@ export function parseMessages(v: unknown): ChatMessage[] | undefined {
         : { task: parseTaskView(m.task) as TaskView }),
       ...(isRecord(m.taskLine) && m.deleted !== true
         ? { taskLine: { quiet: m.taskLine.quiet === true } }
+        : {}),
+      ...(isRecord(m.roomMarker) &&
+      m.deleted !== true &&
+      typeof m.roomMarker.kind === "string" &&
+      ROOM_KINDS.has(m.roomMarker.kind)
+        ? {
+            roomMarker: {
+              kind: m.roomMarker.kind,
+              quiet: m.roomMarker.quiet === true,
+              ...(typeof m.roomMarker.pushId === "string" && PUSH_ID_RE.test(m.roomMarker.pushId)
+                ? { pushId: m.roomMarker.pushId }
+                : {}),
+            },
+          }
         : {}),
       ...(att !== null && m.deleted !== true
         ? { att: { name: clean(att[1] as string, 200), sha256: att[2] as string } }

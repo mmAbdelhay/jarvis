@@ -3,6 +3,8 @@
 // requests, work cards, live-session invitations and call history, and follows each one's
 // push. The view stays cached after the last reader leaves.
 
+import { parsePushRequest, type PushRequest } from "./chat-store";
+import { pushResultOf, type PushResult } from "./pr-model";
 import { parseCallStatus, type CallHistoryRow } from "./call-store";
 import { parseCoeditStatus } from "./coedit-store";
 import { parseRequests } from "./collab-store";
@@ -12,6 +14,10 @@ import type { RpcClient } from "./rpc-client";
 import { parseSnapshot } from "./work-store";
 
 export type InboxView = InboxSources & {
+  /** Waiting fix-room pushes (always present in a view). */
+  pushes: readonly PushRequest[];
+  /** What became of each request decided here, by push id (kept after it leaves the list). */
+  pushResults: Record<string, PushResult>;
   history: CallHistoryRow[];
   /** Missed calls dismissed on any device (`caller:call`). */
   dismissed: string[];
@@ -36,6 +42,9 @@ export type InboxStore = {
   subscribe(listener: (view: InboxView) => void): () => void;
   /** Re-reads every source (the Inbox screen calls it on focus). */
   refresh(): void;
+  /** Push (true) or hold (false) a fix-room request: one tap, Jarvis pushes now. The item
+   *  leaves when `fixroom:update` arrives, not before. */
+  decidePush(id: string, push: boolean): Promise<PushResult>;
   /** Dismisses a missed call (off the Inbox on every device; it stays in the call history). */
   dismissCall(key: string): Promise<boolean>;
   /** A page of the Activity list; undefined when the laptop did not answer. */
@@ -60,7 +69,23 @@ const CHANNELS = [
   "coedit:update",
   "call:event",
   "collab:activityUpdate",
+  "fixroom:update",
 ] as const;
+
+const RESULTS_KEPT = 50;
+
+/** The waiting requests of a `fixroom:pending` answer or a `fixroom:update` push; undefined when
+ *  the payload is not that shape (an older laptop). A malformed entry is dropped. */
+export function parsePending(v: unknown): PushRequest[] | undefined {
+  const list = isRecord(v) && !Array.isArray(v) ? v.pending : v;
+  if (!Array.isArray(list)) return undefined;
+  const out: PushRequest[] = [];
+  for (const x of list.slice(0, 100)) {
+    const r = parsePushRequest(x);
+    if (r !== undefined) out.push(r);
+  }
+  return out;
+}
 
 /** setTimeout's longest delay; a later expiry is re-checked when this one fires. */
 const MAX_DELAY = 2_147_483_647;
@@ -72,6 +97,8 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
     requests: [],
     cards: [],
     invitations: [],
+    pushes: [],
+    pushResults: {},
     history: [],
     dismissed: [],
     activityUnread: 0,
@@ -90,6 +117,7 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
       InboxSources & {
         history: CallHistoryRow[];
         dismissed: string[];
+        pushResults: Record<string, PushResult>;
         activityUnread: number;
         activityExtra: number;
         activityTick: number;
@@ -134,6 +162,11 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
       const status = parseCoeditStatus(v);
       if (status) setView({ invitations: status.invitations });
     });
+  const readPushes = () =>
+    read("fixroom:pending", (v) => {
+      const pushes = parsePending(v);
+      if (pushes) setView({ pushes });
+    });
   const readCalls = () =>
     read("call:status", (v) => {
       const status = parseCallStatus(v);
@@ -171,6 +204,7 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
       readCoedit(),
       readCalls(),
       readDismissed(),
+      readPushes(),
       readActivityCounts(),
     ]).then((answers) => {
       if (teardown === undefined) return;
@@ -195,6 +229,10 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
       deps.client.onPush("coedit:update", (payload) => {
         const status = parseCoeditStatus(payload);
         if (status) setView({ invitations: status.invitations });
+      }),
+      deps.client.onPush("fixroom:update", (payload) => {
+        const pushes = parsePending(payload);
+        if (pushes) setView({ pushes });
       }),
       deps.client.onPush("call:event", (payload) => {
         if (isRecord(payload) && payload.type === "ended") void readCalls();
@@ -230,6 +268,26 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
   return {
     get: () => view,
     refresh,
+    async decidePush(id, push) {
+      const set = (r: PushResult): void => {
+        const next = { ...view.pushResults };
+        delete next[id];
+        next[id] = r;
+        for (const k of Object.keys(next)) {
+          if (Object.keys(next).length <= RESULTS_KEPT) break;
+          delete next[k];
+        }
+        setView({ pushResults: next });
+      };
+      if (view.pushResults[id] === "busy") return "busy";
+      set("busy");
+      const result = await deps.client.call("fixroom:decidePush", [{ id, push }], {
+        whenNotOpen: "reject",
+      });
+      const outcome = pushResultOf(result.ok ? result.value : undefined, push);
+      set(outcome);
+      return outcome;
+    },
     async dismissCall(key) {
       const result = await deps.client.call("inbox:dismissCall", [{ key }], {
         whenNotOpen: "reject",

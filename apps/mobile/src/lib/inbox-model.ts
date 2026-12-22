@@ -5,6 +5,7 @@
 
 import type { CallHistoryRow } from "./call-store";
 import type { CoeditInvitationView } from "./coedit-store";
+import type { PushRequest } from "./chat-store";
 import type { IncomingRequest } from "./collab-store";
 import { diffLines } from "./work-diff";
 import type { WorkBody, WorkCard } from "./work-store";
@@ -13,6 +14,8 @@ export type InboxSources = {
   requests: readonly IncomingRequest[];
   cards: readonly WorkCard[];
   invitations: readonly CoeditInvitationView[];
+  /** Fix-room push requests waiting for the author's answer (fixroom:pending). */
+  pushes?: readonly PushRequest[];
 };
 
 /** Work-card states that wait on the owner: approve/apply, or send the agent's reply. */
@@ -40,6 +43,7 @@ export function liveInvitations(
 export function inboxCount(s: InboxSources, now: number): number {
   return (
     s.requests.length +
+    (s.pushes?.length ?? 0) +
     s.cards.filter((c) => ACTIONABLE.has(c.state) && !isRefusedEdit(c)).length +
     liveInvitations(s.invitations, now).length
   );
@@ -83,7 +87,8 @@ export type InboxItem =
   | { kind: "edit"; key: string; at: number; card: WorkCard; refused: boolean }
   | { kind: "agent"; key: string; at: number; card: WorkCard }
   | { kind: "invite"; key: string; at: number; invitation: CoeditInvitationView }
-  | { kind: "call"; key: string; at: number; row: CallHistoryRow };
+  | { kind: "call"; key: string; at: number; row: CallHistoryRow }
+  | { kind: "push"; key: string; at: number; request: PushRequest };
 
 /** The laptop's own window and cap (renderer/inbox-items.ts): older missed calls are history,
  *  not Inbox. The phone and the laptop list the same missed calls. */
@@ -136,6 +141,9 @@ export function inboxItems(
   const items: InboxItem[] = [];
   for (const r of s.requests) {
     items.push({ kind: "request", key: `r:${r.login}`, at: r.receivedAt, request: r });
+  }
+  for (const p of s.pushes ?? []) {
+    items.push({ kind: "push", key: `p:${p.id}`, at: p.at, request: p });
   }
   for (const c of s.cards) {
     const refused = isRefusedEdit(c);

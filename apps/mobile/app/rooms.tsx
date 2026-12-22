@@ -28,6 +28,7 @@ import { useLanguage } from "@/lib/language-context";
 import {
   createRoomsStore,
   displayName,
+  fixSelection,
   MAX_POST,
   type RoomsState,
   type RoomSummary,
@@ -72,7 +73,12 @@ function RoomsScreen() {
   const [view, setView] = useState<RoomsState>(store.get());
   const [refreshing, setRefreshing] = useState(false);
   const [segment, setSegment] = useState<Segment>("stream");
-  const params = useLocalSearchParams<{ project?: string; room?: string; host?: string }>();
+  const params = useLocalSearchParams<{
+    project?: string;
+    room?: string;
+    host?: string;
+    fix?: string;
+  }>();
   const routed = useRef<string | undefined>(undefined);
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -92,15 +98,25 @@ function RoomsScreen() {
   );
 
   // A People-tab tap names a room: open it once the list knows it.
-  const routeKey = `${params.project ?? ""}|${params.room ?? ""}|${params.host ?? ""}`;
+  const routeKey = `${params.project ?? ""}|${params.room ?? ""}|${params.host ?? ""}|${params.fix ?? ""}`;
   useEffect(() => {
     if (routed.current === routeKey) return;
+    // A PR fix room is named by its team alone: the laptop resolves it (rooms:* with `{ fix }`).
+    const fixTarget = fixSelection(params.fix, t(language, "fix.room.title"));
+    if (params.fix !== undefined) {
+      routed.current = routeKey;
+      if (fixTarget !== undefined) {
+        setSegment("stream");
+        store.select(fixTarget);
+      }
+      return;
+    }
     const target = routeRoom(params, view.rooms);
     if (target === undefined) return;
     routed.current = routeKey;
     setSegment("stream");
     store.select(target);
-  }, [routeKey, params, view.rooms, store]);
+  }, [routeKey, params, view.rooms, store, language]);
 
   const refresh = useCallback(() => {
     setRefreshing(true);
@@ -236,7 +252,7 @@ function RoomsScreen() {
           style={styles.iconButton}
           accessibilityRole="button"
           accessibilityLabel={t(language, "rooms.back")}
-          onPress={() => store.select(undefined)}
+          onPress={() => (sel.fix !== undefined ? router.back() : store.select(undefined))}
         >
           <Text style={styles.chevron}>{language === "ar" ? "›" : "‹"}</Text>
         </TouchableOpacity>
@@ -252,14 +268,20 @@ function RoomsScreen() {
               ]}
             />
             <Text style={styles.meta} numberOfLines={1}>
-              {sel.host === undefined
-                ? t(language, "rooms.hostedByYou")
-                : view.status === "not-allowed"
-                  ? t(language, "rooms.banner.notAllowed", { host: sel.host })
-                  : `${t(language, "rooms.hostedByLine", { host: sel.host })} · ${t(
-                      language,
-                      view.status === "host-offline" ? "rooms.hostOffline" : "rooms.hostOnline",
-                    )}`}
+              {sel.fix !== undefined
+                ? view.status === "not-allowed"
+                  ? t(language, "fix.room.notAllowed")
+                  : `${t(language, "fix.room.private")}${
+                      view.status === "host-offline" ? ` · ${t(language, "rooms.hostOffline")}` : ""
+                    }`
+                : sel.host === undefined
+                  ? t(language, "rooms.hostedByYou")
+                  : view.status === "not-allowed"
+                    ? t(language, "rooms.banner.notAllowed", { host: sel.host })
+                    : `${t(language, "rooms.hostedByLine", { host: sel.host })} · ${t(
+                        language,
+                        view.status === "host-offline" ? "rooms.hostOffline" : "rooms.hostOnline",
+                      )}`}
             </Text>
           </View>
         </View>
@@ -290,7 +312,9 @@ function RoomsScreen() {
       )}
       {view.status === "not-allowed" && (
         <Text style={[styles.readOnly, styles.bannerBad]}>
-          {t(language, "rooms.banner.notAllowed", { host: sel.host ?? "" })}
+          {sel.fix !== undefined
+            ? t(language, "fix.room.notAllowed")
+            : t(language, "rooms.banner.notAllowed", { host: sel.host ?? "" })}
         </Text>
       )}
       {errorLine}

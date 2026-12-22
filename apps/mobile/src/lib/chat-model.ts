@@ -93,7 +93,7 @@ export function messageActions(
   opts: { inThread: boolean; editable: boolean; canAskAgent: boolean },
 ): MessageAction[] {
   // A shared-task line is a status note, not a message to act on.
-  if (m.deleted || m.taskLine !== undefined) return [];
+  if (m.deleted || m.taskLine !== undefined || m.roomMarker !== undefined) return [];
   const out: MessageAction[] = ["react"];
   if (!opts.inThread) out.push("thread");
   if (opts.canAskAgent) out.push("askAgent");
@@ -112,6 +112,11 @@ export function messageActions(
   return out;
 }
 
+/** A routine marker line (a shared-task sync, a fix-room task change): muted, and never counted
+ *  unread (the laptop leaves it out of every unread count it sends). */
+export const isQuietLine = (m: ChatMessage): boolean =>
+  m.taskLine?.quiet === true || m.roomMarker?.quiet === true;
+
 /** A message the author may edit: plain text of their own (no file, GIF, agent line or shared-task card or line). */
 export function isEditable(m: ChatMessage): boolean {
   return (
@@ -120,6 +125,7 @@ export function isEditable(m: ChatMessage): boolean {
     m.att === undefined &&
     m.prMarker === undefined &&
     m.taskLine === undefined &&
+    m.roomMarker === undefined &&
     m.task === undefined &&
     !/^\[GIF \d/.test(m.text) &&
     !m.text.startsWith("[Agent reply ")
