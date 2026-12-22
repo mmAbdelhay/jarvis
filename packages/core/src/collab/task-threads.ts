@@ -88,7 +88,7 @@ const encoder = new TextEncoder();
 
 const byteLength = (s: string): number => encoder.encode(s).length;
 
-function toBase64Url(text: string): string {
+export function toBase64Url(text: string): string {
   const bytes = encoder.encode(text);
   let bin = "";
   for (let i = 0; i < bytes.length; i += 0x8000) {
@@ -97,7 +97,7 @@ function toBase64Url(text: string): string {
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function fromBase64Url(b64: string): string | undefined {
+export function fromBase64Url(b64: string): string | undefined {
   if (!/^[A-Za-z0-9_-]*$/.test(b64) || b64.length % 4 === 1) return undefined;
   try {
     const std = b64.replace(/-/g, "+").replace(/_/g, "/");
