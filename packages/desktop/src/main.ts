@@ -11,12 +11,15 @@ import {
   BrowserWindow,
   Menu,
   Notification,
+  Tray,
   app,
   components,
   desktopCapturer,
   dialog,
   globalShortcut,
   ipcMain,
+  nativeImage,
+  nativeTheme,
   powerMonitor,
   powerSaveBlocker,
   screen,
@@ -37,7 +40,10 @@ import {
   PIPEWIRE_CAPTURER_FEATURE,
   WEBRTC_MDNS_FEATURE,
 } from "./chromium-features.js";
+import { createTray, type TrayImage } from "./tray.js";
+import { createTrayState } from "./tray-state.js";
 import { createUnreadBadge } from "./unread-badge.js";
+import { whenLoaded } from "./when-loaded.js";
 import { inProcessCoreClient, type CoreChannel, type CoreClient } from "./core/core-client.js";
 import type { SocketCoreClient } from "./core/socket-core-client.js";
 import { switchableCoreClient } from "./core/switchable-core-client.js";
@@ -183,6 +189,14 @@ function accountHomedir(): string {
  *  renderer's vendored files. */
 function iconPath(file: string): string {
   return fileURLToPath(new URL(`../assets/${file}`, import.meta.url));
+}
+
+/** The tray's icons (tray.ts), each with its @2x beside it. macOS recolours a template itself. */
+function trayIcon(image: TrayImage): Electron.NativeImage {
+  const file = image === "template" ? "trayTemplate" : image;
+  const icon = nativeImage.createFromPath(iconPath(`tray/${file}.png`));
+  if (image === "template") icon.setTemplateImage(true);
+  return icon;
 }
 
 /**
@@ -671,6 +685,13 @@ function createDesktopHost(client: CoreClient) {
     toWindow(channel, payload);
   }
 
+  const focusWindow = (): void => {
+    if (window.isDestroyed()) return;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+  };
+
   // Beta 5: the core's collaboration alerts, shown natively (desktop-alerts.ts).
   const alerts = createDesktopAlerts({
     platform: process.platform,
@@ -678,12 +699,7 @@ function createDesktopHost(client: CoreClient) {
     create: (options) => new Notification(options),
     log: (line) => console.error(line),
     isFocused: () => window.isFocused() || popouts.anyFocused(),
-    focus: () => {
-      if (window.isDestroyed()) return;
-      if (window.isMinimized()) window.restore();
-      window.show();
-      window.focus();
-    },
+    focus: focusWindow,
     open: (target) => local("chat:openTarget", target),
     callAction: (call, action) => local("call:notificationAction", { call, action }),
     bounce: () => app.dock?.bounce("critical") ?? -1,
@@ -692,6 +708,57 @@ function createDesktopHost(client: CoreClient) {
       if (!window.isDestroyed()) window.flashFrame(on);
     },
     labels: MESSAGES.collabAlerts(PRIMARY_LANGUAGE),
+  });
+  // The tray icon (tray.ts, tray-state.ts): a dot when something is unread, and a menu.
+  const statusImages = new Map<string, Electron.NativeImage>();
+  const tray = createTray({
+    platform: process.platform,
+    language: PRIMARY_LANGUAGE,
+    create: (image) => {
+      const icon = new Tray(trayIcon(image));
+      return {
+        setImage: (next) => icon.setImage(trayIcon(next)),
+        setToolTip: (text) => icon.setToolTip(text),
+        setMenu: (items) => icon.setContextMenu(Menu.buildFromTemplate(items)),
+        onClick: (listener) => void icon.on("click", listener),
+        destroy: () => icon.destroy(),
+      };
+    },
+    isDark: () => nativeTheme.shouldUseDarkColors,
+    // Read once: the menu is rebuilt on every state change.
+    statusIcon: (status) => {
+      let image = statusImages.get(status);
+      if (image === undefined) {
+        image = nativeImage.createFromPath(iconPath(`tray/status-${status}.png`));
+        statusImages.set(status, image);
+      }
+      return image;
+    },
+    actions: {
+      focus: focusWindow,
+      open: (target) => {
+        if (window.isDestroyed()) return;
+        focusWindow();
+        // Another machine's client covers this window's own pages. The page leaves it too
+        // (tray-open.ts); this also covers a page that reloaded and forgot it was up.
+        machines.showLocal();
+        whenLoaded(window, () => local("tray:open", { target }));
+      },
+      setStatus: (status) => client.invoke("status:set", [{ status }]),
+      setDnd: (on) => client.invoke("call:setDnd", [{ on }]),
+      quit: () => app.quit(),
+    },
+    log: (line) => console.error(line),
+  });
+  const trayState = createTrayState({
+    invoke: (channel, args) => client.invoke(channel, args),
+    changed: (state) => tray.update(state),
+  });
+  nativeTheme.on("updated", tray.themeChanged);
+  window.on("closed", () => {
+    nativeTheme.off("updated", tray.themeChanged);
+    trayState.stop();
+    tray.destroy();
   });
   // The app icon's unread count (Dock on macOS, launcher on Linux): all unread chat messages.
   const unreadBadge = createUnreadBadge({
@@ -702,9 +769,17 @@ function createDesktopHost(client: CoreClient) {
       } catch {
         // A platform without a count badge.
       }
+      trayState.setChatUnread(n);
     },
   });
-  unreadBadge.refresh();
+  /** Everything counted, read again: at start, and from a core that is new or came back. */
+  const refreshUnread = (): void => {
+    unreadBadge.refresh();
+    trayState.refresh();
+  };
+  refreshUnread();
+  // A switch between the app's own core and jarvisd reloads the page.
+  window.webContents.on("did-finish-load", refreshUnread);
   // Tracker P4 (D13): the core's action alerts, shown natively; a click opens Tracker → Approvals
   // on that action (tracker-alerts.ts). The pending approval outlives a page reload.
   const trackerApproval = createPendingApproval();
@@ -712,28 +787,17 @@ function createDesktopHost(client: CoreClient) {
     supported: () => Notification.isSupported(),
     create: (options) => new Notification(options),
     isFocused: () => window.isFocused() || popouts.anyFocused(),
-    focus: () => {
-      if (window.isDestroyed()) return;
-      if (window.isMinimized()) window.restore();
-      window.show();
-      window.focus();
-    },
+    focus: focusWindow,
     pending: trackerApproval,
     // Once the page has loaded (PT sendWhenLoaded); a page still loading takes it on start.
-    send: (actionId) => {
-      if (window.isDestroyed()) return;
-      if (window.webContents.isLoading()) {
-        window.webContents.once("did-finish-load", () => local("tracker:openApproval", actionId));
-        return;
-      }
-      local("tracker:openApproval", actionId);
-    },
+    send: (actionId) => whenLoaded(window, () => local("tracker:openApproval", actionId)),
     log: (line) => console.error(line),
   });
   const stopAlerts = client.onPush((channel, payload) => {
     if (channel === "collab:alert") alerts.handle(payload as CollabAlert);
     trackerAlerts.handle(channel, payload);
     unreadBadge.handle(channel, payload);
+    trayState.handle(channel, payload);
   });
   window.on("closed", stopAlerts);
 
@@ -764,6 +828,7 @@ function createDesktopHost(client: CoreClient) {
     clipMedia,
     alerts,
     trackerApproval,
+    refreshUnread,
   };
 }
 
@@ -858,6 +923,8 @@ app.whenReady().then(async () => {
           }),
       });
     let appWindow: BrowserWindow | undefined;
+    /** Set once the window exists; a link is followed from then on. */
+    let followConnection: (link: SocketCoreClient) => void = () => undefined;
     let appPopouts:
       | { closeAll(): void; forgetReturned(): void; returnAll(): Promise<void> }
       | undefined;
@@ -949,6 +1016,7 @@ app.whenReady().then(async () => {
         await appPopouts?.returnAll().catch(() => undefined);
         attached = link;
         client.switchTo(link);
+        followConnection(link);
         // Everything the renderer drew came from the old core: it starts
         // over against the new one, in the same window. Its tabs and shells
         // are not the new core's, so no pop-out of them can stay.
@@ -1004,7 +1072,19 @@ app.whenReady().then(async () => {
       clipMedia,
       alerts,
       trackerApproval,
+      refreshUnread,
     } = createDesktopHost(client);
+    // jarvisd restarted, or its connection dropped: nothing from before is sent again.
+    // One link at a time: a switch back to the in-app core, then to jarvisd again,
+    // leaves nothing listening on the link it replaced.
+    let unfollow: (() => void) | undefined;
+    followConnection = (link) => {
+      unfollow?.();
+      unfollow = link.onConnectionChange((state) => {
+        if (state.kind === "connected") refreshUnread();
+      });
+    };
+    if (attached !== undefined) followConnection(attached);
     appWindow = window;
     appPopouts = popouts;
     focusAppWindow = () => {

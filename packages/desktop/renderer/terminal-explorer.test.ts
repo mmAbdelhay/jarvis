@@ -1,6 +1,20 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
-import { createTerminalExplorer } from "./terminal-explorer.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createTerminalExplorer as createExplorer } from "./terminal-explorer.js";
+
+// Every explorer a test makes is disposed after it. One left running keeps its
+// poll, which could fire after this file's DOM is torn down and fail the run
+// with "document is not defined".
+const made: ReturnType<typeof createExplorer>[] = [];
+const createTerminalExplorer = (...args: Parameters<typeof createExplorer>) => {
+  const view = createExplorer(...args);
+  made.push(view);
+  return view;
+};
+afterEach(() => {
+  for (const view of made.splice(0)) view.dispose();
+  vi.useRealTimers();
+});
 
 const listing: Record<string, { name: string; directory: boolean }[]> = {
   "/proj": [

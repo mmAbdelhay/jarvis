@@ -721,6 +721,7 @@ export const PUSH_CHANNELS = {
   onCollabAlert: "collab:alert",
   onCollabActivity: "collab:activityUpdate",
   onChatOpen: "chat:openTarget",
+  onTrayOpen: "tray:open",
   onCallNotificationAction: "call:notificationAction",
   onAppFocus: "window:appFocus",
   onSystemClock: "window:systemClock",

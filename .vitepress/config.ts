@@ -137,6 +137,7 @@ export default defineConfig({
           { text: "Setup on a new machine", link: "/SETUP" },
           { text: "Installation details", link: "/docs/guide/installation" },
           { text: "Configuration", link: "/docs/guide/configuration" },
+          { text: "Tray icon", link: "/docs/guide/tray" },
           { text: "Background daemon", link: "/docs/guide/background-daemon" },
           { text: "Updates", link: "/docs/guide/updates" },
           { text: "Troubleshooting", link: "/docs/guide/troubleshooting" },

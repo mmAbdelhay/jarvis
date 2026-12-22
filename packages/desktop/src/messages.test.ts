@@ -8,6 +8,24 @@ import { errorMessage, isWayland, MESSAGES } from "./messages.js";
 // strings beside @jarvis/core's bilingual MESSAGES table — every string a
 // person can see or hear must survive Arabic.
 describe("MESSAGES", () => {
+  it("says the tray's counts in both languages", () => {
+    const en = MESSAGES.tray("en");
+    const ar = MESSAGES.tray("ar");
+    expect(en.agents(2, 1)).toBe("2 working, 1 waiting for you");
+    expect(en.agents(2, 0)).toBe("2 working");
+    expect(en.agents(0, 1)).toBe("1 waiting for you");
+    expect(en.unread(99)).toBe("99 unread");
+    expect(en.unread(100)).toBe("99+ unread");
+    expect(en.tooltip(0)).toBe("Jarvis");
+    expect(en.tooltip(3)).toBe("Jarvis: 3 unread");
+    for (const key of ["open", "setStatus", "outOfOffice", "settings", "quit"] as const) {
+      expect(ar[key]).not.toBe(en[key]);
+      expect(ar[key]).toMatch(/[\u0600-\u06ff]/);
+    }
+    expect(ar.agents(2, 1)).toMatch(/2.*1/);
+    expect(ar.unread(100)).toContain("99+");
+  });
+
   it("localises settings-save, menu, block, and every prayer string", () => {
     const unary = [
       MESSAGES.settingsSavedLive,

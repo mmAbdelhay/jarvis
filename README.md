@@ -20,7 +20,7 @@ There is no Jarvis account and no central server. Collaboration signs in with Gi
 
 ## Download
 
-Every build is on the **[latest release](https://github.com/mmAbdelhay/jarvis/releases/latest)**, with a `SHA256SUMS` file for the checksums. The current release is 0.4.1.
+Every build is on the **[latest release](https://github.com/mmAbdelhay/jarvis/releases/latest)**, with a `SHA256SUMS` file for the checksums. The current release is 0.4.2.
 
 | Platform | File | Notes |
 |---|---|---|
@@ -126,7 +126,7 @@ chmod +x Jarvis-*.AppImage
 ./Jarvis-*.AppImage
 ```
 
-**Windows** — there is no Windows download in the 0.4.1 release. CI builds
+**Windows** — there is no Windows download in the 0.4.2 release. CI builds
 and tests Windows on every change, so run it from source: see
 [Installation](docs/guide/installation.md#on-windows) and
 [SETUP.md](SETUP.md).

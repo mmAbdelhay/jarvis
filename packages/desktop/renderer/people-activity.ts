@@ -39,6 +39,8 @@ export type PeopleActivity = {
   button: HTMLButtonElement;
   /** The popover; mount it where it can overlay the view. */
   popover: HTMLElement;
+  /** Opens the popover on every line: a filter chosen earlier could hide what is unread. */
+  open(): void;
 };
 
 export function createActivity(ctx: Ctx): PeopleActivity {
@@ -67,6 +69,13 @@ export function createActivity(ctx: Ctx): PeopleActivity {
   /** The last page was full: older lines may be waiting. */
   let hasMore = false;
   const PAGE = 50;
+
+  const choose = (next: ActivityFilter): void => {
+    filter = next;
+    entries = [];
+    loaded = false;
+    hasMore = false;
+  };
 
   const paintBell = (): void => {
     const label = unread > 0 ? T().activityOpenAria(unread) : T().activityOpen;
@@ -141,10 +150,7 @@ export function createActivity(ctx: Ctx): PeopleActivity {
           chip.append(" ", el("span", "act-count mono", String(unread)));
         }
         chip.addEventListener("click", () => {
-          filter = c.id;
-          entries = [];
-          loaded = false;
-          hasMore = false;
+          choose(c.id);
           render();
           void refresh();
         });
@@ -232,6 +238,16 @@ export function createActivity(ctx: Ctx): PeopleActivity {
     document.removeEventListener("mousedown", onDoc, true);
     document.removeEventListener("keydown", onKey, true);
   }
+  function openAll(): void {
+    if (filter !== "all") {
+      choose("all");
+      if (!pop.hidden) {
+        render();
+        void refresh();
+      }
+    }
+    if (pop.hidden) open();
+  }
   function open(): void {
     pop.hidden = false;
     button.setAttribute("aria-expanded", "true");
@@ -258,5 +274,5 @@ export function createActivity(ctx: Ctx): PeopleActivity {
     })
     .catch(() => undefined);
 
-  return { button, popover: pop };
+  return { button, popover: pop, open: openAll };
 }
