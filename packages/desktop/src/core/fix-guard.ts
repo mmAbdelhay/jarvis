@@ -266,7 +266,7 @@ export function createFixGuard(deps: {
     if (isBash ? pushKind(command) === "none" : !isPushTool(tool)) return PASS;
     // Jarvis performs approved pushes itself, and only plain branch pushes: anything else that
     // could publish (other git forms, gh, wrappers) is denied without asking the policy.
-    const plain = isBash ? parsePlainPush(command, cwd) : null;
+    const plain = isBash ? parsePlainPush(command) : null;
     if (isBash && !plain) return { decision: "deny", reason: PLAIN_ONLY_REASON };
     let d: GateDecision;
     try {

@@ -49,6 +49,13 @@ const GIT = [
   "git -c 'alias.go=!git push' go",
   "git-push",
   "git push --dry-run",
+  "git send-pack /r main",
+  "git -C d send-pack url refs/heads/x",
+  "git http-push http://h/r.git main",
+  "git subtree push --prefix=x origin main",
+  "git -C d subtree push -P x origin main",
+  "git -c alias.x=status x",
+  "git -c alias.ship='!sh deploy.sh' ship",
 ];
 const GH = [
   "gh pr create --fill",
@@ -79,6 +86,10 @@ const NONE = [
   "git log --grep push",
   "git log --grep=push -n 3",
   "git remote set-url --push origin x",
+  "git subtree add --prefix=x origin main",
+  "git subtree pull --prefix=x origin main",
+  "git -c alias.x=status status",
+  "git send-email x",
   "git commit -m 'fix push bug'",
   "git status",
   "git diff HEAD~1 -- push.ts",
@@ -137,7 +148,7 @@ describe("isPushTool table", () => {
 });
 
 describe("parsePlainPush table", () => {
-  const ok: [string, string | undefined, object][] = [
+  const ok: [string, undefined, object][] = [
     ["git push", undefined, { remote: "", branch: "" }],
     ["git push origin", undefined, { remote: "origin", branch: "" }],
     ["git push origin main", undefined, { remote: "origin", branch: "main" }],
@@ -149,17 +160,11 @@ describe("parsePlainPush table", () => {
     ["git push -u origin x", undefined, { remote: "origin", branch: "x" }],
     ["git push --set-upstream up fix_1.2", undefined, { remote: "up", branch: "fix_1.2" }],
     ["git push origin main -u", undefined, { remote: "origin", branch: "main" }],
-    ["git -C /r push", undefined, { remote: "", branch: "", dir: "/r" }],
-    ["git -C /r push origin main", "/w", { remote: "origin", branch: "main", dir: "/r" }],
-    [
-      "git -C sub/dir push origin main",
-      "/w/",
-      { remote: "origin", branch: "main", dir: "/w/sub/dir" },
-    ],
-    ["git -C sub push", undefined, { remote: "", branch: "", dir: "sub" }],
+    ["git -C /r push", undefined, { remote: "", branch: "" }],
+    ["git -C ../../other push origin main", undefined, { remote: "origin", branch: "main" }],
   ];
-  for (const [c, cwd, want] of ok)
-    it(`parses ${JSON.stringify(c)}`, () => expect(parsePlainPush(c, cwd)).toEqual(want));
+  for (const [c, , want] of ok)
+    it(`parses ${JSON.stringify(c)}`, () => expect(parsePlainPush(c)).toEqual(want));
 
   const bad = [
     "",

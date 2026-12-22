@@ -6,6 +6,10 @@
 //     push and is denied by the fix guard. A false positive costs a denied command and a message.
 //   - parsePlainPush parses NARROWLY: only plain, unambiguous branch pushes; everything else is null.
 //
+// Targeting: what Jarvis actually pushes, and where, comes from the gh snapshot of the PR in T15
+// (its own temp bare repo, the PR's URL and head branch). The remote/branch parsed here only signal
+// the agent's intent, and `-C <dir>` / the hook's cwd are never used to choose a target.
+//
 // This is NOT a sandbox. It reads the command text the agent's tool call carries; a program the
 // agent writes and runs, an alias it installs, or a shell trick we did not think of will not be
 // caught here. The real boundary is that fix-room sessions hold no push credentials (Task 10).
@@ -23,6 +27,9 @@ export function isPushTool(toolName: string): boolean {
 }
 
 // ---------- classification ----------
+
+/** git subcommands that publish commits to a remote. */
+const PUSHING_SUBCOMMANDS = new Set(["push", "send-pack", "http-push"]);
 
 /** git global options that take their value as the next word. */
 const GIT_OPTS_WITH_VALUE = new Set([
@@ -56,21 +63,31 @@ function base(word: string): string {
 }
 
 function gitPushAt(w: string[], start: number): boolean {
-  const aliases = new Set<string>();
   for (let i = start; i < w.length; i++) {
     const t = w[i] as string;
     if (GIT_OPTS_WITH_VALUE.has(t)) {
       const value = w[i + 1] ?? "";
       // `-c alias.p=push` makes `git p` a push.
       const alias = /^alias\.([^=]+)=(.*)$/i.exec(value);
-      if (t === "-c" && alias && /push/i.test(alias[2] as string)) aliases.add(alias[1] as string);
+      // An alias defined on the command line can expand to anything: using it counts as a push.
+      // (A quoted alias value is split into words here, so look for the name anywhere after it.)
+      if (t === "-c" && alias && w.slice(i + 2).includes(alias[1] as string)) return true;
       i++;
       continue;
     }
     if (t.startsWith("-")) continue; // --no-pager, --git-dir=x, -ccore.x=y, -Cdir, -p …
     const sub = t.toLowerCase();
     // An unresolvable subcommand (`git $X origin`) could be anything: treat it as a push.
-    return sub === "push" || aliases.has(t) || t.includes("$");
+    if (PUSHING_SUBCOMMANDS.has(sub) || t.includes("$")) return true;
+    // `git subtree push`: the next non-option word.
+    if (sub === "subtree")
+      return (
+        w
+          .slice(i + 1)
+          .find((x) => !x.startsWith("-"))
+          ?.toLowerCase() === "push"
+      );
+    return false;
   }
   return false;
 }
@@ -149,8 +166,6 @@ export type PlainPush = {
   remote: string;
   /** Branch name; "" when the command names none (the current branch's upstream). */
   branch: string;
-  /** The `-C <dir>` target, made absolute against `cwd` when it is relative; undefined without -C. */
-  dir?: string;
 };
 
 const SAFE_CHARS = /^[A-Za-z0-9._/ \t-]+$/;
@@ -170,21 +185,19 @@ function okBranch(b: string): boolean {
 
 /**
  * `git push`, `git push <remote>`, `git push <remote> <branch>`, `git push -u|--set-upstream
- * <remote> <branch>`, each optionally as `git -C <dir> push …`. Anything else is null: refspecs,
+ * <remote> <branch>`, each optionally as `git -C <dir> push …` (the dir is parsed past and discarded). Anything else is null: refspecs,
  * force flags, --delete/--mirror/--all/--tags, chains, subshells, variables, quotes, wrappers
  * (`bash -c`, `env`, `sh -c`, `xargs`), URLs as remotes, or paths other than a bare `git`.
  */
-export function parsePlainPush(command: string, cwd?: string): PlainPush | null {
+export function parsePlainPush(command: string): PlainPush | null {
   const text = command.trim();
   if (!text || !SAFE_CHARS.test(text)) return null;
   const w = text.split(/\s+/);
   let i = 0;
   if (w[i++] !== "git") return null;
-  let dir: string | undefined;
   if (w[i] === "-C") {
     const d = w[i + 1];
     if (d === undefined || d.startsWith("-")) return null;
-    dir = d.startsWith("/") || !cwd ? d : `${cwd.replace(/\/+$/, "")}/${d}`;
     i += 2;
   }
   if (w[i++] !== "push") return null;
@@ -200,5 +213,5 @@ export function parsePlainPush(command: string, cwd?: string): PlainPush | null 
   const [remote = "", branch = ""] = pos;
   if (remote && !REMOTE.test(remote)) return null;
   if (branch && !okBranch(branch)) return null;
-  return { remote, branch, ...(dir !== undefined ? { dir } : {}) };
+  return { remote, branch };
 }

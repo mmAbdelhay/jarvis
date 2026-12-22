@@ -144,9 +144,9 @@ describe("gate", () => {
       (await (await post(pre("Bash", { command }, { cwd: "/w" }))).json()).decision;
     expect(await dec("git push origin x")).toBe("allow");
     expect(await dec("git -C sub push origin x")).toBe("allow");
-    expect(calls).toMatchObject([
-      { plain: { remote: "origin", branch: "x" } },
-      { plain: { remote: "origin", branch: "x", dir: "/w/sub" } },
+    expect((calls as { plain: unknown }[]).map((c) => c.plain)).toEqual([
+      { remote: "origin", branch: "x" },
+      { remote: "origin", branch: "x" },
     ]);
     for (const c of [
       "git push --force origin x",
