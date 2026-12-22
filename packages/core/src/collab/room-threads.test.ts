@@ -216,7 +216,7 @@ describe("fix-room markers", () => {
         title: "t".repeat(200),
       },
       { kind: "human", team: TEAM, task: 99, by: "me-agent", reason: "é".repeat(200) },
-      { kind: "human", team: TEAM, task: 99, by: "me-agent", reason: "line\nbreak ".repeat(18) },
+      { kind: "human", team: TEAM, task: 99, by: "me-agent", reason: "line break ".repeat(18) },
       {
         kind: "pushed",
         team: TEAM,
@@ -273,5 +273,34 @@ describe("fix-room markers", () => {
     expect(parseRoomMarker("x\njarvis-room-closed:!!!")).toBeUndefined();
     expect(isRoomMarkerText("hello")).toBe(false);
     expect(isRoomMarkerText("hi\njarvis-pr:acme/api#1")).toBe(false);
+  });
+
+  it("strips bidi and control characters from a title or reason", () => {
+    const open = {
+      ...(SAMPLES[0] as Extract<RoomMarker, { kind: "open" }>),
+      title: "Fix \u202egnp.exe\u0000",
+    };
+    const text = formatRoomMarker(open, "en");
+    expect(text.includes("\u202e") || text.includes("\u0000")).toBe(false);
+    expect(parseRoomMarker(text)).toEqual({ ...open, title: "Fix gnp.exe" });
+    const { kind: _k, ...p } = open;
+    const payload = raw("open", p, text.split("\n")[0]);
+    expect(parseRoomMarker(payload)).toMatchObject({ title: "Fix gnp.exe" });
+    const human = { team: TEAM, task: 4, by: "a", reason: "ok\u200b\u202e" };
+    expect(parseRoomMarker(raw("human", human, "✋ #4 needs a human: ok"))).toMatchObject({
+      reason: "ok",
+    });
+  });
+
+  it("refuses odd branch names and drops duplicate members", () => {
+    const push = SAMPLES[4] as Extract<RoomMarker, { kind: "push" }>;
+    for (const branch of ["/x", "x/", "a//b", "x.lock", "a..b", "-x"]) {
+      expect(() => formatRoomMarker({ ...push, branch }, "en")).toThrow();
+    }
+    const m = formatRoomMarker(
+      { kind: "members", team: TEAM, members: ["a", "A", "b"], added: [], removed: [] },
+      "en",
+    );
+    expect(parseRoomMarker(m)).toMatchObject({ members: ["a", "b"] });
   });
 });

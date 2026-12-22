@@ -5,6 +5,8 @@
 // matched lines are mapped. Tokens are only ever put in the Authorization header. No Electron
 // imports.
 
+import { DISPLAY_CONTROLS } from "@jarvis/core";
+
 export type RoomMessage = { seq: number; from: string; text: string; at: number };
 
 /** One room in the list a contact may ask for (ctl room-list → room-rooms). `title` is the title
@@ -21,10 +23,9 @@ export type ListedRoom = {
 export const ROOMS_LISTED_MAX = 50;
 export const ROOM_TITLE_MAX = 80;
 /** C0/C1 controls, bidi marks, zero-width characters and the BOM: never in one line of text a
- *  contact wrote (a name, a title). Message bodies keep newline and tab (see UNSAFE). */
-export const DISPLAY_CONTROLS =
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping them is the point
-  /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+ *  contact wrote (a name, a title). Message bodies keep newline and tab (see UNSAFE). The pattern
+ *  lives in core (room-threads.ts). */
+export { DISPLAY_CONTROLS };
 
 export type TaskStatus = "open" | "claimed" | "done" | "confirmed";
 export type RoomTask = {

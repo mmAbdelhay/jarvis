@@ -8,7 +8,9 @@
 // Everything is pure. The parser treats the text as untrusted: a size check before decoding,
 // strict per-kind validation, and a readable line that must say what the payload says. Who may
 // post a kind is data here (ROOM_MARKER_TRUST); the desktop service enforces it.
-import { validPrRef } from "./pr-threads.js";
+import { CALL_ID_RE } from "./call.js";
+import { LOGIN_CHARS } from "./chat-ops.js";
+import { parsePrKey } from "./pr-threads.js";
 import { fromBase64Url, toBase64Url } from "./task-threads.js";
 
 export type FixTaskStatus = "open" | "claimed" | "done" | "confirmed";
@@ -59,11 +61,14 @@ export const FIX_TEAM_RE = /^j-[0-9a-f]{12}$/;
 export const FIX_ROOM_ID_RE = /^[0-9a-f]{32}$/;
 export const PARTYLINE_MEMBER_RE = /^[a-z0-9][a-z0-9._-]{0,39}$/;
 
-const LOGIN_RE = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
+const LOGIN_RE = new RegExp(`^${LOGIN_CHARS}$`);
 const SHA_RE = /^[0-9a-f]{7,40}$/;
-const PUSH_ID_RE = /^[A-Za-z0-9_-]{22}$/;
-const BRANCH_RE = /^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,200}$/;
-const PR_RE = /^([A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100})#(\d{1,8})$/;
+const BRANCH_RE = /^(?!-)(?!\/)(?!.*\.\.)(?!.*\/\/)(?!.*\/$)(?!.*\.lock$)[A-Za-z0-9._/-]{1,200}$/;
+/** C0/C1 controls, bidi marks, zero-width characters and the BOM: never in one line of text a
+ *  contact wrote (a name, a title, a reason). */
+export const DISPLAY_CONTROLS =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping them is the point
+  /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 const READABLE_MAX = 200;
 const TITLE_MAX = 200;
 const LIST_SHOWN = 6;
@@ -137,7 +142,7 @@ function logins(x: unknown, max: number): string[] | undefined {
   for (const v of x) {
     const l = login(v);
     if (l === undefined) return undefined;
-    out.push(l);
+    if (!out.includes(l)) out.push(l);
   }
   return out;
 }
@@ -169,14 +174,13 @@ function normalize(kind: string, o: Obj): RoomMarker | undefined {
     case "open": {
       const host = login(o.host);
       const members = logins(o.members, ROOM_MARKER_CAPS.members);
-      const { room, pr, title } = o;
+      const { room, pr } = o;
+      const title = typeof o.title === "string" ? o.title.replace(DISPLAY_CONTROLS, "") : undefined;
       if (host === undefined || members === undefined) return undefined;
       if (typeof room !== "string" || !FIX_ROOM_ID_RE.test(room)) return undefined;
-      if (typeof title !== "string" || title.length > TITLE_MAX) return undefined;
+      if (title === undefined || title.length > TITLE_MAX) return undefined;
       if (typeof pr !== "string") return undefined;
-      const m = PR_RE.exec(pr);
-      if (m === null || !validPrRef({ repo: m[1] as string, number: Number(m[2]) }))
-        return undefined;
+      if (parsePrKey(pr) === undefined) return undefined;
       return { kind, team, room, host, pr, members, title };
     }
     case "members": {
@@ -208,7 +212,7 @@ function normalize(kind: string, o: Obj): RoomMarker | undefined {
     case "push": {
       const tasks = taskNos(o.tasks);
       const { id, agent, branch, commits } = o;
-      if (tasks === undefined || typeof id !== "string" || !PUSH_ID_RE.test(id)) return undefined;
+      if (tasks === undefined || typeof id !== "string" || !CALL_ID_RE.test(id)) return undefined;
       if (!isMemberName(agent) || typeof branch !== "string" || !BRANCH_RE.test(branch)) {
         return undefined;
       }
@@ -216,20 +220,22 @@ function normalize(kind: string, o: Obj): RoomMarker | undefined {
       return { kind, team, id, agent, branch, commits, tasks };
     }
     case "push-held":
-      return typeof o.id === "string" && PUSH_ID_RE.test(o.id)
+      return typeof o.id === "string" && CALL_ID_RE.test(o.id)
         ? { kind, team, id: o.id }
         : undefined;
     case "pushed": {
       const tasks = taskNos(o.tasks);
       const { id, sha } = o;
-      if (tasks === undefined || typeof id !== "string" || !PUSH_ID_RE.test(id)) return undefined;
+      if (tasks === undefined || typeof id !== "string" || !CALL_ID_RE.test(id)) return undefined;
       if (typeof sha !== "string" || !SHA_RE.test(sha)) return undefined;
       return { kind, team, id, sha, tasks };
     }
     case "human": {
-      const { task, by, reason } = o;
+      const { task, by } = o;
+      const reason =
+        typeof o.reason === "string" ? o.reason.replace(DISPLAY_CONTROLS, "") : undefined;
       if (!taskNo(task) || !isMemberName(by)) return undefined;
-      if (typeof reason !== "string" || reason.length > ROOM_MARKER_CAPS.reason) return undefined;
+      if (reason === undefined || reason.length > ROOM_MARKER_CAPS.reason) return undefined;
       return { kind, team, task, by, reason };
     }
     case "done": {

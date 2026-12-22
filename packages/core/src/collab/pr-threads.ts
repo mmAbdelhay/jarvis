@@ -33,7 +33,9 @@ export type PrStatus =
   | "draft";
 export type PrTurn = "me" | "them" | "none";
 
-const REPO_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
+const REPO_CHARS = "[A-Za-z0-9_.-]{1,100}\\/[A-Za-z0-9_.-]{1,100}";
+const REPO_RE = new RegExp(`^${REPO_CHARS}$`);
+const PR_KEY_RE = new RegExp(`^(${REPO_CHARS})#(\\d{1,8})$`);
 const MAX_PR_NUMBER = 10_000_000;
 const READABLE_MAX = 200;
 
@@ -47,6 +49,14 @@ export function validPrRef(ref: PrRef): boolean {
     ref.number >= 1 &&
     ref.number <= MAX_PR_NUMBER
   );
+}
+
+/** The PR a `owner/repo#n` key names, or undefined when it is not a valid one (inverse of prRefKey). */
+export function parsePrKey(key: string): PrRef | undefined {
+  const m = PR_KEY_RE.exec(key);
+  if (m === null) return undefined;
+  const ref = { repo: m[1] as string, number: Number(m[2]) };
+  return validPrRef(ref) ? ref : undefined;
 }
 
 export const prRefKey = (ref: PrRef): string => `${ref.repo}#${ref.number}`;
@@ -71,7 +81,7 @@ export function prStateLine(state: PrManualState): string {
 
 export type PrMarker = { kind: "track"; ref: PrRef } | { kind: "state"; state: PrManualState };
 
-const TRACK_RE = /^jarvis-pr:([A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100})#(\d{1,8})$/;
+const TRACK_RE = new RegExp(`^jarvis-pr:(${REPO_CHARS})#(\\d{1,8})$`);
 const STATE_RE = /^jarvis-pr-state:([a-z-]{1,24})$/;
 
 /** The marker a message is, or undefined for any other text: exactly one readable line, then the
