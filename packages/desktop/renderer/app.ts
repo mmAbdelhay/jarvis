@@ -8,6 +8,7 @@ import type {
   SessionState,
   SystemMetrics,
   Turn,
+  WorkspaceState,
 } from "@jarvis/core";
 import type { RendererApi, VoiceNotice } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
@@ -988,12 +989,28 @@ function wireNav(): void {
   } catch {
     // A harness without the channel.
   }
-  window.jarvis.onWorkspace((state) => {
+  const showWorkspace = (state: WorkspaceState): void => {
     renderWorkspace(state);
     office?.setWorkspace(state);
     activeTabId = state.activeTabId;
     reportViewing();
+  };
+  let pushed: WorkspaceState | undefined;
+  window.jarvis.onWorkspace((state) => {
+    pushed = state;
+    showWorkspace(state);
   });
+  // Tabs restored before the line above was reached were pushed to nobody, so
+  // the state is asked for as well.
+  const pullWorkspace = async (): Promise<WorkspaceState | undefined> => {
+    try {
+      return await window.jarvis.workspaceSnapshot();
+    } catch {
+      // A failed call or a harness without the channel: pushes still come.
+      return undefined;
+    }
+  };
+  const pulled = pullWorkspace();
   // No catch here would be an unhandled rejection in the renderer on any
   // failure downstream of the IPC call — including, as app.test.ts's
   // minimal harness proved, a DOM that has not laid down the workspace
@@ -1008,6 +1025,14 @@ function wireNav(): void {
       // The centre may already have rendered its empty state before this
       // resolved; with the names in hand it has something to say.
       renderSessions(latestSessions);
+      // A push from before had no switcher to choose its project in.
+      if (pushed !== undefined) showWorkspace(pushed);
+    })
+    .catch(() => undefined)
+    // Drawn once the projects are in, for the same reason. Any push is newer.
+    .then(async () => {
+      const state = await pulled;
+      if (state !== undefined && pushed === undefined) showWorkspace(state);
     })
     .catch(() => undefined);
 }

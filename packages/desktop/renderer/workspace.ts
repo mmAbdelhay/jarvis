@@ -2210,7 +2210,10 @@ export function renderWorkspace(state: WorkspaceState): void {
       void selectProjectChrome(activeTabForState.project);
     }
   }
-  followedActiveTabId = state.activeTabId;
+  // Before the projects are known the switcher has nothing to follow with, so
+  // the tab is still new to it on the render after.
+  const { options } = $("workspace-project") as HTMLSelectElement;
+  followedActiveTabId = options.length === 0 ? undefined : state.activeTabId;
 
   const selected = selectedProject();
   // The project switcher's own leading edge picks up the selected project's
