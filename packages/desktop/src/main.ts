@@ -716,6 +716,7 @@ function createDesktopHost(client: CoreClient) {
       };
     },
     isDark: () => nativeTheme.shouldUseDarkColors,
+    statusIcon: (status) => nativeImage.createFromPath(iconPath(`tray/status-${status}.png`)),
     actions: {
       focus: focusWindow,
       open: (target) => {

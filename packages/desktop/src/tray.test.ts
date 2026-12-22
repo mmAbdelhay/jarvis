@@ -81,6 +81,20 @@ describe("tray menu", () => {
     expect(menu[5]).toMatchObject({ type: "checkbox", checked: false });
   });
 
+  it("puts each status's own mark beside it", () => {
+    const menu = trayMenu(FULL, actions(), "en", (status) => `icon:${status}`);
+    const statuses = menu[4]?.submenu as MenuItemConstructorOptions[];
+    expect(statuses.map((s) => s.icon)).toEqual([
+      "icon:available",
+      "icon:busy",
+      "icon:dnd",
+      "icon:brb",
+      "icon:away",
+      "icon:offline",
+      "icon:ooo",
+    ]);
+  });
+
   it("checks both Do not disturb items together", () => {
     const menu = trayMenu({ ...FULL, status: "dnd" }, actions(), "en");
     const statuses = menu[4]?.submenu as MenuItemConstructorOptions[];
@@ -161,6 +175,7 @@ function tray(
     language: "en",
     create,
     isDark: () => dark,
+    statusIcon: (status) => `mark:${status}`,
     actions: a,
     log,
   });
@@ -179,6 +194,13 @@ function tray(
 }
 
 describe("tray", () => {
+  it("draws the native menu with the status marks", () => {
+    const w = tray();
+    w.t.update(FULL);
+    const statuses = w.menu()[4]?.submenu as MenuItemConstructorOptions[];
+    expect(statuses[1]?.icon).toBe("mark:busy");
+  });
+
   it("starts with the plain icon and a menu", () => {
     const w = tray();
     expect(w.create).toHaveBeenCalledWith("normal");

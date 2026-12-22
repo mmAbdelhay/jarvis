@@ -32,6 +32,9 @@ export type NativeTray = {
   destroy(): void;
 };
 
+/** The coloured mark of a status, as the app's own status menu draws it. */
+type StatusIcon = (status: ChosenStatus) => NonNullable<MenuItemConstructorOptions["icon"]>;
+
 const unreadOf = (state: TrayState): number => state.chatUnread + state.extraUnread;
 
 export function trayImage(platform: NodeJS.Platform, unread: boolean, dark: boolean): TrayImage {
@@ -44,6 +47,7 @@ export function trayMenu(
   state: TrayState,
   actions: TrayActions,
   language: "ar" | "en",
+  statusIcon?: StatusIcon,
 ): MenuItemConstructorOptions[] {
   const T = MESSAGES.tray(language);
   const S = MESSAGES.statusUi(language);
@@ -75,6 +79,7 @@ export function trayMenu(
           label: labels[choice],
           type: "radio" as const,
           checked: choice === status,
+          ...(statusIcon === undefined ? {} : { icon: statusIcon(choice) }),
           click: () => {
             // Its end date and automatic reply are the dialog's.
             if (choice === "ooo") actions.open("out-of-office");
@@ -105,6 +110,7 @@ export function createTray(deps: {
   create(image: TrayImage): NativeTray;
   /** The system theme is dark (macOS picks the unread image with it). */
   isDark(): boolean;
+  statusIcon: StatusIcon;
   actions: TrayActions;
   log(line: string): void;
 }): { update(state: TrayState): void; themeChanged(): void; destroy(): void } {
@@ -120,7 +126,8 @@ export function createTray(deps: {
     native?.setImage(next);
   };
   // A click moves the system's own check mark; drawing the menu again puts the real one back.
-  const drawMenu = (): void => native?.setMenu(trayMenu(state, actions, deps.language));
+  const drawMenu = (): void =>
+    native?.setMenu(trayMenu(state, actions, deps.language, deps.statusIcon));
   const drawToolTip = (): void =>
     native?.setToolTip(MESSAGES.tray(deps.language).tooltip(unreadOf(state)));
 
