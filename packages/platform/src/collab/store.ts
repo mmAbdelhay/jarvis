@@ -231,8 +231,6 @@ export const CHAT_MESSAGES_MAX = 5000;
 /** Ids of pruned messages remembered, so a replay of one is not stored (and unread) again. */
 export const CHAT_PRUNED_IDS_MAX = 10_000;
 
-/** v17: a thread that tracks a pull request (PR review threads). Strings the service owns
- *  (status, turn, manual, events, gh) are stored as written. */
 /** v20: one PR fix room (host or member side). `members`/`tasks` hold JSON. */
 export type FixRoomRow = {
   team: string;
@@ -280,6 +278,8 @@ export type FixSessionRow = {
   createdAt: number;
 };
 
+/** v17: a thread that tracks a pull request (PR review threads). Strings the service owns
+ *  (status, turn, manual, events, gh) are stored as written. */
 export type PrThreadRow = {
   conv: string;
   /** The thread's first message. */
@@ -451,7 +451,7 @@ export type CollabStore = {
   /** Inserts or replaces one row (hostLogin is lowercased; updates by team). A second team for the same
    *  conv/root throws (UNIQUE). */
   putFixRoom(row: FixRoomRow): void;
-  /** Removes the room row only; partyline members are cleaned up elsewhere. */
+  /** Removes the room and its members, join and sessions; partyline members are cleaned up elsewhere. */
   deleteFixRoom(team: string): void;
   /** The chosen logins (host side). */
   fixRoomMembers(team: string): string[];
@@ -2006,9 +2006,9 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       );
     },
     fixRooms() {
-      return (db.prepare("SELECT * FROM fix_rooms ORDER BY createdAt, team").all() as unknown[])
-        .map(fixRoomFromDb)
-        .filter((r): r is FixRoomRow => r !== undefined);
+      return (
+        db.prepare("SELECT * FROM fix_rooms ORDER BY createdAt, team").all() as unknown[]
+      ).map((r) => fixRoomFromDb(r) as FixRoomRow);
     },
     putFixRoom(r) {
       db.prepare(
@@ -2031,7 +2031,7 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
         r.repo,
         r.number,
         r.roomId,
-        r.hostLogin.toLowerCase(),
+        normalizeLogin(r.hostLogin),
         r.hosted ? 1 : 0,
         r.author,
         r.state,
@@ -2044,7 +2044,18 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       );
     },
     deleteFixRoom(team) {
-      db.prepare("DELETE FROM fix_rooms WHERE team = ?").run(team);
+      // The team name is deterministic per PR, so a reopened room must not inherit the old
+      // chosen members, join tokens or sessions.
+      db.exec("BEGIN");
+      try {
+        for (const table of ["fix_room_members", "fix_room_joins", "fix_sessions", "fix_rooms"]) {
+          db.prepare(`DELETE FROM ${table} WHERE team = ?`).run(team);
+        }
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
     },
     fixRoomMembers(team) {
       return (
@@ -2054,7 +2065,7 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       ).map((m) => m.login);
     },
     setFixRoomMembers(team, logins) {
-      const clean = [...new Set(logins.map((l) => l.toLowerCase()))];
+      const clean = [...new Set(logins.map((l) => normalizeLogin(l)))];
       db.exec("BEGIN");
       try {
         db.prepare("DELETE FROM fix_room_members WHERE team = ?").run(team);
@@ -2075,7 +2086,7 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       db.prepare(
         `INSERT OR REPLACE INTO fix_room_joins (team, hostLogin, agentToken, userToken, joinedAt)
          VALUES (?, ?, ?, ?, ?)`,
-      ).run(r.team, r.hostLogin, r.agentToken, r.userToken, r.joinedAt);
+      ).run(r.team, normalizeLogin(r.hostLogin), r.agentToken, r.userToken, r.joinedAt);
     },
     deleteFixRoomJoin(team) {
       db.prepare("DELETE FROM fix_room_joins WHERE team = ?").run(team);

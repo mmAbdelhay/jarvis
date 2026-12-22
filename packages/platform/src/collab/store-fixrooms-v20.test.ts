@@ -178,6 +178,27 @@ describe("fix rooms (schema v20)", () => {
     expect(s.partylineMembers().filter((m) => m.team === TEAM)).toHaveLength(1);
   });
 
+  it("deleteFixRoom drops its members, join and sessions, so a reopened room starts clean", () => {
+    const s = openStore(path);
+    s.putFixRoom(room());
+    s.setFixRoomMembers(TEAM, ["gaber"]);
+    s.putFixRoomJoin({
+      team: TEAM,
+      hostLogin: "Alice",
+      agentToken: "a",
+      userToken: "u",
+      joinedAt: 5,
+    });
+    s.putFixSession(session());
+    s.putFixSession(session({ sessionId: "s2", team: "fix-other" }));
+    s.deleteFixRoom(TEAM);
+    s.putFixRoom(room());
+    expect(s.fixRoomMembers(TEAM)).toEqual([]);
+    expect(s.fixRoomJoin(TEAM)).toBeUndefined();
+    expect(s.fixSessions(TEAM)).toEqual([]);
+    expect(s.fixSessions("fix-other")).toHaveLength(1);
+  });
+
   it("stores joins and sessions, filtering sessions by team", () => {
     const s = openStore(path);
     s.putFixRoomJoin({
