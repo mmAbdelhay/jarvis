@@ -3,7 +3,14 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AgentConfig } from "@jarvis/core";
-import { argsFor, createPtySpawner, DEFAULT_COLS, DEFAULT_ROWS, resolveEnv } from "./pty.js";
+import {
+  argsFor,
+  createPtySpawner,
+  DEFAULT_COLS,
+  DEFAULT_ROWS,
+  mergeMcpArgs,
+  resolveEnv,
+} from "./pty.js";
 
 // These run a real pty against real programs. That is the point: the bug
 // this module exists to fix (an agent seeing a pipe instead of a terminal,
@@ -510,5 +517,49 @@ describe("resolveEnv", () => {
     current = { PATH: "/home/u/.local/bin:/usr/bin:/bin" };
 
     expect(resolveEnv(source)["PATH"]).toBe("/home/u/.local/bin:/usr/bin:/bin");
+  });
+});
+
+describe("resume args", () => {
+  const claude = { id: "claude", command: "claude" } as AgentConfig;
+
+  it("argsFor resume gives --resume id and no --session-id", () => {
+    const args = argsFor(claude, "sid-1", { resume: true });
+    expect(args).toEqual(["--resume", "sid-1"]);
+    expect(args).not.toContain("--session-id");
+  });
+
+  it("argsFor resume on a copilot agent throws resume-unsupported", () => {
+    expect(() => argsFor({ ...claude, vendor: "github" }, "sid-1", { resume: true })).toThrow(
+      "resume-unsupported",
+    );
+  });
+
+  it("argsFor resume without an id throws rather than starting fresh", () => {
+    expect(() => argsFor(claude, undefined, { resume: true })).toThrow();
+  });
+
+  it("mergeMcpArgs joins two --mcp-config lists into one flag", () => {
+    expect(mergeMcpArgs(["--mcp-config", "a"], ["--settings", "s", "--mcp-config", "b"])).toEqual([
+      "--settings",
+      "s",
+      "--mcp-config",
+      "a",
+      "b",
+    ]);
+  });
+
+  it("extraArgs receives the session id", async () => {
+    const seen: (string | undefined)[] = [];
+    const spawn = createPtySpawner(process.env, {
+      extraArgs: (_a, _p, sessionId) => {
+        seen.push(sessionId);
+        return [];
+      },
+    });
+    await collect(
+      spawn(agent({ command: "/bin/sh", args: ["-c", "true"] }), process.cwd(), "sid-7"),
+    );
+    expect(seen).toEqual(["sid-7"]);
   });
 });

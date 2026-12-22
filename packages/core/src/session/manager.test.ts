@@ -120,6 +120,108 @@ describe("SessionManager", () => {
     expect(seen).toEqual([session.id]);
   });
 
+  it("start with session id uses it and passes resume to the spawner", () => {
+    const calls: unknown[][] = [];
+    const manager = new SessionManager((...args) => {
+      calls.push(args);
+      return fake;
+    });
+    const session = manager.start({
+      project: "acme",
+      projectPath: "/p/acme",
+      agent,
+      session: { id: "sid-9", resume: true },
+    });
+    expect(session.id).toBe("sid-9");
+    expect(calls).toEqual([[agent, "/p/acme", "sid-9", { resume: true }]]);
+  });
+
+  it("start refuses an id that is live", () => {
+    const manager = new SessionManager(() => new FakeProcess());
+    manager.start({
+      project: "a",
+      projectPath: "/p",
+      agent,
+      session: { id: "sid-1", resume: false },
+    });
+    expect(() =>
+      manager.start({
+        project: "a",
+        projectPath: "/p",
+        agent,
+        session: { id: "sid-1", resume: true },
+      }),
+    ).toThrow("session-live");
+  });
+
+  it("start refuses resume for a non-anthropic vendor", () => {
+    const spawn = vi.fn(() => fake);
+    const manager = new SessionManager(spawn);
+    expect(() =>
+      manager.start({
+        project: "a",
+        projectPath: "/p",
+        agent: { ...agent, vendor: "github" },
+        session: { id: "sid-1", resume: true },
+      }),
+    ).toThrow("resume-unsupported");
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it("resume failure reports, never starts fresh", () => {
+    const spawn = vi.fn(() => fake);
+    const manager = new SessionManager(spawn);
+    const session = manager.start({
+      project: "a",
+      projectPath: "/p",
+      agent,
+      session: { id: "sid-2", resume: true },
+    });
+    fake.emitOutput("No conversation found with session ID: sid-2\r\n");
+    fake.emitExit(1);
+    const after = manager.get(session.id);
+    expect(after?.state).toBe("dead");
+    expect(after?.summary).toBe("Could not resume: No conversation found with session ID: sid-2");
+    expect(spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it("a resumed session that drew its input box and later exits 0 ends done", () => {
+    const manager = new SessionManager(() => fake);
+    const session = manager.start({
+      project: "a",
+      projectPath: "/p",
+      agent,
+      session: { id: "sid-3", resume: true },
+    });
+    fake.emitOutput("\u001b[2m╭────╮\u001b[0m\r\n│ > \r\n╰────╯\r\n");
+    fake.emitExit(0);
+    expect(manager.get(session.id)?.state).toBe("done");
+  });
+
+  it("a resume spawn that throws leaves a previous record of that id intact", () => {
+    const manager = new SessionManager(() => fake);
+    const first = manager.start({
+      project: "a",
+      projectPath: "/p",
+      agent,
+      session: { id: "sid-4", resume: false },
+    });
+    fake.emitExit(1);
+    const broken = new SessionManager(() => {
+      throw new Error("boom");
+    });
+    expect(() =>
+      broken.start({
+        project: "a",
+        projectPath: "/p",
+        agent,
+        session: { id: first.id, resume: true },
+      }),
+    ).toThrow("boom");
+    expect(broken.get(first.id)).toBeUndefined();
+    expect(manager.get(first.id)?.state).toBe("dead");
+  });
+
   // process-scan.ts's exclusion of Jarvis's own pty children depends on
   // this: a pid it cannot see would show up a second time as a session
   // "running outside Jarvis".

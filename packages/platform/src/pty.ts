@@ -139,12 +139,26 @@ const APPIMAGE_RUNTIME_ENV = ["APPIMAGE", "APPDIR", "ARGV0", "OWD"];
  * an explicit `--model` in `args` leaves this one as a later duplicate,
  * and every CLI here takes the first occurrence.
  */
-export function argsFor(agent: AgentConfig, sessionId?: string): string[] {
+export function argsFor(
+  agent: AgentConfig,
+  sessionId?: string,
+  opts?: { resume?: boolean },
+): string[] {
   const configured = agent.args ?? [];
   const withModel =
     agent.model === undefined || configured.includes("--model") || configured.includes("-m")
       ? configured
       : [...configured, "--model", agent.model];
+  if (opts?.resume === true) {
+    // Resume is Claude Code's flag; no other vendor has the same meaning for
+    // it. Never fall back to a fresh session: a resume that cannot be
+    // expressed is an error, not a new conversation.
+    if (agent.vendor !== undefined && agent.vendor !== "anthropic") {
+      throw new Error("resume-unsupported");
+    }
+    if (sessionId === undefined) throw new Error("resume-needs-session-id");
+    return [...withModel, "--resume", sessionId];
+  }
   if (sessionId === undefined || withModel.includes("--session-id")) return withModel;
   // Only where the flag means what we need it to mean. Claude Code reads
   // --session-id as "use this id for the new session"; the Copilot CLI reads
@@ -156,6 +170,29 @@ export function argsFor(agent: AgentConfig, sessionId?: string): string[] {
   // while a wrong flag is a session that will not start.
   if (agent.vendor !== undefined && agent.vendor !== "anthropic") return withModel;
   return [...withModel, "--session-id", sessionId];
+}
+
+/**
+ * Joins the `--mcp-config` lists of two arg lists into one flag, since the CLI
+ * keeps only the last `--mcp-config` it sees. Other flags are kept in order
+ * (`a`'s, then `b`'s); the merged `--mcp-config f1 f2…` goes last.
+ */
+export function mergeMcpArgs(a: string[], b: string[]): string[] {
+  const rest: string[] = [];
+  const files: string[] = [];
+  for (const list of [a, b]) {
+    for (let i = 0; i < list.length; i++) {
+      const arg = list[i] as string;
+      if (arg !== "--mcp-config") {
+        rest.push(arg);
+        continue;
+      }
+      while (i + 1 < list.length && !(list[i + 1] as string).startsWith("--")) {
+        files.push(list[++i] as string);
+      }
+    }
+  }
+  return files.length === 0 ? rest : [...rest, "--mcp-config", ...files];
 }
 
 /**
@@ -273,15 +310,24 @@ export function createPtySpawner(
      * last. When any are added, an agent with a non-default configDir also gets
      * CLAUDE_CONFIG_DIR so the room guard finds its state.
      */
-    extraArgs?: (agent: AgentConfig, projectPath: string) => string[];
+    extraArgs?: (
+      agent: AgentConfig,
+      projectPath: string,
+      sessionId: string | undefined,
+    ) => string[];
   } = {},
 ): Spawner {
   ensureSpawnHelperExecutable();
   const pty = require("node-pty") as PtyModule;
 
-  return (agent: AgentConfig, projectPath: string, sessionId?: string): ProcessHandle => {
+  return (
+    agent: AgentConfig,
+    projectPath: string,
+    sessionId?: string,
+    opts?: { resume?: boolean },
+  ): ProcessHandle => {
     const resolved = typeof env === "function" ? env() : env;
-    const extra = options.extraArgs?.(agent, projectPath) ?? [];
+    const extra = options.extraArgs?.(agent, projectPath, sessionId) ?? [];
     const childEnv: NodeJS.ProcessEnv = {
       ...sanitizedShellEnv(resolved),
       TERM,
@@ -299,7 +345,7 @@ export function createPtySpawner(
     // convention allows to read process.platform.
     const target = ptySpawnTarget(
       agent.command,
-      [...argsFor(agent, sessionId), ...extra],
+      [...argsFor(agent, sessionId, opts), ...extra],
       childEnv,
       process.platform,
     );

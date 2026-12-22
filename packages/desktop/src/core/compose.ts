@@ -1734,7 +1734,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
 
       const next = new Map<string, CoreSession>();
       for (const found of processes) {
-        const transcript = transcripts.get(found.pid) ?? null;
+        const match = transcripts.get(found.pid);
+        const transcript = match?.transcript ?? null;
         const id = `ext-${found.pid}`;
         next.set(id, {
           id,
@@ -1750,7 +1751,9 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
                 : MESSAGES.sessionRunningOutsideJarvis(PRIMARY_LANGUAGE),
           startedAt: found.startedAt,
           lastActivityAt: transcript?.session.lastActivityAt ?? Date.now(),
-          ...(transcript === null ? {} : { transcriptPath: transcript.path }),
+          ...(transcript === null || match === undefined
+            ? {}
+            : { transcriptPath: transcript.path, transcriptBy: match.by }),
           origin: "external",
           pid: found.pid,
           ...(found.terminalPaneKey === undefined
