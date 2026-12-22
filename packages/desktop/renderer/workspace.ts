@@ -19,6 +19,7 @@ import { buildTree } from "./workspace-tree-model.js";
 import { attachDockerPane, detachDockerPane } from "./workspace-docker.js";
 import {
   focusTerminalLeaf,
+  focusVisibleTerminal,
   initWorkspaceTerminals,
   renderWorkspaceTerminals,
   setTerminalLayout,
@@ -345,6 +346,11 @@ export function applyWorkspaceLayout(next: WorkspaceLayout): void {
       openAgent: openTreeAgent,
       chipFor: (tab) => (tabChips.get(tab.id) ?? chipOf(tab, shownTabId())).element,
       roomUnread: (project) => roomSummary(project)?.unread ?? 0,
+      releaseKeys: () => {
+        if (focusVisibleTerminal()) return;
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      },
+      tabMenu: (tabId, x, y) => void window.jarvis.tabMenu(tabId, x, y),
     });
   } else {
     for (const { home, control } of borrowed) home.replaceWith(control);
@@ -354,13 +360,20 @@ export function applyWorkspaceLayout(next: WorkspaceLayout): void {
   }
   $("view-workspace").classList.toggle("main--workspace--vertical", vertical);
   $("workspace-head").hidden = vertical;
-  $("workspace-column").hidden = !vertical;
-  $("workspace-tabs").hidden = vertical;
+  showTabArea();
   setTerminalLayout(next);
   renderTabs();
   // The stage is a new size, and the DevTools panel is a share of it.
   renderDevTools();
   reportWorkspaceBounds();
+}
+
+/** The strip or the column, whichever the layout has, unless a page holds the
+ *  whole window. */
+function showTabArea(): void {
+  const fullscreen = document.body.classList.contains("page-fullscreen");
+  $("workspace-tabs").hidden = fullscreen || layout === "vertical";
+  $("workspace-column").hidden = fullscreen || layout !== "vertical";
 }
 
 /** What the Office's watcher last read of every agent, for the tree's marks. */
@@ -1441,10 +1454,28 @@ export async function newTabItems(project: string): Promise<NewTabItem[]> {
   return items;
 }
 
-/** Opens what was picked from the "+" menu, switching to its project first.
- *  Every opener is handed the project: the selector can move again meanwhile. */
-export async function openChosenTab({ project, kind, name }: NewTabChoice): Promise<void> {
+/** The choices from the "+" menu whose server is still starting. A header
+ *  button is disabled for as long; a menu can always be opened again. */
+const startingChoices = new Set<string>();
+
+/** Opens what was picked from the "+" menu, switching to its project first. */
+export async function openChosenTab(choice: NewTabChoice): Promise<void> {
+  const { project, kind, name } = choice;
   if (project !== selectedProject()) await switchToProject(project);
+  if (kind !== "editor" && kind !== "database" && kind !== "cluster") return openChoice(choice);
+
+  const key = JSON.stringify([project, kind, name]);
+  if (startingChoices.has(key)) return;
+  startingChoices.add(key);
+  try {
+    await openChoice(choice);
+  } finally {
+    startingChoices.delete(key);
+  }
+}
+
+/** Every opener is handed the project: the selector can move meanwhile. */
+async function openChoice({ project, kind, name }: NewTabChoice): Promise<void> {
   switch (kind) {
     case "terminal":
       return openTerminal(project);
@@ -1590,7 +1621,9 @@ async function openEditorRoot(project: string, root: string | undefined): Promis
   // The tab is about to carry the news itself; the "starting…" line has
   // said all it had to say.
   status.textContent = "";
-  void window.jarvis.openTab(project, result.value, "editor", root);
+  // Awaited so that a "+" choice counts as starting until its tab is there to
+  // be found (openChosenTab).
+  await window.jarvis.openTab(project, result.value, "editor", root);
 }
 
 /** The Cluster button. Mirrors the Editor's, because both pick from a
@@ -1671,7 +1704,7 @@ async function openClusterNamed(project: string, name: string): Promise<void> {
     return;
   }
   status.textContent = "";
-  void window.jarvis.openTab(project, result.value, "cluster", name);
+  await window.jarvis.openTab(project, result.value, "cluster", name);
 }
 
 /** The Chat button. The Cluster button's shape with the waiting taken out:
@@ -1855,7 +1888,7 @@ async function openDatabase(project: string = selectedProject()): Promise<void> 
   }
 
   status.textContent = "";
-  void window.jarvis.openTab(project, result.value.url, "database");
+  await window.jarvis.openTab(project, result.value.url, "database");
 }
 
 /** Opens a shell in the project's directory as a new tab.
@@ -2206,9 +2239,7 @@ export function renderWorkspace(state: WorkspaceState): void {
   // one must never strip the chrome off the tab actually on screen.
   const pageFullscreen = (tab?.pageFullscreen ?? false) && !poppedHere;
   document.body.classList.toggle("page-fullscreen", pageFullscreen);
-  // Leaving full screen has to put back whichever of the two the layout shows.
-  $("workspace-tabs").hidden = pageFullscreen || layout === "vertical";
-  if (layout === "vertical") $("workspace-column").hidden = pageFullscreen;
+  showTabArea();
   if (pageFullscreen) {
     ($("workspace-bar") as HTMLElement).hidden = true;
     renderBookmarksVisibility(true);

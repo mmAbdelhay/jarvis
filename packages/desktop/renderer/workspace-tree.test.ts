@@ -64,6 +64,8 @@ const actions = {
     return chip;
   },
   roomUnread: () => unread,
+  releaseKeys: vi.fn(() => (document.activeElement as HTMLElement | null)?.blur()),
+  tabMenu: vi.fn(),
 };
 
 const all = () => [...host.querySelectorAll<HTMLElement>("[role=treeitem]")];
@@ -325,6 +327,101 @@ describe("a tab row", () => {
     unread = 0;
     tree.render(rows);
     expect(within(1, ".workspace-tree-unread")).toBeNull();
+  });
+});
+
+describe("the selected project", () => {
+  it("is the current one, in words too", () => {
+    tree.render([project("alpha", { selected: true }), project("beta")]);
+    expect(shown().map((item) => item.getAttribute("aria-current"))).toEqual(["true", null]);
+    tree.render([project("alpha"), project("beta", { selected: true })]);
+    expect(shown().map((item) => item.getAttribute("aria-current"))).toEqual([null, "true"]);
+  });
+});
+
+describe("a tab's label", () => {
+  it("leaves out the project its row is already under", () => {
+    tree.render([
+      project("alpha", {
+        tabs: [
+          tabRow("t1", { tab: tab("t1", { title: "alpha — Terminal" }) }),
+          tabRow("t2", { tab: tab("t2", { customTitle: "alpha — mine" }) }),
+        ],
+      }),
+    ]);
+    expect([label(1), label(2)]).toEqual(["Terminal", "alpha — mine"]);
+  });
+});
+
+describe("the pointer", () => {
+  /** A press as the browser makes it: mousedown, then, unless prevented,
+   *  focus on the nearest thing that takes it. */
+  const pressOn = (target: HTMLElement | null) => {
+    const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    target?.dispatchEvent(event);
+    if (!event.defaultPrevented) {
+      target?.closest<HTMLElement>("input, button, [tabindex]")?.focus();
+    }
+    return event;
+  };
+  beforeEach(() => {
+    tree.render([
+      project("alpha", { tabs: [tabRow("t1", { agents: [agent("t1"), agent("t1:p2")] })] }),
+    ]);
+  });
+
+  it.each([
+    ["the arrow", () => within(0, ".workspace-tree-arrow")],
+    ["+", () => within(0, ".workspace-tree-add")],
+    ["an agent row", () => row(2)],
+    ["a tab", () => chips.get("t1") ?? null],
+  ])("never leaves the keys in the tree after a press on %s", (_name, target) => {
+    pressOn(target());
+    expect(host.contains(document.activeElement)).toBe(false);
+  });
+
+  it("gives back keys that the keyboard had brought here", () => {
+    row(0).focus();
+    expect(actions.releaseKeys).not.toHaveBeenCalled();
+    pressOn(within(0, ".workspace-tree-arrow"));
+    expect(actions.releaseKeys).toHaveBeenCalled();
+    expect(host.contains(document.activeElement)).toBe(false);
+  });
+
+  // Preventing the press would stop the drag it may be the start of.
+  it("lets a press on a tab go on to a drag", () => {
+    expect(pressOn(chips.get("t1") ?? null).defaultPrevented).toBe(false);
+  });
+
+  it("leaves a rename its own presses", () => {
+    const input = document.createElement("input");
+    chips.get("t1")?.replaceChildren(input);
+    input.focus();
+    pressOn(input);
+    expect(document.activeElement).toBe(input);
+    expect(actions.releaseKeys).not.toHaveBeenCalled();
+  });
+
+  it("does not mistake later keyboard focus for its own", async () => {
+    pressOn(chips.get("t1") ?? null);
+    await new Promise((resolve) => setTimeout(resolve));
+    row(0).focus();
+    expect(focusedRow()).toBe(0);
+  });
+});
+
+// Chromium turns both the Menu key and Shift+F10 into this event, on
+// whatever has the focus.
+describe("the menu key", () => {
+  it("opens a tab's menu at its row", () => {
+    tree.render([project("alpha", { tabs: [tabRow("t1")] })]);
+    row(1).getBoundingClientRect = () => new DOMRect(4.4, 30, 200, 27.8);
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    row(1).dispatchEvent(event);
+    expect(actions.tabMenu).toHaveBeenCalledExactlyOnceWith("t1", 4, 58);
+    expect(event.defaultPrevented).toBe(true);
+    row(0).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    expect(actions.tabMenu).toHaveBeenCalledTimes(1);
   });
 });
 

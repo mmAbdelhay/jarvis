@@ -234,6 +234,23 @@ describe("workspace terminals", () => {
       expect(focused()).toBe(before);
     });
 
+    it("never takes them from the project switcher", async () => {
+      const { focusIn, focused, render } = await show();
+      focusIn(`<div id="workspace-column"><select data-keys></select></div>`);
+      const before = focused();
+      render("tab-2");
+      expect(focused()).toBe(before);
+    });
+
+    it("gives them to the terminal on screen when asked, and says if there is none", async () => {
+      const { focused } = await show();
+      const before = focused();
+      expect(loaded?.focusVisibleTerminal()).toBe(true);
+      expect(focused()).toBe(before + 1);
+      loaded?.renderWorkspaceTerminals([], undefined, "acme");
+      expect(loaded?.focusVisibleTerminal()).toBe(false);
+    });
+
     it("takes them as before outside the column", async () => {
       const { focusIn, focused, render } = await show();
       focusIn(`<div id="workspace-tabs"><input data-keys /></div>`);

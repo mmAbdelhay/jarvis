@@ -3874,6 +3874,84 @@ describe("the new-tab menu", () => {
     expect(called(call)).toEqual([{ call, args: ["other", "dev"] }]);
   });
 
+  describe.each([
+    ["editor", "openEditor", "http://editor/"],
+    ["database", "openDatabase", { url: "http://db/" }],
+    ["cluster", "openCluster", "http://cluster/"],
+  ] as const)("while the %s is starting", (kind, call, value) => {
+    type Answer = { ok: true; value: unknown } | { ok: false; text: string };
+    let answers: ((answer: Answer) => void)[];
+    let start: ReturnType<typeof vi.fn>;
+    const choose = async (project = "other", name = "dev") => {
+      void openChosenTab({ project, kind, name });
+      await flush();
+    };
+
+    beforeEach(() => {
+      answers = [];
+      start = vi.fn(() => new Promise<Answer>((resolve) => answers.push(resolve)));
+      jarvis[call] = start;
+    });
+
+    // What is starting is remembered by the module, past a test's own end.
+    afterEach(async () => {
+      for (const answer of answers) answer({ ok: false, text: "" });
+      await flush();
+    });
+
+    it("starts it once, and opens one tab", async () => {
+      await choose();
+      await choose();
+      expect(start).toHaveBeenCalledTimes(1);
+      answers[0]?.({ ok: true, value });
+      await flush();
+      expect(called("openTab")).toHaveLength(1);
+    });
+
+    it("can be chosen again once it has answered, well or badly", async () => {
+      await choose();
+      answers[0]?.({ ok: false, text: "no" });
+      await flush();
+      await choose();
+      answers[1]?.({ ok: true, value });
+      await flush();
+      await choose();
+      expect(start).toHaveBeenCalledTimes(3);
+    });
+
+    it("lets another project start its own", async () => {
+      await choose("other");
+      await choose("acme");
+      expect(start).toHaveBeenCalledTimes(2);
+    });
+
+    it("holds the choice until main has opened the tab", async () => {
+      let opened: () => void = () => {};
+      jarvis["openTab"] = () =>
+        new Promise<void>((resolve) => {
+          opened = resolve;
+        });
+      await choose();
+      answers[0]?.({ ok: true, value });
+      await flush();
+      await choose();
+      expect(start).toHaveBeenCalledTimes(1);
+      opened();
+      await flush();
+      await choose();
+      expect(start).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("starts two roots of one project side by side", async () => {
+    const openEditor = vi.fn(async () => ({ ok: false, text: "" }));
+    jarvis["openEditor"] = openEditor;
+    await Promise.all(
+      ["api", "web"].map((name) => openChosenTab({ project: "other", kind: "editor", name })),
+    );
+    expect(openEditor).toHaveBeenCalledTimes(2);
+  });
+
   it("opens the home page in the chosen project and selects the address bar", async () => {
     setBrowserSnapshot({
       allowPopups: true,
@@ -3992,6 +4070,62 @@ describe("the vertical layout", () => {
     expect(called("setWorkspaceBounds")).toHaveLength(1);
     applyWorkspaceLayout("vertical");
     expect(called("setWorkspaceBounds")).toHaveLength(2);
+  });
+
+  it("shows neither form over a full-screen page, whichever is applied", () => {
+    renderWorkspace({ tabs: [tab({ pageFullscreen: true })], activeTabId: "tab-1" });
+    applyWorkspaceLayout("horizontal");
+    expect($("workspace-tabs").hidden).toBe(true);
+    applyWorkspaceLayout("vertical");
+    expect($("workspace-column").hidden).toBe(true);
+    renderWorkspace({ tabs: [tab()], activeTabId: "tab-1" });
+    expect($("workspace-column").hidden).toBe(false);
+  });
+
+  describe("a tab's label", () => {
+    const titled = (over: Parameters<typeof tab>[0]) =>
+      renderWorkspace({ tabs: [tab(over)], activeTabId: "tab-1" });
+    const text = () => chip("tab-1")?.querySelector(".workspace-tab-title")?.textContent;
+    const terminal = { kind: "terminal" as const, title: "acme — Terminal · aws" };
+
+    it("drops the project in the tree only, following the layout both ways", () => {
+      titled(terminal);
+      expect(text()).toBe("Terminal · aws");
+      applyWorkspaceLayout("horizontal");
+      expect(text()).toBe("acme — Terminal · aws");
+      applyWorkspaceLayout("vertical");
+      expect(text()).toBe("Terminal · aws");
+    });
+
+    it.each([
+      ["a name the user gave", { ...terminal, customTitle: "acme — mine" }, "acme — mine"],
+      ["a page's title", { title: "acme — Home" }, "acme — Home"],
+      ["another project's name", { ...terminal, title: "acme2 — Terminal" }, "acme2 — Terminal"],
+    ])("keeps %s whole", (_what, over, expected) => {
+      titled(over);
+      expect(text()).toBe(expected);
+    });
+
+    it("renames from the whole title, and saves nothing when it is left as it was", () => {
+      titled(terminal);
+      chip("tab-1")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      const input = document.querySelector<HTMLInputElement>(".workspace-tab-rename");
+      expect(input?.value).toBe("acme — Terminal · aws");
+      input?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      expect(called("renameTab")).toEqual([]);
+      expect(text()).toBe("Terminal · aws");
+    });
+  });
+
+  it("opens one rename however often it is asked for", () => {
+    const target = chip("tab-2");
+    target?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    const input = document.querySelector<HTMLInputElement>(".workspace-tab-rename");
+    if (input) input.value = "Notes";
+    input?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect(document.querySelector(".workspace-tab-rename")).toBe(input);
+    applyWorkspaceLayout("horizontal");
+    expect(called("renameTab")).toEqual([{ call: "renameTab", args: ["tab-2", "Notes"] }]);
   });
 
   it("saves an open rename when the layout changes", () => {

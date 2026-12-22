@@ -10,7 +10,7 @@ import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import type { AgentStatus } from "./agent-status.js";
 import { isPopped } from "./popped.js";
 import { colorFor, projectLabel } from "./project-look.js";
-import { tabName } from "./workspace-tab-chip.js";
+import { tabNameInProject } from "./workspace-tab-chip.js";
 import type { AgentRow, ProjectRow, TabRow } from "./workspace-tree-model.js";
 
 export type TreeActions = {
@@ -20,6 +20,9 @@ export type TreeActions = {
   openAgent(tabId: string, paneKey: string): void;
   chipFor(tab: WorkspaceTab): HTMLElement;
   roomUnread(project: string): number;
+  /** Takes the keys out of the tree, to where typing goes. */
+  releaseKeys(): void;
+  tabMenu(tabId: string, x: number, y: number): void;
 };
 
 type Level = 1 | 2 | 3;
@@ -80,6 +83,27 @@ export function createWorkspaceTree(
   /** The one row in the tab order. */
   let current: RowView | undefined;
 
+  /** True while a press is moving the focus, as opposed to the keyboard. */
+  let pressing = false;
+
+  /** Only the keyboard brings the keys here: a pointer is done with the tree
+   *  once it lets go, and the terminal must still be typed into. */
+  function onPress(event: MouseEvent): void {
+    const target = event.target as Element;
+    if (target.closest("input") !== null) return;
+    if (host.contains(document.activeElement)) actions.releaseKeys();
+    if (target.closest(".workspace-tab") === null) {
+      event.preventDefault();
+      return;
+    }
+    // Prevented, a press on a chip could not become a drag, so its row takes
+    // the focus and hands it straight on (focusin, below).
+    pressing = true;
+    setTimeout(() => {
+      pressing = false;
+    });
+  }
+
   const visible = (): RowView[] => order.filter((view) => !view.element.hidden);
 
   function setCurrent(view: RowView | undefined): void {
@@ -134,7 +158,11 @@ export function createWorkspaceTree(
     element.setAttribute("role", "treeitem");
     element.setAttribute("aria-level", String(level));
     const view: RowView = { element, level, ...build(element) };
-    element.addEventListener("focusin", () => setCurrent(view));
+    element.addEventListener("mousedown", onPress);
+    element.addEventListener("focusin", () => {
+      setCurrent(view);
+      if (pressing) actions.releaseKeys();
+    });
     element.addEventListener("keydown", (event) => onKey(view, event));
     views.set(key, view);
     return view;
@@ -209,6 +237,8 @@ export function createWorkspaceTree(
     if (view.expanded === undefined) element.removeAttribute("aria-expanded");
     else element.setAttribute("aria-expanded", String(view.expanded));
     element.classList.toggle("workspace-tree-row--project-on", row.selected);
+    if (row.selected) element.setAttribute("aria-current", "true");
+    else element.removeAttribute("aria-current");
     const name = element.querySelector(".workspace-tree-name");
     if (name !== null) name.textContent = label;
     const trail = element.querySelector<HTMLElement>(".workspace-tree-trail");
@@ -235,6 +265,13 @@ export function createWorkspaceTree(
       element.addEventListener("click", (event) => {
         if ((event.target as Element).closest(".workspace-tab") === null) open();
       });
+      // The Menu key and Shift+F10 arrive as this event on the focused row; a
+      // right-click lands on the chip, which answers for itself.
+      element.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        const box = element.getBoundingClientRect();
+        actions.tabMenu(tab.id, Math.round(box.left), Math.round(box.bottom));
+      });
       return { open };
     });
 
@@ -246,7 +283,7 @@ export function createWorkspaceTree(
     element.setAttribute("aria-selected", String(on));
     element.classList.toggle("workspace-tree-row--on", on);
 
-    const words = [tabName(tab)];
+    const words = [tabNameInProject(tab)];
     if (isPopped(tab.id)) words.push(MESSAGES.popoutTabMark(PRIMARY_LANGUAGE));
     const unread = tab.kind === "room" ? actions.roomUnread(tab.project) : 0;
     if (unread > 0) words.push(MESSAGES.treeUnread(unread, PRIMARY_LANGUAGE));

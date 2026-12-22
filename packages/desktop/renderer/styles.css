@@ -5554,7 +5554,8 @@
 .workspace-tree-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .workspace-tree-row--on, .workspace-tree-row--on:hover { background: var(--selected); border-inline-start-color: var(--accent); color: var(--text); }
 .workspace-tree-row[aria-level="1"] { font-weight: 600; }
-.workspace-tree-row--project-on { color: var(--text); }
+/* The bar as well as the colour: a waiting or done row is this bright too. */
+.workspace-tree-row--project-on { border-inline-start-color: var(--accent); color: var(--text); }
 .workspace-tree-row[aria-level="1"]:not(:first-child) { margin-block-start: var(--s1); }
 .workspace-tree-row[aria-level="3"] { padding-inline: 40px 8px; }
 .workspace-tree-row[data-status="waiting"], .workspace-tree-row[data-status="done"] { color: var(--text); font-weight: 700; }
@@ -5584,6 +5585,9 @@
 /* A hint only a hover can show has to be reachable by one. */
 .workspace-tree-mark[title]:not([title=""]) { pointer-events: auto; }
 .workspace-tree .workspace-tab-title { flex: 1 1 auto; min-width: 0; }
+/* The strip pulses a loading tab's name; a terminal's counts as loading for
+   good, and a column of them would never be still. */
+.workspace-tree .workspace-tab--loading .workspace-tab-title { animation: none; opacity: 1; }
 .workspace-tree .workspace-tab-rename { flex: 1 1 auto; width: 0; }
 .workspace-tree .workspace-tab-close { flex: none; }
 /* Status marks differ by shape as well as by colour. */

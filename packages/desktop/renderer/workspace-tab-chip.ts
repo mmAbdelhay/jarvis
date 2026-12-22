@@ -4,13 +4,26 @@
 import type { WorkspaceTab } from "@jarvis/core";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { isPopped } from "./popped.js";
-import { colorFor } from "./project-look.js";
+import { colorFor, projectLabel } from "./project-look.js";
 
 /** The tab's name as the strip shows it. A debug tab is marked, because
  *  something outside Jarvis may be driving it. */
 export function tabName(tab: WorkspaceTab): string {
   const name = tab.customTitle ?? (tab.title === "" ? tab.url : tab.title);
   return tab.debug === true ? `🐞 ${name}` : name;
+}
+
+/** The name for a row already under its project: tab-host.ts titles every tab
+ *  but a page's "<project> — Terminal". A name the user gave, or a page's
+ *  own title, only looks like that and is left whole. */
+export function tabNameInProject(tab: WorkspaceTab): string {
+  const name = tabName(tab);
+  if (tab.kind === "web" || tab.customTitle !== undefined) return name;
+  for (const project of [tab.project, projectLabel(tab.project)]) {
+    const prefix = `${project} — `;
+    if (name.startsWith(prefix) && name.length > prefix.length) return name.slice(prefix.length);
+  }
+  return name;
 }
 
 export type TabChipActions = {
@@ -95,15 +108,20 @@ export function createTabChip(
   const title = document.createElement("span");
   title.className = "workspace-tab-title";
 
-  const currentTitle = (): string => tabName(tab);
+  // The tree's rows, and only they, are drawn under their project.
+  const inTree = (): boolean => actions.axis() === "y";
+  const currentTitle = (): string => (inTree() ? tabNameInProject(tab) : tabName(tab));
 
   // Shared by the double-click below and the menu's own Rename item, so
   // there is exactly one way an inline rename actually starts.
   const startRename = (): void => {
+    // A double-click to select a word in the open field asks again.
+    if (renaming) return;
     const input = document.createElement("input");
     input.className = "workspace-tab-rename";
     input.setAttribute("aria-label", MESSAGES.renameTab(PRIMARY_LANGUAGE));
-    input.value = tab.customTitle ?? title.textContent ?? "";
+    const initial = tab.customTitle ?? tabName(tab);
+    input.value = initial;
     title.replaceWith(input);
     element.draggable = false;
     renaming = true;
@@ -113,7 +131,10 @@ export function createTabChip(
     const finish = (save: boolean): void => {
       if (done) return;
       done = true;
-      if (save) void window.jarvis.renameTab(tab.id, input.value);
+      // Left as it was, the whole title would be saved as the user's own name
+      // and the tree's short label would grow back into it.
+      const untouched = inTree() && input.value === initial;
+      if (save && !untouched) void window.jarvis.renameTab(tab.id, input.value);
       input.replaceWith(title);
       element.draggable = true;
       renaming = false;

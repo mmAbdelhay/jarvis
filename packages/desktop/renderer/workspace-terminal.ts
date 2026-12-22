@@ -908,12 +908,22 @@ function paneFor(paneKey: string): TerminalPane | undefined {
 
 /** Whether the keys are in use in the vertical layout's column and must stay:
  *  every push from main redraws, and taking them would end a rename or lose
- *  the row being moved from. A terminal that has just come on screen was asked
- *  for, so it takes them from anything but a rename. */
+ *  the row being moved from. Only the keyboard brings them to a row (see
+ *  workspace-tree.ts). A terminal that has just come on screen was asked for,
+ *  so it takes them from a row, but never from a rename or the switcher. */
 function treeKeepsKeys(sameTerminal: boolean): boolean {
   const focused = document.activeElement;
   if (focused?.closest("#workspace-column") == null) return false;
-  return sameTerminal || focused instanceof HTMLInputElement;
+  return (
+    sameTerminal || focused instanceof HTMLInputElement || focused instanceof HTMLSelectElement
+  );
+}
+
+/** Gives the keys to the terminal on screen. False when there is none. */
+export function focusVisibleTerminal(): boolean {
+  const pane = visibleTabId === undefined ? undefined : panes.get(visibleTabId);
+  pane?.tree.focused().focus();
+  return pane !== undefined;
 }
 
 /**

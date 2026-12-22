@@ -42,6 +42,7 @@ async function loadApp(
   }),
   getSessionLog: (sessionId: string) => Promise<string> = async () => "",
   extraHtml = "",
+  extraApi: Record<string, unknown> = {},
 ): Promise<Callbacks> {
   vi.resetModules();
   FakeTerminal.last = undefined;
@@ -213,6 +214,7 @@ async function loadApp(
     decideRemotePairing: vi.fn(async () => true),
     revokeRemoteDevice: vi.fn(async () => ({ ok: true, value: undefined })),
     onRemoteStatus: vi.fn(),
+    ...extraApi,
   };
 
   await import("./app.js");
@@ -1583,5 +1585,66 @@ describe("People call button", () => {
     await peopleOpts?.startCall(["bob"], "video");
     expect(start).toHaveBeenCalledWith(["bob"], "video");
     expect((jarvisApi() as unknown as { callStart?: unknown }).callStart).toBeUndefined();
+  });
+});
+
+describe("the Workspace's layout and marks", () => {
+  /** One route of the real page, which app.ts wires only when it is all there. */
+  const route = (id: string): string => {
+    const page = new DOMParser().parseFromString(
+      readFileSync("packages/desktop/renderer/index.html", "utf8"),
+      "text/html",
+    );
+    return page.getElementById(id)?.outerHTML ?? "";
+  };
+  const load = async (layout: string) => {
+    const settings = {
+      prayer: { enabled: false },
+      browser: { openTerminalLinksInternally: true, allowPopups: true },
+      registry: { agents: {} },
+      workspace: { layout },
+    };
+    const hooks: { officeChanged?: () => void } = {};
+    const officeActivity = vi.fn(async () => ({ panes: {}, sessions: {} }));
+    const getSettings = vi.fn(async () => settings);
+    await loadApp(
+      undefined,
+      undefined,
+      undefined,
+      route("view-settings") + route("view-workspace"),
+      {
+        getSettings,
+        officeActivity,
+        dockerNames: vi.fn(async () => ({ ok: true, value: [] })),
+        onOfficeChanged: (cb: () => void) => {
+          hooks.officeChanged = cb;
+        },
+      },
+    );
+    await settle();
+    return { settings, hooks, officeActivity, getSettings };
+  };
+  const vertical = () => document.getElementById("workspace-column")?.hidden === false;
+
+  it("applies the saved layout at start", async () => {
+    await load("vertical");
+    expect(vertical()).toBe(true);
+  });
+
+  it("applies it again after a save", async () => {
+    const { settings } = await load("horizontal");
+    expect(vertical()).toBe(false);
+    settings.workspace.layout = "vertical";
+    window.dispatchEvent(new Event("jarvis:settings-saved"));
+    await settle();
+    expect(vertical()).toBe(true);
+  });
+
+  it("reads what the agents are doing at start and on every change", async () => {
+    const { hooks, officeActivity } = await load("horizontal");
+    expect(officeActivity).toHaveBeenCalledTimes(1);
+    hooks.officeChanged?.();
+    await settle();
+    expect(officeActivity).toHaveBeenCalledTimes(2);
   });
 });

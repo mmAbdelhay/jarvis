@@ -265,6 +265,25 @@ describe("vertical layout", () => {
     expect(css.slice(media, at)).not.toContain("\n}");
   });
 
+  // Terminal tabs always count as loading, so theirs would pulse for ever.
+  it("keeps a loading tab's label still and at full strength in the column", () => {
+    const rule =
+      ".workspace-tree .workspace-tab--loading .workspace-tab-title { animation: none; opacity: 1; }";
+    // At the start of a line: in no media query, so it holds with reduced
+    // motion too, where the strip's own rule dims the label.
+    expect(css).toContain(`\n${rule}\n`);
+    expect(css).toContain(
+      "\n.workspace-tab--loading .workspace-tab-title { animation: workspace-tab-loading-pulse",
+    );
+    expect(css).toContain(
+      "\n  .workspace-tab--loading .workspace-tab-title { animation: none; opacity: 0.7; }",
+    );
+  });
+
+  it("marks the selected project with more than a text colour", () => {
+    expect(css).toMatch(/\.workspace-tree-row--project-on \{[^}]*border-inline-start-color/);
+  });
+
   it("cuts long names short and never the +", () => {
     expect(css).toMatch(/\.workspace-tree-name \{[^}]*text-overflow:\s*ellipsis/);
     expect(css).toMatch(/\.workspace-tree-add \{[^}]*flex:\s*none/);
