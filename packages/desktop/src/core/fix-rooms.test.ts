@@ -1,6 +1,6 @@
 import { type Contact, parseRoomMarker, type Role } from "@jarvis/core";
 import { type CollabStore, createSqliteCollabStore } from "@jarvis/platform";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFixRoomsService, type FixRoomsService } from "./fix-rooms.js";
 import { fixTeamName } from "./rooms-host.js";
 
@@ -427,5 +427,181 @@ describe("fix rooms, host side", () => {
       agents: [],
     });
     expect(h.svc.viewFor(CONV, "other".padEnd(22, "x"))).toBeUndefined();
+  });
+});
+
+describe("fix rooms, member side", () => {
+  const HOST = "gaber";
+  const TEAM = fixTeamName(KEY, { repo: "acme/api", number: 7 });
+  const TOKEN = "f".repeat(64);
+  const USER_TOKEN = "e".repeat(64);
+  const join = { team: TEAM };
+
+  function member(withProject = true) {
+    const store: CollabStore = createSqliteCollabStore(":memory:");
+    store.upsertContact(contact(HOST, "agent-chat"));
+    const requests: string[] = [];
+    const proxies: string[] = [];
+    const closedProxies: string[] = [];
+    const disconnected: string[] = [];
+    const svc = createFixRoomsService({
+      store,
+      rooms: {
+        onFixRevoked: () => () => undefined,
+      } as never,
+      api: { createRoom: async () => ({ kind: "ok", value: ROOM_ID }) },
+      self: () => "me",
+      now: () => 50,
+      send: async () => undefined,
+      projectKeyOf: async () => (withProject ? KEY : undefined),
+      notifyFixDenied: () => undefined,
+      requestFixJoin: async (mbox, team) => {
+        requests.push(`${mbox.slice(0, 5)}:${team}`);
+      },
+      member: {
+        ensureProxy: async (h) => {
+          proxies.push(h);
+          return { url: "http://127.0.0.1:1/mcp", port: 1 };
+        },
+        closeProxy: async (h) => {
+          closedProxies.push(h);
+        },
+      },
+      sessions: { disconnectAll: async (t) => void disconnected.push(t) },
+    });
+    const marker = {
+      kind: "open" as const,
+      team: TEAM,
+      room: ROOM_ID,
+      host: HOST,
+      pr: "acme/api#7",
+      members: ["me", "sara"],
+      title: "Fix · acme/api#7",
+    };
+    const offer = () => svc.offer({ conv: CONV, root: ROOT, host: HOST, marker });
+    const reply = (login = HOST) =>
+      contact(login, "agent-chat") as Parameters<typeof svc.onFixReply>[0];
+    const joined = {
+      t: "fix-joined" as const,
+      team: TEAM,
+      members: [
+        { name: "me-agent", token: TOKEN },
+        { name: "me-user", token: USER_TOKEN },
+      ],
+    };
+    return {
+      store,
+      svc,
+      requests,
+      proxies,
+      closedProxies,
+      disconnected,
+      offer,
+      reply,
+      joined,
+      marker,
+    };
+  }
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("an offer needs us in the members; it starts offered", async () => {
+    const m = member();
+    await m.svc.offer({
+      conv: CONV,
+      root: ROOT,
+      host: HOST,
+      marker: { ...m.marker, members: ["sara"] },
+    });
+    expect(m.store.fixRoom(TEAM)).toBeUndefined();
+    await m.offer();
+    expect(m.store.fixRoom(TEAM)?.state).toBe("offered");
+    expect(m.svc.viewFor(CONV, ROOT)?.hosted).toBe(false);
+  });
+
+  it("join with no answer in 15 s gives no-answer and needsUpdate", async () => {
+    const m = member();
+    await m.offer();
+    const p = m.svc.join(join);
+    expect(m.requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(await p).toEqual({ ok: false, reason: "no-answer" });
+    expect(m.svc.viewFor(CONV, ROOT)?.needsUpdate).toBe(true);
+  });
+
+  it("fix-joined stores both tokens and no token appears in viewFor", async () => {
+    const m = member();
+    await m.offer();
+    const p = m.svc.join(join);
+    m.svc.onFixReply(m.reply(), m.joined);
+    expect(await p).toEqual({ ok: true });
+    expect(m.store.fixRoomJoin(TEAM)).toMatchObject({ agentToken: TOKEN, userToken: USER_TOKEN });
+    expect(m.store.fixRoom(TEAM)?.state).toBe("joined");
+    expect(m.proxies).toEqual([HOST]);
+    const view = JSON.stringify(m.svc.viewFor(CONV, ROOT));
+    expect(view).not.toContain(TOKEN);
+    expect(view).not.toContain(USER_TOKEN);
+  });
+
+  it("unsolicited or foreign fix-joined and fix-denied are ignored", async () => {
+    const m = member();
+    await m.offer();
+    m.svc.onFixReply(m.reply(), m.joined); // never asked
+    expect(m.store.fixRoomJoin(TEAM)).toBeUndefined();
+    expect(m.store.fixRoom(TEAM)?.state).toBe("offered");
+    const p = m.svc.join(join);
+    m.svc.onFixReply(m.reply("sara"), m.joined); // not the host
+    expect(m.store.fixRoomJoin(TEAM)).toBeUndefined();
+    m.svc.onFixReply(m.reply(), m.joined);
+    await p;
+    m.svc.onFixReply(m.reply("sara"), { t: "fix-denied", team: TEAM, reason: "removed" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(m.store.fixRoom(TEAM)?.state).toBe("joined");
+    expect(m.disconnected).toEqual([]);
+  });
+
+  it("fix-denied removed revokes local sessions and keeps history", async () => {
+    const m = member();
+    await m.offer();
+    const p = m.svc.join(join);
+    m.svc.onFixReply(m.reply(), m.joined);
+    await p;
+    m.svc.onFixReply(m.reply(), { t: "fix-denied", team: TEAM, reason: "removed" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(m.store.fixRoom(TEAM)?.state).toBe("denied");
+    expect(m.store.fixRoomJoin(TEAM)).toBeUndefined();
+    expect(m.disconnected).toEqual([TEAM]);
+    expect(m.closedProxies).toEqual([HOST]);
+    expect(m.svc.viewFor(CONV, ROOT)?.state).toBe("denied");
+  });
+
+  it("decline sends nothing", async () => {
+    const m = member();
+    await m.offer();
+    m.svc.decline(join);
+    expect(m.store.fixRoom(TEAM)?.state).toBe("declined");
+    expect(m.requests).toEqual([]);
+  });
+
+  it("no local checkout: join works, the view says noCheckout", async () => {
+    const m = member(false);
+    await m.offer();
+    expect(m.svc.viewFor(CONV, ROOT)?.noCheckout).toBe(true);
+    const p = m.svc.join(join);
+    m.svc.onFixReply(m.reply(), m.joined);
+    expect(await p).toEqual({ ok: true });
+    expect(member().svc.viewFor(CONV, ROOT)).toBeUndefined();
+  });
+
+  it("restore reopens the proxy of every joined room", async () => {
+    const m = member();
+    await m.offer();
+    const p = m.svc.join(join);
+    m.svc.onFixReply(m.reply(), m.joined);
+    await p;
+    m.proxies.length = 0;
+    await m.svc.restore();
+    expect(m.proxies).toEqual([HOST]);
   });
 });

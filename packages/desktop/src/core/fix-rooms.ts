@@ -17,7 +17,9 @@ import {
 } from "@jarvis/core";
 import type { CollabStore, FixRoomRow, FixSessionRow } from "@jarvis/platform";
 import { ROOM_TITLE_MAX, type RoomsApi } from "./rooms-api.js";
+import type { FixReply } from "./collab-peer.js";
 import type { RoomsHost } from "./rooms-host.js";
+import type { RoomsMember } from "./rooms-member.js";
 
 export type FixMemberOption = {
   login: string;
@@ -41,7 +43,16 @@ export type FixRoomView = {
   pendingPush?: { id: string; text: string };
   /** The join timed out: the host needs a newer Jarvis. */
   needsUpdate?: true;
+  /** Member side: no local project has this repository, so no agent can connect here. */
+  noCheckout?: true;
 };
+
+export type FixJoinOutcome =
+  | { ok: true }
+  | { ok: false; reason: "no-answer" | "not-member" | "no-role" | "closed" | "host-offline" };
+
+/** What the member side needs from the per-session access service (Task 10). */
+export type FixSessionsRevoker = { disconnectAll(team: string): Promise<void> | void };
 
 export type FixRoomsService = {
   openOptions(input: {
@@ -61,6 +72,22 @@ export type FixRoomsService = {
   onPrStatus(conv: string, root: string, status: PrStatus): void;
   /** A contact's role on a project changed: below agent-chat, they leave every fix team of it. */
   onRoleChanged(login: string, projectKey: string): Promise<void>;
+  /** A trusted `open` marker from `host` in a PR thread: records an offer when we are named.
+   *  The caller (the chat service) has checked the marker's sender is `host`. */
+  offer(input: {
+    conv: string;
+    root: string;
+    host: string;
+    marker: Extract<RoomMarker, { kind: "open" }>;
+  }): Promise<void>;
+  /** Member side: asks the host for access and waits at most 15 s. */
+  join(input: { team: string }): Promise<FixJoinOutcome>;
+  /** Member side: turns an offer down. Sends nothing. */
+  decline(input: { team: string }): void;
+  /** A contact's `fix-joined` / `fix-denied` reply. Anything we did not ask for is ignored. */
+  onFixReply(contact: Contact, msg: FixReply): void;
+  /** At startup: reopens the proxy of every room we joined. */
+  restore(): Promise<void>;
   /** Stops listening to the rooms host. */
   close(): void;
 };
@@ -89,12 +116,19 @@ export type FixRoomsDeps = {
   notifyFixDenied(mbox: string, team: string, reason: "removed" | "no-role" | "closed"): void;
   /** The conversation changed (its messages carry the PR view). */
   push?(update: { conv: string }): void;
+  /** Member side: asks a contact's Jarvis for a fix room's tokens. */
+  requestFixJoin?(mbox: string, team: string): Promise<void>;
+  member?: Pick<RoomsMember, "ensureProxy" | "closeProxy">;
+  sessions?: FixSessionsRevoker;
   lang?(): "en" | "ar";
   log?(line: string): void;
+  /** How long a join waits for the host (default 15 s). */
+  joinWaitMs?: number;
 };
 
 /** The most members a room names (the marker's cap). */
 const MEMBERS_MAX = 20;
+const JOIN_WAIT_MS = 15_000;
 const ZERO_ROOM = "0".repeat(32);
 const titleOf = (ref: PrRef): string => {
   const t = `Fix · ${prRefKey(ref)}`;
@@ -131,6 +165,45 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
   const quiet = new Set<string>();
   const key = (conv: string, root: string): string => `${conv}/${root}`;
   const log = (line: string): void => deps.log?.(line);
+
+  /** Joins waiting for an answer, by team. */
+  const pending = new Map<
+    string,
+    { host: string; promise: Promise<FixJoinOutcome>; settle(r: FixJoinOutcome): void }
+  >();
+  const needsUpdate = new Set<string>();
+
+  /** Their room, as the member side: never a room we host. */
+  const memberRoom = (team: string): FixRoomRow | undefined => {
+    const r = store.fixRoom(team);
+    return r !== undefined && !r.hosted ? r : undefined;
+  };
+
+  /** The proxy of a host stays while another joined fix room or project room still uses it. */
+  async function releaseProxy(host: string, except: string): Promise<void> {
+    if (deps.member === undefined) return;
+    const used =
+      store
+        .fixRooms()
+        .some(
+          (r) => !r.hosted && r.state === "joined" && r.team !== except && r.hostLogin === host,
+        ) || store.remoteRooms().some((r) => normalizeLogin(r.hostLogin) === host);
+    if (!used) await deps.member.closeProxy(host).catch(() => undefined);
+  }
+
+  /** Our access to a member-side room is gone: the join row, every local session, the proxy. The
+   *  room row and the thread markers stay, so what was read stays readable. */
+  async function revoke(room: FixRoomRow, state: "denied" | "closed"): Promise<void> {
+    store.putFixRoom({ ...room, state });
+    store.deleteFixRoomJoin(room.team);
+    try {
+      await deps.sessions?.disconnectAll(room.team);
+    } catch (e) {
+      log(`fix rooms: disconnect: ${e instanceof Error ? e.message : "error"}`);
+    }
+    await releaseProxy(room.hostLogin, room.team);
+    deps.push?.({ conv: room.conv });
+  }
 
   const hostedRoom = (team: string): FixRoomRow | undefined => {
     const r = store.fixRoom(team);
@@ -364,6 +437,8 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       if (r === undefined) return undefined;
       const own = r.hosted ? "host" : "member";
       return {
+        ...(r.hosted || r.projectKey !== "" ? {} : { noCheckout: true as const }),
+        ...(needsUpdate.has(r.team) ? { needsUpdate: true as const } : {}),
         team: r.team,
         title: titleOf(r),
         host: r.hostLogin,
@@ -415,6 +490,142 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       }
     },
 
-    close: unsubscribe,
+    async offer({ conv, root, host, marker: m }) {
+      const self = deps.self();
+      if (self === undefined) return;
+      const me = normalizeLogin(self);
+      const hostLogin = normalizeLogin(host);
+      if (hostLogin === me || normalizeLogin(m.host) !== hostLogin) return;
+      if (!m.members.map((l) => normalizeLogin(l)).includes(me)) return;
+      if (store.fixRoom(m.team) !== undefined || store.fixRoomFor(conv, root) !== undefined) return;
+      const pr = /^(.+)#(\d+)$/.exec(m.pr);
+      if (pr === null) return;
+      const repo = pr[1] as string;
+      const projectKey = (await deps.projectKeyOf(repo)) ?? "";
+      // Everything above awaited: the same marker may have been offered twice.
+      if (store.fixRoom(m.team) !== undefined || store.fixRoomFor(conv, root) !== undefined) return;
+      store.putFixRoom({
+        team: m.team,
+        projectKey,
+        conv,
+        root,
+        repo,
+        number: Number(pr[2]),
+        roomId: m.room,
+        hostLogin,
+        hosted: false,
+        author: hostLogin,
+        state: "offered",
+        members: JSON.stringify(uniq(m.members)),
+        tasks: "[]",
+        confirmed: 0,
+        total: 0,
+        lastSeq: 0,
+        createdAt: deps.now(),
+      });
+      deps.push?.({ conv });
+    },
+
+    join({ team }) {
+      const room = memberRoom(team);
+      if (room === undefined || (room.state !== "offered" && room.state !== "joined")) {
+        return Promise.resolve({ ok: false, reason: "closed" });
+      }
+      const waiting = pending.get(team);
+      if (waiting !== undefined) return waiting.promise;
+      const host = store.contact(room.hostLogin);
+      const request = deps.requestFixJoin;
+      if (host === undefined || host.state !== "active" || request === undefined) {
+        return Promise.resolve({ ok: false, reason: "host-offline" });
+      }
+      let settle: (r: FixJoinOutcome) => void = () => undefined;
+      const promise = new Promise<FixJoinOutcome>((resolve) => {
+        const timer = setTimeout(() => {
+          needsUpdate.add(team);
+          deps.push?.({ conv: room.conv });
+          settle({ ok: false, reason: "no-answer" });
+        }, deps.joinWaitMs ?? JOIN_WAIT_MS);
+        settle = (r) => {
+          clearTimeout(timer);
+          pending.delete(team);
+          resolve(r);
+        };
+      });
+      pending.set(team, { host: room.hostLogin, promise, settle });
+      needsUpdate.delete(team);
+      request(host.mbox, team).catch(() => settle({ ok: false, reason: "host-offline" }));
+      return promise;
+    },
+
+    decline({ team }) {
+      const room = memberRoom(team);
+      if (room === undefined || room.state !== "offered") return;
+      store.putFixRoom({ ...room, state: "declined" });
+      deps.push?.({ conv: room.conv });
+    },
+
+    onFixReply(contact, msg) {
+      const room = memberRoom(msg.team);
+      // Only the room's own host may speak for it.
+      if (room === undefined || normalizeLogin(contact.login) !== room.hostLogin) return;
+      const waiting = pending.get(msg.team);
+      if (msg.t === "fix-joined") {
+        if (waiting === undefined) return;
+        const [agent, user] = msg.members;
+        if (agent === undefined) return waiting.settle({ ok: false, reason: "not-member" });
+        needsUpdate.delete(msg.team);
+        store.putFixRoomJoin({
+          team: msg.team,
+          hostLogin: room.hostLogin,
+          agentToken: agent.token,
+          userToken: user?.token ?? "",
+          joinedAt: deps.now(),
+        });
+        store.putFixRoom({ ...room, state: "joined" });
+        deps.push?.({ conv: room.conv });
+        void (async () => {
+          try {
+            await deps.member?.ensureProxy(room.hostLogin);
+            waiting.settle({ ok: true });
+          } catch (e) {
+            log(`fix rooms: proxy: ${e instanceof Error ? e.message : "error"}`);
+            waiting.settle({ ok: false, reason: "host-offline" });
+          }
+        })();
+        return;
+      }
+      needsUpdate.delete(msg.team);
+      if (waiting !== undefined) {
+        waiting.settle({
+          ok: false,
+          reason: msg.reason === "removed" ? "not-member" : msg.reason,
+        });
+      }
+      // A notice about a room we hold (or were offered) takes our access away.
+      if (room.state !== "joined" && room.state !== "offered") return;
+      // A refused first join (not-member, no-role) is only that answer; the offer stays.
+      if (room.state === "offered" && (msg.reason === "not-member" || msg.reason === "no-role")) {
+        return;
+      }
+      void revoke(room, msg.reason === "closed" ? "closed" : "denied");
+    },
+
+    async restore() {
+      for (const r of store.fixRooms()) {
+        if (r.hosted || r.state !== "joined" || store.fixRoomJoin(r.team) === undefined) continue;
+        const projectKey = (await deps.projectKeyOf(r.repo)) ?? "";
+        if (projectKey !== r.projectKey) store.putFixRoom({ ...r, projectKey });
+        try {
+          await deps.member?.ensureProxy(r.hostLogin);
+        } catch (e) {
+          log(`fix rooms: restore: ${e instanceof Error ? e.message : "error"}`);
+        }
+      }
+    },
+
+    close() {
+      unsubscribe();
+      for (const w of [...pending.values()]) w.settle({ ok: false, reason: "host-offline" });
+    },
   };
 }
