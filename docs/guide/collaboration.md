@@ -471,7 +471,7 @@ reviewer files each finding as a task. An agent on the author's side fixes it.
 The reviewer confirms it. A person must approve every push.
 
 **Open one.** On a PR thread you track, **Open fix room** (laptop only) asks who
-joins. Only people with the agent-chat role on the project can be picked. The
+joins. Only people with the agent-chat role on the project can be picked.
 Only the PR's author (from your own `gh` data) or the person who first tracked
 the PR in the thread can open a room, and whoever opens it is its host. They must
 be a current member of the conversation, and edited messages never count. Other
