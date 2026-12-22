@@ -96,12 +96,28 @@ describe("the agent chat's layout", () => {
     expect(ruleBodyFor(".agent-chat__send:disabled")).toMatch(/opacity/);
   });
 
-  it("centres a 820px column and gives the side panel 320px", () => {
-    expect(ruleBodyFor(".ac-column")).toMatch(/width\s*:\s*min\(820px,\s*100%\)/);
-    expect(ruleBodyFor(".ac-lower")).toMatch(/width\s*:\s*min\(820px,\s*100%\)/);
+  it("gives the feed and the composer one chosen width, and the side panel 320px", () => {
+    // 820px unless the header's width button says otherwise (agent-chat/width.ts).
+    expect(ruleBodyFor(".agent-chat")).toMatch(/--ac-col\s*:\s*820px/);
+    expect(ruleBodyFor('.agent-chat[data-width="wide"]')).toMatch(/--ac-col\s*:\s*1200px/);
+    expect(ruleBodyFor('.agent-chat[data-width="full"]')).toMatch(
+      // A gutter beside the side panel, but never narrower than Normal.
+      /--ac-col\s*:\s*max\(820px,\s*100% - 2 \* var\(--s3\)\)/,
+    );
+    expect(ruleBodyFor(".ac-column")).toMatch(/width\s*:\s*min\(var\(--ac-col\),\s*100%\)/);
+    expect(ruleBodyFor(".ac-lower")).toMatch(/width\s*:\s*min\(var\(--ac-col\),\s*100%\)/);
+    // A long message of yours stays readable in a full-width chat.
+    expect(ruleBodyFor(".agent-chat__bubble")).toMatch(/max-width\s*:\s*min\(78%,\s*900px\)/);
     // One token for the panel's width, in Chat and beside the terminal in Term.
     expect(css).toMatch(/--ac-side-w\s*:\s*320px/);
     expect(ruleBodyFor(".ac-side")).toMatch(/width\s*:\s*var\(--ac-side-w\)/);
+  });
+
+  it("follows the terminal's font zoom keys, in the column only", () => {
+    // Every size in the chat is its own pixel value, so the zoom scales the
+    // column as a whole; the header and the side panel stay as they are.
+    expect(ruleBodyFor(".ac-main")).toMatch(/zoom\s*:\s*var\(--terminal-font-scale\)/);
+    expect(ruleBodyFor(".agent-chat")).not.toMatch(/zoom\s*:/);
   });
 
   it("lays the live terminal over the card's slot for the drawer, anchored to its bottom rows", () => {

@@ -9,7 +9,7 @@ import type { ChatAsking } from "@jarvis/platform";
 import type { AgentOf } from "./agent-types.js";
 import { type CodeContext, renderCode, renderMarkdown } from "./code.js";
 import type { Drawer } from "./drawer.js";
-import { el, type Translate } from "./dom.js";
+import { chatHeight, el, type Translate } from "./dom.js";
 
 export type QuestionOptions = {
   t: Translate;
@@ -217,7 +217,7 @@ export function createQuestion(options: QuestionOptions): QuestionCard {
       slot.hidden = false;
       // Tall enough for the whole menu, its title line included, where the
       // pane allows: 60% of the pane, never under the default.
-      const pane = element.closest<HTMLElement>(".agent-chat")?.clientHeight ?? 0;
+      const pane = chatHeight(element);
       slot.style.height = pane > 0 ? `${Math.max(260, Math.floor(pane * 0.6))}px` : "";
       if (!drawer.isOpen()) {
         // Never takes the keys by itself: someone typing would answer the menu.

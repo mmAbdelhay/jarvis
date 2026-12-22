@@ -648,6 +648,11 @@ export const MESSAGES = {
   agentChatTaskDone: (language: "ar" | "en"): string => (language === "ar" ? "منجز" : "Done"),
   agentChatTaskOpen: (language: "ar" | "en"): string =>
     language === "ar" ? "غير منجز" : "Not done",
+  agentChatWidth: (language: "ar" | "en"): string =>
+    language === "ar" ? "عرض المحادثة: {width}" : "Chat width: {width}",
+  agentChatWidthFull: (language: "ar" | "en"): string => (language === "ar" ? "كامل" : "Full"),
+  agentChatWidthNormal: (language: "ar" | "en"): string => (language === "ar" ? "عادي" : "Normal"),
+  agentChatWidthWide: (language: "ar" | "en"): string => (language === "ar" ? "واسع" : "Wide"),
   agentChatWorkedFor: (language: "ar" | "en"): string =>
     language === "ar" ? "عمل لمدة {time}" : "Worked for {time}",
   agentChatComposerHint: (language: "ar" | "en"): string =>
