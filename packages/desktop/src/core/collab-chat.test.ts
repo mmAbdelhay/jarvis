@@ -13,6 +13,7 @@ import {
   chatOpSigData,
   chatPreview,
   chatThreadSigData,
+  formatRoomMarker,
   formatTaskMessage,
   type PrGhPort,
   prStateLine,
@@ -31,6 +32,7 @@ import {
 } from "./collab-chat.js";
 import { createPrsService, type PrsService } from "./collab-prs.js";
 import type { TasksService } from "./collab-tasks.js";
+import type { FixRoomsService } from "./fix-rooms.js";
 
 // ---- in-memory links: a pair of PeerLink ends per two people -----------------
 
@@ -93,6 +95,7 @@ type Person = {
   missed: { from: string; at: number; kind: string }[];
   prs?: PrsService;
   tasks?: Pick<TasksService, "onMessage" | "forConv">;
+  fixRooms?: Pick<FixRoomsService, "onMessage" | "isTrusted" | "viewFor">;
   turns: string[];
   activityReads: unknown[];
 };
@@ -150,6 +153,11 @@ async function person(login: string, gh?: PrGhPort): Promise<Person> {
     tasks: {
       forConv: (c) => p.tasks?.forConv(c) ?? new Map(),
       onMessage: (m) => p.tasks?.onMessage(m) ?? { handled: false, quiet: false },
+    },
+    fixRooms: {
+      onMessage: (m) => p.fixRooms?.onMessage(m) ?? { handled: false, quiet: false },
+      isTrusted: (m) => p.fixRooms?.isTrusted(m) ?? false,
+      viewFor: (c, r) => p.fixRooms?.viewFor(c, r),
     },
     outbox: {
       enqueue: (toMbox, kind, payload) => p.outbox.push({ id: ++seq, toMbox, kind, payload }),
@@ -324,6 +332,29 @@ describe("collab-chat: untrusted frames", () => {
     expect(b.chat.messages({ conv })).toEqual([]);
     expect(b.notified).toEqual([]);
     expect(b.logs.some((l) => /bad signature/.test(l))).toBe(true);
+  });
+
+  it("a room marker with a bad signature never reaches the fix-room hook", async () => {
+    const { a, b, conv } = await pair();
+    const seen: string[] = [];
+    b.fixRooms = {
+      onMessage: (m) => {
+        seen.push(m.id);
+        return { handled: true, quiet: true };
+      },
+      isTrusted: () => true,
+      viewFor: () => undefined,
+    };
+    const text = formatRoomMarker(
+      { kind: "done", team: "j-0123456789ab", confirmed: 1, total: 1 },
+      "en",
+    );
+    const inject = (t: string) => b.links.get("alice")?.deliver("chat", t);
+    inject(frame(a, conv, { text, sig: "A".repeat(86) }));
+    inject(frame(a, conv, { text }));
+    await settle();
+    expect(seen).toEqual([]);
+    expect(b.chat.messages({ conv })).toEqual([]);
   });
 
   it("drops messages from a stranger or a removed contact, and oversize or malformed frames", async () => {
@@ -1595,5 +1626,144 @@ describe("collab-chat: shared task lines", () => {
     await flush(a, [b]);
     expect(a.store.chatMessage(root.conv, line.id)?.text).toBe(LINE);
     expect(b.store.chatMessage(root.conv, line.id)?.text).toBe(LINE);
+  });
+});
+
+describe("collab-chat: fix-room markers", () => {
+  const MARKER = formatRoomMarker(
+    { kind: "done", team: "j-0123456789ab", confirmed: 2, total: 2 },
+    "en",
+  );
+  const TASK = formatRoomMarker(
+    {
+      kind: "task",
+      team: "j-0123456789ab",
+      changes: [{ n: 1, to: "done", by: "bob" }],
+      confirmed: 1,
+      total: 2,
+    },
+    "en",
+  );
+  const pair = async () => {
+    const a = await person("alice");
+    const b = await person("bob");
+    befriend(a, b);
+    linkPair(a, b);
+    return { a, b };
+  };
+
+  it("a quiet marker is stored quiet and not notified; a handled one skips the message path", async () => {
+    const { a, b } = await pair();
+    const seen: string[] = [];
+    b.fixRooms = {
+      onMessage: (m) => {
+        seen.push(m.text === TASK ? "task" : "done");
+        return { handled: true, quiet: m.text === TASK };
+      },
+      isTrusted: () => true,
+      viewFor: () => undefined,
+    };
+    const root = await a.chat.send({ to: "bob", text: "plain" });
+    await flush(a, [b]);
+    clock.t += 11_000;
+    const quiet = await a.chat.send({ conv: root.conv, text: TASK, thread: root.id });
+    clock.t += 11_000;
+    const loud = await a.chat.send({ conv: root.conv, text: MARKER, thread: root.id });
+    await flush(a, [b]);
+    expect(seen).toEqual(["task", "done"]);
+    expect(b.store.chatMessage(root.conv, quiet.id)?.quiet).toBe(true);
+    expect(b.store.chatMessage(root.conv, loud.id)?.quiet).toBeUndefined();
+    // Only the plain root: the service raises its own milestone alert.
+    expect(b.notified).toHaveLength(1);
+    const view = b.chat.messages({ conv: root.conv });
+    expect(view.find((m) => m.id === quiet.id)).toMatchObject({
+      roomMarker: { kind: "task", quiet: true },
+      text: expect.not.stringContaining("jarvis-room-"),
+    });
+    expect(view.find((m) => m.id === loud.id)?.roomMarker).toEqual({ kind: "done", quiet: false });
+  });
+
+  it("a marker the service does not trust is plain text and notifies like any message", async () => {
+    const { a, b } = await pair();
+    const root = await a.chat.send({ to: "bob", text: "plain" });
+    await flush(a, [b]);
+    clock.t += 11_000;
+    const line = await a.chat.send({ conv: root.conv, text: MARKER, thread: root.id });
+    await flush(a, [b]);
+    expect(b.notified).toHaveLength(2);
+    const view = b.chat.messages({ conv: root.conv }).find((m) => m.id === line.id);
+    expect(view?.roomMarker).toBeUndefined();
+    expect(view?.text).toBe(MARKER);
+  });
+
+  it("a throwing hook never blocks the message", async () => {
+    const { a, b } = await pair();
+    b.fixRooms = {
+      onMessage: () => {
+        throw new Error("boom");
+      },
+      isTrusted: () => false,
+      viewFor: () => undefined,
+    };
+    const root = await a.chat.send({ to: "bob", text: "plain" });
+    await flush(a, [b]);
+    await a.chat.send({ conv: root.conv, text: MARKER, thread: root.id });
+    await flush(a, [b]);
+    expect(b.logs.some((l) => l.includes("fix-room hook failed"))).toBe(true);
+    expect(b.chat.messages({ conv: root.conv })).toHaveLength(2);
+  });
+
+  it("our own marker reaches the hook too (the host's own milestones)", async () => {
+    const { a, b } = await pair();
+    const seen: string[] = [];
+    a.fixRooms = {
+      onMessage: (m) => {
+        seen.push(m.sender);
+        return { handled: true, quiet: true };
+      },
+      isTrusted: () => true,
+      viewFor: () => undefined,
+    };
+    const root = await a.chat.send({ to: "bob", text: "plain" });
+    const line = await a.chat.send({ conv: root.conv, text: TASK, thread: root.id });
+    await flush(a, [b]);
+    expect(seen).toEqual(["alice"]);
+    expect(a.store.chatMessage(root.conv, line.id)?.quiet).toBe(true);
+  });
+
+  it("the thread root's PR view carries the room", async () => {
+    const { a, b } = await pair();
+    const room = { team: "j-0123456789ab", confirmed: 1, total: 2 } as never;
+    b.fixRooms = {
+      onMessage: () => ({ handled: false, quiet: false }),
+      isTrusted: () => false,
+      viewFor: () => room,
+    };
+    b.prs = createPrsService({
+      store: b.store,
+      self: () => "bob",
+      now: () => clock.t,
+      gh: { prState: async () => ({ kind: "unavailable" }) } as never,
+      push: () => undefined,
+      send: async () => undefined,
+      active: () => true,
+    });
+    const root = await a.chat.send({ to: "bob", text: "https://github.com/acme/api/pull/7" });
+    await flush(a, [b]);
+    expect(b.chat.messages({ conv: root.conv }).find((m) => m.id === root.id)?.pr?.fixRoom).toBe(
+      room,
+    );
+  });
+
+  it("a room marker cannot be edited, nor a message become one", async () => {
+    const { a } = await pair();
+    const root = await a.chat.send({ to: "bob", text: "plain" });
+    const line = await a.chat.send({ conv: root.conv, text: MARKER, thread: root.id });
+    await expect(a.chat.edit({ conv: root.conv, id: line.id, text: "now plain" })).rejects.toThrow(
+      /cannot be edited/,
+    );
+    await expect(a.chat.edit({ conv: root.conv, id: root.id, text: MARKER })).rejects.toThrow(
+      /cannot be edited/,
+    );
   });
 });

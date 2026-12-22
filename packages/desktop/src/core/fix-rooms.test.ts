@@ -1,7 +1,18 @@
-import { type Contact, parseRoomMarker, type Role } from "@jarvis/core";
+import {
+  type Contact,
+  formatRoomMarker,
+  parseRoomMarker,
+  type Role,
+  type RoomMarker,
+} from "@jarvis/core";
 import { type CollabStore, createSqliteCollabStore } from "@jarvis/platform";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createFixRoomsService, diffTasks, type FixRoomsService } from "./fix-rooms.js";
+import {
+  createFixRoomsService,
+  diffTasks,
+  type FixRoomAlert,
+  type FixRoomsService,
+} from "./fix-rooms.js";
 import type { RoomTask } from "./rooms-api.js";
 import { fixTeamName } from "./rooms-host.js";
 
@@ -1114,5 +1125,429 @@ describe("fix rooms, progress lines", () => {
     await vi.advanceTimersByTimeAsync(31_000);
     expect(b.markers()).toHaveLength(1);
     b.h.svc.close();
+  });
+});
+
+describe("fix rooms, receiving markers", () => {
+  const TEAM = fixTeamName(KEY, { repo: "acme/api", number: 7 });
+  const OTHER = "other".padEnd(22, "x");
+  let n = 0;
+
+  function receiver(
+    opts: { me?: string; mode?: "tracking" | "offered" | "stopped" | "none"; sent?: boolean } = {},
+  ) {
+    const me = opts.me ?? "me";
+    const store: CollabStore = createSqliteCollabStore(":memory:");
+    store.putConversation({
+      id: CONV,
+      kind: "group",
+      members: ["me", "gaber", "sara", "omar", "bob"],
+      creator: "gaber",
+      createdAt: 1,
+      readSeq: 0,
+    });
+    for (const id of [ROOT, OTHER]) {
+      store.putChatMessage({
+        conv: CONV,
+        id,
+        sender: "gaber",
+        at: 1,
+        text: "https://github.com/acme/api/pull/7",
+        sig: "s",
+        receivedAt: 1,
+      });
+    }
+    if (opts.mode !== undefined && opts.mode !== "none") {
+      store.putPrThread({
+        conv: CONV,
+        root: ROOT,
+        repo: "acme/api",
+        number: 7,
+        title: "T",
+        mode: opts.mode,
+        offeredBy: "",
+        gh: "{}",
+        ghState: "ok",
+        checkedAt: 1,
+        status: "waiting-review",
+        turn: "me",
+        round: 1,
+        author: "gaber",
+        manual: "",
+        events: "[]",
+      });
+    }
+    const alerts: FixRoomAlert[] = [];
+    const pushes: string[] = [];
+    const svc = createFixRoomsService({
+      store,
+      rooms: { onFixRevoked: () => () => undefined } as never,
+      api: {
+        createRoom: async () => ({ kind: "ok", value: ROOM_ID }),
+        tasks: async () => ({ kind: "ok", value: [] }),
+      },
+      self: () => me,
+      now: () => 50,
+      send: async () => undefined,
+      projectKeyOf: async () => KEY,
+      notifyFixDenied: () => undefined,
+      push: ({ conv }) => pushes.push(conv),
+      notify: (a) => alerts.push(a),
+      member: {
+        ensureProxy: async () => ({ url: "u", port: 1 }),
+        closeProxy: async () => undefined,
+      },
+      sessions: { disconnectAll: async () => undefined },
+    });
+    const msg = (sender: string, m: RoomMarker, thread: string | null = ROOT) => {
+      n += 1;
+      const text = formatRoomMarker(m, "en");
+      store.putChatMessage({
+        conv: CONV,
+        id: `n${n}`.padEnd(22, "x"),
+        sender,
+        at: 10 + n,
+        text,
+        sig: "s",
+        receivedAt: 10 + n,
+        ...(thread === null ? {} : { thread }),
+      });
+      return {
+        conv: CONV,
+        id: `n${n}`.padEnd(22, "x"),
+        sender,
+        at: 10 + n,
+        text,
+        ...(thread === null ? {} : { thread }),
+      };
+    };
+    const open = (over: Partial<Extract<RoomMarker, { kind: "open" }>> = {}): RoomMarker => ({
+      kind: "open",
+      team: TEAM,
+      room: ROOM_ID,
+      host: "gaber",
+      pr: "acme/api#7",
+      members: ["me", "sara"],
+      title: "Fix · acme/api#7",
+      ...over,
+    });
+    const flush = async (): Promise<void> => {
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    };
+    /** A room row we hold (member side, host gaber, author gaber). */
+    const hold = (state: "offered" | "joined" = "joined", members = ["me", "sara"]): void => {
+      store.putFixRoom({
+        team: TEAM,
+        projectKey: KEY,
+        conv: CONV,
+        root: ROOT,
+        repo: "acme/api",
+        number: 7,
+        roomId: ROOM_ID,
+        hostLogin: "gaber",
+        hosted: false,
+        author: "gaber",
+        state,
+        members: JSON.stringify(members),
+        tasks: "[]",
+        confirmed: 0,
+        total: 0,
+        lastSeq: 0,
+        createdAt: 1,
+      });
+    };
+    return { store, svc, alerts, pushes, msg, open, flush, hold };
+  }
+
+  const done: RoomMarker = { kind: "done", team: TEAM, confirmed: 2, total: 2 };
+
+  it("done from a thread member who is not the host is ignored", () => {
+    const r = receiver({ mode: "tracking" });
+    r.hold();
+    const before = r.store.fixRoom(TEAM);
+    expect(r.svc.onMessage(r.msg("sara", done))).toEqual({ handled: false, quiet: false });
+    expect(r.store.fixRoom(TEAM)).toEqual(before);
+    expect(r.alerts).toEqual([]);
+    expect(r.svc.isTrusted(r.msg("sara", done))).toBe(false);
+  });
+
+  it("open naming another login as host is ignored", async () => {
+    const r = receiver({ mode: "tracking" });
+    expect(r.svc.onMessage(r.msg("sara", r.open()))).toEqual({ handled: false, quiet: false });
+    await r.flush();
+    expect(r.store.fixRoom(TEAM)).toBeUndefined();
+    expect(r.alerts).toEqual([]);
+  });
+
+  it("an open for another PR than the thread's is ignored", async () => {
+    const r = receiver({ mode: "tracking" });
+    const res = r.svc.onMessage(r.msg("gaber", r.open({ pr: "acme/api#8" })));
+    expect(res.handled).toBe(false);
+    await r.flush();
+    expect(r.store.fixRoom(TEAM)).toBeUndefined();
+  });
+
+  it("a second open for a stored team, even from its host's contact, never changes the stored host", async () => {
+    const r = receiver({ mode: "tracking" });
+    r.svc.onMessage(r.msg("gaber", r.open()));
+    await r.flush();
+    expect(r.store.fixRoom(TEAM)?.hostLogin).toBe("gaber");
+    // A member names itself host for the same team.
+    const hijack = r.svc.onMessage(r.msg("sara", r.open({ host: "sara" })));
+    expect(hijack).toEqual({ handled: false, quiet: false });
+    // The real host again, with other members: nothing is stored twice.
+    r.svc.onMessage(r.msg("gaber", r.open({ members: ["me"] })));
+    await r.flush();
+    expect(r.store.fixRoom(TEAM)?.hostLogin).toBe("gaber");
+    expect(JSON.parse(r.store.fixRoom(TEAM)?.members ?? "[]")).toEqual(["me", "sara"]);
+    expect(r.alerts).toHaveLength(1);
+  });
+
+  it("a marker in a different thread of the same conv is ignored", () => {
+    const r = receiver({ mode: "tracking" });
+    r.hold();
+    expect(r.svc.onMessage(r.msg("gaber", done, OTHER))).toEqual({ handled: false, quiet: false });
+    expect(r.alerts).toEqual([]);
+  });
+
+  it("a marker outside a thread is ignored", () => {
+    const r = receiver({ mode: "tracking" });
+    r.hold();
+    expect(r.svc.onMessage(r.msg("gaber", done, null))).toEqual({
+      handled: false,
+      quiet: false,
+    });
+  });
+
+  it("open for me creates an offer and notifies once, also when the PR was never tracked", async () => {
+    for (const mode of ["tracking", "offered", "none"] as const) {
+      const r = receiver({ mode });
+      const m = r.msg("gaber", r.open());
+      expect(r.svc.onMessage(m)).toEqual({ handled: true, quiet: false });
+      await r.flush();
+      expect(r.store.fixRoom(TEAM)).toMatchObject({ state: "offered", hostLogin: "gaber" });
+      expect(r.svc.onMessage(m)).toEqual({ handled: true, quiet: false });
+      await r.flush();
+      expect(r.alerts).toEqual([
+        { event: "added", conv: CONV, thread: ROOT, team: TEAM, text: expect.any(String) },
+      ]);
+    }
+  });
+
+  it("an open for a stopped PR thread is ignored, and one not naming me only shows", async () => {
+    const stopped = receiver({ mode: "stopped" });
+    expect(stopped.svc.onMessage(stopped.msg("gaber", stopped.open())).handled).toBe(false);
+    const notMe = receiver({ mode: "tracking" });
+    expect(notMe.svc.onMessage(notMe.msg("gaber", notMe.open({ members: ["sara"] })))).toEqual({
+      handled: true,
+      quiet: false,
+    });
+    await notMe.flush();
+    expect(notMe.store.fixRoom(TEAM)).toBeUndefined();
+    expect(notMe.alerts).toEqual([]);
+  });
+
+  it("task lines are quiet and never notify, and the counts follow them", () => {
+    const r = receiver({ mode: "tracking" });
+    r.hold();
+    const task: RoomMarker = {
+      kind: "task",
+      team: TEAM,
+      changes: [{ n: 1, to: "confirmed", by: "bob" }],
+      confirmed: 1,
+      total: 3,
+    };
+    expect(r.svc.onMessage(r.msg("gaber", task))).toEqual({ handled: true, quiet: true });
+    expect(r.alerts).toEqual([]);
+    expect(r.store.fixRoom(TEAM)).toMatchObject({ confirmed: 1, total: 3 });
+    for (const k of [
+      { kind: "push-held", team: TEAM, id: "i".repeat(22) },
+      { kind: "closed", team: TEAM, reason: "merged" },
+    ] as RoomMarker[]) {
+      expect(r.svc.onMessage(r.msg("gaber", k))).toEqual({ handled: true, quiet: true });
+    }
+    expect(r.alerts).toEqual([]);
+  });
+
+  it("pushed notifies reviewers only: the author gets no alert", () => {
+    const pushed: RoomMarker = {
+      kind: "pushed",
+      team: TEAM,
+      id: "i".repeat(22),
+      sha: "a".repeat(40),
+      tasks: [1],
+    };
+    const reviewer = receiver({ mode: "tracking" });
+    reviewer.hold();
+    reviewer.svc.onMessage(reviewer.msg("gaber", pushed));
+    expect(reviewer.alerts.map((a) => a.event)).toEqual(["pushed"]);
+    // I am the PR's author here.
+    const author = receiver({ mode: "tracking", me: "gaber" });
+    author.hold("joined", ["gaber", "sara"]);
+    author.store.putFixRoom({
+      ...(author.store.fixRoom(TEAM) as never as Parameters<typeof author.store.putFixRoom>[0]),
+      hostLogin: "sara",
+    });
+    author.svc.onMessage(author.msg("sara", pushed));
+    expect(author.alerts).toEqual([]);
+  });
+
+  it("a push from the host is accepted although the member list leaves the host out", () => {
+    const r = receiver({ mode: "tracking" });
+    r.hold("joined", ["me", "sara"]);
+    const push: RoomMarker = {
+      kind: "push",
+      team: TEAM,
+      id: "i".repeat(22),
+      agent: "gaber.fx-1",
+      branch: "fix",
+      commits: 1,
+      tasks: [1],
+    };
+    expect(r.svc.onMessage(r.msg("gaber", push))).toEqual({ handled: true, quiet: false });
+    expect(r.svc.onMessage(r.msg("omar", push))).toEqual({ handled: false, quiet: false });
+    // A push never notifies from the marker.
+    expect(r.alerts).toEqual([]);
+  });
+
+  it("human and done notify everyone but the one whose agent acted", () => {
+    const r = receiver({ mode: "tracking" });
+    r.hold();
+    const human: RoomMarker = { kind: "human", team: TEAM, task: 2, by: "bob", reason: "unsure" };
+    r.svc.onMessage(r.msg("gaber", human));
+    r.svc.onMessage(r.msg("gaber", done));
+    expect(r.alerts.map((a) => a.event)).toEqual(["human", "done"]);
+    r.svc.onMessage(r.msg("gaber", { ...human, by: "me" }));
+    expect(r.alerts).toHaveLength(2);
+    r.svc.onMessage(
+      r.msg("gaber", { kind: "filed", team: TEAM, by: "bob", tasks: [1], confirmed: 0, total: 1 }),
+    );
+    expect(r.alerts.map((a) => a.event)).toEqual(["human", "done", "filed"]);
+  });
+
+  it("the host's own person hears its room's milestones; its own task lines stay quiet", () => {
+    const r = receiver({ mode: "tracking", me: "gaber" });
+    r.store.putFixRoom({
+      team: TEAM,
+      projectKey: KEY,
+      conv: CONV,
+      root: ROOT,
+      repo: "acme/api",
+      number: 7,
+      roomId: ROOM_ID,
+      hostLogin: "gaber",
+      hosted: true,
+      author: "gaber",
+      state: "open",
+      members: "[]",
+      tasks: "[]",
+      confirmed: 0,
+      total: 0,
+      lastSeq: 0,
+      createdAt: 1,
+    });
+    r.svc.onMessage(r.msg("gaber", done));
+    expect(r.alerts.map((a) => a.event)).toEqual(["done"]);
+    const task: RoomMarker = {
+      kind: "task",
+      team: TEAM,
+      changes: [{ n: 1, to: "done", by: "bob" }],
+      confirmed: 0,
+      total: 1,
+    };
+    expect(r.svc.onMessage(r.msg("gaber", task))).toEqual({ handled: true, quiet: true });
+    expect(r.alerts).toHaveLength(1);
+  });
+
+  it("members: a host's list update replaces ours, and being added offers again", async () => {
+    const r = receiver({ mode: "tracking" });
+    r.hold("joined", ["me", "sara"]);
+    r.svc.onMessage(
+      r.msg("gaber", {
+        kind: "members",
+        team: TEAM,
+        members: ["me", "sara", "omar"],
+        added: ["omar"],
+        removed: [],
+      }),
+    );
+    expect(JSON.parse(r.store.fixRoom(TEAM)?.members ?? "[]")).toEqual(["me", "sara", "omar"]);
+    expect(r.alerts).toEqual([]);
+    // Someone who is not the host cannot change it.
+    expect(
+      r.svc.onMessage(
+        r.msg("sara", {
+          kind: "members",
+          team: TEAM,
+          members: ["sara"],
+          added: [],
+          removed: ["me"],
+        }),
+      ).handled,
+    ).toBe(false);
+    expect(r.store.fixRoom(TEAM)?.state).toBe("joined");
+  });
+
+  it("members: added to a room we never saw an offer for puts the offer from the thread's open", async () => {
+    const r = receiver({ mode: "tracking" });
+    // The open did not name me.
+    r.svc.onMessage(r.msg("gaber", r.open({ members: ["sara"] })));
+    await r.flush();
+    expect(r.store.fixRoom(TEAM)).toBeUndefined();
+    r.svc.onMessage(
+      r.msg("gaber", {
+        kind: "members",
+        team: TEAM,
+        members: ["sara", "me"],
+        added: ["me"],
+        removed: [],
+      }),
+    );
+    await r.flush();
+    expect(r.store.fixRoom(TEAM)).toMatchObject({ state: "offered", hostLogin: "gaber" });
+    expect(r.alerts.map((a) => a.event)).toEqual(["added"]);
+  });
+
+  it("members: a member list from someone who is not the open's host never makes an offer", async () => {
+    const r = receiver({ mode: "tracking" });
+    r.svc.onMessage(r.msg("gaber", r.open({ members: ["sara"] })));
+    r.svc.onMessage(
+      r.msg("sara", { kind: "members", team: TEAM, members: ["me"], added: ["me"], removed: [] }),
+    );
+    await r.flush();
+    expect(r.store.fixRoom(TEAM)).toBeUndefined();
+  });
+
+  it("members: being removed takes our access away like a fix-denied removed", async () => {
+    const r = receiver({ mode: "tracking" });
+    r.hold("joined", ["me", "sara"]);
+    r.svc.onMessage(
+      r.msg("gaber", {
+        kind: "members",
+        team: TEAM,
+        members: ["sara"],
+        added: [],
+        removed: ["me"],
+      }),
+    );
+    await r.flush();
+    expect(r.store.fixRoom(TEAM)?.state).toBe("denied");
+  });
+
+  it("PrView carries fixRoom with confirmed/total from the last marker", () => {
+    const r = receiver({ mode: "tracking" });
+    r.hold();
+    r.svc.onMessage(
+      r.msg("gaber", {
+        kind: "filed",
+        team: TEAM,
+        by: "bob",
+        tasks: [1, 2],
+        confirmed: 0,
+        total: 2,
+      }),
+    );
+    r.svc.onMessage(r.msg("gaber", { kind: "done", team: TEAM, confirmed: 2, total: 2 }));
+    expect(r.svc.viewFor(CONV, ROOT)).toMatchObject({ confirmed: 2, total: 2, team: TEAM });
   });
 });

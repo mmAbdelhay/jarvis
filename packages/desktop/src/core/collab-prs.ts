@@ -25,6 +25,7 @@ import {
   prTrackLine,
 } from "@jarvis/core";
 import type { CollabStore, PrThreadRow } from "@jarvis/platform";
+import type { FixRoomView } from "./fix-rooms.js";
 
 export type PrMode = "none" | "offered" | "tracking" | "stopped";
 
@@ -46,6 +47,8 @@ export type PrView = {
   github?: "ok" | "unavailable" | "unknown";
   checkedAt?: number;
   events?: PrEvent[];
+  /** The PR's fix room, when it has one (from the fix-room service). */
+  fixRoom?: FixRoomView;
 };
 
 export type PrListFilter = "all" | "me" | "them" | "done";

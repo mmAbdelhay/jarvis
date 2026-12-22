@@ -24,6 +24,7 @@ export function alertPolicy(
     return { show: true, sound: false, push: kind === "call" };
   if (status === "dnd") return { show: false, sound: false, push: false };
   if (status === "busy") return { show: true, sound: false, push: false };
+  // A fix-room milestone shows and pushes like a message, without the message sound.
   return { show: true, sound: soundsOn && kind === "message", push: true };
 }
 

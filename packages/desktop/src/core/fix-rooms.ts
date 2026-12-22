@@ -7,13 +7,18 @@ import {
   type Contact,
   decide,
   formatRoomMarker,
+  isRoomMarkerText,
   normalizeLogin,
+  parseRoomMarker,
+  prLinkOf,
   type PrGhSnapshot,
   type PrRef,
   type PrStatus,
   PARTYLINE_MEMBER_RE,
   prRefKey,
   type RoomMarker,
+  ROOM_MARKER_NOTIFY,
+  ROOM_MARKER_TRUST,
   roleFor,
 } from "@jarvis/core";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -63,6 +68,25 @@ export type FixSessionsRevoker = {
   ): { token: string } | { refuse: true } | undefined;
 };
 
+/** A fix-room milestone for the person at this Jarvis (compose raises the `fix-room` alert). */
+export type FixRoomAlert = {
+  event: "added" | "filed" | "human" | "done" | "pushed";
+  conv: string;
+  thread: string;
+  team: string;
+  /** The marker's readable line. */
+  text: string;
+};
+
+export type RoomMarkerMessage = {
+  conv: string;
+  id: string;
+  sender: string;
+  at: number;
+  text: string;
+  thread?: string;
+};
+
 export type FixRoomsService = {
   openOptions(input: {
     conv: string;
@@ -89,6 +113,13 @@ export type FixRoomsService = {
     host: string;
     marker: Extract<RoomMarker, { kind: "open" }>;
   }): Promise<void>;
+  /** A stored message (ours or a member's): a room marker from someone trusted for its kind
+   *  acts and notifies; anything else is `{handled:false}` and stays plain text. Quiet kinds
+   *  (`task`, `push-held`, `closed`) say `quiet`. Never throws. */
+  onMessage(m: RoomMarkerMessage): { handled: boolean; quiet: boolean };
+  /** True when the message is a room marker its sender may post (no state change): the chat
+   *  shows only those as markers. */
+  isTrusted(m: Omit<RoomMarkerMessage, "id" | "at">): boolean;
   /** Member side: asks the host for access and waits at most 15 s. */
   join(input: { team: string }): Promise<FixJoinOutcome>;
   /** Member side: turns an offer down. Sends nothing. */
@@ -145,6 +176,8 @@ export type FixRoomsDeps = {
   notifyFixDenied(mbox: string, team: string, reason: "removed" | "no-role" | "closed"): void;
   /** The conversation changed (its messages carry the PR view). */
   push?(update: { conv: string }): void;
+  /** A milestone that notifies this person (compose: the `fix-room` alert). */
+  notify?(alert: FixRoomAlert): void;
   /** Member side: asks a contact's Jarvis for a fix room's tokens. */
   requestFixJoin?(mbox: string, team: string): Promise<void>;
   member?: Pick<RoomsMember, "ensureProxy" | "closeProxy">;
@@ -434,6 +467,192 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
     deps.push?.({ conv: room.conv });
   }
 
+  // ---- receiving room markers ------------------------------------------------------------
+
+  type Judged = {
+    marker: RoomMarker;
+    /** The stored room, when there is one. */
+    room?: FixRoomRow;
+    /** `members` for a room we hold no row of: the thread's first valid `open`. */
+    open?: Extract<RoomMarker, { kind: "open" }>;
+    own: boolean;
+  };
+
+  /** The first valid `open` for a team in a PR thread: its sender is the payload's host. */
+  function openIn(conv: string, root: string, team: string): Judged["open"] {
+    for (const r of store.chatThread(conv, root)) {
+      if (r.thread === undefined || r.deleted === true) continue;
+      const o = isRoomMarkerText(r.text) ? parseRoomMarker(r.text) : undefined;
+      if (o?.kind !== "open" || o.team !== team) continue;
+      if (normalizeLogin(r.sender) === normalizeLogin(o.host)) return o;
+    }
+    return undefined;
+  }
+
+  /** Whether the thread's root links the marker's PR (any tracking mode but `stopped`). */
+  function rootIs(conv: string, root: string, pr: string): boolean {
+    const first = store.chatMessage(conv, root);
+    if (first === undefined || first.deleted === true || first.thread !== undefined) return false;
+    const ref = prLinkOf(first.text);
+    if (ref === undefined || prRefKey(ref).toLowerCase() !== pr.toLowerCase()) return false;
+    return store.prThread(conv, root)?.mode !== "stopped";
+  }
+
+  const membersOf = (room: FixRoomRow): string[] =>
+    uniq([...parseList(room.members), ...(room.hosted ? store.fixRoomMembers(room.team) : [])]).map(
+      (l) => normalizeLogin(l),
+    );
+
+  /** Everything a marker must satisfy: a thread reply in the room's own thread, the PR the room
+   *  is for, and a sender trusted for its kind. A marker that fails is plain text. */
+  function judge(m: Omit<RoomMarkerMessage, "id" | "at">): Judged | undefined {
+    if (m.thread === undefined || !isRoomMarkerText(m.text)) return undefined;
+    const marker = parseRoomMarker(m.text);
+    const self = deps.self();
+    if (marker === undefined || self === undefined) return undefined;
+    const sender = normalizeLogin(m.sender);
+    const own = sender === normalizeLogin(self);
+    const root = m.thread;
+    const room = store.fixRoom(marker.team);
+    const there = store.fixRoomFor(m.conv, root);
+    if (marker.kind === "open") {
+      if (sender !== normalizeLogin(marker.host) || !rootIs(m.conv, root, marker.pr)) {
+        return undefined;
+      }
+      // First open wins: a stored team or thread keeps its host.
+      const stored = room ?? there;
+      if (stored !== undefined) {
+        const same =
+          stored.team === marker.team &&
+          stored.conv === m.conv &&
+          stored.root === root &&
+          normalizeLogin(stored.hostLogin) === sender;
+        return same ? { marker, room: stored, own } : undefined;
+      }
+      return { marker, own };
+    }
+    if (room === undefined) {
+      if (marker.kind !== "members" || there !== undefined) return undefined;
+      const open = openIn(m.conv, root, marker.team);
+      if (open === undefined || normalizeLogin(open.host) !== sender) return undefined;
+      return rootIs(m.conv, root, open.pr) ? { marker, open, own } : undefined;
+    }
+    if (room.conv !== m.conv || room.root !== root) return undefined;
+    const host = normalizeLogin(room.hostLogin);
+    const trust = ROOM_MARKER_TRUST[marker.kind];
+    const ok =
+      trust === "host" || trust === "self-host"
+        ? sender === host
+        : sender === host || membersOf(room).includes(sender);
+    return ok ? { marker, room, own } : undefined;
+  }
+
+  const readableOf = (text: string): string => text.trim().split("\n")[0] as string;
+
+  function alert(
+    m: RoomMarkerMessage,
+    event: FixRoomAlert["event"],
+    team: string,
+    thread: string,
+  ): void {
+    try {
+      deps.notify?.({ event, conv: m.conv, thread, team, text: readableOf(m.text) });
+    } catch (e) {
+      log(`fix rooms: notify: ${e instanceof Error ? e.message : "error"}`);
+    }
+  }
+
+  /** Acts on a marker that passed `judge`. */
+  function act(m: RoomMarkerMessage, j: Judged): { handled: boolean; quiet: boolean } {
+    const { marker: k, room, own } = j;
+    const me = normalizeLogin(deps.self() as string);
+    const thread = m.thread as string;
+    const notify = ROOM_MARKER_NOTIFY[k.kind];
+    if (k.kind === "task" || k.kind === "push-held" || k.kind === "closed") {
+      if (k.kind === "task" && room !== undefined && !own && !room.hosted) {
+        store.putFixRoom({ ...room, confirmed: k.confirmed, total: k.total });
+        deps.push?.({ conv: m.conv });
+      }
+      return { handled: true, quiet: true };
+    }
+    if (k.kind === "open") {
+      if (own || room !== undefined) return { handled: true, quiet: false };
+      if (!k.members.map((l) => normalizeLogin(l)).includes(me))
+        return { handled: true, quiet: false };
+      void service
+        .offer({ conv: m.conv, root: thread, host: m.sender, marker: k })
+        .then(() => {
+          if (store.fixRoom(k.team)?.state === "offered") alert(m, "added", k.team, thread);
+        })
+        .catch((e: unknown) =>
+          log(`fix rooms: offer: ${e instanceof Error ? e.message : "error"}`),
+        );
+      return { handled: true, quiet: false };
+    }
+    if (k.kind === "members") {
+      if (own) return { handled: true, quiet: false };
+      const added = k.added.map((l) => normalizeLogin(l)).includes(me);
+      const removed = k.removed.map((l) => normalizeLogin(l)).includes(me);
+      if (room === undefined) {
+        if (added && j.open !== undefined) {
+          void service
+            .offer({
+              conv: m.conv,
+              root: thread,
+              host: m.sender,
+              marker: { ...j.open, members: uniq([...j.open.members, ...k.members]) },
+            })
+            .then(() => {
+              if (store.fixRoom(k.team)?.state === "offered") alert(m, "added", k.team, thread);
+            })
+            .catch((e: unknown) =>
+              log(`fix rooms: offer: ${e instanceof Error ? e.message : "error"}`),
+            );
+        }
+        return { handled: true, quiet: false };
+      }
+      if (room.hosted) return { handled: true, quiet: false };
+      store.putFixRoom({ ...room, members: JSON.stringify(uniq(k.members)) });
+      if (removed && (room.state === "offered" || room.state === "joined")) {
+        // The same effect as a `fix-denied` for "removed".
+        needsUpdate.delete(room.team);
+        pending.get(room.team)?.settle({ ok: false, reason: "not-member" });
+        revoke(room, "denied").catch((e: unknown) => {
+          log(`fix rooms: revoke: ${e instanceof Error ? e.message : "error"}`);
+        });
+      } else if (added && (room.state === "declined" || room.state === "denied")) {
+        store.putFixRoom({ ...room, state: "offered", members: JSON.stringify(uniq(k.members)) });
+      }
+      deps.push?.({ conv: m.conv });
+      if (added) alert(m, "added", k.team, thread);
+      return { handled: true, quiet: false };
+    }
+    // The member side keeps the last counts the host reported.
+    if (
+      room !== undefined &&
+      !own &&
+      !room.hosted &&
+      (k.kind === "filed" || k.kind === "done") &&
+      (room.confirmed !== k.confirmed || room.total !== k.total)
+    ) {
+      store.putFixRoom({ ...room, confirmed: k.confirmed, total: k.total });
+      deps.push?.({ conv: m.conv });
+    }
+    if (room === undefined) return { handled: true, quiet: false };
+    if (k.kind === "filed" || k.kind === "human" || k.kind === "done") {
+      // "All but the sender" means the person whose agent acted: the host posts for everyone,
+      // so its own person is told too (only the acting agent's owner is left out).
+      const by = k.kind === "done" ? undefined : normalizeLogin(k.by);
+      const actor = by === me || by === `${me}-agent`;
+      if (notify === "all-but-sender" && !actor) alert(m, k.kind, k.team, thread);
+    } else if (k.kind === "pushed" && notify === "reviewers") {
+      if (!own && me !== normalizeLogin(room.author) && membersOf(room).includes(me)) {
+        alert(m, "pushed", k.team, thread);
+      }
+    }
+    return { handled: true, quiet: false };
+  }
+
   const hostedRoom = (team: string): FixRoomRow | undefined => {
     const r = store.fixRoom(team);
     return r?.hosted === true ? r : undefined;
@@ -707,7 +926,7 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
     return out.filter((o) => o.login !== "");
   }
 
-  return {
+  const service: FixRoomsService = {
     async openOptions({ conv, root }) {
       const pr = store.prThread(conv, root);
       if (pr === undefined || pr.mode !== "tracking") return { error: "not-tracked" };
@@ -934,6 +1153,22 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       deps.push?.({ conv });
     },
 
+    isTrusted(m) {
+      return judge(m) !== undefined;
+    },
+
+    onMessage(m) {
+      const none = { handled: false, quiet: false };
+      try {
+        const j = judge(m);
+        if (j === undefined) return none;
+        return act(m, j);
+      } catch (e) {
+        log(`fix rooms: marker: ${e instanceof Error ? e.message : "error"}`);
+        return none;
+      }
+    },
+
     join({ team }) {
       const room = memberRoom(team);
       if (room === undefined || (room.state !== "offered" && room.state !== "joined")) {
@@ -1104,4 +1339,5 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       for (const w of [...pending.values()]) w.settle({ ok: false, reason: "host-offline" });
     },
   };
+  return service;
 }

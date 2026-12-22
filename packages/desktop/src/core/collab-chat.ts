@@ -18,6 +18,7 @@ import {
   chatOpSigData,
   chatThreadSigData,
   isReactionEmoji,
+  isRoomMarkerText,
   isTaskText,
   MAX_CLOCK_SKEW_MS,
   MAX_GROUP_MEMBERS,
@@ -25,7 +26,9 @@ import {
   mentionsOf,
   normalizeLogin,
   type PrManualState,
+  type RoomMarker,
   parsePrMarker,
+  parseRoomMarker,
   parseTaskMessage,
   UNSAFE_NAME_CHARS,
   validateGroup,
@@ -44,6 +47,7 @@ import {
   verifySsh,
 } from "@jarvis/platform";
 import type { PrListFilter, PrView } from "./collab-prs.js";
+import type { FixRoomsService } from "./fix-rooms.js";
 import type { TaskView, TasksService } from "./collab-tasks.js";
 import type { ChatOutboxKind } from "./collab-peer.js";
 
@@ -117,6 +121,9 @@ export type ChatMessageView = {
   prMarker?: { kind: "track" | PrManualState };
   /** A thread's first message that is a shared task: its state (title, status, who, waiting). */
   task?: TaskView;
+  /** A reply that is a fix-room marker its sender may post (`text` is its readable line). Quiet
+   *  ones are the routine syncs a client may fold away. */
+  roomMarker?: { kind: RoomMarker["kind"]; quiet: boolean };
   /** A reply that is a shared-task marker (`text` is its readable line). Quiet ones are the
    *  routine syncs a client may fold away. */
   taskLine?: { quiet: boolean };
@@ -211,6 +218,9 @@ export type ChatDeps = {
   /** Shared todos (collab-tasks.ts): a hook that sees every stored message (ours and members')
    *  and the task view of each thread root. Late-bound by compose. */
   tasks?: Pick<TasksService, "onMessage" | "forConv">;
+  /** PR fix rooms (fix-rooms.ts): a hook that sees every stored message (ours and members') and
+   *  the room view of a PR thread. Late-bound by compose. */
+  fixRooms?: Pick<FixRoomsService, "onMessage" | "isTrusted" | "viewFor">;
   /** The contact's verified device key (collab-peer: stored, re-checked on GitHub when stale).
    *  Defaults to the stored key. */
   contactKey?(contact: Contact): Promise<string | undefined>;
@@ -570,6 +580,19 @@ export function createChatService(deps: ChatDeps): ChatService {
     deps.push({ conv: m.conv });
     // A task line is announced by the tasks service (deps.loud), when it needs me.
     if (taskLine) return;
+    // A room marker acts and notifies (or stays quiet) through the fix-room service.
+    if (
+      fixRoomHook({
+        conv: m.conv,
+        id: m.id,
+        sender: m.from,
+        at: m.at,
+        text: m.text,
+        ...(thread === undefined ? {} : { thread }),
+      })
+    ) {
+      return;
+    }
     const turnAlert = deps.prs?.onMessage({
       conv: m.conv,
       id: m.id,
@@ -635,6 +658,30 @@ export function createChatService(deps: ChatDeps): ChatService {
     }
   }
 
+  /** Fix rooms see a stored message: a marker from someone trusted for its kind acts, and its
+   *  quiet kinds are marked in the store. Never throws; true when the message was such a marker
+   *  (the normal notify path is skipped). Anything else is plain text. */
+  function fixRoomHook(m: {
+    conv: string;
+    id: string;
+    sender: string;
+    at: number;
+    text: string;
+    thread?: string;
+  }): boolean {
+    if (deps.fixRooms === undefined || m.thread === undefined || !isRoomMarkerText(m.text)) {
+      return false;
+    }
+    try {
+      const r = deps.fixRooms.onMessage(m);
+      if (r.quiet) store.setChatQuiet(m.conv, m.id, true);
+      return r.handled;
+    } catch (e) {
+      log(`collab chat: fix-room hook failed: ${e instanceof Error ? e.message : "error"}`);
+      return false;
+    }
+  }
+
   /** A new reaction past REACTIONS_PER_PERSON_MAX on one message, by one person. */
   function overReactionCap(o: ChatOp): boolean {
     if (o.op !== "react") return false;
@@ -656,8 +703,13 @@ export function createChatService(deps: ChatDeps): ChatService {
           at: o.at,
         });
       case "edit":
-        // A task marker is state, not text: it never changes by an edit (nor becomes one).
-        if (isTaskText(o.value) || isTaskText(store.chatMessage(o.conv, o.target)?.text ?? "")) {
+        // A task or room marker is state, not text: it never changes by an edit (nor becomes one).
+        if (
+          isTaskText(o.value) ||
+          isTaskText(store.chatMessage(o.conv, o.target)?.text ?? "") ||
+          isRoomMarkerText(o.value) ||
+          isRoomMarkerText(store.chatMessage(o.conv, o.target)?.text ?? "")
+        ) {
           return false;
         }
         return store.editChatMessage(o.conv, o.target, o.value, o.at);
@@ -956,6 +1008,9 @@ export function createChatService(deps: ChatDeps): ChatService {
     if (op === "edit" && (isTaskText(m.text) || isTaskText(value))) {
       throw new Error("A shared task's message cannot be edited");
     }
+    if (op === "edit" && (isRoomMarkerText(m.text) || isRoomMarkerText(value ?? ""))) {
+      throw new Error("A fix room's message cannot be edited");
+    }
     if ((op === "edit" || op === "delete") && m.sender !== self) {
       throw new Error("Only the author can do that");
     }
@@ -1128,7 +1183,7 @@ export function createChatService(deps: ChatDeps): ChatService {
       ...(thread === undefined ? {} : { thread }),
     });
     deps.push({ conv: conv.id });
-    deps.prs?.onMessage({
+    const ownRoomLine = fixRoomHook({
       conv: conv.id,
       id,
       sender: self,
@@ -1136,6 +1191,16 @@ export function createChatService(deps: ChatDeps): ChatService {
       text,
       ...(thread === undefined ? {} : { thread }),
     });
+    if (!ownRoomLine) {
+      deps.prs?.onMessage({
+        conv: conv.id,
+        id,
+        sender: self,
+        at,
+        text,
+        ...(thread === undefined ? {} : { thread }),
+      });
+    }
     return { conv: conv.id, id };
   }
 
@@ -1260,7 +1325,16 @@ export function createChatService(deps: ChatDeps): ChatService {
         // A reply is read by its thread's mark; one whose first message is gone, by the feed's.
         const mark =
           r.thread !== undefined && held(r.thread) ? (threadReads[r.thread] ?? 0) : readSeq;
-        const pr = r.thread !== undefined || r.deleted ? undefined : prOf?.(r.id, r.text);
+        const prBase = r.thread !== undefined || r.deleted ? undefined : prOf?.(r.id, r.text);
+        const fixRoom = prBase === undefined ? undefined : deps.fixRooms?.viewFor(conv, r.id);
+        const pr = fixRoom === undefined || prBase === undefined ? prBase : { ...prBase, fixRoom };
+        // A room marker shows as one only when its sender may post it; anything else is text.
+        const roomKind =
+          r.thread === undefined || r.deleted || !isRoomMarkerText(r.text)
+            ? undefined
+            : deps.fixRooms?.isTrusted({ conv, sender: r.sender, text: r.text, thread: r.thread })
+              ? parseRoomMarker(r.text)?.kind
+              : undefined;
         const marker = r.thread === undefined || r.deleted ? undefined : parsePrMarker(r.text);
         // Only a message that really parses is a task line; prose that looks like one stays whole.
         const isTask = r.deleted !== true && parseTaskMessage(r.text) !== undefined;
@@ -1271,12 +1345,15 @@ export function createChatService(deps: ChatDeps): ChatService {
           at: r.at,
           text: r.deleted
             ? ""
-            : marker === undefined && !isTask
+            : marker === undefined && !isTask && roomKind === undefined
               ? r.text
               : (r.text.trim().split("\n")[0] as string),
           mine,
           ...(task === undefined ? {} : { task }),
           ...(isTask && r.thread !== undefined ? { taskLine: { quiet: r.quiet === true } } : {}),
+          ...(roomKind === undefined
+            ? {}
+            : { roomMarker: { kind: roomKind, quiet: r.quiet === true } }),
           ...(pr === undefined ? {} : { pr }),
           ...(marker === undefined
             ? {}
