@@ -144,6 +144,10 @@ export type PrGhSnapshot = {
   author: string;
   /** The PR's head branch (`headRefName`). */
   headRefName?: string;
+  /** The commit the PR's head branch is at. */
+  headRefOid?: string;
+  /** True for a PR from a fork: its branch name is not origin's. */
+  isCrossRepository?: boolean;
   reviewDecision?: string;
   reviews: PrReview[];
   /** Logins asked for a review. */

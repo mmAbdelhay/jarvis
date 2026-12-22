@@ -6209,3 +6209,20 @@ const PREREQUISITE_TEXT: Record<
     ar: { name: "kubectl", unlocks: "لا يحتاجه جارفيس؛ يُعرض إن كان موجودًا" },
   },
 };
+
+/** The first message a fix-room session gets, by side: the author fixes and asks for pushes
+ *  (Jarvis pushes, after the author approves); the reviewer files findings and re-checks. */
+export const FIX_BRIEFS = {
+  en: {
+    author: (title: string): string =>
+      `Read the findings in room "${title}". Claim one at a time, fix it, run the tests, commit locally, then mark it done and request a push. Never push yourself: Jarvis pushes after the author approves.`,
+    reviewer: (title: string): string =>
+      `File each finding in room "${title}" as a task: title, file:line, and why. When the room says a commit was pushed, re-check the done tasks and confirm each, or reopen it with a reason. Mark a task blocked with a reason ("needs human") if you disagree or need a person.`,
+  },
+  ar: {
+    author: (title: string): string =>
+      `اقرأ الملاحظات في الغرفة "${title}". استلم ملاحظة واحدة كل مرة، وأصلحها، وشغّل الاختبارات، واعمل commit محلياً، ثم علّمها منجزة واطلب push. لا تعمل push بنفسك أبداً: Jarvis يدفع بعد موافقة صاحب الـ PR.`,
+    reviewer: (title: string): string =>
+      `سجّل كل ملاحظة في الغرفة "${title}" كمهمة: العنوان، الملف:السطر، والسبب. عندما تقول الغرفة إن commit قد دُفع، أعد فحص المهام المنجزة وأكّد كل واحدة، أو أعد فتحها مع السبب. علّم المهمة كمحجوبة مع السبب ("تحتاج إنساناً") إذا لم توافق أو احتجت إلى شخص.`,
+  },
+} as const;

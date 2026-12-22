@@ -25,6 +25,7 @@ const AGENT_TOKEN = "a".repeat(64);
 const USER_TOKEN = "b".repeat(64);
 const UUID_A = "11111111-1111-4111-8111-111111111111";
 const UUID_B = "22222222-2222-4222-8222-222222222222";
+const SHA = "a".repeat(40);
 const UUID_X = "33333333-3333-4333-8333-333333333333";
 
 const room = (over: Partial<FixRoomRow>): FixRoomRow => ({
@@ -87,7 +88,7 @@ function harness(base: string) {
     title: "",
     mode: "tracking",
     offeredBy: "",
-    gh: JSON.stringify({ headRefName: "fix/sync" }),
+    gh: JSON.stringify({ headRefName: "fix/sync", headRefOid: SHA }),
     ghState: "ok",
     checkedAt: 0,
     status: "waiting-review",
@@ -97,7 +98,11 @@ function harness(base: string) {
     manual: "",
     events: "[]",
   });
-  const checkouts: [string, string][] = [];
+  const checkouts: [string, string, string][] = [];
+  const setGh = (gh: string): void => {
+    const row = store.prThread(base0.conv, base0.root);
+    if (row !== undefined) store.putPrThread({ ...row, gh });
+  };
   let checkoutError: string | undefined;
   const sessions = new Map<string, Session>();
   const listeners = new Set<(s: Session[]) => void>();
@@ -221,8 +226,8 @@ function harness(base: string) {
     rows: () => [...sessions.values(), ...external],
     agents: () => [AGENT, COPILOT],
     project: async () => ({ name: "api", path: PATH }),
-    checkout: async (path, branch) => {
-      checkouts.push([path, branch]);
+    checkout: async (path, branch, sha) => {
+      checkouts.push([path, branch, sha]);
       return checkoutError === undefined ? { path: `/wt/${branch}` } : { error: checkoutError };
     },
     self: () => "me",
@@ -239,6 +244,7 @@ function harness(base: string) {
   return {
     store,
     checkouts,
+    setGh,
     setCheckoutError: (e: string | undefined) => {
       checkoutError = e;
     },
@@ -364,7 +370,7 @@ describe("fix sessions", () => {
       rows: () => [],
       agents: () => [AGENT],
       project: async () => ({ name: "api", path: PATH }),
-      checkout: async (_path, branch) => ({ path: `/wt/${branch}` }),
+      checkout: async (_path, branch, _sha) => ({ path: `/wt/${branch}` }),
       self: () => "me",
       dir: base,
       platform: "darwin",
@@ -551,7 +557,7 @@ describe("fix sessions", () => {
     const r = await h.fs.connect(HOST_TEAM, {
       kind: "new",
       agentId: AGENT.id,
-      worktree: "fix/x",
+      worktree: "fix/sync",
       brief: "do the thing",
     });
     expect("sessionId" in r && r.phase).toBe("started");
@@ -575,19 +581,53 @@ describe("fix sessions", () => {
       brief: "b",
     });
     expect("sessionId" in r).toBe(true);
-    expect(h.checkouts).toEqual([[PATH, "fix/sync"]]);
+    expect(h.checkouts).toEqual([[PATH, "fix/sync", SHA]]);
     expect((await h.fs.options(HOST_TEAM)).defaultWorktree).toBe("fix/sync");
-    const again = await h.fs.connect(HOST_TEAM, {
+    expect(h.started[0]).toBeDefined();
+  });
+
+  it("new session: refuses a branch other than the PR head", async () => {
+    const r = await h.fs.connect(HOST_TEAM, {
       kind: "new",
       agentId: AGENT.id,
       worktree: "other",
       brief: "b",
     });
-    expect("sessionId" in again).toBe(true);
-    expect(h.checkouts[1]).toEqual([PATH, "other"]);
+    expect(r).toEqual({ error: "pr-head-mismatch" });
+    expect(h.checkouts).toEqual([]);
   });
 
-  it("new session: a failed checkout is no-checkout and starts nothing", async () => {
+  it("new session: refuses a fork PR and an unknown head", async () => {
+    const target = { kind: "new", agentId: AGENT.id, worktree: "", brief: "b" } as const;
+    h.setGh(JSON.stringify({ headRefName: "fix/sync", headRefOid: SHA, isCrossRepository: true }));
+    expect(await h.fs.connect(HOST_TEAM, target)).toEqual({ error: "fork-pr" });
+    h.setGh(JSON.stringify({ headRefName: "fix/sync" }));
+    expect(await h.fs.connect(HOST_TEAM, target)).toEqual({ error: "pr-head-unknown" });
+    h.setGh("");
+    expect(await h.fs.connect(HOST_TEAM, target)).toEqual({ error: "pr-head-unknown" });
+    expect(h.checkouts).toEqual([]);
+    expect(h.started).toEqual([]);
+  });
+
+  it.each([
+    "pr-head-mismatch",
+    "branch-diverged",
+    "worktree-dirty",
+    "fetch-failed",
+    "invalid-branch",
+  ])("new session: surfaces the %s checkout error", async (code) => {
+    h.setCheckoutError(code);
+    const r = await h.fs.connect(HOST_TEAM, {
+      kind: "new",
+      agentId: AGENT.id,
+      worktree: "",
+      brief: "b",
+    });
+    expect(r).toEqual({ error: code });
+    expect(h.started).toEqual([]);
+  });
+
+  it("new session: another checkout failure is start-failed and starts nothing", async () => {
     h.setCheckoutError("not there");
     const r = await h.fs.connect(HOST_TEAM, {
       kind: "new",
@@ -595,7 +635,7 @@ describe("fix sessions", () => {
       worktree: "",
       brief: "b",
     });
-    expect(r).toEqual({ error: "no-checkout" });
+    expect(r).toEqual({ error: "start-failed" });
     expect(h.started).toEqual([]);
   });
 

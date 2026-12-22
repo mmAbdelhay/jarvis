@@ -334,6 +334,8 @@ describe("createGhPrState", () => {
     title: "Fix sync",
     author: { login: "gaber" },
     headRefName: "fix/sync",
+    headRefOid: "ABCDEF0123456789ABCDEF0123456789ABCDEF01",
+    isCrossRepository: false,
     reviewDecision: "CHANGES_REQUESTED",
     reviews: [
       { author: { login: "me" }, state: "CHANGES_REQUESTED", submittedAt: "2026-12-10T09:40:00Z" },
@@ -364,6 +366,8 @@ describe("createGhPrState", () => {
         title: "Fix sync",
         author: "gaber",
         headRefName: "fix/sync",
+        headRefOid: "abcdef0123456789abcdef0123456789abcdef01",
+        isCrossRepository: false,
         reviewDecision: "CHANGES_REQUESTED",
         reviews: [
           { author: "me", state: "CHANGES_REQUESTED", at: Date.parse("2026-12-10T09:40:00Z") },

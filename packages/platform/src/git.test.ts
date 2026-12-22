@@ -1225,43 +1225,166 @@ describe("createGitWorktrees", () => {
     expect((await simpleGit(repo).status()).isClean()).toBe(true);
   });
 
-  it("checkout uses the main checkout when the branch is already out there", async () => {
-    const { repo, worktrees } = await setup();
-    const out = await worktrees.checkout(repo, "main");
-    expect(out).toEqual({ ok: true, value: { path: repo, branch: "main" } });
-  });
-
-  it("checkout makes a worktree on an existing branch, fetched from origin", async () => {
-    const { repo, root, worktrees } = await setup();
+  /** A repo with `origin` having a PR branch; returns the origin and the branch's head sha. */
+  async function withPrBranch(repo: string, branch = "feat/x") {
     const origin = await makeRepo();
-    await simpleGit(origin).checkoutLocalBranch("feat/x");
+    await simpleGit(origin).checkoutLocalBranch(branch);
     await commitFile(origin, "pr.txt", "p\n");
+    const sha = (await simpleGit(origin).revparse(["HEAD"])).trim();
     await simpleGit(origin).checkout("main");
     await simpleGit(repo).addRemote("origin", origin);
+    return { origin, sha };
+  }
+  const advance = async (origin: string, branch: string, name: string): Promise<string> => {
+    await simpleGit(origin).checkout(branch);
+    await commitFile(origin, name, "n\n");
+    const sha = (await simpleGit(origin).revparse(["HEAD"])).trim();
+    await simpleGit(origin).checkout("main");
+    return sha;
+  };
 
-    const out = await worktrees.checkout(repo, "feat/x");
+  it("checkout uses the main checkout only when it is on the branch at the sha", async () => {
+    const { repo, worktrees } = await setup();
+    const { sha } = await withPrBranch(repo);
+    await simpleGit(repo).fetch("origin");
+    await simpleGit(repo).checkout(["-b", "feat/x", "origin/feat/x"]);
+    expect(await worktrees.checkout(repo, "feat/x", sha)).toEqual({
+      ok: true,
+      value: { path: repo, branch: "feat/x" },
+    });
+  });
+
+  it("checkout makes a worktree on the fetched PR head", async () => {
+    const { repo, root, worktrees } = await setup();
+    const { sha } = await withPrBranch(repo);
+    const out = await worktrees.checkout(repo, "feat/x", sha);
     if (!out.ok) throw new Error(out.error.detail);
     expect(out.value.branch).toBe("feat/x");
-    expect(out.value.path.startsWith(root)).toBe(true);
+    expect(out.value.path.startsWith(await realpath(root))).toBe(true);
     expect(await readCheckedOut(join(out.value.path, "pr.txt"))).toBe("p\n");
   });
 
-  it('checkout refuses "--x"', async () => {
+  it("checkout does not return the main checkout when it is on another commit of main", async () => {
     const { repo, worktrees } = await setup();
-    const out = await worktrees.checkout(repo, "--x");
-    expect(out.ok ? "ok" : out.error.code).toBe("invalid-branch");
+    const { sha } = await withPrBranch(repo, "main2");
+    // The PR claims head name "main" at another sha: refused, not the user's main checkout.
+    const out = await worktrees.checkout(repo, "main", sha);
+    expect(out.ok ? "ok" : out.error.code).toBe("pr-head-mismatch");
   });
 
-  it('checkout refuses "a..b"', async () => {
-    const { repo, worktrees } = await setup();
-    const out = await worktrees.checkout(repo, "a..b");
-    expect(out.ok ? "ok" : out.error.code).toBe("invalid-branch");
+  it("checkout refuses a head whose origin branch is at a different sha", async () => {
+    const { repo, origin, worktrees } = await setup().then(async (x) => ({
+      ...x,
+      ...(await withPrBranch(x.repo)),
+    }));
+    const other = await advance(origin, "feat/x", "later.txt");
+    const stale = "0".repeat(40);
+    const out = await worktrees.checkout(repo, "feat/x", stale);
+    expect(out.ok ? "ok" : out.error.code).toBe("pr-head-mismatch");
+    expect(other).not.toBe(stale);
   });
 
-  it("checkout fails for a branch that exists neither here nor on origin", async () => {
+  it("a second checkout of the same branch reuses the worktree", async () => {
     const { repo, worktrees } = await setup();
-    const out = await worktrees.checkout(repo, "nope");
-    expect(out.ok ? "ok" : out.error.code).toBe("failed");
+    const { sha } = await withPrBranch(repo);
+    const first = await worktrees.checkout(repo, "feat/x", sha);
+    const second = await worktrees.checkout(repo, "feat/x", sha);
+    if (!first.ok || !second.ok) throw new Error("expected both to succeed");
+    expect(second.value.path).toBe(first.value.path);
+  });
+
+  it("branches whose names slugify alike get distinct worktrees", async () => {
+    const { repo, worktrees } = await setup();
+    const { origin, sha } = await withPrBranch(repo, "feat/x");
+    await simpleGit(origin).checkout(["-b", "feat-x", "main"]);
+    await commitFile(origin, "other.txt", "o\n");
+    const sha2 = (await simpleGit(origin).revparse(["HEAD"])).trim();
+    await simpleGit(origin).checkout("main");
+    const a = await worktrees.checkout(repo, "feat/x", sha);
+    const b = await worktrees.checkout(repo, "feat-x", sha2);
+    if (!a.ok || !b.ok) throw new Error("expected both to succeed");
+    expect(a.value.path).not.toBe(b.value.path);
+  });
+
+  it("checkout fast-forwards a stale local branch to the PR head", async () => {
+    const { repo, origin, worktrees } = await setup().then(async (x) => ({
+      ...x,
+      ...(await withPrBranch(x.repo)),
+    }));
+    const first = await worktrees.checkout(
+      repo,
+      "feat/x",
+      (await simpleGit(origin).revparse(["feat/x"])).trim(),
+    );
+    if (!first.ok) throw new Error(first.error.detail);
+    const newer = await advance(origin, "feat/x", "newer.txt");
+    // Reused worktree is clean and behind: moved up.
+    const again = await worktrees.checkout(repo, "feat/x", newer);
+    if (!again.ok) throw new Error(again.error.detail);
+    expect(again.value.path).toBe(first.value.path);
+    expect(await readCheckedOut(join(again.value.path, "newer.txt"))).toBe("n\n");
+  });
+
+  it("checkout fast-forwards a stale local branch that is checked out nowhere", async () => {
+    const { repo, origin, worktrees } = await setup().then(async (x) => ({
+      ...x,
+      ...(await withPrBranch(x.repo)),
+    }));
+    await simpleGit(repo).fetch("origin");
+    await simpleGit(repo).branch(["feat/x", "origin/feat/x"]);
+    const newer = await advance(origin, "feat/x", "newer.txt");
+    const out = await worktrees.checkout(repo, "feat/x", newer);
+    if (!out.ok) throw new Error(out.error.detail);
+    expect((await simpleGit(repo).revparse(["feat/x"])).trim()).toBe(newer);
+  });
+
+  it("checkout refuses a diverged local branch", async () => {
+    const { repo, origin, worktrees } = await setup().then(async (x) => ({
+      ...x,
+      ...(await withPrBranch(x.repo)),
+    }));
+    await simpleGit(repo).fetch("origin");
+    await simpleGit(repo).checkoutBranch("scratch", "origin/feat/x");
+    await commitFile(repo, "mine.txt", "m\n");
+    await simpleGit(repo).branch(["feat/x", "scratch"]);
+    await simpleGit(repo).checkout("main");
+    const newer = await advance(origin, "feat/x", "newer.txt");
+    const out = await worktrees.checkout(repo, "feat/x", newer);
+    expect(out.ok ? "ok" : out.error.code).toBe("branch-diverged");
+  });
+
+  it("checkout refuses a dirty worktree it would have to move", async () => {
+    const { repo, origin, worktrees } = await setup().then(async (x) => ({
+      ...x,
+      ...(await withPrBranch(x.repo)),
+    }));
+    const first = await worktrees.checkout(
+      repo,
+      "feat/x",
+      (await simpleGit(origin).revparse(["feat/x"])).trim(),
+    );
+    if (!first.ok) throw new Error(first.error.detail);
+    await writeFile(join(first.value.path, "pr.txt"), "dirty\n", "utf8");
+    const newer = await advance(origin, "feat/x", "newer.txt");
+    const out = await worktrees.checkout(repo, "feat/x", newer);
+    expect(out.ok ? "ok" : out.error.code).toBe("worktree-dirty");
+  });
+
+  it("checkout: a failed fetch is refused unless the local branch is already at the sha", async () => {
+    const { repo, worktrees } = await setup();
+    const sha = (await simpleGit(repo).revparse(["HEAD"])).trim();
+    // No origin at all: fetch fails.
+    await simpleGit(repo).branch(["feat/y"]);
+    const ok = await worktrees.checkout(repo, "feat/y", sha);
+    expect(ok.ok).toBe(true);
+    const bad = await worktrees.checkout(repo, "feat/z", sha);
+    expect(bad.ok ? "ok" : bad.error.code).toBe("fetch-failed");
+  });
+
+  it.each(["--x", "a..b", "+x", "@{-1}", "a@{1}", ""])("checkout refuses %j", async (name) => {
+    const { repo, worktrees } = await setup();
+    const out = await worktrees.checkout(repo, name, "0".repeat(40));
+    expect(out.ok ? "ok" : out.error.code).toBe("invalid-branch");
   });
 
   it("runs a project configured as a subdirectory in the same subdirectory", async () => {

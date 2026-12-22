@@ -95,7 +95,11 @@ export type GitFailureCode =
   // GitWorktrees' own.
   | "not-a-worktree"
   | "base-dirty"
-  | "worktree-dirty";
+  | "worktree-dirty"
+  // checkout's own: the PR head could not be pinned.
+  | "fetch-failed"
+  | "pr-head-mismatch"
+  | "branch-diverged";
 
 export type GitFailure = { code: GitFailureCode; detail: string };
 
@@ -180,10 +184,13 @@ export interface GitWorktrees {
   /** A new worktree of `repoPath`'s repository on a new branch from HEAD,
    *  named from `label`. */
   create(repoPath: string, label: string): Promise<GitOutcome<GitWorktree>>;
-  /** A worktree on an existing branch (a PR's head), after `git fetch origin <branch>`.
-   *  The main checkout's own path when the branch is already checked out there. A name that
-   *  fails `git check-ref-format --branch` (or starts with `-`) is refused. */
-  checkout(repoPath: string, branch: string): Promise<GitOutcome<GitWorktree>>;
+  /** A worktree on `branch` at exactly `sha` (a PR's head commit), after fetching origin's
+   *  branch. Refused when origin's branch is not at `sha` (`pr-head-mismatch`), when the fetch
+   *  fails and the local branch is not already at `sha` (`fetch-failed`), when the local branch
+   *  cannot fast-forward to `sha` (`branch-diverged`) or is checked out dirty
+   *  (`worktree-dirty`). An existing worktree (or the main checkout) on the branch is reused. A
+   *  name that fails git's ref rules, starts with `-` or `+`, or holds `@{` is `invalid-branch`. */
+  checkout(repoPath: string, branch: string, sha: string): Promise<GitOutcome<GitWorktree>>;
   /** What `path` is a worktree of — null when it is a main checkout (or no
    *  repository's at all, which is the same "nothing to merge back"). */
   info(path: string): Promise<GitOutcome<GitWorktreeInfo | null>>;

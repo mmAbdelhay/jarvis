@@ -10,6 +10,7 @@ import { chmod, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { type AgentConfig, normalizeLogin, type Session, sessionLabel } from "@jarvis/core";
 import type { CollabStore, FixRoomRow } from "@jarvis/platform";
+import { FIX_BRIEFS } from "../messages.js";
 import { constantTimeEqual, titleOf } from "./fix-rooms.js";
 import type { FixGuard } from "./fix-guard.js";
 import type { RoomsHost } from "./rooms-host.js";
@@ -27,7 +28,23 @@ export type ConnectError =
   | "no-checkout"
   | "start-failed"
   | "kill-timeout"
-  | "cancelled";
+  | "cancelled"
+  // The PR head could not be checked out as it is on GitHub.
+  | "fork-pr"
+  | "pr-head-unknown"
+  | "pr-head-mismatch"
+  | "branch-diverged"
+  | "worktree-dirty"
+  | "fetch-failed"
+  | "invalid-branch";
+
+const CHECKOUT_ERRORS: readonly ConnectError[] = [
+  "pr-head-mismatch",
+  "branch-diverged",
+  "worktree-dirty",
+  "fetch-failed",
+  "invalid-branch",
+];
 
 export type ConnectResult =
   | { sessionId: string; phase: "started" | "waiting-idle" | "waiting-exit" }
@@ -103,9 +120,13 @@ export type FixSessionsDeps = {
   project(projectKey: string): Promise<{ name: string; path: string } | undefined>;
   /** Our own login. */
   self(): string | undefined;
-  /** A worktree of the project on the PR's head branch (Jarvis's own git, with the user's normal
+  /** A worktree of the project on the PR's head branch at exactly the PR's head commit (Jarvis's own git, with the user's normal
    *  credentials — the fix session itself gets none). */
-  checkout(projectPath: string, branch: string): Promise<{ path: string } | { error: string }>;
+  checkout(
+    projectPath: string,
+    branch: string,
+    sha: string,
+  ): Promise<{ path: string } | { error: string }>;
   /** `~/.config/jarvis/fix-rooms`. */
   dir: string;
   platform: "darwin" | "linux" | "win32";
@@ -198,25 +219,10 @@ const readGitGlobal = (): Promise<string> =>
     );
   });
 
-const BRIEFS = {
-  en: {
-    author: (t: string) =>
-      `Read the findings in room "${t}". Claim one at a time, fix it, run the tests, commit locally, then mark it done and request a push. Never push yourself: Jarvis pushes after the author approves.`,
-    reviewer: (t: string) =>
-      `File each finding in room "${t}" as a task: title, file:line, and why. When the room says a commit was pushed, re-check the done tasks and confirm each, or reopen it with a reason. Mark a task blocked with a reason ("needs human") if you disagree or need a person.`,
-  },
-  ar: {
-    author: (t: string) =>
-      `اقرأ الملاحظات في الغرفة "${t}". استلم ملاحظة واحدة كل مرة، وأصلحها، وشغّل الاختبارات، واعمل commit محلياً، ثم علّمها منجزة واطلب push. لا تعمل push بنفسك أبداً: Jarvis يدفع بعد موافقة صاحب الـ PR.`,
-    reviewer: (t: string) =>
-      `سجّل كل ملاحظة في الغرفة "${t}" كمهمة: العنوان، الملف:السطر، والسبب. عندما تقول الغرفة إن commit قد دُفع، أعد فحص المهام المنجزة وأكّد كل واحدة، أو أعد فتحها مع السبب. علّم المهمة كمحجوبة مع السبب ("تحتاج إنساناً") إذا لم توافق أو احتجت إلى شخص.`,
-  },
-} as const;
-
 /** The first message a fix-room session gets: the author side fixes and asks for pushes, the
  *  reviewer side files findings and re-checks. */
 export function fixBrief(side: "author" | "reviewer", title: string, lang: "en" | "ar"): string {
-  return BRIEFS[lang][side](title);
+  return FIX_BRIEFS[lang][side](title);
 }
 
 function defaultBrief(room: FixRoomRow, author: boolean, lang: "en" | "ar"): string {
@@ -551,15 +557,24 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
     }
   }
 
-  /** The PR's head branch from the stored `gh pr view` snapshot, or "" when not known. */
-  const headBranchOf = (room: FixRoomRow): string => {
+  /** The PR's head from the stored `gh pr view` snapshot ("" when not known). */
+  const headOf = (room: FixRoomRow): { branch: string; sha: string; fork: boolean } => {
+    const none = { branch: "", sha: "", fork: false };
     const json = store.prThread(room.conv, room.root)?.gh ?? "";
-    if (json === "") return "";
+    if (json === "") return none;
     try {
-      const v = (JSON.parse(json) as { headRefName?: unknown }).headRefName;
-      return typeof v === "string" ? v : "";
+      const v = JSON.parse(json) as {
+        headRefName?: unknown;
+        headRefOid?: unknown;
+        isCrossRepository?: unknown;
+      };
+      return {
+        branch: typeof v.headRefName === "string" ? v.headRefName : "",
+        sha: typeof v.headRefOid === "string" ? v.headRefOid : "",
+        fork: v.isCrossRepository === true,
+      };
     } catch {
-      return "";
+      return none;
     }
   };
 
@@ -708,13 +723,18 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
     if (!isClaude(agent)) return { error: "not-claude" };
     const project = await deps.project(a.room.projectKey);
     if (project === undefined) return { error: "no-checkout" };
-    // The PR's head branch, in a worktree of its own unless the user chose another branch.
-    const worktree = t.worktree.trim() === "" ? headBranchOf(a.room) : t.worktree.trim();
-    if (worktree === "") return { error: "no-checkout" };
-    const tree = await deps.checkout(project.path, worktree);
+    // The PR's head branch at its head commit, in a worktree of its own. A fork's branch name is
+    // not origin's, and a branch other than the head is not the PR.
+    const head = headOf(a.room);
+    if (head.fork) return { error: "fork-pr" };
+    if (head.branch === "" || head.sha === "") return { error: "pr-head-unknown" };
+    const wanted = t.worktree.trim();
+    if (wanted !== "" && wanted !== head.branch) return { error: "pr-head-mismatch" };
+    const tree = await deps.checkout(project.path, head.branch, head.sha);
     if ("error" in tree) {
       log(`checkout: ${tree.error}`);
-      return { error: "no-checkout" };
+      const code = CHECKOUT_ERRORS.find((c) => c === tree.error);
+      return { error: code ?? "start-failed" };
     }
     const id = newId();
     const err = await startInto(a, id, {
@@ -764,7 +784,7 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
       return {
         sessions,
         accounts,
-        defaultWorktree: room === undefined ? "" : headBranchOf(room),
+        defaultWorktree: room === undefined ? "" : headOf(room).branch,
         brief: room === undefined ? "" : defaultBrief(room, isAuthor(room), lang()),
       };
     },
