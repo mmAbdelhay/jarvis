@@ -4,7 +4,7 @@ import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { chatPreview } from "@jarvis/core";
+import { chatPreview, parseRoomMarker } from "@jarvis/core";
 import { startNodeRendezvous } from "@jarvis/rendezvous/node";
 import { afterEach, describe, expect, it } from "vitest";
 import type { TableChannel } from "../dispatch.js";
@@ -142,12 +142,12 @@ function withDb<T>(home: string, fn: (db: DatabaseSync) => T): T {
   }
 }
 
-/** Raw text of every room marker (a reply whose second line starts `jarvis-room-`). */
+/** Raw text of every message that carries a machine marker line anywhere (any line). */
 function markerTexts(home: string): string[] {
   return withDb(home, (db) =>
     (db.prepare("SELECT text FROM messages ORDER BY seq").all() as { text: string }[])
       .map((r) => r.text)
-      .filter((t) => t.trim().split("\n")[1]?.startsWith("jarvis-room-") === true),
+      .filter((t) => t.split("\n").some((l) => MARKER_LINE_RE.test(l))),
   );
 }
 const markersOf = (home: string, kind: string): number =>
@@ -339,6 +339,16 @@ describe.skipIf(WINDOWS)("PR fix room, three daemons over a real rendezvous and 
           .roomId,
     );
     expect(roomId).toMatch(/^[0-9a-f]{32}$/);
+    // Carol was never offered the room: no row, and her join stops locally.
+    expect(
+      withDb(home("carol"), (db) =>
+        db.prepare("SELECT team FROM fix_rooms WHERE team = ?").get(team),
+      ),
+    ).toBeUndefined();
+    expect(await invoke("carol", "fixroom:join", { team })).toEqual({
+      ok: false,
+      reason: "closed",
+    });
     // The offer a chosen member records on receiving the marker is injected for Carol, so her
     // `fix-join` goes out directly.
     withDb(home("carol"), (db) =>
@@ -361,19 +371,28 @@ describe.skipIf(WINDOWS)("PR fix room, three daemons over a real rendezvous and 
       async () => (await servers(cfgDirs["carol"] as string))[`rooms-${PROJECT_TEAM}-alice`],
       (s) => s !== undefined,
     );
-    const carolPort = Number(new URL(carolProxy?.url as string).port);
-    const answer = await upgradeAnswer(carolPort, bearer(carolProxy), team);
-    expect(answer).not.toContain("101");
-    // The host resets the stream before a byte comes back; the proxy says it was refused.
-    expect(answer).toMatch(/^HTTP\/1\.1 (403|503) /);
-
-    // 5. Bob's agent session: a stored row that stands in for a guard that checked in. It posts
-    // three findings through Bob's proxy with its per-session bearer.
     await invoke("bob", "rooms:join", { projectKey: KEY, host: "alice" });
     const bobProxy = await until(
       async () => (await servers(cfgDirs["bob"] as string))[`rooms-${PROJECT_TEAM}-alice`],
       (s) => s !== undefined,
     );
+    const carolPort = Number(new URL(carolProxy?.url as string).port);
+    const answer = await upgradeAnswer(carolPort, bearer(carolProxy), team);
+    expect(answer).not.toContain("101");
+    // The host resets the stream before a byte comes back; the proxy says it was refused.
+    expect(answer).toMatch(/^HTTP\/1\.1 (403|503) /);
+    // Positive control: the same upgrade through Bob's proxy (he is chosen) is not refused, so
+    // Carol's refusal is about membership and not a broken tunnel.
+    const bobAnswer = await upgradeAnswer(
+      Number(new URL(bobProxy?.url as string).port),
+      bearer(bobProxy),
+      team,
+    );
+    expect(bobAnswer).toMatch(/^HTTP\/1\.1 /);
+    expect(bobAnswer).not.toMatch(/^HTTP\/1\.1 (403|503) /);
+
+    // 5. Bob's agent session: a stored row that stands in for a guard that checked in. It posts
+    // three findings through Bob's proxy with its per-session bearer.
     const proxyUrl = bobProxy?.url as string;
     const sessionId = randomBytes(8).toString("hex");
     const sessionToken = randomBytes(32).toString("hex");
@@ -461,9 +480,16 @@ describe.skipIf(WINDOWS)("PR fix room, three daemons over a real rendezvous and 
         ),
       ).toBe(1);
     }
-    await new Promise((resolve) => setTimeout(resolve, 5_000));
-    expect(markersOf(home("alice"), "task")).toBe(1);
-    expect(markersOf(home("bob"), "task")).toBe(1);
+    // The one marker covers both changes (a split would put the second after the 15 s window).
+    for (const login of ["alice", "bob"]) {
+      const text = markerTexts(home(login)).find((t) => t.includes("\njarvis-room-task:"));
+      const parsed = parseRoomMarker(text as string);
+      expect(parsed?.kind).toBe("task");
+      expect(parsed?.kind === "task" ? parsed.changes.map((c) => [c.n, c.to]) : []).toEqual([
+        [1, "claimed"],
+        [2, "claimed"],
+      ]);
+    }
     expect((await activity("alice")).length).toBe(before.alice);
     expect((await activity("bob")).length).toBe(before.bob);
     for (const login of ["alice", "bob"]) {
@@ -517,6 +543,7 @@ describe.skipIf(WINDOWS)("PR fix room, three daemons over a real rendezvous and 
       for (const text of texts) {
         const lines = text.trim().split("\n");
         expect(lines).toHaveLength(2);
+        expect(lines[0]).not.toMatch(MARKER_LINE_RE);
         expect(chatPreview(text)).toBe(lines[0]);
         expect(lines[1]).toMatch(MARKER_LINE_RE);
       }
