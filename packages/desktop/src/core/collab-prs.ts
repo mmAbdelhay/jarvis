@@ -74,6 +74,8 @@ export type PrsDeps = {
      *  an unread thread reply, so the phone already counts it once. */
     by?: string;
   }): void;
+  /** A thread's derived status changed (the fix-room service closes its room on merged/closed). */
+  onStatus?(conv: string, root: string, status: PrStatus): void;
   log?(line: string): void;
 };
 
@@ -219,6 +221,13 @@ export function createPrsService(deps: PrsDeps): PrsService {
     if (!changed) return false;
     store.putPrThread(next);
     deps.push({ conv });
+    if (next.status !== row.status) {
+      try {
+        deps.onStatus?.(conv, root, next.status as PrStatus);
+      } catch (e) {
+        deps.log?.(`pr threads: status hook: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
     if (
       next.mode === "tracking" &&
       row.turn !== "me" &&
