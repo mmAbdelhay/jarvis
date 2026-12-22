@@ -1047,6 +1047,8 @@ export function createThread(ctx: Ctx): PeopleThread {
       openRoom: (room) =>
         openFixRoomPanel(ctx.api, {
           team: room.team,
+          conv: convId() ?? "",
+          root: m.id,
           view: () => s.messages.find((x) => x.id === m.id)?.pr?.fixRoom,
           me: selfLogin(),
           fail: ctx.fail,

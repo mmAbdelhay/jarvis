@@ -13,6 +13,7 @@ import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { icon } from "./collab-icons.js";
 import { formatClock, onChatPrefsChange } from "./chat-prefs.js";
 import { watchContacts } from "./collab-contacts.js";
+import { noteFixConnect } from "./fix-room-dialogs.js";
 import { createList } from "./people-list.js";
 import { createProfile } from "./people-profile.js";
 import {
@@ -367,9 +368,11 @@ export function mountPeopleView(
   // (its push line and the room's header come from the thread), and a failed connect says why.
   api.onFixroom?.((update) => {
     void ctx.loadThread();
-    const failed = update.connect?.error;
-    if (failed !== undefined) {
-      ctx.fail(MESSAGES.fixRoomUi(PRIMARY_LANGUAGE).connectError(failed));
+    const c = update.connect;
+    if (c === undefined) return;
+    // A picker still waiting on this session shows the result itself; otherwise say it here.
+    if (!noteFixConnect(c) && c.error !== undefined) {
+      ctx.fail(MESSAGES.fixRoomUi(PRIMARY_LANGUAGE).connectError(c.error));
     }
   });
   // Read-only shares: subscribed once; open viewers re-read their text on every push.

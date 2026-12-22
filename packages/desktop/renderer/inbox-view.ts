@@ -8,9 +8,10 @@
 // and are left out.
 import type { CollabUpdate } from "../src/core/collab-service.js";
 import type { WorkBody, WorkCard } from "../src/core/collab-work.js";
+import type { PushRequest } from "../src/core/fix-push.js";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
-import { pushRequestCard } from "./fix-room-dialogs.js";
+import { pushRequestCard, pushWasDecided } from "./fix-room-dialogs.js";
 import { REASONS, cleanText } from "./collab-text.js";
 import { icon } from "./collab-icons.js";
 import { createModal, rebuildKeepFocus } from "./collab-modal.js";
@@ -96,6 +97,16 @@ export function mountInbox(api: InboxApi, opts: InboxOpts = {}): Inbox {
         ),
       );
     });
+  /** The waiting pushes; one decided here that has left the list stays, with its answer. */
+  const setPushes = (next: readonly PushRequest[]): void => {
+    const gone = (data.pushes ?? []).filter(
+      (p) => !next.some((n) => n.id === p.id) && pushWasDecided(p.id),
+    );
+    const settled = [...gone, ...(data.settledPushes ?? [])]
+      .filter((p) => !next.some((n) => n.id === p.id))
+      .slice(0, 5);
+    data = { ...data, pushes: next, settledPushes: settled };
+  };
   const readDismissed = (): Promise<void> =>
     keep(api.inboxDismissedCalls?.() ?? Promise.resolve([]), (v) => {
       data = { ...data, dismissed: v };
@@ -131,6 +142,7 @@ export function mountInbox(api: InboxApi, opts: InboxOpts = {}): Inbox {
     dialog: panel,
     hostKey: "inbox",
     onClose: () => {
+      data = { ...data, settledPushes: [] };
       bell()?.setAttribute("aria-pressed", "false");
       document.removeEventListener("keydown", onKey);
       document.removeEventListener("click", onNavClick, true);
@@ -187,9 +199,7 @@ export function mountInbox(api: InboxApi, opts: InboxOpts = {}): Inbox {
       }),
       readDismissed(),
       readNames(),
-      keep(api.fixroomPending?.() ?? Promise.resolve([]), (v) => {
-        data = { ...data, pushes: v };
-      }),
+      keep(api.fixroomPending?.() ?? Promise.resolve([]), setPushes),
     ]);
     render();
   }
@@ -209,7 +219,7 @@ export function mountInbox(api: InboxApi, opts: InboxOpts = {}): Inbox {
     render();
   });
   api.onFixroom?.((u) => {
-    data = { ...data, pushes: u.pending };
+    setPushes(u.pending);
     render();
   });
   api.onCall((event) => {

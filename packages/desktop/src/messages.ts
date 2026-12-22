@@ -4711,6 +4711,7 @@ export const MESSAGES = {
           ? `فصل ${agent}؟ يُسحب وصول الجلسة إلى الغرفة وتستمر الجلسة بدونها.`
           : `Disconnect ${agent}? It loses its access to the room; the session keeps running without it.`,
       noAgents: ar ? "لا وكيل متصل" : "No agent connected",
+      changeFailed: ar ? "تعذّر تغيير الغرفة" : "Could not change the room",
       findings: ar ? "الملاحظات" : "Findings",
       privateLine: (n: number, hosted: boolean): string =>
         ar

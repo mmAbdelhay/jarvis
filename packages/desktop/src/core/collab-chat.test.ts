@@ -1711,6 +1711,8 @@ describe("collab-chat: fix-room markers", () => {
       text: expect.not.stringContaining("jarvis-room-"),
     });
     expect(view.find((m) => m.id === loud.id)?.roomMarker).toEqual({ kind: "done", quiet: false });
+    // The quiet line is no unread reply: only the milestone counts on the thread.
+    expect(view.find((m) => m.id === root.id)?.threadUnread).toBe(1);
   });
 
   it("a push marker carries the request id its buttons match against", async () => {

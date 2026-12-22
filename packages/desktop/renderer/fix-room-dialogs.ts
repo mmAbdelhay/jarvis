@@ -43,9 +43,9 @@ const PANEL_POLL_MS = 5_000;
 type Sheet = { body: HTMLElement; foot: HTMLElement; close(): void };
 
 /** A modal sheet over the window: Esc closes, Tab stays inside, a click on the scrim closes. */
-function makeSheet(title: string, className = ""): Sheet {
+function makeSheet(title: string, className: string, onClose?: () => void): Sheet {
   const host = el("div", "fixroom-scrim");
-  const dialog = el("div", `fixroom-dialog ${className}`.trim());
+  const dialog = el("div", `fixroom-dialog ${className}`);
   dialog.setAttribute("aria-label", title);
   const heading = el("h4", "fixroom-title");
   heading.dir = "auto";
@@ -55,7 +55,15 @@ function makeSheet(title: string, className = ""): Sheet {
   dialog.append(heading, body, foot);
   host.append(dialog);
   document.body.append(host);
-  const modal = createModal({ host, dialog, hostKey: "fixroom", onClose: () => host.remove() });
+  const modal = createModal({
+    host,
+    dialog,
+    hostKey: className,
+    onClose: () => {
+      host.remove();
+      onClose?.();
+    },
+  });
   host.addEventListener("mousedown", (e) => {
     if (e.target === host) modal.hide();
   });
@@ -218,6 +226,21 @@ export function openFixRoomDialog(api: FixApi, o: OpenDialogOpts): void {
 
 // ---- the connect picker ------------------------------------------------------------------------
 
+/** Pickers waiting for a restart-into-room to finish, by session id. */
+const connectWaiters = new Map<string, (error: string | undefined) => void>();
+
+/**
+ * A `fixroom:update` connect result: hands it to the picker waiting for that session and says
+ * whether one did (so the caller shows an error itself only when none was).
+ */
+export function noteFixConnect(c: { sessionId: string; error?: string }): boolean {
+  const waiter = connectWaiters.get(c.sessionId);
+  if (waiter === undefined) return false;
+  connectWaiters.delete(c.sessionId);
+  waiter(c.error);
+  return true;
+}
+
 export type PickerOpts = {
   team: string;
   /** The room's name, for the title. */
@@ -230,7 +253,10 @@ export type PickerOpts = {
 /** "Connect an agent to <room>": one existing session (restarted into the room) or a new one. */
 export function openConnectPicker(api: FixApi, o: PickerOpts): void {
   const t = T();
-  const sheet = makeSheet(t.pickerTitle(cleanText(o.title, 80)), "fixroom-picker");
+  let waitingOn: string | undefined;
+  const sheet = makeSheet(t.pickerTitle(cleanText(o.title, 80)), "fixroom-picker", () => {
+    if (waitingOn !== undefined) connectWaiters.delete(waitingOn);
+  });
   sheet.body.append(el("div", "fixroom-sub", t.pickerSub));
   const status = el("div", "fixroom-status");
   status.setAttribute("role", "status");
@@ -387,6 +413,16 @@ export function openConnectPicker(api: FixApi, o: PickerOpts): void {
         return;
       }
       status.textContent = res.phase === "waiting-idle" ? t.phaseWaitingIdle : t.phaseWaitingExit;
+      // The restart happens later: its result closes this sheet or says why it did not work.
+      waitingOn = res.sessionId;
+      connectWaiters.set(res.sessionId, (error) => {
+        if (error === undefined) {
+          sheet.close();
+          return;
+        }
+        status.textContent = t.connectError(error);
+        goBtn.disabled = false;
+      });
     } catch {
       status.textContent = t.connectError("start-failed");
       goBtn.disabled = false;
@@ -409,6 +445,45 @@ export type PushCardOpts = {
   onDecided(): void;
 };
 
+type PushOutcome =
+  | { state: "busy" }
+  /** `retry`: a push GitHub refused or that failed can be asked again; the rest is final. */
+  | { state: "done" | "bad"; text: string; retry: boolean };
+
+/** What became of each request, kept outside the cards: a list that is drawn again while the push
+ *  runs (the pending list changes at once) must still show the answer when it arrives. */
+const outcomes = new Map<string, PushOutcome>();
+const OUTCOMES_KEPT = 50;
+const appliers = new WeakMap<HTMLElement, (o: PushOutcome | undefined) => void>();
+
+function setOutcome(id: string, o: PushOutcome): void {
+  outcomes.delete(id);
+  outcomes.set(id, o);
+  for (const k of outcomes.keys()) {
+    if (outcomes.size <= OUTCOMES_KEPT) break;
+    outcomes.delete(k);
+  }
+  for (const c of document.querySelectorAll<HTMLElement>(".fixroom-push")) {
+    if (c.dataset["push"] === id) appliers.get(c)?.(o);
+  }
+}
+
+/** Whether a request was ever decided from this window (its card should outlive the waiting list). */
+export function pushWasDecided(id: string): boolean {
+  return outcomes.has(id);
+}
+
+/** Forgets every answer (tests). */
+export function forgetPushOutcomes(): void {
+  outcomes.clear();
+}
+
+/** The answer line of a request that is no longer waiting, for a thread line to keep showing. */
+export function pushOutcomeText(id: string): string | undefined {
+  const o = outcomes.get(id);
+  return o === undefined || o.state === "busy" ? undefined : o.text;
+}
+
 /** One request, as buttons: Push (Jarvis pushes now) / Not yet. `line` is what is being asked;
  *  `head` is the commit the request names, shown shortened once it is pushed. */
 export function pushDecisionCard(
@@ -430,41 +505,45 @@ export function pushDecisionCard(
   const no = button(t.notYet, () => decide(false), "people-btn fixroom-push-no");
   acts.append(go, no);
   card.append(title, sub, acts, note);
-  // After a final answer the buttons go away: the card says what happened.
-  const settle = (text: string): void => {
-    acts.remove();
-    sub.remove();
-    note.textContent = text;
-    note.className = "fixroom-push-note fixroom-push-note--done";
+  // Draws the stored state: the buttons go away after a final answer and the card says what happened.
+  const apply = (out: PushOutcome | undefined): void => {
+    const waiting = out?.state === "busy";
+    go.disabled = waiting;
+    no.disabled = waiting;
+    if (out === undefined || out.state === "busy") {
+      note.textContent = "";
+      return;
+    }
+    note.textContent = out.text;
+    note.className = `fixroom-push-note fixroom-push-note--${out.state}`;
+    if (!out.retry) {
+      acts.remove();
+      sub.remove();
+    }
   };
-  let busy = false;
+  appliers.set(card, apply);
+  apply(outcomes.get(p.id));
   const decide = (push: boolean): void => {
-    if (busy) return;
-    busy = true;
-    go.disabled = true;
-    no.disabled = true;
+    if (outcomes.get(p.id)?.state === "busy") return;
+    setOutcome(p.id, { state: "busy" });
     api.fixroomDecidePush({ id: p.id, push }).then(
       (res) => {
-        busy = false;
-        o.onDecided();
         if ("ok" in res) {
-          settle(push ? t.pushedLine((p.head ?? "").slice(0, 7)) : t.heldLine);
-          return;
+          const text = push ? t.pushedLine((p.head ?? "").slice(0, 7)) : t.heldLine;
+          setOutcome(p.id, { state: "done", text, retry: false });
+        } else {
+          const text = t.pushError(res.error);
+          const retry = res.error === "rejected" || res.error === "failed";
+          setOutcome(p.id, { state: "bad", text, retry });
+          o.fail(text);
         }
-        const text = t.pushError(res.error);
-        // A push GitHub refused or that failed can be tried again; the rest is final.
-        if (res.error === "rejected" || res.error === "failed") {
-          go.disabled = false;
-          no.disabled = false;
-          note.textContent = text;
-          note.className = "fixroom-push-note fixroom-push-note--bad";
-        } else settle(text);
+        o.onDecided();
       },
       () => {
-        busy = false;
-        go.disabled = false;
-        no.disabled = false;
-        o.fail(t.pushError("failed"));
+        const text = t.pushError("failed");
+        setOutcome(p.id, { state: "bad", text, retry: true });
+        o.fail(text);
+        o.onDecided();
       },
     );
   };
@@ -497,6 +576,9 @@ export function pushRequestCard(
 
 export type PanelOpts = {
   team: string;
+  /** The PR thread's conversation and first message: who could still be added is asked there. */
+  conv: string;
+  root: string;
   /** The room as the People view last drew it (undefined: it went away). */
   view(): FixRoomView | undefined;
   /** My login, to tell my posts from the others. */
@@ -527,7 +609,8 @@ export function openFixRoomPanel(api: FixApi, o: PanelOpts): void {
   sheet.body.append(head, findings, stream, composer);
   sheet.foot.append(button(t.close, sheet.close));
 
-  let contacts: string[] = [];
+  /** People the host could still add (a member of the chat with agent-chat on the project). */
+  let candidates: string[] = [];
   let messages: Awaited<ReturnType<FixApi["roomsMessages"]>>["messages"] = [];
   let tasks: Awaited<ReturnType<FixApi["roomsTasks"]>>["tasks"] = [];
   let people: Awaited<ReturnType<FixApi["roomsMessages"]>>["people"] = [];
@@ -538,7 +621,7 @@ export function openFixRoomPanel(api: FixApi, o: PanelOpts): void {
         o.changed();
         paint();
       },
-      () => o.fail(t.connectError("open-failed")),
+      () => o.fail(t.changeFailed),
     );
   };
 
@@ -551,8 +634,9 @@ export function openFixRoomPanel(api: FixApi, o: PanelOpts): void {
     }
     head.replaceChildren(
       fixRoomHeader(view, {
-        candidates: contacts.filter((c) => c !== view.host && !view.members.includes(c)),
-        setMembers: (members) => run(api.fixroomSetMembers({ team: o.team, members })),
+        candidates: candidates.filter((c) => c !== view.host && !view.members.includes(c)),
+        setMembers: (members) =>
+          run(api.fixroomSetMembers({ team: o.team, members }).then(readCandidates)),
         disconnect: (sessionId) => run(api.fixroomDisconnect({ sessionId })),
         connectAgent: () =>
           openConnectPicker(api, {
@@ -641,13 +725,18 @@ export function openFixRoomPanel(api: FixApi, o: PanelOpts): void {
   });
 
   paint();
-  api.collabContacts().then(
-    (list) => {
-      contacts = list.filter((c) => c.state === "active").map((c) => c.login);
-      paint();
-    },
-    () => undefined,
-  );
+  const readCandidates = (): void => {
+    if (first?.hosted !== true) return;
+    api.fixroomOpenOptions({ conv: o.conv, root: o.root }).then(
+      (res) => {
+        if ("error" in res) return;
+        candidates = res.members.filter((m) => m.role === "ok").map((m) => m.login);
+        paint();
+      },
+      () => undefined,
+    );
+  };
+  readCandidates();
   read().catch(() => {
     err.textContent = t.readFailed;
   });

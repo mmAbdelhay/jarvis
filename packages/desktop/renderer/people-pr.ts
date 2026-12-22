@@ -8,7 +8,7 @@ import type { FixRoomView } from "../src/core/fix-rooms.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { cleanText } from "./collab-text.js";
 import { bdi } from "./collab-ui.js";
-import { type FixApi, pushDecisionCard } from "./fix-room-dialogs.js";
+import { type FixApi, pushDecisionCard, pushOutcomeText } from "./fix-room-dialogs.js";
 import { T, at, clock, el } from "./people-shared.js";
 import { taskLineRow } from "./people-task.js";
 
@@ -88,7 +88,11 @@ export function prRoomOffer(pr: PrView, actions: PrActions): HTMLElement | undef
   text.append(
     el("b", undefined, t.offerTitle),
     " ",
-    t.offerLine(`@${cleanText(room.host, 39)}`, room.members.length),
+    t.offerLine(
+      `@${cleanText(room.host, 39)}`,
+      // The members the host chose, plus the host.
+      room.members.filter((m) => m !== room.host).length + 1,
+    ),
   );
   box.append(
     text,
@@ -288,6 +292,11 @@ export function roomMarkerRow(o: RoomMarkerOpts): HTMLElement {
   }
   row.append(el("span", "room-mark-when mono", clock(o.at)));
   const pending = o.room?.pendingPush;
+  const answered = o.pushId === undefined ? undefined : pushOutcomeText(o.pushId);
+  if (o.kind === "push" && answered !== undefined && pending?.id !== o.pushId) {
+    row.append(el("div", "fixroom-push-note fixroom-push-note--done", answered));
+    row.classList.add("room-mark--stack");
+  }
   if (
     o.kind === "push" &&
     o.pushId !== undefined &&

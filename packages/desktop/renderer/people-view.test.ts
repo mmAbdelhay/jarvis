@@ -3080,9 +3080,36 @@ describe("people view: PR review threads", () => {
       const quiet = root.querySelector('.chat-side [data-id="r1"]') as HTMLElement;
       expect(quiet.classList.contains("task-line")).toBe(true);
       expect(quiet.classList.contains("is-loud")).toBe(false);
-      expect(quiet.querySelector(".chat-thread-udot, .unread-dot, .people-unread")).toBeNull();
+      expect(quiet.querySelector(".chat-unread-line, .chat-thread-udot")).toBeNull();
       const loud = root.querySelector('.chat-side [data-id="r2"]') as HTMLElement;
       expect(loud.classList.contains("room-mark")).toBe(true);
+    });
+
+    it("a routine room line never anchors the unread line", async () => {
+      // Their thread's first message is not loaded, so the replies show in the main feed.
+      const { root } = await open([
+        msg("a1", { text: "hello" }),
+        msg("q1", {
+          thread: "gone",
+          at: NOW + 1,
+          unread: true,
+          text: "#1 done",
+          roomMarker: { kind: "task", quiet: true },
+        }),
+      ]);
+      expect(root.querySelector(".chat-unread-line")).toBeNull();
+      document.body.innerHTML = '<div id="view-people"><div id="people-root"></div></div>';
+      const loud = await open([
+        msg("a1", { text: "hello" }),
+        msg("l1", {
+          thread: "gone",
+          at: NOW + 1,
+          unread: true,
+          text: "filed",
+          roomMarker: { kind: "filed", quiet: false },
+        }),
+      ]);
+      expect(loud.root.querySelector(".chat-unread-line")).not.toBeNull();
     });
 
     it("the done line offers Fixed · re-review, and only pressing it sets the state", async () => {

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mountAddPerson } from "./add-person.js";
+import { forgetPushOutcomes } from "./fix-room-dialogs.js";
 import { type Inbox, type InboxApi, mountInbox, wireInboxChord } from "./inbox-view.js";
 import { showView } from "./views.js";
 
@@ -857,6 +858,7 @@ describe("Inbox request cards (Handle it as)", () => {
 });
 
 describe("Inbox: fix-room push requests", () => {
+  beforeEach(() => forgetPushOutcomes());
   const push = {
     id: "pushreq1",
     team: "j-0123456789ab",
@@ -901,6 +903,41 @@ describe("Inbox: fix-room push requests", () => {
     await flush();
     expect(api.fixroomDecidePush).toHaveBeenCalledWith({ id: "pushreq1", push: true });
     expect(card.textContent).toContain("Pushed c04e8aa · re-check asked");
+  });
+
+  it("still shows the answer when the list empties while Jarvis pushes", async () => {
+    forgetPushOutcomes();
+    const b = build();
+    let onUpdate: ((u: unknown) => void) | undefined;
+    let settle: (v: unknown) => void = () => undefined;
+    const api = {
+      ...b.api,
+      fixroomPending: vi.fn(async () => [push]),
+      fixroomDecidePush: vi.fn(
+        () =>
+          new Promise((resolve) => {
+            settle = resolve;
+          }),
+      ),
+      onFixroom: vi.fn((cb: (u: unknown) => void) => {
+        onUpdate = cb;
+      }),
+    };
+    const inbox = mountInbox(api as unknown as InboxApi);
+    opened.push(inbox);
+    await flush();
+    inbox.open();
+    await flush();
+    (document.querySelector(".fixroom-push-go") as HTMLButtonElement).click();
+    // Jarvis announces the change before the push has run: the request leaves the waiting list.
+    onUpdate?.({ pending: [] });
+    await flush();
+    settle({ error: "rejected", reason: "remote: x" });
+    await flush();
+    expect(document.querySelector(".inbox-sheet")?.textContent).toContain(
+      "GitHub refused the push (someone pushed first?)",
+    );
+    expect(document.querySelector(".inbox-sheet")?.textContent).not.toContain("remote: x");
   });
 
   it("drops the request when the pending list empties", async () => {

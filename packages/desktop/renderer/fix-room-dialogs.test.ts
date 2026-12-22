@@ -3,8 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MESSAGES } from "../src/messages.js";
 import {
   type FixApi,
+  forgetPushOutcomes,
+  noteFixConnect,
   openConnectPicker,
   openFixRoomDialog,
+  openFixRoomPanel,
+  pushOutcomeText,
   pushRequestCard,
 } from "./fix-room-dialogs.js";
 
@@ -74,6 +78,7 @@ const T = MESSAGES.fixRoomUi("en");
 
 beforeEach(() => {
   document.body.innerHTML = "";
+  forgetPushOutcomes();
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -361,5 +366,173 @@ describe("push request card", () => {
     await flush();
     expect(api.fixroomDecidePush).toHaveBeenCalledWith({ id: "r".repeat(8), push: false });
     expect(card.textContent).not.toContain("Pushed");
+  });
+});
+
+describe("push outcomes survive a redraw", () => {
+  const req = {
+    id: "slowpush1",
+    agent: "you-agent",
+    branch: "fix/a",
+    head: "c04e8aa1234567890",
+    commits: 2,
+    tasks: [1],
+  };
+  const slow = () => {
+    let settle: (v: unknown) => void = () => undefined;
+    const api = build({
+      fixroomDecidePush: vi.fn(
+        () =>
+          new Promise((resolve) => {
+            settle = resolve;
+          }),
+      ),
+    });
+    return { api, settle: (v: unknown) => settle(v) };
+  };
+
+  it("shows Pushed … on the redrawn card when the answer comes after the list changed", async () => {
+    const { api, settle } = slow();
+    const fail = vi.fn();
+    const first = pushRequestCard(api, req, { fail, onDecided: vi.fn() });
+    document.body.append(first);
+    (first.querySelector(".fixroom-push-go") as HTMLButtonElement).click();
+    // The pending list changed while Jarvis pushes: the card is drawn again from scratch.
+    first.remove();
+    const again = pushRequestCard(api, req, { fail, onDecided: vi.fn() });
+    document.body.append(again);
+    expect((again.querySelector(".fixroom-push-go") as HTMLButtonElement).disabled).toBe(true);
+    settle({ ok: true });
+    await flush();
+    expect(again.textContent).toContain("Pushed c04e8aa · re-check asked");
+    expect(pushOutcomeText("slowpush1")).toBe("Pushed c04e8aa · re-check asked");
+    expect(fail).not.toHaveBeenCalled();
+  });
+
+  it("says GitHub refused and offers the buttons again, also through fail", async () => {
+    const { api, settle } = slow();
+    const fail = vi.fn();
+    const card = pushRequestCard(api, req, { fail, onDecided: vi.fn() });
+    document.body.append(card);
+    (card.querySelector(".fixroom-push-go") as HTMLButtonElement).click();
+    card.remove();
+    const again = pushRequestCard(api, req, { fail, onDecided: vi.fn() });
+    document.body.append(again);
+    settle({ error: "rejected", reason: "remote: secret" });
+    await flush();
+    expect(again.textContent).toContain("GitHub refused the push (someone pushed first?)");
+    expect(again.textContent).not.toContain("secret");
+    expect((again.querySelector(".fixroom-push-go") as HTMLButtonElement).disabled).toBe(false);
+    expect(fail).toHaveBeenCalledWith("GitHub refused the push (someone pushed first?)");
+  });
+});
+
+describe("connect result reaches the waiting picker", () => {
+  const waiting = async (phase: string) => {
+    const api = build({
+      fixroomConnect: vi.fn(async () => ({ sessionId: "s2", phase })),
+    });
+    openConnectPicker(api, { team: "j-0123456789ab", title: "Fix", fail: vi.fn() });
+    await flush();
+    const sel = document.querySelector(".fixroom-session") as HTMLSelectElement;
+    sel.value = "s2";
+    sel.dispatchEvent(new Event("change"));
+    button("Connect").click();
+    await flush();
+  };
+
+  it("closes on success", async () => {
+    await waiting("waiting-exit");
+    expect(text()).toContain(T.phaseWaitingExit);
+    expect(noteFixConnect({ sessionId: "s2" })).toBe(true);
+    expect(document.querySelector(".fixroom-picker")).toBeNull();
+  });
+
+  it("shows the typed error and lets the person try again", async () => {
+    await waiting("waiting-idle");
+    expect(noteFixConnect({ sessionId: "s2", error: "kill-timeout" })).toBe(true);
+    expect(text()).toContain(T.connectError("kill-timeout"));
+    expect(button("Connect").disabled).toBe(false);
+  });
+
+  it("is not consumed when no picker waits", () => {
+    expect(noteFixConnect({ sessionId: "nobody", error: "start-failed" })).toBe(false);
+  });
+});
+
+describe("room panel", () => {
+  const view = {
+    team: "j-0123456789ab",
+    title: "Fix · acme/api#412",
+    host: "me",
+    hosted: true,
+    state: "open",
+    confirmed: 1,
+    total: 2,
+    members: ["me", "gaber"],
+    agents: [{ sessionId: "s1", label: "api · fix/a", state: "active" }],
+  };
+
+  it("reads and posts through { fix: team }, and Disconnect asks then disconnects", async () => {
+    const api = build({
+      roomsMessages: vi.fn(async () => ({
+        messages: [{ seq: 1, from: "host.user", text: "hello", at: 1 }],
+        people: [],
+        stale: false,
+        status: "ready",
+      })),
+      roomsTasks: vi.fn(async () => ({
+        tasks: [
+          { number: 3, status: "claimed", blocked: false, title: "Token race", createdBy: "x" },
+        ],
+        people: [],
+        stale: false,
+        status: "ready",
+      })),
+      roomsPost: vi.fn(async () => ({ seq: 2 })),
+      fixroomDisconnect: vi.fn(async () => undefined),
+      fixroomSetMembers: vi.fn(async () => undefined),
+      fixroomOpenOptions: vi.fn(async () => ({
+        members: [
+          { login: "gaber", reason: "added", role: "ok", checked: true },
+          { login: "lina", reason: "added", role: "ok", checked: false },
+          { login: "noor", reason: "added", role: "needs-agent-chat", checked: false },
+        ],
+      })),
+    });
+    const changed = vi.fn();
+    openFixRoomPanel(api, {
+      team: "j-0123456789ab",
+      conv: "d1",
+      root: "m1",
+      view: () => view as never,
+      me: "me",
+      fail: vi.fn(),
+      changed,
+    });
+    await flush();
+    expect(api.roomsMessages).toHaveBeenCalledWith({ fix: "j-0123456789ab" });
+    expect(api.roomsTasks).toHaveBeenCalledWith({ fix: "j-0123456789ab" });
+    expect(text()).toContain("hello");
+    expect(text()).toContain("#3 Token race");
+    // Only people who could actually be added are offered: role ok, not already in.
+    const offered = [...document.querySelectorAll(".fixroom-add-select option")].map(
+      (o) => o.textContent,
+    );
+    expect(offered).toEqual(["@lina"]);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    button("Disconnect").click();
+    await flush();
+    expect(api.fixroomDisconnect).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    button("Disconnect").click();
+    await flush();
+    expect(api.fixroomDisconnect).toHaveBeenCalledWith({ sessionId: "s1" });
+    expect(changed).toHaveBeenCalled();
+    const input = document.querySelector(".room-input") as HTMLTextAreaElement;
+    input.value = "go ahead";
+    button("Post").click();
+    await flush();
+    expect(api.roomsPost).toHaveBeenCalledWith({ fix: "j-0123456789ab", text: "go ahead" });
   });
 });

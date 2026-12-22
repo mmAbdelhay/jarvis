@@ -1096,6 +1096,8 @@ export function createChatService(deps: ChatDeps): ChatService {
     for (const m of store.unreadThreadMessages(conv.id, self)) {
       const root = m.thread;
       if (root === undefined) continue;
+      // A routine room or task line is no badge: it never counts as an unread reply.
+      if (m.quiet === true) continue;
       let inv = involved.get(root);
       if (inv === undefined) {
         inv = involvedIn(conv, root, self);

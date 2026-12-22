@@ -27,6 +27,8 @@ export type InboxSourceData = {
   dismissed?: readonly string[];
   /** Fix-room push requests waiting for me (the author). */
   pushes?: readonly PushRequest[];
+  /** Requests decided from this sheet that have left the waiting list: shown with their answer. */
+  settledPushes?: readonly PushRequest[];
 };
 
 /** A missed call's dismiss key (inbox:dismissCall). */
@@ -43,7 +45,7 @@ export type Item =
   | { key: string; at: number; kind: "connect"; req: IncomingRequest }
   | { key: string; at: number; kind: "coedit"; inv: CoeditInvitation }
   | { key: string; at: number; kind: "call"; row: CallRow }
-  | { key: string; at: number; kind: "fixpush"; push: PushRequest };
+  | { key: string; at: number; kind: "fixpush"; push: PushRequest; settled?: true };
 
 /** Missed and declined calls older than this are history, not inbox. */
 export const CALL_WINDOW_MS = 7 * 86_400_000;
@@ -111,6 +113,9 @@ export function buildItems(data: InboxSourceData, now: number): Item[] {
   for (const push of data.pushes ?? []) {
     items.push({ key: `fixpush:${push.id}`, at: push.at, kind: "fixpush", push });
   }
+  for (const push of data.settledPushes ?? []) {
+    items.push({ key: `fixpush:${push.id}`, at: push.at, kind: "fixpush", push, settled: true });
+  }
   const notices = items.filter((i) => i.kind === "notice");
   const keepNotices = new Set(
     notices
@@ -177,6 +182,7 @@ export function headerLine(
 /** Whether the badge counts this item (notices, missed calls and working agents are listed only). */
 function countsAsWaiting(item: Item): boolean {
   if (item.kind === "notice" || item.kind === "call") return false;
+  if (item.kind === "fixpush") return item.settled !== true;
   return item.kind === "edit" || item.kind === "agent" ? waitingCard(item.card) : true;
 }
 
