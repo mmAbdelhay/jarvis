@@ -32,6 +32,8 @@ export type OfficeEntry = {
   question?: string;
   doing?: string;
   model?: string;
+  /** Panes only: a turn ended here and nobody has looked at the pane since. */
+  unseen?: true;
 };
 
 export type OfficeActivity = {
@@ -77,7 +79,8 @@ export type OfficeActivityDeps = {
   /** The host's desktop notification. */
   notify(title: string, body: string): void;
   focused(): boolean;
-  /** Tab ids and session ids the window shows right now. */
+  /** Tab ids and session ids the window shows right now, and `pane:<key>`
+   *  for the pane that has the focus in a focused window. */
   viewing(): ReadonlySet<string>;
   language: "ar" | "en";
   /** A category token, never content. */
@@ -92,6 +95,8 @@ export type OfficeWatcher = {
   /** `key` (a pane key or session id) printed; no key: something came or
    *  went, so every pane and session is read. */
   markDirty(key?: string): void;
+  /** What the window shows changed: a pane now looked at is no longer unseen. */
+  viewingChanged(): void;
   stop(): void;
 };
 
@@ -127,6 +132,10 @@ export function cleanOfficeText(text: string, max = OFFICE_QUESTION_MAX): string
 }
 
 const tabIdOf = (paneKey: string): string => paneKey.split(":")[0] ?? paneKey;
+
+/** Its own prefix: a tab's first pane has the same key as the tab, and a tab
+ *  on screen does not mean that pane has the focus. */
+const paneViewingKey = (paneKey: string): string => `pane:${paneKey}`;
 
 function entryOfView(view: AgentOf): OfficeEntry {
   const asking = view.prompt !== undefined || view.needsTerm === true;
@@ -311,6 +320,43 @@ export function createOfficeActivity(deps: OfficeActivityDeps): OfficeWatcher {
     }
   }
 
+  function publish(next: OfficeActivity): void {
+    const nextSignature = JSON.stringify(next);
+    latest = next;
+    if (nextSignature === signature) return;
+    signature = nextSignature;
+    try {
+      deps.emitChanged();
+    } catch {
+      log("emit");
+    }
+  }
+
+  /** `entry` with the unseen mark set or taken off. */
+  function marked(entry: OfficeEntry, unseen: boolean): OfficeEntry {
+    const { unseen: _was, ...rest } = entry;
+    return unseen ? { ...rest, unseen: true } : rest;
+  }
+
+  /** Marks the panes whose turn ended out of sight. Read after the whole
+   *  scan, so a pane looked at while it ran counts as seen. */
+  function markUnseen(next: OfficeActivity): OfficeActivity {
+    const viewing = deps.viewing();
+    const panes: Record<string, OfficeEntry> = {};
+    for (const [paneKey, entry] of Object.entries(next.panes)) {
+      const before = latest?.panes[paneKey];
+      // "unknown" was never read, so no turn is known to have ended.
+      const ended = before?.state === "busy" || before?.state === "question";
+      panes[paneKey] = marked(
+        entry,
+        entry.state === "idle" &&
+          (ended || before?.unseen === true) &&
+          !viewing.has(paneViewingKey(paneKey)),
+      );
+    }
+    return { panes, sessions: next.sessions };
+  }
+
   function scan(): Promise<void> {
     if (scanning !== undefined) return scanning;
     const all = allDirty;
@@ -320,18 +366,9 @@ export function createOfficeActivity(deps: OfficeActivityDeps): OfficeWatcher {
     lastScanAt = deps.now();
     scanning = (async () => {
       try {
-        const next = await collect(all, dirtyNow);
+        const next = markUnseen(await collect(all, dirtyNow));
         announce(next);
-        const nextSignature = JSON.stringify(next);
-        latest = next;
-        if (nextSignature !== signature) {
-          signature = nextSignature;
-          try {
-            deps.emitChanged();
-          } catch {
-            log("emit");
-          }
-        }
+        publish(next);
       } catch {
         log("scan");
       } finally {
@@ -354,6 +391,15 @@ export function createOfficeActivity(deps: OfficeActivityDeps): OfficeWatcher {
       else if (dirtyKeys.size < DIRTY_MAX) dirtyKeys.add(key);
       else allDirty = true;
       arm();
+    },
+    viewingChanged() {
+      if (latest === undefined) return;
+      const viewing = deps.viewing();
+      const panes: Record<string, OfficeEntry> = {};
+      for (const [paneKey, entry] of Object.entries(latest.panes)) {
+        panes[paneKey] = viewing.has(paneViewingKey(paneKey)) ? marked(entry, false) : entry;
+      }
+      publish({ panes, sessions: latest.sessions });
     },
     stop() {
       stopped = true;

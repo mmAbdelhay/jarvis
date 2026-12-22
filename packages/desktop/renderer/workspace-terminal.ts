@@ -808,6 +808,24 @@ export function initWorkspaceTerminals(): void {
   }
 }
 
+const focusListeners = new Set<() => void>();
+
+/** The shell key of the pane that has the focus in a tab's terminal. */
+export function focusedTerminalPane(tabId: string): string | undefined {
+  const entry = panes.get(tabId);
+  return entry === undefined ? undefined : paneKeys.get(entry.tree.focused());
+}
+
+/** Called when a tab's focused pane is first drawn and wherever it moves. */
+export function onTerminalFocusChange(listener: () => void): () => void {
+  focusListeners.add(listener);
+  return () => focusListeners.delete(listener);
+}
+
+function announceFocus(): void {
+  for (const listener of [...focusListeners]) listener();
+}
+
 /**
  * Moves its tab's focus to the leaf drawing `paneKey`, by stepping the
  * tree's own focus round — at most once per leaf, so a key no leaf holds
@@ -1240,6 +1258,7 @@ function ensurePane(
         planPanel?.setPane(paneKey, path);
         setFocusedPane(tabId, paneKey, path);
         if (path !== undefined) scheduleSessionPlanRefresh(tabId, paneKey, path);
+        announceFocus();
       },
     },
   );
@@ -1397,6 +1416,8 @@ function ensurePane(
     linkChips: new Map(),
   };
   panes.set(tabId, pane);
+  // A new tree focuses its first pane without saying so.
+  announceFocus();
   // Where the shell started is known from the tab itself, so the sidebar has
   // a root and its switch works before the shell has said anything: a shell
   // that runs a program ahead of its first prompt (a resumed Claude) never

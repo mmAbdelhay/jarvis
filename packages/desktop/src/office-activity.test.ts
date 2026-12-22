@@ -429,6 +429,103 @@ describe("office activity watcher", () => {
     });
   });
 
+  describe("a turn that ended unseen", () => {
+    const BUSY = agent({ working: "Crunching" });
+    const IDLE = agent();
+
+    async function watched(first: AgentView, keys: string[] = ["t1"]) {
+      const w = world();
+      for (const key of keys) {
+        w.live.add(key);
+        w.views.set(key, first);
+      }
+      const watcher = createOfficeActivity(w.deps);
+      await watcher.read();
+      const turn = async (view: AgentView) => {
+        for (const key of keys) w.views.set(key, view);
+        watcher.markDirty();
+        await w.advance(OFFICE_SCAN_MS);
+        return (await watcher.read()).panes;
+      };
+      return { w, watcher, turn };
+    }
+
+    it.each([
+      ["busy", BUSY],
+      ["question", ASKING],
+    ])("is marked when a pane goes from %s to idle", async (_state, before) => {
+      const { turn } = await watched(before);
+      expect((await turn(IDLE))["t1"]).toMatchObject({ state: "idle", unseen: true });
+    });
+
+    it("is not marked when that pane is being looked at", async () => {
+      const { w, turn } = await watched(BUSY);
+      w.viewing.add("pane:t1");
+      expect((await turn(IDLE))["t1"]).not.toHaveProperty("unseen");
+    });
+
+    it("is marked when only the tab, not the pane, is on screen", async () => {
+      const { w, turn } = await watched(BUSY);
+      w.viewing.add("t1");
+      expect((await turn(IDLE))["t1"]?.unseen).toBe(true);
+    });
+
+    it("is not marked on an agent the first scan finds idle", async () => {
+      const { turn } = await watched(IDLE);
+      expect((await turn(IDLE))["t1"]).not.toHaveProperty("unseen");
+    });
+
+    it("is not marked when a pane that could never be read turns out idle", async () => {
+      const w = world();
+      w.live.add("t1");
+      vi.mocked(w.deps.agentView).mockRejectedValueOnce(new Error("blip"));
+      w.views.set("t1", IDLE);
+      const watcher = createOfficeActivity(w.deps);
+      expect((await watcher.read()).panes["t1"]?.state).toBe("unknown");
+      await w.advance(OFFICE_SCAN_MS);
+      expect((await watcher.read()).panes["t1"]).toMatchObject({ state: "idle" });
+      expect((await watcher.read()).panes["t1"]).not.toHaveProperty("unseen");
+    });
+
+    it("lasts through later idle scans, until a new turn starts", async () => {
+      const { turn } = await watched(BUSY);
+      await turn(IDLE);
+      expect((await turn(IDLE))["t1"]?.unseen).toBe(true);
+      expect((await turn(BUSY))["t1"]).not.toHaveProperty("unseen");
+    });
+
+    it("goes when the agent exits, and does not come back with the next one", async () => {
+      const { turn } = await watched(BUSY);
+      await turn(IDLE);
+      expect((await turn(NONE))["t1"]).toBeUndefined();
+      // Past the wait before a pane with no agent is looked up again.
+      await turn(IDLE);
+      await turn(IDLE);
+      await turn(IDLE);
+      await turn(IDLE);
+      const panes = await turn(IDLE);
+      expect(panes["t1"]).toMatchObject({ state: "idle" });
+      expect(panes["t1"]).not.toHaveProperty("unseen");
+    });
+
+    it("clears only the pane now looked at, and says so once", async () => {
+      const { w, watcher, turn } = await watched(BUSY, ["t1", "t1:p2"]);
+      await turn(IDLE);
+      vi.mocked(w.deps.emitChanged).mockClear();
+      w.viewing.add("pane:t1");
+      watcher.viewingChanged();
+      const { panes } = await watcher.read();
+      expect(panes["t1"]).not.toHaveProperty("unseen");
+      expect(panes["t1:p2"]?.unseen).toBe(true);
+      expect(w.deps.emitChanged).toHaveBeenCalledTimes(1);
+      watcher.viewingChanged();
+      expect(w.deps.emitChanged).toHaveBeenCalledTimes(1);
+      // The next scan has the same answer, so it has nothing to announce.
+      await turn(IDLE);
+      expect(w.deps.emitChanged).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("logs nothing but tokens, and survives a failing read", async () => {
     const w = world({
       agentView: vi.fn(async () => {

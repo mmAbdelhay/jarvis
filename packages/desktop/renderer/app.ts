@@ -72,7 +72,13 @@ import { onAgentProgress, progressForSession, refreshAgentProgress } from "./age
 import { initWorkspaceMenu } from "./workspace-menu.js";
 import { initOffice, type Office } from "./office-view.js";
 import type { OfficeTarget } from "./office-model.js";
-import { runningTerminalTabs, stageTerminalCarry, terminalCarry } from "./workspace-terminal.js";
+import {
+  focusedTerminalPane,
+  onTerminalFocusChange,
+  runningTerminalTabs,
+  stageTerminalCarry,
+  terminalCarry,
+} from "./workspace-terminal.js";
 import { focusPopped, initMainPopouts, viewingKeys } from "./popout-main.js";
 import { isPopped, onPoppedChange } from "./popped.js";
 import { initFontKeys } from "./terminal-addons.js";
@@ -466,6 +472,7 @@ function reportViewing(): void {
     view: currentView(),
     activeTabId,
     sessionId: openSessionId(),
+    focusedPane: activeTabId === undefined ? undefined : focusedTerminalPane(activeTabId),
     popped: isPopped,
   });
   try {
@@ -785,6 +792,7 @@ function wireNav(): void {
     // Main holds back a hand-raised notice for what this window shows.
     onViewChange(reportViewing);
     onPoppedChange(reportViewing);
+    onTerminalFocusChange(reportViewing);
   } catch {
     // The Office's own markup is absent in this harness.
   }

@@ -1088,6 +1088,30 @@ describe("splitting a terminal tab", () => {
     expect(branch?.style.flexDirection).toBe("column");
   });
 
+  it("says which pane has the focus, and when that moves", async () => {
+    const { renderWorkspaceTerminals, focusedTerminalPane, onTerminalFocusChange } = await load();
+    const seen: (string | undefined)[] = [];
+    const off = onTerminalFocusChange(() => seen.push(focusedTerminalPane("tab-1")));
+    expect(focusedTerminalPane("tab-1")).toBeUndefined();
+
+    renderWorkspaceTerminals([tab()], "tab-1", "acme");
+    expect(seen.at(-1)).toBe("tab-1");
+
+    await split("d");
+    expect(focusedTerminalPane("tab-1")).toBe("tab-1:p1");
+    expect(seen.at(-1)).toBe("tab-1:p1");
+
+    document
+      .querySelector(".terminal-split-leaf")
+      ?.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(seen.at(-1)).toBe("tab-1");
+
+    off();
+    const heard = seen.length;
+    await split("d");
+    expect(seen).toHaveLength(heard);
+  });
+
   describe("the clear button", () => {
     const clearButton = () => document.querySelector<HTMLButtonElement>(".clear-toggle");
 

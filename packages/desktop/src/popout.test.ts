@@ -84,6 +84,7 @@ function setup(tabs: WorkspaceTab[], activeTabId?: string) {
   const timers: { at: number; fn: () => void }[] = [];
   let now = 0;
   const flags = { mainAlive: true, createThrows: false, popOutThrows: false };
+  const focusChanged = vi.fn();
   const viewsFake = {
     popOut: vi.fn((id: string, _target: ViewTarget, bounds: Rect) => {
       if (flags.popOutThrows) throw new Error("boom");
@@ -129,6 +130,7 @@ function setup(tabs: WorkspaceTab[], activeTabId?: string) {
       };
     },
     log: () => {},
+    onFocusChanged: focusChanged,
   });
   popouts.onChanged((ids) => announced.push(ids));
   const setState = (next: WorkspaceState) => {
@@ -154,6 +156,7 @@ function setup(tabs: WorkspaceTab[], activeTabId?: string) {
     advance,
     viewsFake,
     flags,
+    focusChanged,
   };
 }
 
@@ -488,6 +491,22 @@ describe("popping out a terminal tab", () => {
     expect(h.popouts.takeReturned("t1")).toEqual(SPLIT);
   });
 
+  it("knows which pane the pop-out last said has the focus, and says when that moves", async () => {
+    const opening = h.popouts.open("t1");
+    await answerMain({ ...SPLIT, focused: "t1" });
+    await opening;
+    const window = h.windows[0] as FakeWindow;
+    expect(h.popouts.focusedPane("t1")).toBe("t1");
+    h.focusChanged.mockClear();
+    const moved = { ...SPLIT, focused: "t1:p1" };
+    h.popouts.reportState(window.contentsId, moved);
+    expect(h.popouts.focusedPane("t1")).toBe("t1:p1");
+    expect(h.focusChanged).toHaveBeenCalledTimes(1);
+    h.popouts.reportState(window.contentsId, moved);
+    expect(h.focusChanged).toHaveBeenCalledTimes(1);
+    expect(h.popouts.focusedPane("nope")).toBeUndefined();
+  });
+
   it("returns the tab at once, with its last state, when the pop-out's renderer crashes", async () => {
     const opening = h.popouts.open("t1");
     await answerMain(SPLIT);
@@ -583,6 +602,28 @@ describe("viewing across windows", () => {
     viewing.report(1, ["t1"]);
     viewing.report(5, ["t9"]);
     expect(forwarded).toEqual([["t1"]]);
+  });
+});
+
+describe("viewing of panes", () => {
+  it("is nothing while no window has the focus, and comes back with it", () => {
+    const forwarded: string[][] = [];
+    const viewing = createViewingAggregate({ mainId: 1, forward: (keys) => forwarded.push(keys) });
+    viewing.setFocused(1);
+    viewing.report(1, ["t1", "pane:t1"]);
+    viewing.setFocused(undefined);
+    viewing.setFocused(1);
+    expect(forwarded).toEqual([["t1", "pane:t1"], ["t1"], ["t1", "pane:t1"]]);
+  });
+
+  it("is the focused pop-out's pane alone while a pop-out has the focus", () => {
+    const forwarded: string[][] = [];
+    const viewing = createViewingAggregate({ mainId: 1, forward: (keys) => forwarded.push(keys) });
+    viewing.setFocused(1);
+    viewing.report(1, ["t1", "pane:t1"]);
+    viewing.setPopouts(new Map([[7, ["t2", "pane:t2:p1"]]]));
+    viewing.setFocused(7);
+    expect(forwarded.at(-1)).toEqual(["t2", "pane:t2:p1"]);
   });
 });
 
