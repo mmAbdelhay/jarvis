@@ -1,6 +1,7 @@
 import type { WorkspaceState, WorkspaceTab } from "@jarvis/core";
-import type { BrowserConfig } from "../src/config.js";
+import type { BrowserConfig, WorkspaceLayout } from "../src/config.js";
 import type { DevToolsDock } from "../src/browser-host.js";
+import type { OfficeActivity } from "../src/office-activity.js";
 import type { NewTabChoice, NewTabItem } from "../src/new-tab-menu.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { PERSONAL_PROJECT, isPersonalProject } from "../src/personal.js";
@@ -10,11 +11,17 @@ import { roomSummary, onRoomSummary } from "./room-summary.js";
 import { showRoom } from "./room-view.js";
 import { showCoeditStrip } from "./coedit-strip.js";
 import { isPopped, onPoppedChange } from "./popped.js";
+import { focusPopped } from "./popout-main.js";
+import { colorFor, projectLabel } from "./project-look.js";
+import { createTabChip, type TabChipHandle, tabName } from "./workspace-tab-chip.js";
+import { createWorkspaceTree } from "./workspace-tree.js";
+import { buildTree } from "./workspace-tree-model.js";
 import { attachDockerPane, detachDockerPane } from "./workspace-docker.js";
 import {
   focusTerminalLeaf,
   initWorkspaceTerminals,
   renderWorkspaceTerminals,
+  setTerminalLayout,
 } from "./workspace-terminal.js";
 
 // Structurally the same shape the preload bridge and main process pass
@@ -61,13 +68,6 @@ export function setBrowserSnapshot(value: BrowserConfig): void {
 let latest: WorkspaceState = { tabs: [], activeTabId: undefined };
 /** Re-draws when the host's set of popped tabs changes, once for the module. */
 let poppedWired = false;
-
-/** The tab's name as the strip shows it. A debug tab is marked, because
- *  something outside Jarvis may be driving it. */
-function tabName(tab: WorkspaceTab): string {
-  const name = tab.customTitle ?? (tab.title === "" ? tab.url : tab.title);
-  return tab.debug === true ? `🐞 ${name}` : name;
-}
 
 /**
  * The stage's stand-in for a tab shown in another window: what it is, and the
@@ -127,13 +127,6 @@ function activeTab(): WorkspaceTab | undefined {
 
 function selectedProject(): string {
   return ($("workspace-project") as HTMLSelectElement).value;
-}
-
-/** What a project is called on screen. Every project but one is called
- *  what the user named it in jarvis.yaml; the personal browser's key is
- *  internal (a partition name, a bookmark-file key) and never shown. */
-function projectLabel(project: string): string {
-  return isPersonalProject(project) ? MESSAGES.personalProject(PRIMARY_LANGUAGE) : project;
 }
 
 /** The buttons that open something rooted in the project's directory.
@@ -262,49 +255,160 @@ async function renderChatButton(): Promise<void> {
   button.title = disabled ? MESSAGES.noChatConfigured(PRIMARY_LANGUAGE) : chatButtonTitle;
 }
 
-// A small fixed palette, none of it reused from the app's semantic colors
-// (--good/--bad/--accent/etc). Assigned to a project the first time it is
-// seen and never reassigned — the same project keeps the same color for as
-// long as the window is open, in initWorkspace's own order (config order),
-// not tab-open order.
-const TAB_COLOR_PALETTE = ["#7dd3c8", "#c792ea", "#f2b880", "#f28fad", "#82b1ff", "#a3e07a"];
-const projectColors = new Map<string, string>();
-
-function colorFor(project: string): string {
-  const existing = projectColors.get(project);
-  if (existing !== undefined) return existing;
-  const color = TAB_COLOR_PALETTE[projectColors.size % TAB_COLOR_PALETTE.length] ?? "#7dd3c8";
-  projectColors.set(project, color);
-  return color;
-}
-
 /** Remembers, per project, the tab that was active the last time it was
  *  selected — so switching back to a project restores what you were on
  *  instead of picking arbitrarily. */
 const lastActiveTabByProject = new Map<string, string>();
-
-/** One tab chip's live DOM identity plus the means to catch it up to a new
- *  WorkspaceTab, kept across renders in `tabChips` below (round 3) — the
- *  reconcile that replaced renderWorkspace's old
- *  `strip.replaceChildren(newTabButton)` rebuild, which tore down and
- *  recreated every chip (drag handlers, context menu, the works) on every
- *  `workspace:update`, flashing the strip and destroying an in-progress
- *  inline rename's `<input>` out from under a keystroke. */
-type TabChipHandle = {
-  element: HTMLElement;
-  update: (tab: WorkspaceTab, activeTabId: string | undefined) => void;
-  /** Starts this chip's inline rename input — the same one double-click
-   *  starts. Bug 2: main's own tab menu has no rename UI of its own; it
-   *  pushes onTabRename(tabId) after its Rename item is clicked, and
-   *  initWorkspace calls this to open the input the renderer already has. */
-  startRename: () => void;
-};
 
 /** Keyed by tab id, so a tab's chip survives every render its tab survives
  *  — including while its project is collapsed behind another one's pill,
  *  so switching back to it does not lose whatever the chip was mid-doing.
  *  Pruned in renderWorkspace to the tabs actually still open. */
 const tabChips = new Map<string, TabChipHandle>();
+
+/** The tab's one chip, made or caught up. */
+function chipOf(tab: WorkspaceTab, activeTabId: string | undefined, question?: string) {
+  let chip = tabChips.get(tab.id);
+  if (chip === undefined) {
+    chip = createTabChip(tab, activeTabId, {
+      axis: () => (layout === "vertical" ? "y" : "x"),
+      open: openTabFromChip,
+    });
+    tabChips.set(tab.id, chip);
+  }
+  chip.update(tab, activeTabId, question);
+  return chip;
+}
+
+function openTabFromChip(tab: WorkspaceTab): void {
+  leaveTreeFor(tab);
+  void window.jarvis.activateTab(tab.id);
+}
+
+/** Before a tab is opened from the tree, which lists every project's tabs. */
+function leaveTreeFor(tab: WorkspaceTab): void {
+  if (layout !== "vertical") return;
+  // Said here because the switcher only follows a *newly* active tab: after a
+  // switch to a project with no tabs, the old project's tab is still the
+  // active one, and opening it again would change nothing.
+  if (tab.project !== selectedProject()) void selectProjectChrome(tab.project);
+  // A terminal already on screen leaves the keys to a focused row (see
+  // workspace-terminal.ts); asking for that terminal is asking for the keys.
+  const focused = document.activeElement;
+  if (tab.kind === "terminal" && tab.id === latest.activeTabId && focused instanceof HTMLElement) {
+    focused.blur();
+  }
+}
+
+let layout: WorkspaceLayout = "horizontal";
+let activity: OfficeActivity = { panes: {}, sessions: {} };
+let tree: ReturnType<typeof createWorkspaceTree> | undefined;
+/** Projects folded in the tree. The closed ones, so that one never seen
+ *  before is open. */
+const collapsedProjects = new Set<string>();
+
+/** Where each control the column borrowed stood, held by a comment left in its
+ *  place. */
+let borrowed: { home: Comment; control: HTMLElement }[] = [];
+
+function borrow(control: HTMLElement, place: (control: HTMLElement) => void): void {
+  const home = document.createComment(control.id);
+  control.before(home);
+  place(control);
+  borrowed.push({ home, control });
+}
+
+/** The tab strip and tool row, or the first column with the project tree. No
+ *  terminal, page or agent is restarted: only the chrome moves. */
+export function applyWorkspaceLayout(next: WorkspaceLayout): void {
+  if (next === layout) return;
+  // Moving a focused field ends its edit; ended here, what was typed is kept.
+  for (const chip of tabChips.values()) chip.commitRename();
+  layout = next;
+  const vertical = next === "vertical";
+  if (vertical) {
+    borrow($("workspace-project"), (control) => $("workspace-column-head").append(control));
+    borrow($("workspace-tool-status"), (control) => $("workspace-column-foot").append(control));
+    borrow($("workspace-toggle-bookmarks"), (control) => $("workspace-bar").prepend(control));
+    tree = createWorkspaceTree($("workspace-tree"), {
+      selectProject: (project) => {
+        collapsedProjects.delete(project);
+        const active = activeTab();
+        if (active?.project === project && project === selectedProject()) leaveTreeFor(active);
+        void switchToProject(project);
+      },
+      toggleProject: (project) => {
+        if (!collapsedProjects.delete(project)) collapsedProjects.add(project);
+        renderTree();
+      },
+      newTab: (project, x, y) => void openNewTabMenu(project, x, y),
+      openAgent: openTreeAgent,
+      chipFor: (tab) => (tabChips.get(tab.id) ?? chipOf(tab, shownTabId())).element,
+      roomUnread: (project) => roomSummary(project)?.unread ?? 0,
+    });
+  } else {
+    for (const { home, control } of borrowed) home.replaceWith(control);
+    borrowed = [];
+    tree?.render([]);
+    tree = undefined;
+  }
+  $("view-workspace").classList.toggle("main--workspace--vertical", vertical);
+  $("workspace-head").hidden = vertical;
+  $("workspace-column").hidden = !vertical;
+  $("workspace-tabs").hidden = vertical;
+  setTerminalLayout(next);
+  renderTabs();
+  // The stage is a new size, and the DevTools panel is a share of it.
+  renderDevTools();
+  reportWorkspaceBounds();
+}
+
+/** What the Office's watcher last read of every agent, for the tree's marks. */
+export function setWorkspaceActivity(next: OfficeActivity): void {
+  activity = next;
+  renderTree();
+}
+
+/** The active tab, unless its project was switched away from: it stays active
+ *  in the store then, with nothing of it on screen. */
+function shownTabId(): string | undefined {
+  const tab = activeTab();
+  return tab?.project === selectedProject() ? tab.id : undefined;
+}
+
+/** Nothing in the horizontal layout, which has no tree. */
+function renderTree(): void {
+  if (tree === undefined) return;
+  const rows = buildTree({
+    tabs: latest.tabs,
+    selected: selectedProject(),
+    activity,
+    collapsed: collapsedProjects,
+  });
+  const shown = shownTabId();
+  for (const { tab, question } of rows.flatMap((row) => row.tabs)) chipOf(tab, shown, question);
+  tree.render(rows);
+}
+
+/** Counts the "+" presses, so that a slow answer to an earlier one is known
+ *  for stale and never opens its menu over a later one's. */
+let newTabRequests = 0;
+
+async function openNewTabMenu(project: string, x: number, y: number): Promise<void> {
+  newTabRequests += 1;
+  const request = newTabRequests;
+  const items = await newTabItems(project);
+  if (request !== newTabRequests || layout !== "vertical") return;
+  void window.jarvis.newTabMenu(project, items, x, y);
+}
+
+function openTreeAgent(tabId: string, paneKey: string): void {
+  if (focusPopped(window.jarvis, { type: "pane", tabId, paneKey }, isPopped)) return;
+  const tab = latest.tabs.find((candidate) => candidate.id === tabId);
+  if (tab === undefined) return;
+  leaveTreeFor(tab);
+  focusTerminalPane(paneKey);
+}
 
 /**
  * Shows the Terminal pane `paneKey` (`tabId` or `tabId:paneId`) — the
@@ -385,6 +489,7 @@ async function selectProjectChrome(project: string): Promise<void> {
 
   renderProjectTools();
   renderRoomBadge();
+  renderTree();
   void renderClusterButton();
   void renderDockerButton();
   void renderChatButton();
@@ -1199,7 +1304,10 @@ export function initWorkspace(projects: string[]): void {
   $("workspace-open-api").addEventListener("click", () => void openApi());
   $("workspace-open-docker").addEventListener("click", () => void openDocker());
   $("workspace-open-room").addEventListener("click", () => void openRoom());
-  onRoomSummary(renderRoomBadge);
+  onRoomSummary(() => {
+    renderRoomBadge();
+    renderTree();
+  });
   initApi();
   initWorkspaceTerminals();
 
@@ -1288,6 +1396,8 @@ export function initWorkspace(projects: string[]): void {
   void renderDockerButton();
   void renderChatButton();
   void refreshBookmarks();
+  // The layout may have been applied before there was a project to list.
+  renderTree();
 }
 
 /** A blank web tab in `project`, with the address bar selected to type over. */
@@ -1882,150 +1992,6 @@ function renderDocker(
   dockerAttached = showing;
 }
 
-/** Builds one tab chip and the `update` closure that catches it up to a
- *  later WorkspaceTab, so the strip's reconcile (renderWorkspace) can reuse
- *  the same element — and the same drag/context-menu listeners, attached
- *  here exactly once — across every render the tab survives.
- *
- *  `tab` is a `let`, reassigned by `update`: every closure below
- *  (drag/drop, click, the context menu, startRename) reads it live rather
- *  than a value frozen at creation, so a chip built for one WorkspaceTab
- *  keeps acting on the current one after a reuse. Only `tab.id` actually
- *  needs that — it never changes for a chip kept in `tabChips` by that same
- *  id — but reading the whole object uniformly is what keeps startRename's
- *  `tab.customTitle` fallback correct after a rename or a title push. */
-function createTabChip(initialTab: WorkspaceTab, activeTabId: string | undefined): TabChipHandle {
-  let tab = initialTab;
-  // True while the inline rename `<input>` has replaced `title` in the DOM
-  // — update() must not touch `title`'s text then, or it would overwrite
-  // what the user is mid-typing the moment an unrelated push (a loading
-  // flag, another tab's title) triggers a re-render.
-  let renaming = false;
-
-  const element = document.createElement("div");
-  element.className = "workspace-tab";
-  // Reviews (Task 12): what reviews-dock.ts's applyTabPrBadge finds it by.
-  element.dataset["tabId"] = initialTab.id;
-  element.draggable = true;
-  // Right-click reaches the same rename the double-click below starts, plus
-  // Reload and Close — discoverable without knowing double-click renames at
-  // all, which the title below also now says outright.
-  element.title = MESSAGES.tabRenameHint(PRIMARY_LANGUAGE);
-  element.addEventListener("dragstart", (event) => {
-    event.dataTransfer?.setData("text/x-jarvis-tab", tab.id);
-    if (event.dataTransfer !== null) event.dataTransfer.effectAllowed = "move";
-  });
-  element.addEventListener("dragover", (event) => {
-    if (!event.dataTransfer?.types.includes("text/x-jarvis-tab")) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
-  });
-  element.addEventListener("drop", (event) => {
-    const source = event.dataTransfer?.getData("text/x-jarvis-tab");
-    if (!source || source === tab.id) return;
-    event.preventDefault();
-    const after = event.clientX >= element.getBoundingClientRect().left + element.clientWidth / 2;
-    void window.jarvis.moveTab(source, tab.id, after);
-  });
-  element.addEventListener("click", () => void window.jarvis.activateTab(tab.id));
-
-  const title = document.createElement("span");
-  title.className = "workspace-tab-title";
-
-  const currentTitle = (): string => tabName(tab);
-
-  // Shared by the double-click below and the menu's own Rename item, so
-  // there is exactly one way an inline rename actually starts.
-  const startRename = (): void => {
-    const input = document.createElement("input");
-    input.className = "workspace-tab-rename";
-    input.setAttribute("aria-label", MESSAGES.renameTab(PRIMARY_LANGUAGE));
-    input.value = tab.customTitle ?? title.textContent ?? "";
-    title.replaceWith(input);
-    element.draggable = false;
-    renaming = true;
-    input.focus();
-    input.select();
-    let done = false;
-    const finish = (save: boolean): void => {
-      if (done) return;
-      done = true;
-      if (save) void window.jarvis.renameTab(tab.id, input.value);
-      input.replaceWith(title);
-      element.draggable = true;
-      renaming = false;
-      // A push may have landed while the field was open and been withheld
-      // from `title` the whole time (see update() below) — catch it up now
-      // that the span is back in the DOM.
-      title.textContent = currentTitle();
-    };
-    input.addEventListener("keydown", (key) => {
-      key.stopPropagation();
-      if (key.key === "Enter") finish(true);
-      if (key.key === "Escape") finish(false);
-    });
-    input.addEventListener("blur", () => finish(true));
-    input.addEventListener("click", (click) => click.stopPropagation());
-  };
-
-  element.addEventListener("dblclick", (event) => {
-    if ((event.target as HTMLElement).closest(".workspace-tab-close") !== null) return;
-    event.stopPropagation();
-    startRename();
-  });
-
-  const close = document.createElement("span");
-  close.className = "workspace-tab-close";
-  close.textContent = "×";
-  close.addEventListener("click", (event) => {
-    // Without this the tab underneath also receives the click and gets
-    // activated on its way out.
-    event.stopPropagation();
-    void window.jarvis.closeTab(tab.id);
-  });
-
-  // Bug 2: a native Electron context menu (Rename/Reload/Close), not a DOM
-  // popover — a hosted tab's WebContentsView paints above the whole
-  // renderer regardless of any popover's top layer, so the old DOM menu had
-  // to be sunk under it and vanished the instant it opened. main pops the
-  // menu at this exact point and runs Reload/Close itself; Rename comes
-  // back on onTabRename (see initWorkspace) since only the renderer owns
-  // the inline rename input.
-  element.addEventListener("contextmenu", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    void window.jarvis.tabMenu(tab.id, event.clientX, event.clientY);
-  });
-
-  // A tab shown in another window keeps its place in the strip, marked.
-  const windowMark = document.createElement("span");
-  windowMark.className = "workspace-tab-window";
-  windowMark.textContent = "\u29c9";
-  windowMark.title = MESSAGES.popoutTabMark(PRIMARY_LANGUAGE);
-  windowMark.setAttribute("role", "img");
-  windowMark.setAttribute("aria-label", MESSAGES.popoutTabMark(PRIMARY_LANGUAGE));
-  windowMark.hidden = true;
-
-  element.append(title, windowMark, close);
-
-  const update = (nextTab: WorkspaceTab, nextActiveTabId: string | undefined): void => {
-    tab = nextTab;
-    element.style.setProperty("--tab-color", colorFor(tab.project));
-    element.classList.toggle("workspace-tab--on", tab.id === nextActiveTabId);
-    element.classList.toggle("workspace-tab--loading", tab.loading);
-    const popped = isPopped(tab.id);
-    element.classList.toggle("workspace-tab--popped", popped);
-    windowMark.hidden = !popped;
-    // A page picks its own title; it is text here and nothing else — but
-    // never while the rename input is standing in for this span (see
-    // `renaming` above).
-    if (!renaming) title.textContent = currentTitle();
-  };
-  update(tab, activeTabId);
-
-  return { element, update, startRename };
-}
-
 function renderCollapsedGroup(project: string, count: number): HTMLElement {
   const element = document.createElement("div");
   element.className = "workspace-tab-group";
@@ -2042,6 +2008,74 @@ function renderCollapsedGroup(project: string, count: number): HTMLElement {
 
   element.append(dot, label);
   return element;
+}
+
+/** Every open tab, in whichever form the layout gives them. */
+function renderTabs(): void {
+  const liveTabIds = new Set(latest.tabs.map((openTab) => openTab.id));
+  for (const id of [...tabChips.keys()]) {
+    if (!liveTabIds.has(id)) tabChips.delete(id);
+  }
+
+  if (layout === "vertical") renderTree();
+  else renderStrip();
+}
+
+function renderStrip(): void {
+  const selected = selectedProject();
+  const strip = $("workspace-tabs");
+  // "+" is the strip's own static last child (index.html), found by id
+  // rather than kept from a previous render — nothing here ever moves it
+  // after this, so it stays the insertion point for every chip and pill,
+  // immediately after the last one, for the same reason it always has been.
+  const newTabButton = $("workspace-new-tab");
+
+  // Every project with at least one open tab gets a slot: the selected
+  // one expands into its individual tabs, every other one collapses into a
+  // single colored, counted pill rather than stacking every project's tabs
+  // into one flat, unreadable row.
+  const byProject = new Map<string, WorkspaceTab[]>();
+  for (const tab of latest.tabs) {
+    const group = byProject.get(tab.project) ?? [];
+    group.push(tab);
+    byProject.set(tab.project, group);
+  }
+
+  // A keyed reconcile (round 3), replacing the old
+  // `strip.replaceChildren(newTabButton)` + full rebuild: that tore down
+  // and recreated every chip on every `workspace:update` — a loading
+  // toggle, a title push, anything — which flashed the strip and destroyed
+  // an in-progress inline rename's `<input>` mid-keystroke. tabChips keeps
+  // one chip per open tab id across renders; a collapsed-group pill is
+  // cheap enough (and rare enough to need reusing) to still build fresh.
+  const targetElements: HTMLElement[] = [];
+  for (const [project, tabs] of byProject) {
+    if (project === selected) {
+      for (const tab of tabs) {
+        targetElements.push(chipOf(tab, latest.activeTabId).element);
+      }
+    } else {
+      targetElements.push(renderCollapsedGroup(project, tabs.length));
+    }
+  }
+
+  // Drop whatever is on screen but not wanted any more: a chip for a tab
+  // that just closed or whose project just collapsed behind another one's
+  // pill, or last render's now-stale collapsed-group pill.
+  const wanted = new Set<Element>(targetElements);
+  for (const child of [...strip.children]) {
+    if (child !== newTabButton && !wanted.has(child)) strip.removeChild(child);
+  }
+
+  // Reorder only where the order actually changed: each slot is compared
+  // against the strip's *current* live children (re-read every iteration,
+  // since an insertBefore just above shifts everything after it), so an
+  // element already sitting in the right place is never touched.
+  targetElements.forEach((element, index) => {
+    if (strip.children[index] !== element) {
+      strip.insertBefore(element, strip.children[index] ?? newTabButton);
+    }
+  });
 }
 
 export function renderWorkspace(state: WorkspaceState): void {
@@ -2071,71 +2105,7 @@ export function renderWorkspace(state: WorkspaceState): void {
   // reassigns one, so the switcher and every one of that project's chips
   // always agree.
   if (selected !== "") $("workspace-project").style.setProperty("--tab-color", colorFor(selected));
-  const strip = $("workspace-tabs");
-  // "+" is the strip's own static last child (index.html), found by id
-  // rather than kept from a previous render — nothing here ever moves it
-  // after this, so it stays the insertion point for every chip and pill,
-  // immediately after the last one, for the same reason it always has been.
-  const newTabButton = $("workspace-new-tab");
-
-  // Every project with at least one open tab gets a slot: the selected
-  // one expands into its individual tabs, every other one collapses into a
-  // single colored, counted pill rather than stacking every project's tabs
-  // into one flat, unreadable row.
-  const byProject = new Map<string, WorkspaceTab[]>();
-  for (const tab of state.tabs) {
-    const group = byProject.get(tab.project) ?? [];
-    group.push(tab);
-    byProject.set(tab.project, group);
-  }
-
-  // A keyed reconcile (round 3), replacing the old
-  // `strip.replaceChildren(newTabButton)` + full rebuild: that tore down
-  // and recreated every chip on every `workspace:update` — a loading
-  // toggle, a title push, anything — which flashed the strip and destroyed
-  // an in-progress inline rename's `<input>` mid-keystroke. tabChips keeps
-  // one chip per open tab id across renders; a collapsed-group pill is
-  // cheap enough (and rare enough to need reusing) to still build fresh.
-  const liveTabIds = new Set(state.tabs.map((openTab) => openTab.id));
-  for (const id of [...tabChips.keys()]) {
-    if (!liveTabIds.has(id)) tabChips.delete(id);
-  }
-
-  const targetElements: HTMLElement[] = [];
-  for (const [project, tabs] of byProject) {
-    if (project === selected) {
-      for (const tab of tabs) {
-        let chip = tabChips.get(tab.id);
-        if (chip === undefined) {
-          chip = createTabChip(tab, state.activeTabId);
-          tabChips.set(tab.id, chip);
-        } else {
-          chip.update(tab, state.activeTabId);
-        }
-        targetElements.push(chip.element);
-      }
-    } else {
-      targetElements.push(renderCollapsedGroup(project, tabs.length));
-    }
-  }
-
-  // Drop whatever is on screen but not wanted any more: a chip for a tab
-  // that just closed or whose project just collapsed behind another one's
-  // pill, or last render's now-stale collapsed-group pill.
-  const wanted = new Set<Element>(targetElements);
-  for (const child of [...strip.children]) {
-    if (child !== newTabButton && !wanted.has(child)) strip.removeChild(child);
-  }
-
-  // Reorder only where the order actually changed: each slot is compared
-  // against the strip's *current* live children (re-read every iteration,
-  // since an insertBefore just above shifts everything after it), so an
-  // element already sitting in the right place is never touched.
-  targetElements.forEach((element, index) => {
-    if (strip.children[index] !== element) {
-      strip.insertBefore(element, strip.children[index] ?? newTabButton);
-    }
-  });
+  renderTabs();
 
   // The strip is never hidden any more: with no tabs open it still shows
   // the lone "+", always reachable, the same guarantee the old
@@ -2236,15 +2206,12 @@ export function renderWorkspace(state: WorkspaceState): void {
   // one must never strip the chrome off the tab actually on screen.
   const pageFullscreen = (tab?.pageFullscreen ?? false) && !poppedHere;
   document.body.classList.toggle("page-fullscreen", pageFullscreen);
+  // Leaving full screen has to put back whichever of the two the layout shows.
+  $("workspace-tabs").hidden = pageFullscreen || layout === "vertical";
+  if (layout === "vertical") $("workspace-column").hidden = pageFullscreen;
   if (pageFullscreen) {
-    strip.hidden = true;
     ($("workspace-bar") as HTMLElement).hidden = true;
     renderBookmarksVisibility(true);
-  } else {
-    // The strip is never hidden for any other reason now (re-review 2, item
-    // 1 — it always shows at least the lone "+"), so leaving full screen is
-    // the one case left that has to put it back explicitly.
-    strip.hidden = false;
   }
 
   // Hiding the address bar above the page, or the bookmarks sidebar beside

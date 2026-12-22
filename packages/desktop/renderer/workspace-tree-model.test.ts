@@ -102,6 +102,25 @@ describe("buildTree status", () => {
     });
   });
 
+  it("gives no agent row to a shell whose read failed beside a named agent", () => {
+    const row = firstTab({
+      t1: { state: "unknown" },
+      "t1:p2": { agent: "Codex", state: "busy" },
+    });
+    expect(row).toMatchObject({ status: "working", unavailable: false, agents: [] });
+  });
+
+  it("keeps a named agent whose read failed", () => {
+    const row = firstTab({
+      t1: { agent: "Claude Code", state: "unknown" },
+      "t1:p2": { agent: "Codex", state: "busy" },
+    });
+    expect(row?.agents.map((agent) => [agent.name, agent.unavailable])).toEqual([
+      ["Claude Code", true],
+      ["Codex", false],
+    ]);
+  });
+
   it("lists two agents in pane order, the tab's first pane leading", () => {
     const row = firstTab({
       "t1:p2": { agent: "Codex", state: "question", question: "Second?" },

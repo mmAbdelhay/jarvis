@@ -19,6 +19,11 @@ describe("workspace markup", () => {
 
   it.each([
     "workspace-project",
+    "workspace-head",
+    "workspace-column",
+    "workspace-column-head",
+    "workspace-column-foot",
+    "workspace-tree",
     "workspace-tabs",
     "workspace-new-tab",
     "workspace-back",
@@ -228,5 +233,40 @@ describe("bookmarks sidebar layout", () => {
   // use for it than the bar did.
   it("carries no domain line", () => {
     expect(css).not.toContain(".workspace-bookmark-domain");
+  });
+});
+
+describe("vertical layout", () => {
+  it("puts the column first in the view, hidden by default", () => {
+    expect(html).toMatch(
+      /id="view-workspace"[^>]*>\s*(<!--[\s\S]*?-->\s*)?<div id="workspace-column"[^>]*hidden/,
+    );
+  });
+
+  it("turns the view into a row beside a fixed column", () => {
+    expect(css).toMatch(/\.main--workspace--vertical \{[^}]*flex-direction:\s*row/);
+    expect(css).toMatch(/\.workspace-column \{[^}]*flex:\s*0 0 240px/);
+  });
+
+  // Both set `display`, which beats the UA's own [hidden] rule.
+  it.each([".workspace-column", ".workspace-head", ".workspace-tree-row"])(
+    "lets %s be hidden",
+    (selector) => {
+      expect(css).toContain(`${selector}[hidden] { display: none; }`);
+    },
+  );
+
+  it("spins the working ring only when motion is welcome", () => {
+    const at = css.indexOf("animation: workspace-tree-spin");
+    expect(at).toBeGreaterThan(-1);
+    expect(css.indexOf("animation: workspace-tree-spin", at + 1)).toBe(-1);
+    const media = css.lastIndexOf("@media", at);
+    expect(css.slice(media, at)).toMatch(/^@media \(prefers-reduced-motion: no-preference\)/);
+    expect(css.slice(media, at)).not.toContain("\n}");
+  });
+
+  it("cuts long names short and never the +", () => {
+    expect(css).toMatch(/\.workspace-tree-name \{[^}]*text-overflow:\s*ellipsis/);
+    expect(css).toMatch(/\.workspace-tree-add \{[^}]*flex:\s*none/);
   });
 });

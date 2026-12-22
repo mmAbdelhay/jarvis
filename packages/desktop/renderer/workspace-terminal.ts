@@ -906,6 +906,16 @@ function paneFor(paneKey: string): TerminalPane | undefined {
   return entry?.tree.panes().find((pane) => paneKeys.get(pane) === paneKey);
 }
 
+/** Whether the keys are in use in the vertical layout's column and must stay:
+ *  every push from main redraws, and taking them would end a rename or lose
+ *  the row being moved from. A terminal that has just come on screen was asked
+ *  for, so it takes them from anything but a rename. */
+function treeKeepsKeys(sameTerminal: boolean): boolean {
+  const focused = document.activeElement;
+  if (focused?.closest("#workspace-column") == null) return false;
+  return sameTerminal || focused instanceof HTMLInputElement;
+}
+
 /**
  * Shows the active tab's terminal and hides every other, creating a pane
  * the first time a tab needs one. Driven entirely by workspace state: the
@@ -1007,7 +1017,7 @@ export function renderWorkspaceTerminals(
   // The host was hidden until a moment ago, so this is the first point at
   // which the panes have a real size to be laid out at.
   for (const leaf of pane.tree.panes()) leaf.refit();
-  pane.tree.focused().focus();
+  if (!treeKeepsKeys(wasShowing === showing)) pane.tree.focused().focus();
   // fit() above only calls back into resize() on a genuine change of a
   // leaf's own cell grid — see reassertVisibleWorkspaceTerminal()'s own
   // comment for why an explicit, unconditional send is still needed on a

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceState } from "@jarvis/core";
 import type { DevToolsDock } from "../src/browser-host.js";
 import type { BookmarkView } from "../src/ipc.js";
@@ -17,6 +17,7 @@ import { setPoppedTabs } from "./popped.js";
 import type { NewTabChoice } from "../src/new-tab-menu.js";
 import { setRoomSummaries } from "./room-summary.js";
 import {
+  applyWorkspaceLayout,
   focusTerminalPane,
   initWorkspace,
   newTabItems,
@@ -25,6 +26,7 @@ import {
   reportWorkspaceBounds,
   restoreWorkspaceViews,
   setBrowserSnapshot,
+  setWorkspaceActivity,
 } from "./workspace.js";
 
 type Recorded = { call: string; args: unknown[] };
@@ -33,6 +35,12 @@ function harness(): Recorded[] {
   document.body.innerHTML = `
     <button id="nav-workspace"></button>
     <div id="view-workspace">
+      <div id="workspace-column" hidden>
+        <div id="workspace-column-head"></div>
+        <div id="workspace-tree"></div>
+        <div id="workspace-column-foot"></div>
+      </div>
+      <div id="workspace-head" class="workspace-head">
       <select id="workspace-project"></select>
       <button id="workspace-open-editor" title="Open the project's files in a full code editor"></button>
       <div id="workspace-editor-menu" hidden></div>
@@ -50,6 +58,7 @@ function harness(): Recorded[] {
       <div id="workspace-room" hidden></div>
       <button id="workspace-toggle-bookmarks"></button>
       <span id="workspace-tool-status"></span>
+      </div>
       <div id="workspace-browser">
         <div id="workspace-tabs">
           <button id="workspace-new-tab"></button>
@@ -171,6 +180,7 @@ function harness(): Recorded[] {
       devToolsHooks.closed = cb;
     },
     tabMenu: record("tabMenu"),
+    newTabMenu: record("newTabMenu"),
     onNewTabChosen: (cb: (choice: NewTabChoice) => void) => {
       newTabHooks.chosen = cb;
     },
@@ -3894,5 +3904,271 @@ describe("the new-tab menu", () => {
     expect(called("openApiTab")).toEqual([{ call: "openApiTab", args: ["other"] }]);
     expect(called("openDockerTab")).toEqual([{ call: "openDockerTab", args: ["other"] }]);
     expect(called("openTab")[0]?.args[0]).toBe("other");
+  });
+});
+
+describe("the vertical layout", () => {
+  let calls: Recorded[];
+  let jarvis: Record<string, unknown>;
+
+  const called = (name: string) => calls.filter((entry) => entry.call === name);
+  const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
+  const treeRows = () => all("#workspace-tree [role=treeitem]").filter((row) => !row.hidden);
+  const levels = () => treeRows().map((row) => row.getAttribute("aria-level"));
+  const chip = (id: string) =>
+    document.querySelector<HTMLElement>(`.workspace-tab[data-tab-id="${id}"]`);
+  const twoProjects = {
+    tabs: [tab(), tab({ id: "tab-2", title: "Docs" }), tab({ id: "tab-3", project: "storefront" })],
+    activeTabId: "tab-1",
+  };
+
+  beforeEach(() => {
+    calls = harness();
+    jarvis = (window as unknown as { jarvis: Record<string, unknown> }).jarvis;
+    setPoppedTabs([]);
+    setRoomSummaries(new Map());
+    setWorkspaceActivity({ panes: {}, sessions: {} });
+    initWorkspace(["acme", "storefront"]);
+    renderWorkspace(twoProjects);
+    applyWorkspaceLayout("vertical");
+  });
+
+  // The layout outlives a test's markup, being the module's own.
+  afterEach(() => applyWorkspaceLayout("horizontal"));
+
+  it("shows the column in place of the head row and the strip", () => {
+    expect($("workspace-column").hidden).toBe(false);
+    expect($("workspace-head").hidden).toBe(true);
+    expect($("workspace-tabs").hidden).toBe(true);
+    expect($("view-workspace").classList.contains("main--workspace--vertical")).toBe(true);
+    expect(levels()).toEqual(["1", "2", "2", "1", "2"]);
+  });
+
+  it("borrows the switcher, the status line and the bookmarks button", () => {
+    expect($("workspace-column").contains($("workspace-project"))).toBe(true);
+    expect($("workspace-column").contains($("workspace-tool-status"))).toBe(true);
+    expect($("workspace-toggle-bookmarks").parentElement).toBe($("workspace-bar"));
+  });
+
+  it("puts everything back where it was in horizontal", () => {
+    applyWorkspaceLayout("horizontal");
+    const vertical = document.body.innerHTML;
+    calls = harness();
+    initWorkspace(["acme", "storefront"]);
+    renderWorkspace(twoProjects);
+    const order = (html: string) =>
+      [...new DOMParser().parseFromString(html, "text/html").querySelectorAll("[id]")].map(
+        (element) => element.id,
+      );
+
+    expect(order(vertical)).toEqual(order(document.body.innerHTML));
+    expect($("workspace-column").hidden).toBe(true);
+    expect($("workspace-head").hidden).toBe(false);
+    expect($("workspace-tabs").hidden).toBe(false);
+    expect(all("#workspace-tabs .workspace-tab")).toHaveLength(2);
+    expect(all("#workspace-tree *")).toHaveLength(0);
+  });
+
+  it("moves the chips between the layouts rather than rebuilding them", () => {
+    const inTree = chip("tab-1");
+    expect($("workspace-tree").contains(inTree)).toBe(true);
+    applyWorkspaceLayout("horizontal");
+    expect(chip("tab-1")).toBe(inTree);
+    expect($("workspace-tabs").contains(inTree)).toBe(true);
+  });
+
+  it("does nothing when the layout is the one already shown", () => {
+    const rows = treeRows();
+    calls.length = 0;
+    applyWorkspaceLayout("vertical");
+    expect(treeRows()).toEqual(rows);
+    expect(calls).toEqual([]);
+  });
+
+  it("reports the page's bounds when a layout is applied", () => {
+    $("workspace-page").getBoundingClientRect = () => new DOMRect(240, 40, 600, 500);
+    calls.length = 0;
+    applyWorkspaceLayout("horizontal");
+    expect(called("setWorkspaceBounds")).toHaveLength(1);
+    applyWorkspaceLayout("vertical");
+    expect(called("setWorkspaceBounds")).toHaveLength(2);
+  });
+
+  it("saves an open rename when the layout changes", () => {
+    chip("tab-2")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    const input = document.querySelector<HTMLInputElement>(".workspace-tab-rename");
+    if (input) input.value = "Notes";
+    applyWorkspaceLayout("horizontal");
+    expect(called("renameTab")).toEqual([{ call: "renameTab", args: ["tab-2", "Notes"] }]);
+    expect(document.querySelector(".workspace-tab-rename")).toBeNull();
+  });
+
+  it("keeps an open rename, and its focus, through a push and a status change", () => {
+    chip("tab-2")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    const input = document.querySelector<HTMLInputElement>(".workspace-tab-rename");
+    if (input) input.value = "Not";
+    renderWorkspace({
+      ...twoProjects,
+      tabs: [...twoProjects.tabs, tab({ id: "tab-4" })],
+    });
+    setWorkspaceActivity({
+      panes: { "tab-2": { state: "busy" } },
+      sessions: {},
+    });
+    expect(document.activeElement).toBe(input);
+    expect(input?.value).toBe("Not");
+    expect(called("renameTab")).toEqual([]);
+  });
+
+  it.each([
+    [20, true],
+    [5, false],
+  ])("drops a tab by the half of the row it lands on (y %i)", (clientY, after) => {
+    const target = chip("tab-2");
+    if (target === null) throw new Error("no chip");
+    Object.defineProperty(target, "clientHeight", { value: 28 });
+    target.getBoundingClientRect = () => ({ left: 0, top: 0 }) as DOMRect;
+    const event = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", {
+      value: { getData: () => "tab-1" },
+    });
+    Object.defineProperty(event, "clientX", { value: 0 });
+    Object.defineProperty(event, "clientY", { value: clientY });
+    target.dispatchEvent(event);
+    expect(called("moveTab")).toEqual([{ call: "moveTab", args: ["tab-1", "tab-2", after] }]);
+  });
+
+  it("gives a full-screen page the window, and only the column back after it", () => {
+    renderWorkspace({
+      tabs: [tab({ pageFullscreen: true })],
+      activeTabId: "tab-1",
+    });
+    expect($("workspace-column").hidden).toBe(true);
+    expect($("workspace-tabs").hidden).toBe(true);
+    renderWorkspace({ tabs: [tab()], activeTabId: "tab-1" });
+    expect($("workspace-column").hidden).toBe(false);
+    expect($("workspace-tabs").hidden).toBe(true);
+  });
+
+  it("folds a project from its arrow, with the active tab left alone", () => {
+    calls.length = 0;
+    all(".workspace-tree-arrow")[0]?.click();
+    expect(levels()).toEqual(["1", "1", "2"]);
+    expect(called("activateTab")).toEqual([]);
+    all(".workspace-tree-arrow")[0]?.click();
+    expect(levels()).toEqual(["1", "2", "2", "1", "2"]);
+  });
+
+  it("opens a project's last tab from its name, and unfolds it", () => {
+    all(".workspace-tree-arrow")[1]?.click();
+    calls.length = 0;
+    all(".workspace-tree-name")[1]?.click();
+    expect(called("activateTab")).toEqual([{ call: "activateTab", args: ["tab-3"] }]);
+    expect(($("workspace-project") as HTMLSelectElement).value).toBe("storefront");
+    expect(levels()).toEqual(["1", "2", "2", "1", "2"]);
+  });
+
+  it("lists the project a switch selects, though it has no tab", () => {
+    renderWorkspace({ tabs: [tab()], activeTabId: "tab-1" });
+    const select = $("workspace-project") as HTMLSelectElement;
+    select.value = "storefront";
+    select.dispatchEvent(new Event("change"));
+    expect(all(".workspace-tree-name").map((name) => name.textContent)).toEqual([
+      "acme",
+      "storefront",
+    ]);
+    // Its tab is still the store's active one, with nothing of it on screen.
+    expect(chip("tab-1")?.classList.contains("workspace-tab--on")).toBe(false);
+
+    calls.length = 0;
+    chip("tab-1")?.click();
+    expect(called("activateTab")).toEqual([{ call: "activateTab", args: ["tab-1"] }]);
+    expect(select.value).toBe("acme");
+  });
+
+  it("asks for the menu of the last + pressed, however slow the first answers", async () => {
+    let answer: (roots: string[]) => void = () => {};
+    jarvis["editorRoots"] = (project: string) =>
+      project === "acme"
+        ? new Promise<string[]>((resolve) => {
+            answer = resolve;
+          })
+        : Promise.resolve([]);
+    const adds = all(".workspace-tree-add");
+    adds[0]?.click();
+    adds[1]?.click();
+    await flush();
+    answer([]);
+    await flush();
+    expect(called("newTabMenu").map((entry) => entry.args[0])).toEqual(["storefront"]);
+  });
+
+  it("answers a hover on a waiting tab with its question, then with the hint again", () => {
+    const busy = { agent: "Codex", state: "busy" as const };
+    setWorkspaceActivity({
+      panes: {
+        "tab-1": {
+          agent: "Codex",
+          state: "question",
+          question: "<b>Run it?</b>",
+        },
+      },
+      sessions: {},
+    });
+    expect(chip("tab-1")?.title).toBe("<b>Run it?</b>");
+    setWorkspaceActivity({ panes: { "tab-1": busy }, sessions: {} });
+    expect(chip("tab-1")?.title).toBe(MESSAGES.tabRenameHint(PRIMARY_LANGUAGE));
+  });
+
+  it("does not leave a question on the chip in the horizontal layout", () => {
+    setWorkspaceActivity({
+      panes: { "tab-1": { state: "question", question: "Run it?" } },
+      sessions: {},
+    });
+    applyWorkspaceLayout("horizontal");
+    expect(chip("tab-1")?.title).toBe(MESSAGES.tabRenameHint(PRIMARY_LANGUAGE));
+  });
+
+  describe("an agent row", () => {
+    const split = {
+      panes: {
+        "tab-9": { agent: "Claude Code", state: "busy" as const },
+        "tab-9:p2": { agent: "Codex", state: "idle" as const },
+      },
+      sessions: {},
+    };
+    const second = () => all("#workspace-tree [aria-level='3']")[1];
+
+    beforeEach(() => {
+      renderWorkspace({
+        tabs: [tab(), tab({ id: "tab-9", project: "storefront", kind: "terminal" })],
+        activeTabId: "tab-1",
+      });
+      setWorkspaceActivity(split);
+      calls.length = 0;
+    });
+
+    it("opens its tab, and the project with it", () => {
+      second()?.click();
+      expect(called("activateTab")).toEqual([{ call: "activateTab", args: ["tab-9"] }]);
+      expect(($("workspace-project") as HTMLSelectElement).value).toBe("storefront");
+    });
+
+    it("brings the window of a popped-out tab forward, on that pane", () => {
+      setPoppedTabs(["tab-9"]);
+      second()?.click();
+      expect(called("popoutFocus")).toEqual([{ call: "popoutFocus", args: ["tab-9", "tab-9:p2"] }]);
+      expect(called("activateTab")).toEqual([]);
+    });
+  });
+
+  it("follows a room's unread count", () => {
+    renderWorkspace({ tabs: [tab({ kind: "room" })], activeTabId: "tab-1" });
+    const badge = () => document.querySelector("#workspace-tree .workspace-tree-unread");
+    expect(badge()).toBeNull();
+    setRoomSummaries(new Map([["acme", { rooms: 1, messages: 5, unread: 3 }]]));
+    expect(badge()?.textContent).toBe("3");
+    setRoomSummaries(new Map());
+    expect(badge()).toBeNull();
   });
 });

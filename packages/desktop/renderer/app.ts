@@ -23,6 +23,7 @@ import { initReviews, listTerminalPanes, type ReviewsView } from "./reviews-view
 import { initTracker, type TrackerView } from "./tracker-view.js";
 import { initTodos, type TodosView } from "./todos-view.js";
 import {
+  applyWorkspaceLayout,
   focusTerminalPane,
   initWorkspace,
   NEW_TAB_URL,
@@ -33,6 +34,7 @@ import {
   reportWorkspaceBounds,
   restoreWorkspaceViews,
   setBrowserSnapshot,
+  setWorkspaceActivity,
 } from "./workspace.js";
 import { setTerminalLinksInternal } from "./terminal-links.js";
 import { initSettings, openSettings, savePrayerSettings } from "./settings.js";
@@ -824,6 +826,7 @@ function wireNav(): void {
         setPrayerSnapshot(settings.prayer);
         renderPrayer();
         setBrowserSnapshot(settings.browser);
+        applyWorkspaceLayout(settings.workspace.layout);
         setTerminalLinksInternal(settings.browser.openTerminalLinksInternally);
         setKnownAgents(Object.keys(settings.registry.agents));
         todos?.setAgents(Object.keys(settings.registry.agents));
@@ -841,6 +844,7 @@ function wireNav(): void {
           setPrayerSnapshot(settings.prayer);
           renderPrayer();
           setBrowserSnapshot(settings.browser);
+          applyWorkspaceLayout(settings.workspace.layout);
           setTerminalLinksInternal(settings.browser.openTerminalLinksInternally);
           setKnownAgents(Object.keys(settings.registry.agents));
           todos?.setAgents(Object.keys(settings.registry.agents));
@@ -968,6 +972,21 @@ function wireNav(): void {
     void initMainPopouts(window.jarvis, { carry: terminalCarry, stage: stageTerminalCarry });
   } catch {
     // A harness or host without pop-outs.
+  }
+  // What each agent is doing, for the project tree's marks. The Office pulls
+  // the same for itself.
+  const pullActivity = async (): Promise<void> => {
+    try {
+      setWorkspaceActivity(await window.jarvis.officeActivity());
+    } catch {
+      // The marks stay as they were; the next push asks again.
+    }
+  };
+  try {
+    window.jarvis.onOfficeChanged(() => void pullActivity());
+    void pullActivity();
+  } catch {
+    // A harness without the channel.
   }
   window.jarvis.onWorkspace((state) => {
     renderWorkspace(state);

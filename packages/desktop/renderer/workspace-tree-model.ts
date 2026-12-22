@@ -53,6 +53,15 @@ function agentsByTab(panes: OfficeActivity["panes"]): Map<string, AgentRow[]> {
     if (paneKey === tabId) agents.unshift(agentRow(paneKey, entry));
     else agents.push(agentRow(paneKey, entry));
   }
+  for (const [tabId, agents] of byTab) {
+    // A plain shell whose first read failed is "unknown" as well. Beside an
+    // agent known by name it is taken for the shell it most likely is.
+    if (!agents.some((agent) => agent.name !== "")) continue;
+    byTab.set(
+      tabId,
+      agents.filter((agent) => agent.name !== "" || !agent.unavailable),
+    );
+  }
   return byTab;
 }
 

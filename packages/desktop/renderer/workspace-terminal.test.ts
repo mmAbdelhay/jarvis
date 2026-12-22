@@ -194,6 +194,55 @@ beforeAll(async () => {
 describe("workspace terminals", () => {
   beforeEach(() => harness());
 
+  describe("the keys, while the project tree has them", () => {
+    const terminal = (id: string) => tab({ id });
+    async function show() {
+      const { renderWorkspaceTerminals } = await load();
+      renderWorkspaceTerminals([terminal("tab-1"), terminal("tab-2")], "tab-1", "acme");
+      const focusIn = (html: string) => {
+        document.body.insertAdjacentHTML("beforeend", html);
+        document.querySelector<HTMLElement>("[data-keys]")?.focus();
+        return document.querySelector("[data-keys]");
+      };
+      const focused = () => FakeTerminal.instances.reduce((sum, term) => sum + term.focused, 0);
+      const render = (active: string) =>
+        renderWorkspaceTerminals([terminal("tab-1"), terminal("tab-2")], active, "acme");
+      return { focusIn, focused, render };
+    }
+
+    it("leaves them on a row when a push redraws the same terminal", async () => {
+      const { focusIn, focused, render } = await show();
+      focusIn(`<div id="workspace-column"><div data-keys tabindex="0"></div></div>`);
+      const before = focused();
+      render("tab-1");
+      expect(focused()).toBe(before);
+    });
+
+    it("takes them from a row when another terminal comes on screen", async () => {
+      const { focusIn, focused, render } = await show();
+      focusIn(`<div id="workspace-column"><div data-keys tabindex="0"></div></div>`);
+      const before = focused();
+      render("tab-2");
+      expect(focused()).toBeGreaterThan(before);
+    });
+
+    it("never takes them from a rename", async () => {
+      const { focusIn, focused, render } = await show();
+      focusIn(`<div id="workspace-column"><input data-keys /></div>`);
+      const before = focused();
+      render("tab-2");
+      expect(focused()).toBe(before);
+    });
+
+    it("takes them as before outside the column", async () => {
+      const { focusIn, focused, render } = await show();
+      focusIn(`<div id="workspace-tabs"><input data-keys /></div>`);
+      const before = focused();
+      render("tab-1");
+      expect(focused()).toBeGreaterThan(before);
+    });
+  });
+
   it("builds one terminal for the active terminal tab", async () => {
     const { renderWorkspaceTerminals } = await load();
 

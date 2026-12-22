@@ -2149,6 +2149,30 @@ export const MESSAGES = {
     };
     return names[kind][language === "ar" ? 1 : 0];
   },
+  // The project tree (renderer/workspace-tree.ts). A row's status is a drawn
+  // mark, so these words are all a screen reader has of it.
+  treeLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "المشاريع وعلامات التبويب" : "Projects and tabs",
+  treeStatus: (status: "waiting" | "done" | "working" | "idle", language: "ar" | "en"): string => {
+    const words: Record<typeof status, [string, string]> = {
+      waiting: ["Waiting for you", "بانتظارك"],
+      done: ["Done, not seen yet", "انتهى ولم تره بعد"],
+      working: ["Working", "يعمل"],
+      idle: ["Idle", "خامل"],
+    };
+    return words[status][language === "ar" ? 1 : 0];
+  },
+  treeStatusUnavailable: (language: "ar" | "en"): string =>
+    language === "ar" ? "الحالة غير متاحة" : "Status unavailable",
+  treeTabs: (count: number, language: "ar" | "en"): string =>
+    language === "ar" ? arabicTabsCount(count) : `${count} ${count === 1 ? "tab" : "tabs"}`,
+  treeUnread: (count: number, language: "ar" | "en"): string =>
+    language === "ar" ? `غير المقروءة: ${count}` : `${count} unread`,
+  treeNewTab: (project: string, language: "ar" | "en"): string =>
+    language === "ar" ? `علامة تبويب جديدة في ${project}` : `New tab in ${project}`,
+  /** A row's whole accessible name: what it is, then what is true of it. */
+  treeRowName: (parts: readonly string[], language: "ar" | "en"): string =>
+    parts.join(language === "ar" ? "، " : ", "),
   // The topbar screenshot button, its native menu and its result popover.
   screenshotButtonLabel: (language: "ar" | "en"): string =>
     language === "ar" ? "لقطة شاشة" : "Screenshot",
@@ -8537,6 +8561,16 @@ function arabicSessionsCount(count: number): string {
   if (count === 2) return "جلستان";
   if (count <= 10) return `${count} جلسات`;
   return `${count} جلسة`;
+}
+
+/** Tabs, standing alone (nominative) — arabicSessionsCount's position, with a
+ *  noun of its own. */
+function arabicTabsCount(count: number): string {
+  if (count === 0) return "لا علامات تبويب";
+  if (count === 1) return "علامة تبويب واحدة";
+  if (count === 2) return "علامتا تبويب";
+  if (count <= 10) return `${count} علامات تبويب`;
+  return `${count} علامة تبويب`;
 }
 
 export function errorMessage(error: unknown): string {

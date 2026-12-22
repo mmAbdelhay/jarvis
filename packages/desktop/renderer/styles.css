@@ -5535,6 +5535,70 @@
 .session-terminal { background: var(--terminal-ground); }
 .block-more-item[data-action="delete"] { color: var(--bad); }
 
+/* The vertical layout: the project tree in a first column, in place of the
+   tool row and the strip. */
+.workspace-head[hidden] { display: none; }
+.main--workspace--vertical { flex-direction: row; }
+.workspace-column { box-sizing: border-box; flex: 0 0 240px; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-inline-end: 1px solid var(--hairline-soft); background: var(--surface-dim); }
+.workspace-column[hidden] { display: none; }
+.workspace-column-head { flex: none; display: flex; border-block-end: 1px solid var(--hairline-soft); }
+.workspace-column .workspace-project { flex: 1 1 auto; width: auto; min-width: 0; height: 40px; border-inline-end-width: 0; }
+.workspace-column-foot { flex: none; max-height: 30%; overflow-y: auto; padding: var(--s2) var(--s3); border-block-start: 1px solid var(--hairline-soft); overflow-wrap: anywhere; }
+/* No line of its own while there is nothing to say. */
+.workspace-column-foot:has(> #workspace-tool-status:empty:only-child) { display: none; }
+.workspace-tree { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--s1); }
+.workspace-tree-row { position: relative; box-sizing: border-box; display: flex; align-items: center; gap: 6px; height: 28px; padding-inline-end: 4px;
+  border-inline-start: 2px solid transparent; border-radius: 6px; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
+.workspace-tree-row[hidden] { display: none; }
+.workspace-tree-row:hover { background: var(--surface-alt); color: var(--text); }
+.workspace-tree-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.workspace-tree-row--on, .workspace-tree-row--on:hover { background: var(--selected); border-inline-start-color: var(--accent); color: var(--text); }
+.workspace-tree-row[aria-level="1"] { font-weight: 600; }
+.workspace-tree-row--project-on { color: var(--text); }
+.workspace-tree-row[aria-level="1"]:not(:first-child) { margin-block-start: var(--s1); }
+.workspace-tree-row[aria-level="3"] { padding-inline: 40px 8px; }
+.workspace-tree-row[data-status="waiting"], .workspace-tree-row[data-status="done"] { color: var(--text); font-weight: 700; }
+/* Tinted where the question is, not on every row above it as well. */
+.workspace-tree-row[data-status="waiting"]:not([aria-expanded="true"]) { background: var(--warn-quiet); }
+.workspace-tree-arrow { flex: none; display: grid; place-items: center; width: 18px; height: 100%; color: var(--text-dim); }
+.workspace-tree-arrow:hover { color: var(--text); }
+.workspace-tree-arrow::before { content: "\25B8"; }
+[aria-expanded="true"] > .workspace-tree-arrow::before { content: "\25BE"; }
+.workspace-tree-row:not([aria-expanded]) > .workspace-tree-arrow { visibility: hidden; }
+.workspace-tree-color { flex: none; width: 8px; height: 8px; border-radius: 3px; background: var(--tab-color, var(--hairline)); }
+.workspace-tree-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-tree-trail { flex: none; display: flex; align-items: center; gap: 6px; }
+.workspace-tree-count { color: var(--text-dim); font-weight: 400; }
+.workspace-tree-unread { min-width: 16px; box-sizing: border-box; padding: 0 4px; border-radius: 8px; background: var(--warn); color: var(--ground); font-size: 10px; font-weight: 800; line-height: 16px; text-align: center; }
+.workspace-tree-add { flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-dim); font: 400 16px/1 var(--font-ui); cursor: pointer; }
+.workspace-tree-add:hover { background: var(--selected); color: var(--text); }
+.workspace-tree-add:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* The strip's own chip, laid over the whole row so that a click, a drag, a
+   drop and the menu work anywhere on it; the marks are drawn above its end. */
+.workspace-tree .workspace-tab { box-sizing: border-box; flex: 1 1 auto; min-width: 0; max-width: none; height: 100%; padding-block: 0; padding-inline: 26px 8px;
+  border: 0; border-radius: 0; background: transparent; color: inherit; font-size: inherit; animation: none; }
+.workspace-tree-row[aria-level="2"] { padding-inline-end: 0; }
+.workspace-tree-row[aria-level="2"] > .workspace-tree-trail { position: absolute; inset-block: 0; inset-inline-end: 8px; pointer-events: none; }
+.workspace-tree-row[data-status] > .workspace-tab { padding-inline-end: 28px; }
+.workspace-tree-row:has(.workspace-tree-unread) > .workspace-tab { padding-inline-end: 42px; }
+/* A hint only a hover can show has to be reachable by one. */
+.workspace-tree-mark[title]:not([title=""]) { pointer-events: auto; }
+.workspace-tree .workspace-tab-title { flex: 1 1 auto; min-width: 0; }
+.workspace-tree .workspace-tab-rename { flex: 1 1 auto; width: 0; }
+.workspace-tree .workspace-tab-close { flex: none; }
+/* Status marks differ by shape as well as by colour. */
+.workspace-tree-mark { flex: none; box-sizing: border-box; display: grid; place-items: center; width: 14px; height: 14px; font: 800 11px/1 var(--font-ui); }
+[data-status="waiting"] .workspace-tree-mark { border-radius: 4px; background: var(--warn); color: var(--ground); }
+[data-status="waiting"] .workspace-tree-mark::before { content: "?"; }
+[data-status="done"] .workspace-tree-mark { color: var(--good); font-size: 13px; }
+[data-status="done"] .workspace-tree-mark::before { content: "\2713"; }
+[data-status="working"] .workspace-tree-mark { border: 2px solid var(--accent-dim); border-block-start-color: var(--accent); border-radius: 50%; }
+[data-status="idle"] .workspace-tree-mark::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--text-faint); }
+@keyframes workspace-tree-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: no-preference) {
+  [data-status="working"] .workspace-tree-mark { animation: workspace-tree-spin 1s linear infinite; }
+}
+
 .workspace-head { height: 44px; padding: 0; border-color: var(--hairline-soft); }
 /* The active project's own colour (workspace.ts's colorFor, the same
    palette a tab chip's top band uses) on the switcher's own leading edge —

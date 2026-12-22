@@ -652,7 +652,14 @@
 
   <div class="main main--workspace" id="view-workspace" hidden>
 
-    <div class="workspace-head">
+    <!-- The vertical layout's first column. workspace.ts fills it: the project
+         switcher and the status line move in from the row below. -->
+    <div id="workspace-column" class="workspace-column" hidden>
+      <div id="workspace-column-head" class="workspace-column-head"></div>
+      <div id="workspace-tree" class="workspace-tree"></div>
+      <div id="workspace-column-foot" class="workspace-column-foot"></div>
+    </div>
+    <div id="workspace-head" class="workspace-head">
       <select id="workspace-project" class="workspace-project mono"></select>
       <div class="workspace-menu-anchor">
         <button id="workspace-open-editor" class="workspace-nav" type="button"
