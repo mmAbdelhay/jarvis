@@ -353,6 +353,19 @@ describe("self-protection", () => {
     expect(await decisionOf("Bash", { command: "ls" })).toBe("pass");
   });
 
+  it("allows editing source files named fix-guard* (a fix room on the Jarvis repo)", async () => {
+    expect(
+      await decisionOf("Edit", { file_path: "/repo/packages/desktop/src/core/fix-guard.ts" }),
+    ).toBe("pass");
+    expect(
+      await decisionOf("Bash", { command: "sed -i s/a/b/ packages/desktop/src/core/fix-guard.ts" }),
+    ).toBe("pass");
+    expect(await decisionOf("Edit", { file_path: join(tmp, "scripts", "fix-guard.mjs") })).toBe(
+      "deny",
+    );
+    expect(await decisionOf("Edit", { file_path: join(tmp, "scripts", "x.ts") })).toBe("deny");
+  });
+
   it("a read-only script is rewritten by prepare when it changes", async () => {
     const path = join(tmp, "scripts", "fix-guard.mjs");
     await chmod(path, 0o600);

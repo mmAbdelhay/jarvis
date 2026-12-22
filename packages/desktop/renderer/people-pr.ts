@@ -111,6 +111,7 @@ function roomControl(pr: PrView, actions: PrActions): HTMLElement | undefined {
   const t = TF();
   if (room === undefined) {
     if (isDone(pr)) return undefined;
+    if (pr.canOpenFixRoom === false) return el("span", "pr-note", t.notHost);
     return btn(t.openRoom, f.open, true);
   }
   if (room.state === "offered" || room.state === "declined" || room.state === "denied") {

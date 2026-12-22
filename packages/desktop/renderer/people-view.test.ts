@@ -3030,6 +3030,14 @@ describe("people view: PR review threads", () => {
       expect(head(c.root).textContent).not.toContain("Open fix room");
     });
 
+    it("hides Open fix room and says who may open when I am not eligible", async () => {
+      const a = await withThread(tracked({ canOpenFixRoom: false }), [reply("r1")]);
+      expect(head(a.root).textContent).not.toContain("Open fix room");
+      expect(head(a.root).textContent).toContain(
+        "Only the PR's author or whoever tracked it first can open a fix room",
+      );
+    });
+
     it("offers Join fix room and Decline when a host named me", async () => {
       const { root, fx } = await withThread(
         tracked({ fixRoom: room({ state: "offered", hosted: false, host: "bob" }) }),

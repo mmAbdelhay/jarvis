@@ -324,6 +324,10 @@ export const PHONE2_STRINGS = {
   "pr.ev.closed": { en: "Closed", ar: "أُغلق" },
   // PR fix rooms on the phone (wording mirrors the desktop's fixRoomUi in messages.ts).
   "fix.room.progress": { en: "Room · {n}/{m} confirmed", ar: "الغرفة · {n}/{m} مؤكدة" },
+  "fix.room.notHost": {
+    en: "Only the PR's author or whoever tracked it first can open a fix room",
+    ar: "يستطيع فتح غرفة إصلاح كاتب الـ PR أو من تتبّعه أولًا فقط",
+  },
   "fix.room.onLaptop": { en: "Open on your laptop", ar: "افتح على حاسوبك" },
   "fix.room.notAllowed": {
     en: "You no longer have access to this fix room",

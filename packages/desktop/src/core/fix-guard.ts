@@ -175,7 +175,7 @@ export function createFixGuard(deps: {
   const scriptDir = deps.scriptDir ?? defaultScriptDir();
   const checkInListeners = new Set<(sessionId: string) => void>();
   const resultListeners = new Set<(r: { sessionId: string; ok: boolean; cwd: string }) => void>();
-  const protectedDirs = new Set<string>([scriptDir]); // the guard's own files: never editable by a session
+  const protectedDirs = new Set<string>([scriptDir, defaultScriptDir()]); // the guard's own files: never editable by a session
   const secretOf = new Map<string, string>(); // session id → secret (from prepare)
   const retired = new Set<string>();
   const checkedIn = new Set<string>(); // secrets whose first SessionStart was accepted
@@ -204,12 +204,13 @@ export function createFixGuard(deps: {
       const root = await realish(resolve(d));
       if (target === root || target.startsWith(root + sep)) return true;
     }
-    return /fix-guard/i.test(target);
+    return false;
   }
 
   function referencesGuard(command: string): boolean {
     const text = command.replace(/\\/g, "/");
-    if (/fix-guard|jarvis\/fix-rooms|fix-rooms\//i.test(text)) return true;
+    // The guard's installed script/wrapper and the fix-rooms dir only; source files named fix-guard* are fair game.
+    if (/fix-guard\.mjs|run-fix-guard\.cmd|\.config\/jarvis\/fix-rooms/i.test(text)) return true;
     for (const d of protectedDirs) if (text.includes(d.replace(/\\/g, "/"))) return true;
     return false;
   }

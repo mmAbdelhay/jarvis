@@ -3580,6 +3580,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     fixRooms: {
       onMessage: (m) => fixRoomsRef?.onMessage(m) ?? { handled: false, quiet: false },
       isTrusted: (m) => fixRoomsRef?.isTrusted(m) ?? false,
+      canOpen: (conv, root) => fixRoomsRef?.canOpen(conv, root) ?? true,
+      rejudge: (conv) => fixRoomsRef?.rejudge(conv),
       viewFor: (conv, root) => {
         const view = fixRoomsRef?.viewFor(conv, root);
         // The author's waiting push request rides on the room's view (own side only; no path).
@@ -3706,6 +3708,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     send: ({ conv, text, thread }) => prsChat.send({ conv, text, thread }),
     // A merged or closed PR closes its fix room (host only, decided inside the service).
     onStatus: (conv, root, status) => fixRoomsRef?.onPrStatus(conv, root, status),
+    // A tracking row or snapshot changed: held fix-room offers may now be judgeable.
+    onTouched: (conv) => fixRoomsRef?.rejudge(conv),
     // 2-minute polls while I am around, 10 minutes when away or appearing offline.
     active: () => {
       const s = statusRef?.wire().status;

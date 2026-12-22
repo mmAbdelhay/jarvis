@@ -33,6 +33,20 @@ const contact = (login: string, role?: Role, over: Partial<Contact> = {}): Conta
   ...over,
 });
 
+/** "me" tracked this repository's PR first (so a changed repo keeps the host's right to open). */
+const trackedFirst = (store: CollabStore, repo: string): void => {
+  store.putChatMessage({
+    conv: CONV,
+    id: "trk2".padEnd(22, "x"),
+    sender: "me",
+    at: 1,
+    text: prTrackLine({ repo, number: 7 }),
+    sig: "s",
+    receivedAt: 1,
+    thread: ROOT,
+  });
+};
+
 function harness(opts: { postEvents?: boolean; hasPostEvents?: boolean } = {}) {
   const store: CollabStore = createSqliteCollabStore(":memory:");
   const sent: { text: string; thread: string }[] = [];
@@ -105,6 +119,17 @@ function harness(opts: { postEvents?: boolean; hasPostEvents?: boolean } = {}) {
     author: "gaber",
     manual: "",
     events: "[]",
+  });
+  // "me" tracked the PR first: the host's right to open a room.
+  store.putChatMessage({
+    conv: CONV,
+    id: "trk".padEnd(22, "x"),
+    sender: "me",
+    at: 2,
+    text: prTrackLine({ repo: "acme/api", number: 7 }),
+    sig: "s",
+    receivedAt: 2,
+    thread: ROOT,
   });
   put("omar", "looks off", ROOT);
   for (const [l, r] of [
@@ -272,7 +297,33 @@ describe("fix rooms, host side", () => {
     });
     const pr = h.store.prThread(CONV, ROOT);
     if (pr) h.store.putPrThread({ ...pr, repo: "acme/other" });
+    trackedFirst(h.store, "acme/other");
     expect(await h.svc.openOptions({ conv: CONV, root: ROOT })).toEqual({ error: "no-project" });
+  });
+
+  it("only the PR's author or its first tracker may open a room (not-host otherwise)", async () => {
+    const as = (self: string) =>
+      createFixRoomsService({
+        store: h.store,
+        rooms: h.rooms,
+        api: {
+          createRoom: async () => ({ kind: "ok", value: ROOM_ID }),
+          tasks: async () => ({ kind: "ok", value: [] }),
+        },
+        self: () => self,
+        now: () => 1,
+        send: async () => undefined,
+        projectKeyOf: async () => KEY,
+        notifyFixDenied: () => {},
+      });
+    const lina = as("lina");
+    expect(lina.canOpen(CONV, ROOT)).toBe(false);
+    expect(await lina.openOptions({ conv: CONV, root: ROOT })).toEqual({ error: "not-host" });
+    expect(await lina.open({ conv: CONV, root: ROOT, members: [] })).toEqual({ error: "not-host" });
+    expect(h.sent).toHaveLength(0);
+    // The author (our gh snapshot) and the first tracker may.
+    expect(as("gaber").canOpen(CONV, ROOT)).toBe(true);
+    expect(h.svc.canOpen(CONV, ROOT)).toBe(true);
   });
 
   it("open posts exactly one open marker naming self as host and the chosen members", async () => {
@@ -347,6 +398,7 @@ describe("fix rooms, host side", () => {
     const repo = `${"o".repeat(39)}/${"r".repeat(100)}`;
     const pr = h.store.prThread(CONV, ROOT);
     if (pr) h.store.putPrThread({ ...pr, repo });
+    trackedFirst(h.store, repo);
     const svc = createFixRoomsService({
       store: h.store,
       rooms: h.rooms,
@@ -1143,6 +1195,8 @@ describe("fix rooms, progress lines", () => {
 describe("fix rooms, receiving markers", () => {
   const TEAM = fixTeamName(KEY, { repo: "acme/api", number: 7 });
   const OTHER = "other".padEnd(22, "x");
+  /** A well-formed marker nobody can judge yet: stored quiet, never a notification. */
+  const HELD = { handled: true, quiet: true };
   let n = 0;
 
   function receiver(
@@ -1304,7 +1358,7 @@ describe("fix rooms, receiving markers", () => {
 
   it("open naming another login as host is ignored", async () => {
     const r = receiver({ mode: "tracking" });
-    expect(r.svc.onMessage(r.msg("sara", r.open()))).toEqual({ handled: false, quiet: false });
+    expect(r.svc.onMessage(r.msg("sara", r.open()))).toEqual(HELD);
     await r.flush();
     expect(r.store.fixRoom(TEAM)).toBeUndefined();
     expect(r.alerts).toEqual([]);
@@ -1313,7 +1367,7 @@ describe("fix rooms, receiving markers", () => {
   it("an open for another PR than the thread's is ignored", async () => {
     const r = receiver({ mode: "tracking" });
     const res = r.svc.onMessage(r.msg("gaber", r.open({ pr: "acme/api#8" })));
-    expect(res.handled).toBe(false);
+    expect(res).toEqual(HELD);
     await r.flush();
     expect(r.store.fixRoom(TEAM)).toBeUndefined();
   });
@@ -1370,10 +1424,7 @@ describe("fix rooms, receiving markers", () => {
 
   it("a third party's earlier open is ignored and the real host's later open is accepted", async () => {
     const r = receiver({ mode: "tracking" });
-    expect(r.svc.onMessage(r.msg("sara", r.open({ host: "sara" })))).toEqual({
-      handled: false,
-      quiet: false,
-    });
+    expect(r.svc.onMessage(r.msg("sara", r.open({ host: "sara" })))).toEqual(HELD);
     await r.flush();
     expect(r.store.fixRoom(TEAM)).toBeUndefined();
     expect(r.svc.onMessage(r.msg("gaber", r.open()))).toEqual({ handled: true, quiet: false });
@@ -1384,7 +1435,7 @@ describe("fix rooms, receiving markers", () => {
   it("an open outside the PR's tracker thread is ignored", async () => {
     const r = receiver({ mode: "tracking" });
     // OTHER links the same PR but has no tracking row and no tracker marker.
-    expect(r.svc.onMessage(r.msg("gaber", r.open(), OTHER)).handled).toBe(false);
+    expect(r.svc.onMessage(r.msg("gaber", r.open(), OTHER))).toEqual(HELD);
     await r.flush();
     expect(r.store.fixRoom(TEAM)).toBeUndefined();
   });
@@ -1393,7 +1444,7 @@ describe("fix rooms, receiving markers", () => {
     const r = receiver({ mode: "tracking" });
     const row = r.store.prThread(CONV, ROOT);
     if (row) r.store.putPrThread({ ...row, gh: JSON.stringify({ author: "zed" }) });
-    expect(r.svc.onMessage(r.msg("zed", r.open({ host: "zed" }))).handled).toBe(false);
+    expect(r.svc.onMessage(r.msg("zed", r.open({ host: "zed" })))).toEqual(HELD);
     await r.flush();
     expect(r.store.fixRoom(TEAM)).toBeUndefined();
   });
@@ -1402,7 +1453,7 @@ describe("fix rooms, receiving markers", () => {
     const r = receiver({ mode: "none" });
     r.track("gaber");
     r.track("sara");
-    expect(r.svc.onMessage(r.msg("sara", r.open({ host: "sara" }))).handled).toBe(false);
+    expect(r.svc.onMessage(r.msg("sara", r.open({ host: "sara" })))).toEqual(HELD);
     r.svc.onMessage(r.msg("gaber", r.open()));
     await r.flush();
     expect(r.store.fixRoom(TEAM)).toMatchObject({ hostLogin: "gaber" });
@@ -1428,7 +1479,7 @@ describe("fix rooms, receiving markers", () => {
       prTrackLine({ repo: "acme/api", number: 7 }),
       9,
     );
-    expect(r.svc.onMessage(r.msg("sara", r.open({ host: "sara" }))).handled).toBe(false);
+    expect(r.svc.onMessage(r.msg("sara", r.open({ host: "sara" })))).toEqual(HELD);
     // Even as the only track line: an edited row never makes a host.
     const only = receiver({ mode: "none" });
     only.store.putChatMessage({
@@ -1447,18 +1498,18 @@ describe("fix rooms, receiving markers", () => {
       prTrackLine({ repo: "acme/api", number: 7 }),
       9,
     );
-    expect(only.svc.onMessage(only.msg("sara", only.open({ host: "sara" }))).handled).toBe(false);
+    expect(only.svc.onMessage(only.msg("sara", only.open({ host: "sara" })))).toEqual(HELD);
     await only.flush();
     expect(only.store.fixRoom(TEAM)).toBeUndefined();
   });
 
   it("without a gh snapshot the row's root-poster author is not a host, and no tracker means none", async () => {
     const r = receiver({ mode: "tracking", noSnapshot: true });
-    expect(r.svc.onMessage(r.msg("gaber", r.open())).handled).toBe(false);
+    expect(r.svc.onMessage(r.msg("gaber", r.open()))).toEqual(HELD);
     await r.flush();
     expect(r.store.fixRoom(TEAM)).toBeUndefined();
     const none = receiver({ mode: "none" });
-    expect(none.svc.onMessage(none.msg("gaber", none.open())).handled).toBe(false);
+    expect(none.svc.onMessage(none.msg("gaber", none.open()))).toEqual(HELD);
   });
 
   it("with no local checkout the team must still be the PR's own", async () => {
@@ -1481,15 +1532,70 @@ describe("fix rooms, receiving markers", () => {
 
   it("an open for a stopped PR thread is ignored, and one not naming me only shows", async () => {
     const stopped = receiver({ mode: "stopped" });
-    expect(stopped.svc.onMessage(stopped.msg("gaber", stopped.open())).handled).toBe(false);
+    expect(stopped.svc.onMessage(stopped.msg("gaber", stopped.open()))).toEqual(HELD);
     const notMe = receiver({ mode: "tracking" });
-    expect(notMe.svc.onMessage(notMe.msg("gaber", notMe.open({ members: ["sara"] })))).toEqual({
-      handled: true,
-      quiet: false,
-    });
+    expect(notMe.svc.onMessage(notMe.msg("gaber", notMe.open({ members: ["sara"] })))).toEqual(
+      HELD,
+    );
     await notMe.flush();
     expect(notMe.store.fixRoom(TEAM)).toBeUndefined();
     expect(notMe.alerts).toEqual([]);
+  });
+
+  it("a task line for a room nobody here holds is held quiet and never notifies", async () => {
+    const r = receiver({ mode: "tracking" });
+    const task: RoomMarker = {
+      kind: "task",
+      team: TEAM,
+      changes: [{ n: 1, to: "confirmed", by: "bob" }],
+      confirmed: 1,
+      total: 3,
+    };
+    expect(r.svc.onMessage(r.msg("gaber", task))).toEqual(HELD);
+    await r.flush();
+    expect(r.alerts).toEqual([]);
+    expect(r.store.fixRoom(TEAM)).toBeUndefined();
+  });
+
+  it("a member who tracks the PR after the open arrived gets the offer when it is re-judged", async () => {
+    const r = receiver({ mode: "none" });
+    // No tracking row yet: the open cannot be judged and stays quiet.
+    expect(r.svc.onMessage(r.msg("gaber", r.open()))).toEqual(HELD);
+    await r.flush();
+    expect(r.store.fixRoom(TEAM)).toBeUndefined();
+    expect(r.alerts).toEqual([]);
+    r.store.putPrThread({
+      conv: CONV,
+      root: ROOT,
+      repo: "acme/api",
+      number: 7,
+      title: "T",
+      mode: "tracking",
+      offeredBy: "",
+      gh: JSON.stringify({ author: "gaber" }),
+      ghState: "ok",
+      checkedAt: 1,
+      status: "waiting-review",
+      turn: "me",
+      round: 1,
+      author: "gaber",
+      manual: "",
+      events: "[]",
+    });
+    r.svc.rejudge(CONV);
+    r.svc.rejudge(CONV); // a second pass never doubles the offer
+    await r.flush();
+    expect(r.store.fixRoom(TEAM)).toMatchObject({ state: "offered", hostLogin: "gaber" });
+    expect(r.alerts.map((a) => a.event)).toEqual(["added"]);
+  });
+
+  it("restore re-judges held opens", async () => {
+    const r = receiver({ mode: "tracking", noSnapshot: true });
+    r.svc.onMessage(r.msg("gaber", r.open()));
+    r.track("gaber");
+    await r.svc.restore();
+    await r.flush();
+    expect(r.store.fixRoom(TEAM)).toMatchObject({ state: "offered" });
   });
 
   it("task lines are quiet and never notify, and the counts follow them", () => {

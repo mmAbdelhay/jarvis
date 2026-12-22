@@ -1132,6 +1132,7 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
   mkdirSync(dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
   try {
+    db.exec("PRAGMA busy_timeout = 5000");
     db.exec("PRAGMA foreign_keys = ON");
     migrate(db);
     // The database holds room bearer tokens: owner-only. Only our own files are tightened, never

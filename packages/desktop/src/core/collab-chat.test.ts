@@ -1774,6 +1774,10 @@ describe("collab-chat: fix-room markers", () => {
     await flush(a, [b]);
     expect(b.logs.some((l) => l.includes("fix-room hook failed"))).toBe(true);
     expect(b.chat.messages({ conv: root.conv })).toHaveLength(2);
+    // A throwing hook fails closed: the marker is stored quiet and never notifies.
+    const marker = b.chat.messages({ conv: root.conv }).find((m) => m.text !== "plain");
+    expect(b.store.chatMessage(root.conv, marker?.id ?? "")?.quiet).toBe(true);
+    expect(b.notified).toHaveLength(1);
   });
 
   it("our own marker reaches the hook too (the host's own milestones)", async () => {

@@ -113,7 +113,13 @@ export function fixRoomHeader(
   if (!isTrackedPr(pr)) return {};
   const room = pr.fixRoom;
   if (room === undefined) {
-    return isDonePr(pr) ? {} : { laptopNote: t(language, "fix.room.onLaptop") };
+    if (isDonePr(pr)) return {};
+    return {
+      laptopNote: t(
+        language,
+        pr.canOpenFixRoom === false ? "fix.room.notHost" : "fix.room.onLaptop",
+      ),
+    };
   }
   if (room.state === "offered") return { laptopNote: t(language, "fix.room.onLaptop") };
   if (room.state === "declined" || room.state === "denied") return {};

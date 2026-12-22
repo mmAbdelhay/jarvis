@@ -100,6 +100,8 @@ export type PrInfo = {
   events?: PrEventInfo[];
   /** This PR's fix room, as the laptop describes it (own side only for the waiting push). */
   fixRoom?: FixRoomInfo;
+  /** False when the laptop's owner may not open this PR's room (not its author or first tracker). */
+  canOpenFixRoom?: false;
 };
 
 /** A push an agent asks the PR's author to approve: only what the card shows (no path, URL,
@@ -477,6 +479,7 @@ export function parsePr(v: unknown): PrInfo | undefined {
       : {}),
     ...(isCount(v.checkedAt) ? { checkedAt: v.checkedAt } : {}),
     ...(events === undefined ? {} : { events }),
+    ...(v.canOpenFixRoom === false ? { canOpenFixRoom: false as const } : {}),
     ...(parseFixRoom(v.fixRoom) === undefined
       ? {}
       : { fixRoom: parseFixRoom(v.fixRoom) as FixRoomInfo }),

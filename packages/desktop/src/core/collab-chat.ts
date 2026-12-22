@@ -220,7 +220,8 @@ export type ChatDeps = {
   tasks?: Pick<TasksService, "onMessage" | "forConv">;
   /** PR fix rooms (fix-rooms.ts): a hook that sees every stored message (ours and members') and
    *  the room view of a PR thread. Late-bound by compose. */
-  fixRooms?: Pick<FixRoomsService, "onMessage" | "isTrusted" | "viewFor">;
+  fixRooms?: Pick<FixRoomsService, "onMessage" | "isTrusted" | "viewFor"> &
+    Partial<Pick<FixRoomsService, "canOpen" | "rejudge">>;
   /** The contact's verified device key (collab-peer: stored, re-checked on GitHub when stale).
    *  Defaults to the stored key. */
   contactKey?(contact: Contact): Promise<string | undefined>;
@@ -678,7 +679,11 @@ export function createChatService(deps: ChatDeps): ChatService {
       return r.handled;
     } catch (e) {
       log(`collab chat: fix-room hook failed: ${e instanceof Error ? e.message : "error"}`);
-      return false;
+      // A room marker is sync noise even when the service broke: never a notification.
+      try {
+        store.setChatQuiet(m.conv, m.id, true);
+      } catch {}
+      return true;
     }
   }
 
@@ -906,6 +911,7 @@ export function createChatService(deps: ChatDeps): ChatService {
     const row = store.conversation(conv);
     if (row) ackGroup(link, row);
     deps.push({ list: true });
+    deps.fixRooms?.rejudge?.(conv);
   }
 
   /** Tells the creator we have the group (it stops re-sending it and releases what it queued
@@ -1337,7 +1343,18 @@ export function createChatService(deps: ChatDeps): ChatService {
           r.thread !== undefined && held(r.thread) ? (threadReads[r.thread] ?? 0) : readSeq;
         const prBase = r.thread !== undefined || r.deleted ? undefined : prOf?.(r.id, r.text);
         const fixRoom = prBase === undefined ? undefined : deps.fixRooms?.viewFor(conv, r.id);
-        const pr = fixRoom === undefined || prBase === undefined ? prBase : { ...prBase, fixRoom };
+        const canOpen =
+          prBase === undefined || fixRoom !== undefined || prBase.mode !== "tracking"
+            ? undefined
+            : deps.fixRooms?.canOpen?.(conv, r.id);
+        const pr =
+          prBase === undefined
+            ? prBase
+            : {
+                ...prBase,
+                ...(fixRoom === undefined ? {} : { fixRoom }),
+                ...(canOpen === false ? { canOpenFixRoom: false as const } : {}),
+              };
         // A room marker shows as one only when its sender may post it; anything else is text.
         const roomParsed =
           r.thread === undefined || r.deleted || !isRoomMarkerText(r.text)

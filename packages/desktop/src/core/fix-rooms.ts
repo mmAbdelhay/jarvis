@@ -99,7 +99,9 @@ export type FixRoomsService = {
   openOptions(input: {
     conv: string;
     root: string;
-  }): Promise<{ members: FixMemberOption[] } | { error: "not-tracked" | "no-project" | "exists" }>;
+  }): Promise<
+    { members: FixMemberOption[] } | { error: "not-tracked" | "no-project" | "exists" | "not-host" }
+  >;
   open(input: {
     conv: string;
     root: string;
@@ -109,6 +111,13 @@ export type FixRoomsService = {
   setMembers(input: { team: string; members: string[] }): Promise<void>;
   /** Folded into the PR view. */
   viewFor(conv: string, root: string): FixRoomView | undefined;
+  /** May this Jarvis open a room for the thread's PR: its author (our gh data) or whoever
+   *  tracked it first. Others would host a room nobody accepts. */
+  canOpen(conv: string, root: string): boolean;
+  /** Re-judges the stored `open`/`members` markers (of one conversation, or all) that could not
+   *  be judged when they arrived (no PR snapshot, track line or membership yet) and raises
+   *  the offers they now earn. Never throws. */
+  rejudge(conv?: string): void;
   /** Merged or closed: the room closes (host only). */
   onPrStatus(conv: string, root: string, status: PrStatus): void;
   /** A contact's role on a project changed: below agent-chat, they leave every fix team of it. */
@@ -503,8 +512,8 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       // An edited row is never a tracker: an edit keeps its place in the thread.
       if (r.thread === undefined || r.deleted === true || r.editedAt !== undefined) continue;
       const t = parsePrMarker(r.text);
-      if (t?.kind !== "track") continue;
-      return normalizeLogin(r.sender) === l && prRefKey(t.ref).toLowerCase() === pr.toLowerCase();
+      if (t?.kind !== "track" || prRefKey(t.ref).toLowerCase() !== pr.toLowerCase()) continue;
+      return normalizeLogin(r.sender) === l;
     }
     return false;
   }
@@ -600,6 +609,9 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
     }
   }
 
+  /** Teams whose `open` offer is being recorded: a re-judge never doubles it. */
+  const offering = new Set<string>();
+
   /** Acts on a marker that passed `judge`. */
   function act(m: RoomMarkerMessage, j: Judged): { handled: boolean; quiet: boolean } {
     const { marker: k, room, own } = j;
@@ -615,16 +627,19 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
     }
     if (k.kind === "open") {
       if (own || room !== undefined) return { handled: true, quiet: false };
-      if (!k.members.map((l) => normalizeLogin(l)).includes(me))
-        return { handled: true, quiet: false };
+      // Addressed to someone else: nothing for me to hear.
+      if (!k.members.map((l) => normalizeLogin(l)).includes(me)) {
+        return { handled: true, quiet: true };
+      }
+      if (offering.has(k.team)) return { handled: true, quiet: false };
+      offering.add(k.team);
       void service
         .offer({ conv: m.conv, root: thread, host: m.sender, marker: k })
         .then(() => {
           if (store.fixRoom(k.team)?.state === "offered") alert(m, "added", k.team, thread);
         })
-        .catch((e: unknown) =>
-          log(`fix rooms: offer: ${e instanceof Error ? e.message : "error"}`),
-        );
+        .catch((e: unknown) => log(`fix rooms: offer: ${e instanceof Error ? e.message : "error"}`))
+        .finally(() => offering.delete(k.team));
       return { handled: true, quiet: false };
     }
     if (k.kind === "members") {
@@ -647,7 +662,7 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
               log(`fix rooms: offer: ${e instanceof Error ? e.message : "error"}`),
             );
         }
-        return { handled: true, quiet: false };
+        return { handled: true, quiet: true };
       }
       if (room.hosted) return { handled: true, quiet: false };
       store.putFixRoom({ ...room, members: JSON.stringify(uniq(k.members)) });
@@ -677,10 +692,10 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       store.putFixRoom({ ...room, confirmed: k.confirmed, total: k.total });
       deps.push?.({ conv: m.conv });
     }
-    if (room === undefined) return { handled: true, quiet: false };
+    if (room === undefined) return { handled: true, quiet: true };
     // A row we declined, were denied or that closed raises nothing.
     if (room.state !== "open" && room.state !== "offered" && room.state !== "joined") {
-      return { handled: true, quiet: false };
+      return { handled: true, quiet: true };
     }
     if (k.kind === "filed" || k.kind === "human" || k.kind === "done") {
       // Both people hear it, whoever's agent acted: the host's own person too.
@@ -977,6 +992,9 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       const selfRaw = deps.self();
       if (selfRaw === undefined) throw new Error("Sign in to GitHub first");
       const self = normalizeLogin(selfRaw);
+      if (existing === undefined && !legitHost(conv, root, prRefKey(pr), self)) {
+        return { error: "not-host" };
+      }
       const projectKey = existing?.projectKey ?? (await deps.projectKeyOf(pr.repo));
       if (projectKey === undefined) return { error: "no-project" };
       const current = existing === undefined ? [] : store.fixRoomMembers(existing.team);
@@ -1004,6 +1022,7 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
         const selfRaw = deps.self();
         if (selfRaw === undefined) return { error: "not-signed-in" };
         const self = normalizeLogin(selfRaw);
+        if (!legitHost(conv, root, prRefKey(pr), self)) return { error: "not-host" };
         const projectKey = await deps.projectKeyOf(pr.repo);
         if (projectKey === undefined) return { error: "no-project" };
         const chosen = uniq(members).filter((l) => l !== self);
@@ -1207,13 +1226,58 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
 
     onMessage(m) {
       const none = { handled: false, quiet: false };
+      // A well-formed marker we cannot judge (yet) is held quiet; it is re-judged later.
+      const quietIfMarker = (): { handled: boolean; quiet: boolean } =>
+        m.thread !== undefined && isRoomMarkerText(m.text) ? { handled: true, quiet: true } : none;
       try {
         const j = judge(m);
-        if (j === undefined) return none;
+        if (j === undefined) {
+          const k = parseRoomMarker(m.text);
+          if (m.thread === undefined || k === undefined) return none;
+          // A room we hold that rejects the sender is plain text; with no row it is just unjudgeable.
+          const known =
+            store.fixRoom(k.team) !== undefined || store.fixRoomFor(m.conv, m.thread) !== undefined;
+          return known ? none : { handled: true, quiet: true };
+        }
         return act(m, j);
       } catch (e) {
         log(`fix rooms: marker: ${e instanceof Error ? e.message : "error"}`);
-        return none;
+        return quietIfMarker();
+      }
+    },
+
+    canOpen(conv, root) {
+      const pr = store.prThread(conv, root);
+      const self = deps.self();
+      if (pr === undefined || self === undefined) return false;
+      return legitHost(conv, root, prRefKey(pr), normalizeLogin(self));
+    },
+
+    rejudge(conv) {
+      try {
+        for (const row of store.prThreads()) {
+          if (conv !== undefined && row.conv !== conv) continue;
+          if (row.mode === "stopped") continue;
+          for (const r of store.chatThread(row.conv, row.root)) {
+            if (r.thread === undefined || r.deleted === true || !isRoomMarkerText(r.text)) continue;
+            const k = parseRoomMarker(r.text);
+            if (k?.kind !== "open" && k?.kind !== "members") continue;
+            if (store.fixRoom(k.team) !== undefined) continue;
+            const m: RoomMarkerMessage = {
+              conv: r.conv,
+              id: r.id,
+              sender: r.sender,
+              at: r.at,
+              text: r.text,
+              thread: r.thread,
+            };
+            const j = judge(m);
+            if (j === undefined || j.own) continue;
+            act(m, j);
+          }
+        }
+      } catch (e) {
+        log(`fix rooms: rejudge: ${e instanceof Error ? e.message : "error"}`);
       }
     },
 
@@ -1327,6 +1391,7 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
     },
 
     async restore() {
+      service.rejudge();
       for (const r of store.fixRooms()) {
         if (r.hosted || r.state !== "joined" || store.fixRoomJoin(r.team) === undefined) continue;
         const projectKey = (await deps.projectKeyOf(r.repo)) ?? "";

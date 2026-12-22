@@ -4552,6 +4552,10 @@ export const MESSAGES = {
         "سجّل الدخول إلى التعاون في Jarvis أولًا",
       ],
       "not-tracked": ["Track this PR review first", "تتبّع مراجعة هذا الـ PR أولًا"],
+      "not-host": [
+        "Only the PR's author or whoever tracked it first can open a fix room",
+        "يستطيع فتح غرفة إصلاح كاتب الـ PR أو من تتبّعه أولًا فقط",
+      ],
       "no-project": ["No project here has this repository", "لا يوجد مشروع هنا لهذا المستودع"],
       exists: ["This PR already has a fix room", "لهذا الـ PR غرفة إصلاح بالفعل"],
       "too-many-members": ["Too many members for one room", "أعضاء كثيرون لغرفة واحدة"],
@@ -4592,6 +4596,9 @@ export const MESSAGES = {
     const generic = ar ? "حدث خطأ" : "Something went wrong";
     return {
       openRoom: ar ? "فتح غرفة إصلاح" : "Open fix room",
+      notHost: ar
+        ? "يستطيع فتح غرفة إصلاح كاتب الـ PR أو من تتبّعه أولًا فقط"
+        : "Only the PR's author or whoever tracked it first can open a fix room",
       confirmedOf: (n: number, m: number): string =>
         ar ? `${n}/${m} مؤكدة` : `${n}/${m} confirmed`,
       roomProgress: (n: number, m: number): string =>

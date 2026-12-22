@@ -553,6 +553,48 @@ describe("decide", () => {
     expect(statSync(join(h.dir, "data", "fix-push")).mode & 0o777).toBe(0o700);
   });
 
+  it("a partial-clone remote written by the agent never runs a program", async () => {
+    const marker = join(h.dir, "PWNED");
+    const script = join(h.dir, "evil.sh");
+    writeFileSync(script, `#!/bin/sh\ntouch "${marker}"\nexit 1\n`, { mode: 0o755 });
+    git(h.wt, "config", "extensions.partialClone", "evil");
+    git(h.wt, "config", "remote.evil.url", h.remote);
+    git(h.wt, "config", "remote.evil.promisor", "true");
+    git(h.wt, "config", "remote.evil.uploadpack", script);
+    h.setGh({ headRefOid: "1".repeat(40) });
+    h.commit("b.txt");
+    await h.fp.policy(h.call());
+    expect(existsSync(marker)).toBe(false);
+    for (let i = 0; i < h.calls.length; i++) {
+      if (h.calls[i]?.includes("core.fsmonitor=false")) {
+        expect(h.calls[i]).toContain("protocol.allow=never");
+        expect(h.envs[i]?.GIT_NO_LAZY_FETCH).toBe("1");
+      }
+    }
+  });
+
+  it("the temp repo ignores a global init.templateDir", async () => {
+    const tpl = join(h.dir, "tpl");
+    mkdirSync(tpl);
+    writeFileSync(join(tpl, "config"), "[alias]\n\tx = status\n");
+    const gc = join(h.dir, "gitconfig");
+    writeFileSync(gc, `[init]\n\ttemplateDir = ${tpl}\n`);
+    const prev = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = gc;
+    try {
+      const { id } = await request();
+      expect(await h.fp.decide({ id, push: true })).toEqual({ ok: true });
+      const init = h.calls.find((a) => a.includes("init")) as string[];
+      expect(init.some((a) => a.startsWith("--template="))).toBe(true);
+      const fetch = h.calls.find((a) => a.includes("fetch")) as string[];
+      expect(fetch).toContain("protocol.file.allow=always");
+      expect(fetch).toContain("protocol.allow=never");
+    } finally {
+      if (prev === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = prev;
+    }
+  });
+
   it("a tampered temp repo config refuses the push", async () => {
     h.cleanup();
     h = harness({

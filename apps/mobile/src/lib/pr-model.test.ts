@@ -252,6 +252,13 @@ describe("fix rooms", () => {
     });
   });
 
+  it("a PR I may not open a room for explains who may", () => {
+    expect(fixRoomHeader(pr({ canOpenFixRoom: false }), "en")).toEqual({
+      laptopNote: "Only the PR's author or whoever tracked it first can open a fix room",
+    });
+    expect(fixRoomHeader(pr({ canOpenFixRoom: false }), "ar").laptopNote).toContain("الـ PR");
+  });
+
   it("open/join/connect show Open on your laptop", () => {
     // No room yet (open), an offer (join): the phone has neither button.
     expect(fixRoomHeader(pr(), "en")).toEqual({ laptopNote: "Open on your laptop" });

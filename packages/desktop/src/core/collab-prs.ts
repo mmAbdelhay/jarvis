@@ -49,6 +49,8 @@ export type PrView = {
   events?: PrEvent[];
   /** The PR's fix room, when it has one (from the fix-room service). */
   fixRoom?: FixRoomView;
+  /** False when this Jarvis may not open the PR's fix room (not its author nor first tracker). */
+  canOpenFixRoom?: false;
 };
 
 export type PrListFilter = "all" | "me" | "them" | "done";
@@ -79,6 +81,8 @@ export type PrsDeps = {
   }): void;
   /** A thread's derived status changed (the fix-room service closes its room on merged/closed). */
   onStatus?(conv: string, root: string, status: PrStatus): void;
+  /** A thread's tracking row or GitHub snapshot was written (fix rooms re-judge held offers). */
+  onTouched?(conv: string, root: string): void;
   log?(line: string): void;
 };
 
@@ -176,6 +180,13 @@ export function createPrsService(deps: PrsDeps): PrsService {
   const offerChecks: { at: number; sender: string }[] = [];
   const lastAlert = new Map<string, number>();
   let ticking = false;
+  const touched = (conv: string, root: string): void => {
+    try {
+      deps.onTouched?.(conv, root);
+    } catch (e) {
+      deps.log?.(`pr threads: touched: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
   const key = (conv: string, root: string): string => `${conv}/${root}`;
 
   const background = (p: Promise<unknown>): void => {
@@ -223,6 +234,7 @@ export function createPrsService(deps: PrsDeps): PrsService {
     const changed = JSON.stringify(next) !== JSON.stringify(row);
     if (!changed) return false;
     store.putPrThread(next);
+    touched(conv, root);
     deps.push({ conv });
     if (next.status !== row.status) {
       try {
@@ -296,6 +308,7 @@ export function createPrsService(deps: PrsDeps): PrsService {
         checkedAt: deps.now(),
         title: result.snapshot.title || row.title,
       });
+      touched(conv, root);
     } else {
       failures.set(k, (failures.get(k) ?? 0) + 1);
       if (result.kind === "rate-limited") {
@@ -336,6 +349,7 @@ export function createPrsService(deps: PrsDeps): PrsService {
     const row = store.prThread(conv, root);
     if (!mine || row === undefined || row.mode !== "offered") return;
     store.putPrThread({ ...row, mode: "tracking" });
+    touched(row.conv, row.root);
     applyResult(conv, root, result);
   }
 
@@ -404,6 +418,7 @@ export function createPrsService(deps: PrsDeps): PrsService {
       }
       const row = store.prThread(conv, root) ?? blankRow(conv, root, ref, "tracking");
       store.putPrThread({ ...row, mode: "tracking" });
+      touched(row.conv, row.root);
       recompute(conv, root);
       deps.push({ conv });
       background(
@@ -457,6 +472,7 @@ export function createPrsService(deps: PrsDeps): PrsService {
         if (offers >= OFFERS_PER_CONV) return false;
       }
       store.putPrThread(blankRow(m.conv, m.thread, link, mine ? "tracking" : "offered", m.sender));
+      touched(m.conv, m.thread);
       recompute(m.conv, m.thread, m.sender);
       deps.push({ conv: m.conv });
       if (!mine) background(considerOffer(m.conv, m.thread, link, m.sender));

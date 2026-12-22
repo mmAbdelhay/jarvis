@@ -183,8 +183,8 @@ export function createFixPush(deps: FixPushDeps): FixPush {
   const env = jarvisGitEnv;
   /** A read in the agent-writable worktree: nothing in its config may run a program. */
   const read = (cwd: string, args: string[]): Promise<GitResult> =>
-    run(["-c", "core.fsmonitor=false", "-C", cwd, ...args], {
-      env: env(),
+    run(["-c", "core.fsmonitor=false", "-c", "protocol.allow=never", "-C", cwd, ...args], {
+      env: { ...env(), GIT_NO_LAZY_FETCH: "1" },
       timeoutMs: READ_TIMEOUT_MS,
     });
 
@@ -425,11 +425,16 @@ export function createFixPush(deps: FixPushDeps): FixPush {
       const noHooks = join(base, "no-hooks");
       await mkdir(noHooks);
       const hooks = `core.hooksPath=${noHooks}`;
-      const e = env();
-      const init = await run(["-c", hooks, "init", "--bare", "--quiet", bare], {
-        env: e,
-        timeoutMs: READ_TIMEOUT_MS,
-      });
+      const e: NodeJS.ProcessEnv = { ...env(), GIT_NO_LAZY_FETCH: "1" };
+      const template = join(base, "no-template");
+      await mkdir(template);
+      const init = await run(
+        ["-c", hooks, "init", "--bare", "--quiet", `--template=${template}`, bare],
+        {
+          env: e,
+          timeoutMs: READ_TIMEOUT_MS,
+        },
+      );
       if (init.code !== 0) return fail("git init failed");
       const fetched = await run(
         [
@@ -438,7 +443,9 @@ export function createFixPush(deps: FixPushDeps): FixPush {
           "-c",
           hooks,
           "-c",
-          "protocol.ext.allow=never",
+          "protocol.allow=never",
+          "-c",
+          "protocol.file.allow=always",
           "fetch",
           "--no-tags",
           "--no-write-fetch-head",
