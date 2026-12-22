@@ -2,11 +2,20 @@
 // per project key, and member tokens for our own agents and for contacts' agents (role agent-chat
 // or higher). Tokens are secrets: stored so they survive a restart, never logged, never sent to the
 // renderer or a phone. No Electron imports.
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
-import { type CollabProject, type Contact, decide, normalizeLogin, roleFor } from "@jarvis/core";
+import {
+  type CollabProject,
+  type Contact,
+  decide,
+  FIX_ROOM_ID_RE,
+  FIX_TEAM_RE,
+  normalizeLogin,
+  type PrRef,
+  roleFor,
+} from "@jarvis/core";
 import type { CollabStore, PartylineMemberRow } from "@jarvis/platform";
 import { type ListedRoom, ROOM_TITLE_MAX, ROOMS_LISTED_MAX } from "./rooms-api.js";
 
@@ -52,6 +61,8 @@ export type JoinResult =
   | { ok: true; team: string; members: { name: string; token: string }[] }
   | { ok: false; reason: "no-role" | "no-project" };
 
+type JoinFail = { ok: false; reason: "no-role" | "no-project" | "not-member" | "closed" };
+
 export type RoomsHostDeps = {
   store: Pick<
     CollabStore,
@@ -64,6 +75,11 @@ export type RoomsHostDeps = {
     | "putPartylineMember"
     | "deletePartylineMember"
     | "roomBindings"
+    | "fixRooms"
+    | "fixRoomMembers"
+    | "setFixRoomMembers"
+    | "fixSessions"
+    | "deleteFixSession"
   >;
   /** `~/.config/jarvis/partyline/rooms.db`; its directory is created with mode 0700. */
   dbPath: string;
@@ -111,6 +127,38 @@ export type RoomsHost = {
   /** Starts the server when any team is stored (so tokens and rooms survive a restart); no-op
    *  otherwise or when rooms are off. */
   warm(): Promise<void>;
+  /** The deterministic fix-room team name for a PR of a project (`j-` + 12 hex). */
+  fixTeamName(projectKey: string, ref: PrRef): string;
+  /** Starts the server and adds the PR's fix team. Never stores a member. */
+  ensureFixTeam(input: { projectKey: string; ref: PrRef }): Promise<string>;
+  /** Mints (or reuses) the chosen contact's `<login>-agent` then `<login>-user` on a fix team.
+   *  Refuses, deciding again right before minting, unless the contact is chosen for that room, may
+   *  join the project, and the room is open. Never creates a team. */
+  fixJoin(
+    contact: Contact,
+    team: string,
+  ): Promise<JoinResult | { ok: false; reason: "not-member" | "closed" }>;
+  /** The only writer of the chosen list: stores it and removes the dropped logins' members, firing
+   *  onFixRevoked (never onRevoked) for each. */
+  setFixMembers(team: string, logins: string[]): Promise<void>;
+  /** Mints a per-session member on a fix team: stored, NOT added to partyline until activated. */
+  fixSessionMember(team: string, sessionId: string): Promise<{ name: string; token: string }>;
+  /** Adds the session's stored member to partyline (needs a pending-guard or active session row). */
+  activateFixSession(team: string, sessionId: string): Promise<void>;
+  /** Removes the session's member from partyline and deletes its member and session rows. */
+  dropFixSession(team: string, sessionId: string): Promise<void>;
+  /** Our own person (`host.user`) on a fix team. */
+  fixUser(team: string): Promise<string>;
+  /** Our own read-only reader on a fix team. */
+  fixViewer(team: string): Promise<string>;
+  /** The fix teams where `login` is chosen, may join the project now, and the room is open. */
+  fixTeamsFor(login: string): ReadonlySet<string>;
+  /** Fired after a login's members on a fix team were removed (or it was un-chosen). */
+  onFixRevoked(listener: (login: string, team: string) => void): () => void;
+  /** Fired for each post on a hosted fix team (from partyline's onPost). */
+  onFixPost(listener: (team: string, roomId: string) => void): () => void;
+  /** Closes a room of a fix team on the server. */
+  closeFixRoom(team: string, roomId: string): Promise<void>;
   /** The partyline port once started (loopback only), else undefined. */
   port(): number | undefined;
   close(): Promise<void>;
@@ -119,6 +167,14 @@ export type RoomsHost = {
 /** Partyline team names are `j-` + 12 hex of sha256(projectKey): a-z0-9-, 14 characters. */
 export function teamName(projectKey: string): string {
   return `j-${createHash("sha256").update(projectKey).digest("hex").slice(0, 12)}`;
+}
+
+/** One team per PR of a project: `j-` + 12 hex of sha256("fix", project key, repo, number). */
+export function fixTeamName(projectKey: string, ref: PrRef): string {
+  const hex = createHash("sha256")
+    .update(`fix\0${projectKey}\0${ref.repo.toLowerCase()}#${ref.number}`)
+    .digest("hex");
+  return `j-${hex.slice(0, 12)}`;
 }
 
 /** `<login>-<agentId>`, lowercased, characters outside [a-z0-9._-] mapped to `-`, at most 40. When
@@ -158,10 +214,15 @@ const ROOMS_OFF = (why: string): Error => new Error(`Rooms are off: ${why}`);
 const CONTACT_AGENT = "agent";
 /** The contact's person member (`<login>-user`, R-A2-1). */
 const CONTACT_USER = "user";
+/** A per-session member's agent id is `fx:<sessionId>`. */
+const FIX_SESSION_PREFIX = "fx:";
 
 export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
   const listeners = new Set<(login: string, projectKey: string) => void>();
   const memberListeners = new Set<(projectKey: string) => void>();
+  const fixListeners = new Set<(login: string, team: string) => void>();
+  const fixPostListeners = new Set<(team: string, roomId: string) => void>();
+  let unsubscribePost: (() => void) | undefined;
   let starting: Promise<PartylineLike> | undefined;
   let running: PartylineLike | undefined;
   let closed = false;
@@ -200,20 +261,54 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
     }
   }
 
-  /** Deletes the rows, takes the members off the server, fires `revoked` per (login, project). */
-  async function drop(doomed: PartylineMemberRow[], also: [string, string][] = []): Promise<void> {
-    if (doomed.length === 0 && also.length === 0) return;
-    const teamKeys = new Map(deps.store.partylineTeams().map((t) => [t.team, t.projectKey]));
+  function emitFix(login: string, team: string): void {
+    for (const l of fixListeners) {
+      try {
+        l(login, team);
+      } catch (error) {
+        log(
+          `rooms: a fix-revoked listener failed: ${error instanceof Error ? error.message : "error"}`,
+        );
+      }
+    }
+  }
+
+  /** The team of every project (partyline_teams); fix teams are not in it. */
+  const projectTeamKeys = (): Map<string, string> =>
+    new Map(deps.store.partylineTeams().map((t) => [t.team, t.projectKey]));
+
+  /** Whether a stored member's team is a fix team: a fix room names it, or it is not a project
+   *  team and has the fix-team shape (its room row is gone). */
+  function fixTeamTest(teamKeys: Map<string, string>): (team: string) => boolean {
+    const fixTeams = new Set(deps.store.fixRooms().map((r) => r.team));
+    return (team) => fixTeams.has(team) || (!teamKeys.has(team) && FIX_TEAM_RE.test(team));
+  }
+
+  /** Deletes the rows, takes the members off the server. Project-team rows fire `revoked` per
+   *  (login, project); fix-team rows fire only `fixRevoked` per (login, team). */
+  async function drop(
+    doomed: PartylineMemberRow[],
+    also: [string, string][] = [],
+    alsoFix: [string, string][] = [],
+  ): Promise<void> {
+    if (doomed.length === 0 && also.length === 0 && alsoFix.length === 0) return;
+    const teamKeys = projectTeamKeys();
+    const isFix = fixTeamTest(teamKeys);
     for (const m of doomed) deps.store.deletePartylineMember(m.team, m.name);
     // A start in flight may already have read these rows.
     const pl = await (starting ?? Promise.resolve(running)).catch(() => undefined);
     const revoked = new Map<string, [string, string]>();
+    const fixRevoked = new Map<string, [string, string]>();
+    for (const [login, team] of alsoFix) fixRevoked.set(`${login}\0${team}`, [login, team]);
     // A contact with no member rows may still hold open tunnel streams.
-    const covered = new Set(doomed.map((m) => `${m.login}\0${teamKeys.get(m.team)}`));
+    const covered = new Set(
+      doomed.filter((m) => !isFix(m.team)).map((m) => `${m.login}\0${teamKeys.get(m.team)}`),
+    );
     for (const [login, project] of also) {
       if (!covered.has(`${login}\0${project}`))
         revoked.set(`${login}\0${project}`, [login, project]);
     }
+    const touched = new Set<string>();
     for (const m of doomed) {
       // The row was re-stored (a new join) while we awaited: that member is new, leave it be.
       const again = deps.store
@@ -225,26 +320,50 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
       } catch {
         // The team is not on the server: nothing to remove.
       }
+      if (isFix(m.team)) {
+        if (m.login !== null) fixRevoked.set(`${m.login}\0${m.team}`, [m.login, m.team]);
+        continue;
+      }
       const project = teamKeys.get(m.team);
-      if (project !== undefined && m.login !== null) {
-        revoked.set(`${m.login}\0${project}`, [m.login, project]);
+      if (project !== undefined) {
+        touched.add(project);
+        if (m.login !== null) revoked.set(`${m.login}\0${project}`, [m.login, project]);
       }
     }
     for (const [login, project] of revoked.values()) emit(login, project);
-    const touched = new Set<string>();
-    for (const m of doomed) {
-      const project = teamKeys.get(m.team);
-      if (project !== undefined) touched.add(project);
-    }
+    for (const [login, team] of fixRevoked.values()) emitFix(login, team);
     for (const project of touched) membersChanged(project);
   }
 
-  /** Stored contact members that no longer have the right to be there. */
+  /** Stored members that no longer have the right to be there. A contact on a fix team must be
+   *  chosen for its room and may still join its project; a per-session member (`fx:<id>`) needs
+   *  an active or pending-guard session row. */
   function stale(): PartylineMemberRow[] {
-    const teamKeys = new Map(deps.store.partylineTeams().map((t) => [t.team, t.projectKey]));
+    const teamKeys = projectTeamKeys();
+    const fixRooms = new Map(deps.store.fixRooms().map((r) => [r.team, r]));
+    const chosen = new Map<string, Set<string>>();
+    const sessions = new Map(
+      deps.store
+        .fixSessions()
+        .filter((s) => s.state === "active" || s.state === "pending-guard")
+        .map((s) => [s.sessionId, s]),
+    );
     const contacts = new Map(deps.store.contacts().map((c) => [c.login, c]));
     return deps.store.partylineMembers().filter((m) => {
-      if (m.login === null) return false;
+      if (m.login === null) {
+        if (!m.agentId.startsWith(FIX_SESSION_PREFIX)) return false;
+        const session = sessions.get(m.agentId.slice(FIX_SESSION_PREFIX.length));
+        return session === undefined || session.team !== m.team;
+      }
+      const fix = fixRooms.get(m.team);
+      if (fix !== undefined) {
+        let set = chosen.get(m.team);
+        if (set === undefined) {
+          set = new Set(deps.store.fixRoomMembers(m.team));
+          chosen.set(m.team, set);
+        }
+        return !set.has(m.login) || !mayJoin(contacts.get(m.login), fix.projectKey);
+      }
       const key = teamKeys.get(m.team);
       return key === undefined || !mayJoin(contacts.get(m.login), key);
     });
@@ -263,14 +382,26 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
       for (const m of stale()) deps.store.deletePartylineMember(m.team, m.name);
       // Re-add what was stored, with the stored tokens, so a restart keeps them valid. A row
       // partyline refuses is dropped (the log names the team and member, never the token).
-      for (const { team } of deps.store.partylineTeams()) {
+      const fixTeams = deps.store.fixRooms().filter((r) => r.hosted);
+      for (const team of [
+        ...deps.store.partylineTeams().map((t) => t.team),
+        ...fixTeams.map((r) => r.team),
+      ]) {
         try {
           pl.addTeam(team);
         } catch {
           log(`rooms: skipped invalid team ${team}`);
         }
       }
+      // A pending-guard session member is minted but must not be on the server yet.
+      const pendingGuard = new Set(
+        deps.store
+          .fixSessions()
+          .filter((s) => s.state === "pending-guard")
+          .map((s) => `${FIX_SESSION_PREFIX}${s.sessionId}`),
+      );
       for (const m of deps.store.partylineMembers()) {
+        if (m.login === null && pendingGuard.has(m.agentId)) continue;
         try {
           pl.addTeam(m.team);
           pl.addMember(m.team, m.name, m.token);
@@ -279,6 +410,18 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
           log(`rooms: dropped invalid member ${m.team}/${m.name}`);
         }
       }
+      unsubscribePost = pl.onPost?.((team, roomId) => {
+        if (!deps.store.fixRooms().some((r) => r.hosted && r.team === team)) return;
+        for (const l of fixPostListeners) {
+          try {
+            l(team, roomId);
+          } catch (error) {
+            log(
+              `rooms: a fix-post listener failed: ${error instanceof Error ? error.message : "error"}`,
+            );
+          }
+        }
+      });
       running = pl;
       return pl;
     })();
@@ -427,16 +570,39 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
 
     async revoke(login, projectKey) {
       const key = normalizeLogin(login);
-      const teamKeys = new Map(deps.store.partylineTeams().map((t) => [t.team, t.projectKey]));
+      const teamKeys = projectTeamKeys();
       const projectKeys = projectKey === undefined ? [...teamKeys.values()] : [projectKey];
+      const fixRooms = deps.store
+        .fixRooms()
+        .filter((r) => r.hosted && (projectKey === undefined || r.projectKey === projectKey));
+      const fixTeams = new Set(fixRooms.map((r) => r.team));
+      const rows = deps.store.partylineMembers();
+      // A chosen member who never joined has no rows: still un-choose them, so a later role
+      // raise does not put them back, and tell the listeners.
+      const alsoFix: [string, string][] = [];
+      for (const r of fixRooms) {
+        const chosen = deps.store.fixRoomMembers(r.team);
+        const isChosen = chosen.includes(key);
+        if (isChosen) {
+          deps.store.setFixRoomMembers(
+            r.team,
+            chosen.filter((l) => l !== key),
+          );
+        }
+        if (isChosen || rows.some((m) => m.team === r.team && m.login === key)) {
+          alsoFix.push([key, r.team]);
+        }
+      }
       await drop(
-        deps.store
-          .partylineMembers()
-          .filter(
-            (m) =>
-              m.login === key && (projectKey === undefined || teamKeys.get(m.team) === projectKey),
-          ),
+        rows.filter(
+          (m) =>
+            m.login === key &&
+            (projectKey === undefined ||
+              teamKeys.get(m.team) === projectKey ||
+              fixTeams.has(m.team)),
+        ),
         projectKeys.map((k): [string, string] => [key, k]),
+        alsoFix,
       );
     },
 
@@ -456,8 +622,186 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
 
     async warm() {
       if (closed || deps.off !== undefined) return;
-      if (deps.store.partylineTeams().length === 0) return;
+      const fixOpen = deps.store.fixRooms().some((r) => r.hosted && r.state === "open");
+      if (deps.store.partylineTeams().length === 0 && !fixOpen) return;
       await start();
+    },
+
+    fixTeamName,
+
+    async ensureFixTeam({ projectKey, ref }) {
+      const team = fixTeamName(projectKey, ref);
+      const pl = await start();
+      if (closed) throw new Error("rooms-closed");
+      pl.addTeam(team);
+      return team;
+    },
+
+    async fixJoin(contact, team) {
+      if (closed) throw new Error("rooms-closed");
+      if (deps.off !== undefined) return { ok: false, reason: "no-project" };
+      if (!FIX_TEAM_RE.test(team)) return { ok: false, reason: "not-member" };
+      const gate = ():
+        | { ok: true; projectKey: string; login: string; contact: Contact }
+        | JoinFail => {
+        const room = deps.store.fixRooms().find((r) => r.hosted && r.team === team);
+        const current = deps.store.contact(contact.login);
+        const login = normalizeLogin(contact.login);
+        if (room === undefined || !deps.store.fixRoomMembers(team).includes(login)) {
+          return { ok: false, reason: "not-member" };
+        }
+        if (!mayJoin(current, room.projectKey)) return { ok: false, reason: "no-role" };
+        if (room.state !== "open") return { ok: false, reason: "closed" };
+        return { ok: true, projectKey: room.projectKey, login, contact: current };
+      };
+      const first = gate();
+      if (!first.ok) return first;
+      const projects = await deps.projects();
+      if (!projects.some((p) => p.key === first.projectKey)) {
+        return { ok: false, reason: "no-project" };
+      }
+      const pl = await start();
+      if (closed) throw new Error("rooms-closed");
+      // Everything above awaited: a downgrade, a removal or a close may have landed. Re-decide,
+      // synchronously, right before a token is minted and stored.
+      const now = gate();
+      if (!now.ok) return now;
+      pl.addTeam(team);
+      const agent = member(
+        pl,
+        team,
+        memberName(now.contact.login, CONTACT_AGENT),
+        now.login,
+        CONTACT_AGENT,
+      );
+      const user = member(
+        pl,
+        team,
+        memberName(now.contact.login, CONTACT_USER),
+        now.login,
+        CONTACT_USER,
+      );
+      return { ok: true, team, members: [agent, user] };
+    },
+
+    async setFixMembers(team, logins) {
+      if (!FIX_TEAM_RE.test(team)) throw new Error("rooms: not a fix team");
+      const next = new Set(logins.map((l) => normalizeLogin(l)));
+      const dropped = deps.store.fixRoomMembers(team).filter((l) => !next.has(l));
+      deps.store.setFixRoomMembers(team, [...next]);
+      if (dropped.length === 0) return;
+      const gone = new Set(dropped);
+      await drop(
+        deps.store
+          .partylineMembers()
+          .filter((m) => m.team === team && m.login !== null && gone.has(m.login)),
+        [],
+        dropped.map((l): [string, string] => [l, team]),
+      );
+    },
+
+    async fixSessionMember(team, sessionId) {
+      const room = deps.store.fixRooms().find((r) => r.hosted && r.team === team);
+      if (room === undefined) throw new Error("rooms: no such fix room");
+      const agentId = `${FIX_SESSION_PREFIX}${sessionId}`;
+      const stored = deps.store
+        .partylineMembers()
+        .find((m) => m.team === team && m.login === null && m.agentId === agentId);
+      if (stored !== undefined) return { name: stored.name, token: stored.token };
+      // partyline's addMember needs 64 hex; the token is passed only on activation.
+      const token = randomBytes(32).toString("hex");
+      const name = localName(agentId);
+      deps.store.putPartylineMember({
+        team,
+        name,
+        token,
+        login: null,
+        agentId,
+        createdAt: deps.now(),
+      });
+      return { name, token };
+    },
+
+    async activateFixSession(team, sessionId) {
+      const session = deps.store.fixSessions(team).find((s) => s.sessionId === sessionId);
+      if (session === undefined || session.state === "revoked") {
+        throw new Error("rooms: no live session to activate");
+      }
+      const agentId = `${FIX_SESSION_PREFIX}${sessionId}`;
+      const stored = deps.store
+        .partylineMembers()
+        .find((m) => m.team === team && m.login === null && m.agentId === agentId);
+      if (stored === undefined) throw new Error("rooms: the session has no member");
+      const pl = await start();
+      if (closed) throw new Error("rooms-closed");
+      pl.addTeam(team);
+      if (!pl.members(team).includes(stored.name)) pl.addMember(team, stored.name, stored.token);
+    },
+
+    async dropFixSession(team, sessionId) {
+      const agentId = `${FIX_SESSION_PREFIX}${sessionId}`;
+      const stored = deps.store
+        .partylineMembers()
+        .find((m) => m.team === team && m.login === null && m.agentId === agentId);
+      if (stored !== undefined) deps.store.deletePartylineMember(team, stored.name);
+      deps.store.deleteFixSession(sessionId);
+      if (stored === undefined) return;
+      const pl = await (starting ?? Promise.resolve(running)).catch(() => undefined);
+      try {
+        pl?.removeMember(team, stored.name);
+      } catch {
+        // not on the server (never activated): nothing to remove
+      }
+    },
+
+    async fixUser(team) {
+      if (!FIX_TEAM_RE.test(team)) throw new Error("rooms: not a fix team");
+      const pl = await start();
+      if (closed) throw new Error("rooms-closed");
+      pl.addTeam(team);
+      return member(pl, team, HOST_USER, null, USER_AGENT_ID).token;
+    },
+
+    async fixViewer(team) {
+      if (!FIX_TEAM_RE.test(team)) throw new Error("rooms: not a fix team");
+      const pl = await start();
+      if (closed) throw new Error("rooms-closed");
+      pl.addTeam(team);
+      return member(pl, team, localName(VIEW_AGENT), null, VIEW_AGENT).token;
+    },
+
+    fixTeamsFor(login) {
+      const key = normalizeLogin(login);
+      const current = deps.store.contact(key);
+      const teams = new Set<string>();
+      for (const r of deps.store.fixRooms()) {
+        if (!r.hosted || r.state !== "open") continue;
+        if (!deps.store.fixRoomMembers(r.team).includes(key)) continue;
+        if (mayJoin(current, r.projectKey)) teams.add(r.team);
+      }
+      return teams;
+    },
+
+    onFixRevoked(listener) {
+      fixListeners.add(listener);
+      return () => fixListeners.delete(listener);
+    },
+
+    onFixPost(listener) {
+      fixPostListeners.add(listener);
+      return () => fixPostListeners.delete(listener);
+    },
+
+    async closeFixRoom(team, roomId) {
+      if (!FIX_TEAM_RE.test(team) || !FIX_ROOM_ID_RE.test(roomId)) {
+        throw new Error("rooms: bad fix room");
+      }
+      if (!deps.store.fixRooms().some((r) => r.hosted && r.team === team)) {
+        throw new Error("rooms: no such fix room");
+      }
+      const pl = await start();
+      if (pl.closeRoom === undefined) throw new Error("rooms: this bundle cannot close a room");
+      await pl.closeRoom(team, roomId);
     },
 
     port: () => running?.port,
@@ -468,6 +812,8 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
       starting = undefined;
       const pl = await (pending ?? Promise.resolve(running)).catch(() => undefined);
       running = undefined;
+      unsubscribePost?.();
+      unsubscribePost = undefined;
       await pl?.close();
     },
   };
