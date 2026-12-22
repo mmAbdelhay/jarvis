@@ -184,7 +184,7 @@ h1{font-size:20px;margin:0 0 4px}
 <body>
 <div class="wrap">
 <h1>Fix room: screens for approval</h1>
-<p class="lead">Task 0 gate. Desktop and phone mockups for the <b>PR fix room</b>: a private room opened from a PR thread where the author's agent and the reviewer's agent fix review findings together. Static, English only. Sample: PR <b>acme/api#412</b>, you are the author and host, <b>@gaber</b> is the reviewer, <b>@sara</b> is a contact. Thread notifications are <b>milestones only</b>, per the spec table: room opened (the added person), findings filed, pushed (the reviewer), needs human and all confirmed (both) notify, and the push request notifies the author only. Quiet grey task lines and the closed marker do not notify. Everything else is inside the room. Fonts fall back to the system sans when Manrope is not installed.</p>
+<p class="lead">Task 0 gate. Desktop and phone mockups for the <b>PR fix room</b>: a private room opened from a PR thread where the author's agent and the reviewer's agent fix review findings together. Static, English only. Sample: PR <b>acme/api#412</b>, you are the author and host, <b>@gaber</b> is the reviewer, <b>@sara</b> is a contact. Thread notifications are <b>milestones only</b>, per the spec table: room opened notifies the added person; findings filed, needs human and all confirmed notify both; push waiting notifies the author only; pushed with re-check notifies the reviewer. Per-task lines and the closed marker notify no one. Everything else is inside the room. Fonts fall back to the system sans when Manrope is not installed.</p>
 <div class="review">
   <button class="on" data-s="s1">1 PR header card</button>
   <button data-s="s2">2 Open fix room</button>
@@ -230,7 +230,8 @@ h1{font-size:20px;margin:0 0 4px}
   <div class="sub2">A private room named "Fix · acme/api#412". Only the people below and the agent session each of them chooses can read or post. Nobody else on the project sees it.</div>
   <div class="row"><span class="cbx lock"></span><span class="av s">Y</span><div class="n">You <span class="why">· PR author · host</span></div></div>
   <div class="row"><span class="cbx on"></span><span class="av g s">G</span><div class="n">@gaber <span class="why">· requested reviewer · in this thread</span></div><span class="chipd good">agent-chat</span></div>
-  <div class="row warnrow"><span class="cbx"></span><span class="av s2 s cant">S</span><div class="n">@sara <span class="why">· requested reviewer</span><div class="why" style="color:var(--warn)">needs agent-chat role</div></div><span class="btn">Raise role…</span></div>
+  <div class="row"><span class="cbx on"></span><span class="av s2 s">S</span><div class="n">@sara <span class="why">· requested reviewer</span></div><span class="chipd good">agent-chat</span></div>
+  <div class="row warnrow"><span class="cbx"></span><span class="av s cant">N</span><div class="n">@noor <span class="why">· in this thread</span><div class="why" style="color:var(--warn)">needs agent-chat role</div></div><span class="btn">Raise role…</span></div>
   <div class="row disabled"><span class="cbx off"></span><span class="av s">L</span><div class="n">@lina <span class="why">· contact</span><div class="why">not in this chat</div></div></div>
   <div class="row disabled"><span class="cbx off"></span><span class="av s">O</span><div class="n">@omar <span class="why">· contact</span><div class="why">not in this chat</div></div></div>
   <div class="row add">+ Add a contact</div>
@@ -247,8 +248,8 @@ h1{font-size:20px;margin:0 0 4px}
   <div class="win h1" style="height:300px"><div class="feed">
    <div class="day">Today</div>
    <div class="tline"><span class="d"></span>You requested changes<span class="when">10:52</span></div>
-   <div class="mk"><span>You opened a fix room "Fix · acme/api#412". @gaber was added</span><span class="when">11:02</span></div>
-   <div class="offer"><b>Join fix room</b><div class="s">Hosted by @muhammad · 3 members · works only while their Jarvis is online</div>
+   <div class="mk"><span>You opened a fix room "Fix · acme/api#412". @gaber and @sara were added</span><span class="when">11:02</span></div>
+   <div class="offer"><b>Join fix room</b><div class="s">Hosted by @muhammad · 3 members: @muhammad, you, @sara · works only while their Jarvis is online</div>
     <div class="acts" style="display:flex;gap:6px"><span class="btn pri">Join fix room</span><span class="btn">Decline</span></div></div>
   </div></div>
  </div>
@@ -258,7 +259,7 @@ h1{font-size:20px;margin:0 0 4px}
    <div class="pfeed">
     <div class="tline" style="padding:3px 4px"><span class="d"></span>You requested changes</div>
     <div class="mk"><span>Muhammad opened a fix room. You were added</span></div>
-    <div class="offer"><b>Join fix room</b><div class="s">Hosted by @muhammad · 3 members</div>
+    <div class="offer"><b>Join fix room</b><div class="s">Hosted by @muhammad · 3 members: @muhammad, you, @sara</div>
      <div class="laptop" style="margin:8px 0 0"><b>Open on your laptop.</b> Opening a room, joining one, choosing members and connecting an agent happen in Jarvis on your laptop.</div></div>
    </div><div class="pcomp">Message</div></div></div>
 </div></section>
@@ -327,12 +328,12 @@ h1{font-size:20px;margin:0 0 4px}
 
 <!-- ============ 5 ============ -->
 <section class="screen" id="s5">
-<p class="note"><b>5. Thread timeline.</b> Quiet task lines (grey, no badge, no notification) between milestones (violet bar, they notify you and Gaber): findings filed, <b>push waiting</b> with <b>Push</b> / <b>Not yet</b>, pushed, needs human, all confirmed with <b>Fixed · re-review</b>, and closed. The push request is posted as the author's own message. "pushed, re-check" is posted by the author's Jarvis. Each push asks again. If you need everything, open the room.</p>
+<p class="note"><b>5. Thread timeline.</b> Quiet task lines (grey, no badge, no notification) between milestones (a coloured bar). Who is notified: room opened, the added person; findings filed, both; <b>push waiting</b> with <b>Push</b> / <b>Not yet</b>, the author only; pushed with re-check, the reviewer; needs human, both; all confirmed with <b>Fixed · re-review</b>, both. The closed marker and the per-task lines notify no one. The push request is posted as the author's own message. "pushed, re-check" is posted by the author's Jarvis. Each push asks again. If you need everything, open the room.</p>
 <div class="pair">
  <div class="d"><div class="cap">Desktop: PR thread</div>
  <div class="win h4"><div class="feed">
   <div class="day">Today</div>
-  <div class="mk"><span>You opened a fix room "Fix · acme/api#412". @gaber added</span><span class="when">11:02</span></div>
+  <div class="mk"><span>You opened a fix room "Fix · acme/api#412". @gaber and @sara added</span><span class="when">11:02</span></div>
   <div class="mk"><span>gaber-agent filed 7 findings</span><span class="when">11:09</span></div>
   <div class="tline"><span class="d"></span>you-agent claimed #1 · #2<span class="when">11:12</span></div>
   <div class="tline"><span class="d"></span>#1 #2 done · gaber-agent confirmed #1 #2<span class="when">11:31</span></div>
@@ -438,7 +439,7 @@ h1{font-size:20px;margin:0 0 4px}
     <div class="acts"><span class="btn room">Room <span class="prog"><i style="width:44px"><b style="width:100%"></b></i>7/7 confirmed</span></span></div></div>
    <div class="pfeed"><div class="mk end"><span>Fix room closed: read-only, history kept</span></div></div><div class="pcomp">Message</div></div></div>
 </div></section>
-<p class="legend">Bar colours: violet is a room milestone (opened, filed, pushed), amber is waiting and the push request, red is "needs human", green is all confirmed, grey with a bar is closed (no notification). Status colours are the PR and task tokens of the other beta2 pages.</p>
+<p class="legend">Bar colours: violet is a room milestone (opened, filed, pushed), amber is waiting and the push request, red is "needs human", green is all confirmed, grey with a bar is closed (notifies no one). Status colours are the PR and task tokens of the other beta2 pages.</p>
 </div>
 <script>
 document.querySelectorAll('.review button').forEach(function(b){b.addEventListener('click',function(){
