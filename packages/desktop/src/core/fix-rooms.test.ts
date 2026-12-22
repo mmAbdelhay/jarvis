@@ -1586,7 +1586,54 @@ describe("fix rooms, receiving markers", () => {
     r.svc.rejudge(CONV); // a second pass never doubles the offer
     await r.flush();
     expect(r.store.fixRoom(TEAM)).toMatchObject({ state: "offered", hostLogin: "gaber" });
-    expect(r.alerts.map((a) => a.event)).toEqual(["added"]);
+    // A late offer is created silently: an old marker never raises an alert.
+    expect(r.alerts).toEqual([]);
+  });
+
+  const trackingRow = (r: ReturnType<typeof receiver>, gh: object = { author: "gaber" }) =>
+    r.store.putPrThread({
+      conv: CONV,
+      root: ROOT,
+      repo: "acme/api",
+      number: 7,
+      title: "T",
+      mode: "tracking",
+      offeredBy: "",
+      gh: JSON.stringify(gh),
+      ghState: "ok",
+      checkedAt: 1,
+      status: "waiting-review",
+      turn: "me",
+      round: 1,
+      author: "gaber",
+      manual: "",
+      events: "[]",
+    });
+
+  it("rejudge never offers an edited open, a merged PR's or a closed room's", async () => {
+    const edited = receiver({ mode: "none" });
+    const m = edited.msg("gaber", edited.open());
+    edited.svc.onMessage(m);
+    edited.store.editChatMessage(CONV, m.id, m.text, 99);
+    trackingRow(edited);
+    edited.svc.rejudge(CONV);
+    await edited.flush();
+    expect(edited.store.fixRoom(TEAM)).toBeUndefined();
+
+    const merged = receiver({ mode: "none" });
+    merged.svc.onMessage(merged.msg("gaber", merged.open()));
+    trackingRow(merged, { author: "gaber", state: "MERGED" });
+    merged.svc.rejudge(CONV);
+    await merged.flush();
+    expect(merged.store.fixRoom(TEAM)).toBeUndefined();
+
+    const closed = receiver({ mode: "none" });
+    closed.svc.onMessage(closed.msg("gaber", closed.open()));
+    closed.msg("gaber", { kind: "closed", team: TEAM, reason: "merged" });
+    trackingRow(closed);
+    closed.svc.rejudge(CONV);
+    await closed.flush();
+    expect(closed.store.fixRoom(TEAM)).toBeUndefined();
   });
 
   it("restore re-judges held opens", async () => {

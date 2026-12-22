@@ -613,7 +613,11 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
   const offering = new Set<string>();
 
   /** Acts on a marker that passed `judge`. */
-  function act(m: RoomMarkerMessage, j: Judged): { handled: boolean; quiet: boolean } {
+  function act(
+    m: RoomMarkerMessage,
+    j: Judged,
+    silent = false,
+  ): { handled: boolean; quiet: boolean } {
     const { marker: k, room, own } = j;
     const me = normalizeLogin(deps.self() as string);
     const thread = m.thread as string;
@@ -636,7 +640,9 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       void service
         .offer({ conv: m.conv, root: thread, host: m.sender, marker: k })
         .then(() => {
-          if (store.fixRoom(k.team)?.state === "offered") alert(m, "added", k.team, thread);
+          if (!silent && store.fixRoom(k.team)?.state === "offered") {
+            alert(m, "added", k.team, thread);
+          }
         })
         .catch((e: unknown) => log(`fix rooms: offer: ${e instanceof Error ? e.message : "error"}`))
         .finally(() => offering.delete(k.team));
@@ -656,7 +662,9 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
               marker: { ...j.open, members: uniq([...j.open.members, ...k.members]) },
             })
             .then(() => {
-              if (store.fixRoom(k.team)?.state === "offered") alert(m, "added", k.team, thread);
+              if (!silent && store.fixRoom(k.team)?.state === "offered") {
+                alert(m, "added", k.team, thread);
+              }
             })
             .catch((e: unknown) =>
               log(`fix rooms: offer: ${e instanceof Error ? e.message : "error"}`),
@@ -678,7 +686,7 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
         store.putFixRoom({ ...room, state: "offered", members: JSON.stringify(uniq(k.members)) });
       }
       deps.push?.({ conv: m.conv });
-      if (added) alert(m, "added", k.team, thread);
+      if (added && !silent) alert(m, "added", k.team, thread);
       return { handled: true, quiet: false };
     }
     // The member side keeps the last counts the host reported.
@@ -1258,11 +1266,26 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
         for (const row of store.prThreads()) {
           if (conv !== undefined && row.conv !== conv) continue;
           if (row.mode === "stopped") continue;
-          for (const r of store.chatThread(row.conv, row.root)) {
+          // A merged or closed PR has no live room to offer.
+          const ghState = snapshotOf(row.gh)?.state;
+          if (ghState === "MERGED" || ghState === "CLOSED") continue;
+          if (row.status === "merged" || row.status === "closed") continue;
+          const thread = store.chatThread(row.conv, row.root);
+          const closedTeams = new Set<string>();
+          for (const r of thread) {
             if (r.thread === undefined || r.deleted === true || !isRoomMarkerText(r.text)) continue;
+            const c = parseRoomMarker(r.text);
+            if (c?.kind === "closed") closedTeams.add(c.team);
+          }
+          for (const r of thread) {
+            if (r.thread === undefined || r.deleted === true || !isRoomMarkerText(r.text)) continue;
+            // As on the live path (openIn), an edited row is never a marker.
+            if (r.editedAt !== undefined) continue;
             const k = parseRoomMarker(r.text);
             if (k?.kind !== "open" && k?.kind !== "members") continue;
-            if (store.fixRoom(k.team) !== undefined) continue;
+            if (closedTeams.has(k.team)) continue;
+            if (store.fixRoom(k.team) !== undefined || store.fixRoomFor(row.conv, row.root))
+              continue;
             const m: RoomMarkerMessage = {
               conv: r.conv,
               id: r.id,
@@ -1273,7 +1296,8 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
             };
             const j = judge(m);
             if (j === undefined || j.own) continue;
-            act(m, j);
+            // Late offers are created silently: an old marker never raises an alert.
+            act(m, j, true);
           }
         }
       } catch (e) {

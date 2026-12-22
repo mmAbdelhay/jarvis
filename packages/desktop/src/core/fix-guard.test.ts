@@ -366,6 +366,25 @@ describe("self-protection", () => {
     expect(await decisionOf("Edit", { file_path: join(tmp, "scripts", "x.ts") })).toBe("deny");
   });
 
+  it("denies Bash that reaches the guard by relative or glob forms, but not repo sources", async () => {
+    for (const command of [
+      "cd ~/.config/jarvis && cp x fix-rooms/y",
+      "rm -rf fix-room*",
+      "cat ~/.config/jarvis/fix*",
+      "cp x fix-guard.m*",
+      "echo > run-fix-guard.cmd",
+      "ls fix-rooms",
+    ]) {
+      expect(await decisionOf("Bash", { command })).toBe("deny");
+    }
+    for (const command of [
+      "sed -i s/a/b/ packages/desktop/src/core/fix-guard.ts",
+      "git add packages/desktop/src/core/fix-rooms.ts packages/desktop/src/core/fix-rooms.test.ts",
+    ]) {
+      expect(await decisionOf("Bash", { command })).toBe("pass");
+    }
+  });
+
   it("a read-only script is rewritten by prepare when it changes", async () => {
     const path = join(tmp, "scripts", "fix-guard.mjs");
     await chmod(path, 0o600);

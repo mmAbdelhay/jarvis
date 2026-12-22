@@ -210,7 +210,15 @@ export function createFixGuard(deps: {
   function referencesGuard(command: string): boolean {
     const text = command.replace(/\\/g, "/");
     // The guard's installed script/wrapper and the fix-rooms dir only; source files named fix-guard* are fair game.
-    if (/fix-guard\.mjs|run-fix-guard\.cmd|\.config\/jarvis\/fix-rooms/i.test(text)) return true;
+    // Installed script/wrapper names (also as globs), the config dir, and the fix-rooms dir by name
+    // (relative, `cd`-ed into, or globbed). Repo sources such as fix-guard.ts / fix-rooms.ts stay editable.
+    if (
+      /fix-guard\.m|fix-guard\*|fix-g\*|run-fix-guard|\.config\/jarvis|fix-rooms?\*|fix-rooms?(?=[/\s"'`;&|)]|$)/i.test(
+        text,
+      )
+    ) {
+      return true;
+    }
     for (const d of protectedDirs) if (text.includes(d.replace(/\\/g, "/"))) return true;
     return false;
   }
