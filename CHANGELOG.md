@@ -8,6 +8,12 @@ version and the downloads. This file is the index.
 
 ## Unreleased
 
+- Workspace: a vertical layout, chosen in Settings → General → Workspace layout. A tree groups tabs under
+  their project and shows which agents are waiting for you, working or done. It has a + menu for new tabs,
+  a resizable column that shrinks to a thin strip (⌘B, or Ctrl+Shift+B) and a Tree size setting from 80% to
+  200% for large screens. Horizontal tabs stay the default.
+- Fixed: tabs restored at launch could stay invisible until something changed, in both layouts.
+
 ## [0.4.0] — 2026-12-21
 
 - Tracker: a port of PR Tracker by Mohamed Gaber. A feature × environment matrix of your GitHub branches and

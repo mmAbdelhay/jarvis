@@ -130,6 +130,10 @@ sessions:                       # optional; the whole section defaults
   importWindowDays: 30          # how far back the transcript import reaches
   worktrees: parallel           # off (default) | parallel | always — see below
 
+workspace:                      # optional; the whole section defaults
+  layout: horizontal            # horizontal | vertical
+  treeScale: 100                # vertical layout only; 80 to 200
+
 performance:                    # optional; the whole section defaults
   suspendTabsAfterMinutes: 15   # 0 keeps every tab's renderer alive
   stopSidecarsAfterMinutes: 10  # 0 keeps every sidecar until quit
@@ -180,6 +184,17 @@ fallback. Desktop notifications (a reminder some minutes before each prayer,
 and one right at its own time) are on by default whenever prayer itself is
 enabled — turn either off, or change how many minutes ahead the first one
 fires, from the same Settings section.
+
+## `workspace:` — the Workspace's layout
+
+| Key | Default | What it does |
+|---|---|---|
+| `layout` | `horizontal` | `horizontal` keeps the tabs in a strip along the top. `vertical` puts them in a tree down the side. **Settings → General → Workspace layout**. |
+| `treeScale` | `100` | The size of everything in the tree's column, as a percentage: a whole number from 80 to 200. **Settings → General → Tree size**, in steps of 10, shown for the vertical layout. |
+
+Both keys are optional: with no section you get horizontal tabs at 100%. Any
+other value refuses the config. A change saved in Settings applies at once. See
+[the vertical layout](workspace-tabs.md#vertical-layout).
 
 ## `performance:` — what Jarvis gives back while you are not looking
 

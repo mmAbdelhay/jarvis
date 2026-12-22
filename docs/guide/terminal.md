@@ -195,6 +195,11 @@ boundary, not an incidental limit.
 It is dismissable from **⌘P → "Toggle file sidebar"** — there is no keyboard
 chord for it, only the palette entry.
 
+In the [vertical layout](./workspace-tabs.md#vertical-layout) the sidebar starts
+closed. Jarvis remembers whether it is open separately for each layout, so a tab
+where you open it stays open there, and switching back to horizontal tabs
+restores what you had.
+
 **It keeps itself current without watching the disk.** A recursive watch on
 a large repository costs more than a sidebar is worth, and behaves
 differently on every OS, so the tree re-reads instead: after every command
