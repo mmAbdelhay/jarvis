@@ -1918,6 +1918,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         void roomsAgents?.retain(Object.values(config.projects)).catch((error: unknown) => {
           console.error(`[rooms] cleanup after save failed: ${errorMessage(error)}`);
         });
+        // A removed project's room members (project and fix teams) lose their tokens.
+        void roomsHost.reconcile().catch((error: unknown) => {
+          console.error(`[rooms] reconcile after save failed: ${errorMessage(error)}`);
+        });
         void applyFromDisk().catch((error: unknown) => {
           console.error(`remote bridge: apply after save failed: ${errorMessage(error)}`);
         });

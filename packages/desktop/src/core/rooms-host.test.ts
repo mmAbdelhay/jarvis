@@ -486,6 +486,75 @@ describe("rooms host", () => {
       expect(store.fixRoomMembers(team)).toEqual([]);
     });
 
+    it("reconcile drops project and fix members of a removed project and keeps a listed project's", async () => {
+      const Q = "github.com/acme/other";
+      projects = [
+        { name: "app", key: KEY },
+        { name: "other", key: Q },
+      ];
+      const c = contact({ [KEY]: "agent-chat", [Q]: "agent-chat" });
+      store.upsertContact(c);
+      const fixOf = (key: string, number: number): string => {
+        const team = fixTeamName(key, { repo: "acme/app", number });
+        store.putFixRoom({
+          team,
+          projectKey: key,
+          conv: `c${number}`,
+          root: `r${number}`,
+          repo: "acme/app",
+          number,
+          roomId: ROOM,
+          hostLogin: "me",
+          hosted: true,
+          author: "gaber",
+          state: "open",
+          members: "[]",
+          tasks: "[]",
+          confirmed: 0,
+          total: 0,
+          lastSeq: 0,
+          createdAt: 1,
+        });
+        store.setFixRoomMembers(team, ["gaber"]);
+        return team;
+      };
+      const fixP = fixOf(KEY, 1);
+      const fixQ = fixOf(Q, 2);
+      const host = make();
+      const projTokens = tok(await host.handleJoin(c, KEY));
+      const projQTokens = tok(await host.handleJoin(c, Q));
+      const fixPTokens = tok(await host.fixJoin(c, fixP));
+      const fixQTokens = tok(await host.fixJoin(c, fixQ));
+      const proj: [string, string][] = [];
+      const fix: [string, string][] = [];
+      host.onRevoked((l, p) => proj.push([l, p]));
+      host.onFixRevoked((l, t) => fix.push([l, t]));
+      await host.reconcile();
+      expect([proj, fix]).toEqual([[], []]);
+      projects = [{ name: "other", key: Q }];
+      await host.reconcile();
+      expect(proj).toEqual([["gaber", KEY]]);
+      expect(fix).toEqual([["gaber", fixP]]);
+      const port = host.port() as number;
+      for (const t of [...projTokens, ...fixPTokens]) expect(await initialize(port, t)).toBe(401);
+      for (const t of [...projQTokens, ...fixQTokens]) expect(await initialize(port, t)).toBe(200);
+      expect(store.partylineMembers().map((m) => m.team)).not.toContain(fixP);
+      expect(store.partylineMembers().some((m) => m.team === fixQ)).toBe(true);
+      // a failed project read drops nothing
+      projects = [];
+      const failing = createRoomsHost({
+        store,
+        dbPath: join(dir, "partyline", "rooms.db"),
+        load: async () => ({ createPartyline }),
+        projects: async () => {
+          throw new Error("x");
+        },
+        now: () => 5,
+      });
+      await failing.reconcile();
+      expect(store.partylineMembers().some((m) => m.team === fixQ)).toBe(true);
+    });
+
     it("fixUser, fixViewer and setFixMembers refuse a project team or an unknown team", async () => {
       const host = make();
       const proj = await host.ensureTeam(KEY);

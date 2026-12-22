@@ -118,7 +118,9 @@ export type RoomsHost = {
   ): Promise<{ ok: true; rooms: ListedRoom[] } | { ok: false; reason: "no-role" | "no-project" }>;
   /** Removes every member of `login` (on one project, or all) and emits `revoked` for each. */
   revoke(login: string, projectKey?: string): Promise<void>;
-  /** Drops every stored member whose contact is gone, blocked, or below agent-chat on its project. */
+  /** Drops every stored member whose contact is gone, blocked, below agent-chat on its project, or
+   *  whose project (or fix room's project) is no longer in our project list. Call it when the
+   *  project list changes. */
   reconcile(): Promise<void>;
   /** Fired after a contact's members on a project were removed. A throwing listener is logged and
    *  ignored. Note (C0b): a contact's key rotation does NOT revoke room membership; the tunnel
@@ -367,7 +369,7 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
   /** Stored members that no longer have the right to be there. A contact on a fix team must be
    *  chosen for its room and may still join its project; a per-session member (`fx:<id>`) needs
    *  an active or pending-guard session row. */
-  function stale(): PartylineMemberRow[] {
+  function stale(listed?: ReadonlySet<string>): PartylineMemberRow[] {
     const teamKeys = projectTeamKeys();
     const fixRooms = new Map(deps.store.fixRooms().map((r) => [r.team, r]));
     const chosen = new Map<string, Set<string>>();
@@ -391,11 +393,29 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
           set = new Set(deps.store.fixRoomMembers(m.team));
           chosen.set(m.team, set);
         }
-        return !set.has(m.login) || !mayJoin(contacts.get(m.login), fix.projectKey);
+        return (
+          !set.has(m.login) ||
+          !mayJoin(contacts.get(m.login), fix.projectKey) ||
+          (listed !== undefined && !listed.has(fix.projectKey))
+        );
       }
       const key = teamKeys.get(m.team);
-      return key === undefined || !mayJoin(contacts.get(m.login), key);
+      return (
+        key === undefined ||
+        !mayJoin(contacts.get(m.login), key) ||
+        (listed !== undefined && !listed.has(key))
+      );
     });
+  }
+
+  /** Keys of the projects we have right now; undefined when the list cannot be read (nothing is
+   *  dropped on a failed read). */
+  async function listedProjects(): Promise<Set<string> | undefined> {
+    try {
+      return new Set((await deps.projects()).flatMap((p) => (p.key === undefined ? [] : [p.key])));
+    } catch {
+      return undefined;
+    }
   }
 
   let pruned: [string, string][] = [];
@@ -411,7 +431,8 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
       const pl = await module.createPartyline({ dbPath: deps.dbPath, host: "127.0.0.1", port: 0 });
       // Access withdrawn while we were down (a role edit, a removal) must not come back.
       pruned = pruneChosen();
-      for (const m of stale()) deps.store.deletePartylineMember(m.team, m.name);
+      for (const m of stale(await listedProjects()))
+        deps.store.deletePartylineMember(m.team, m.name);
       // Re-add what was stored, with the stored tokens, so a restart keeps them valid. A row
       // partyline refuses is dropped (the log names the team and member, never the token).
       const fixTeams = deps.store.fixRooms().filter((r) => r.hosted);
@@ -642,7 +663,7 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
     },
 
     async reconcile() {
-      await drop(stale(), [], pruneChosen());
+      await drop(stale(await listedProjects()), [], pruneChosen());
     },
 
     onRevoked(listener) {
