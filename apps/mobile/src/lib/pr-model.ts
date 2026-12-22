@@ -109,7 +109,7 @@ export const fixRoomLabel = (room: Pick<FixRoomInfo, "confirmed" | "total">, lan
 export function fixRoomHeader(
   pr: PrInfo,
   language: Language,
-): { progress?: string; team?: string; laptopNote?: string } {
+): { progress?: string; team?: string; closed?: true; laptopNote?: string } {
   if (!isTrackedPr(pr)) return {};
   const room = pr.fixRoom;
   if (room === undefined) {
@@ -117,7 +117,11 @@ export function fixRoomHeader(
   }
   if (room.state === "offered") return { laptopNote: t(language, "fix.room.onLaptop") };
   if (room.state === "declined" || room.state === "denied") return {};
-  return { progress: fixRoomLabel(room, language), team: room.team };
+  return {
+    progress: fixRoomLabel(room, language),
+    team: room.team,
+    ...(room.state === "closed" ? { closed: true as const } : {}),
+  };
 }
 
 export type RoomMarkerTone = "warn" | "bad" | "good" | "muted" | "violet";

@@ -448,3 +448,28 @@ describe("connected notifier: fix-room pushes", () => {
     expect(t.shown[0]?.body).toBe("only you can approve");
   });
 });
+
+describe("connected notifier: failed pending baseline", () => {
+  it("treats the baseline as empty after a failed read: the first real request alerts", async () => {
+    const t = setup();
+    // fixroom:pending is not answered (an older laptop): the read fails.
+    t.notifier.start();
+    await flush();
+    t.rpc.pushTo("fixroom:update", {
+      pending: [
+        {
+          id: "A".repeat(22),
+          team: "j-0123456789ab",
+          agent: "bob-agent",
+          branch: "fix/x",
+          head: "abcdef1234",
+          commits: 1,
+          tasks: [],
+          at: 1,
+        },
+      ],
+    });
+    await flush();
+    expect(t.shown.map((n) => n.id)).toEqual([`push:${"A".repeat(22)}`]);
+  });
+});

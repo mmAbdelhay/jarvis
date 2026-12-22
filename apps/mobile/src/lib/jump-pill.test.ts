@@ -59,3 +59,15 @@ describe("caughtUpAfterSend", () => {
     ).toBeUndefined();
   });
 });
+
+describe("newSince quiet lines", () => {
+  it("quiet marker lines are not counted new; loud ones are", () => {
+    const msgs = [
+      { id: "a", mine: false, thread: "r", roomMarker: { quiet: true } },
+      { id: "b", mine: false, thread: "r", taskLine: { quiet: true } },
+      { id: "c", mine: false, thread: "r", roomMarker: { quiet: false } },
+      { id: "d", mine: false, thread: "r" },
+    ];
+    expect(newSince(msgs, new Set(), "r")).toBe(2);
+  });
+});

@@ -270,6 +270,7 @@ export function Conversation(
     activityTick,
     pushes,
     pushResults,
+    pushHeads,
     decidePush,
     phase: inboxPhase,
   } = useInbox();
@@ -712,6 +713,9 @@ export function Conversation(
       ...(marker.pushId === undefined || pushResults[marker.pushId] === undefined
         ? {}
         : { result: pushResults[marker.pushId] as PushResult }),
+      ...(marker.pushId === undefined || pushHeads[marker.pushId] === undefined
+        ? {}
+        : { head: pushHeads[marker.pushId] as string }),
       onDecide: (id: string, push: boolean) => void decidePush(id, push),
       ...(offersFixed(marker, pr) && root !== undefined
         ? { onFixed: () => void store.prSetState(root.id, "fixed") }
@@ -790,7 +794,12 @@ export function Conversation(
                 onTrack={(on) => {
                   if (thread.root !== undefined) void store.prTrack(thread.root.id, on);
                 }}
-                onOpenRoom={(team) => router.push({ pathname: "/rooms", params: { fix: team } })}
+                onOpenRoom={(team, closed) =>
+                  router.push({
+                    pathname: "/rooms",
+                    params: closed ? { fix: team, closed: "1" } : { fix: team },
+                  })
+                }
               />
             )}
           {!inThread && pinned.length > 0 && (

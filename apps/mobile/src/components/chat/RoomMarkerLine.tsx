@@ -41,6 +41,8 @@ export type RoomLineProps = {
   onFixed?(): void;
   /** The push line's request id (to show its answer once it is no longer waiting). */
   pushId?: string;
+  /** The commit the request named (kept after it stops waiting), for "Pushed <sha7>". */
+  head?: string;
 };
 
 export function RoomMarkerLine(props: RoomLineProps) {
@@ -56,7 +58,9 @@ export function RoomMarkerLine(props: RoomLineProps) {
   }
   const pending = props.pending;
   const answer =
-    props.result === undefined ? undefined : pushResultLabel(props.result, language, pending?.head);
+    props.result === undefined
+      ? undefined
+      : pushResultLabel(props.result, language, pending?.head ?? props.head);
   const busy = props.result === "busy";
   const final = props.result !== undefined && !busy && !pushRetryable(props.result);
   return (

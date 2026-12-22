@@ -18,6 +18,8 @@ export type InboxView = InboxSources & {
   pushes: readonly PushRequest[];
   /** What became of each request decided here, by push id (kept after it leaves the list). */
   pushResults: Record<string, PushResult>;
+  /** The commit each decided request named, kept so its answer line still shows the sha. */
+  pushHeads: Record<string, string>;
   history: CallHistoryRow[];
   /** Missed calls dismissed on any device (`caller:call`). */
   dismissed: string[];
@@ -99,6 +101,7 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
     invitations: [],
     pushes: [],
     pushResults: {},
+    pushHeads: {},
     history: [],
     dismissed: [],
     activityUnread: 0,
@@ -118,6 +121,7 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
         history: CallHistoryRow[];
         dismissed: string[];
         pushResults: Record<string, PushResult>;
+        pushHeads: Record<string, string>;
         activityUnread: number;
         activityExtra: number;
         activityTick: number;
@@ -280,6 +284,8 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
         setView({ pushResults: next });
       };
       if (view.pushResults[id] === "busy") return "busy";
+      const head = view.pushes.find((p) => p.id === id)?.head;
+      if (head !== undefined) setView({ pushHeads: { ...view.pushHeads, [id]: head } });
       set("busy");
       const result = await deps.client.call("fixroom:decidePush", [{ id, push }], {
         whenNotOpen: "reject",

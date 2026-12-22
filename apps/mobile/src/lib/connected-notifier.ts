@@ -369,7 +369,11 @@ export function createConnectedNotifier(deps: NotifierDeps): Notifier {
     // Silent: what is already waiting was never "new".
     if (requests.ok && seenRequests === undefined) noteRequests(requests.value);
     if (cards.ok && seenCards === undefined) noteCards(cards.value);
-    if (pushes.ok && seenPushes === undefined) notePushes(pushes.value);
+    if (seenPushes === undefined) {
+      if (pushes.ok) notePushes(pushes.value);
+      // A failed read (an older laptop, a blip): nothing was seen, so the first real request alerts.
+      else seenPushes = new Set();
+    }
     await checkChats();
   }
 

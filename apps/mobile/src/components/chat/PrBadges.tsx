@@ -115,7 +115,7 @@ export function PrHeader(props: {
   onSetState(state: PrManualState): void;
   onTrack(on: boolean): void;
   /** Opens this PR's fix room (the Rooms screen, by team). */
-  onOpenRoom?(team: string): void;
+  onOpenRoom?(team: string, closed: boolean): void;
 }) {
   const { pr, language } = props;
   const room = fixRoomHeader(pr, language);
@@ -158,7 +158,10 @@ export function PrHeader(props: {
       {(room.progress !== undefined || room.laptopNote !== undefined) && (
         <View style={styles.acts}>
           {room.progress !== undefined && room.team !== undefined && (
-            <Btn label={room.progress} onPress={() => props.onOpenRoom?.(room.team as string)} />
+            <Btn
+              label={room.progress}
+              onPress={() => props.onOpenRoom?.(room.team as string, room.closed === true)}
+            />
           )}
           {room.laptopNote !== undefined && <Text style={styles.note}>{room.laptopNote}</Text>}
         </View>

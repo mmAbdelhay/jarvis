@@ -306,4 +306,18 @@ describe("fix-room pushes", () => {
     expect(await no).toBe("unknown");
     off();
   });
+
+  it("keeps the commit of a decided request after it leaves the list", async () => {
+    const { client, socket } = createEnv();
+    const store = createInboxStore({ client });
+    const off = store.subscribe(() => {});
+    await answer(socket, "fixroom:pending", [req]);
+    const done = store.decidePush(PID, true);
+    await flush();
+    await answer(socket, "fixroom:decidePush", { ok: true });
+    await done;
+    await push(socket, "fixroom:update", { pending: [] });
+    expect(store.get().pushHeads[PID]).toBe("abcdef1234");
+    off();
+  });
 });

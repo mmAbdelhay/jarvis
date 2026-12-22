@@ -78,6 +78,7 @@ function RoomsScreen() {
     room?: string;
     host?: string;
     fix?: string;
+    closed?: string;
   }>();
   const routed = useRef<string | undefined>(undefined);
   const router = useRouter();
@@ -395,39 +396,44 @@ function RoomsScreen() {
           ))}
       </ScrollView>
 
-      <View style={styles.composer}>
-        <Text style={styles.chipOn}>{t(language, "rooms.postAsMe")}</Text>
-        {view.postError !== undefined && (
-          <Text selectable style={styles.error}>
-            {t(language, view.postError)}
-            {view.postDetail !== undefined ? ` ${view.postDetail}` : ""}
-          </Text>
-        )}
-        <View style={styles.line}>
-          <TextInput
-            style={[styles.input, readOnly && styles.disabled]}
-            value={draft}
-            onChangeText={(text) => store.setDraft(text)}
-            placeholder={
-              readOnly ? t(language, "rooms.readOnly") : t(language, "rooms.postTo", { title })
-            }
-            placeholderTextColor={theme.colors.textDim}
-            accessibilityLabel={t(language, "rooms.postTo", { title })}
-            multiline
-            maxLength={MAX_POST}
-            editable={!view.posting && !readOnly}
-          />
-          <TouchableOpacity
-            style={[styles.send, !postable && styles.disabled]}
-            disabled={!postable}
-            accessibilityRole="button"
-            accessibilityLabel={t(language, "rooms.send")}
-            onPress={() => void store.post(draft)}
-          >
-            <Text style={styles.sendGlyph}>➤</Text>
-          </TouchableOpacity>
+      {sel.fix !== undefined && (
+        <Text style={[styles.meta, styles.pad]}>{t(language, "fix.room.onLaptop")}</Text>
+      )}
+      {!(sel.fix !== undefined && params.closed === "1") && (
+        <View style={styles.composer}>
+          <Text style={styles.chipOn}>{t(language, "rooms.postAsMe")}</Text>
+          {view.postError !== undefined && (
+            <Text selectable style={styles.error}>
+              {t(language, view.postError)}
+              {view.postDetail !== undefined ? ` ${view.postDetail}` : ""}
+            </Text>
+          )}
+          <View style={styles.line}>
+            <TextInput
+              style={[styles.input, readOnly && styles.disabled]}
+              value={draft}
+              onChangeText={(text) => store.setDraft(text)}
+              placeholder={
+                readOnly ? t(language, "rooms.readOnly") : t(language, "rooms.postTo", { title })
+              }
+              placeholderTextColor={theme.colors.textDim}
+              accessibilityLabel={t(language, "rooms.postTo", { title })}
+              multiline
+              maxLength={MAX_POST}
+              editable={!view.posting && !readOnly}
+            />
+            <TouchableOpacity
+              style={[styles.send, !postable && styles.disabled]}
+              disabled={!postable}
+              accessibilityRole="button"
+              accessibilityLabel={t(language, "rooms.send")}
+              onPress={() => void store.post(draft)}
+            >
+              <Text style={styles.sendGlyph}>➤</Text>
+            </TouchableOpacity>
+          </View>
         </View>
-      </View>
+      )}
     </View>
   );
 }

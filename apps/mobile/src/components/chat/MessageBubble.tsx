@@ -61,6 +61,7 @@ export type BubbleProps = {
   room?: {
     pending?: PushRequest;
     result?: PushResult;
+    head?: string;
     onDecide(id: string, push: boolean): void;
     onFixed?(): void;
   };
@@ -128,6 +129,7 @@ function BubbleImpl(props: BubbleProps) {
         {...(m.roomMarker.pushId === undefined ? {} : { pushId: m.roomMarker.pushId })}
         {...(props.room?.pending === undefined ? {} : { pending: props.room.pending })}
         {...(props.room?.result === undefined ? {} : { result: props.room.result })}
+        {...(props.room?.head === undefined ? {} : { head: props.room.head })}
         {...(props.room === undefined ? {} : { onDecide: props.room.onDecide })}
         {...(props.room?.onFixed === undefined ? {} : { onFixed: props.room.onFixed })}
       />

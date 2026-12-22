@@ -114,8 +114,10 @@ export function messageActions(
 
 /** A routine marker line (a shared-task sync, a fix-room task change): muted, and never counted
  *  unread (the laptop leaves it out of every unread count it sends). */
-export const isQuietLine = (m: ChatMessage): boolean =>
-  m.taskLine?.quiet === true || m.roomMarker?.quiet === true;
+export const isQuietLine = (m: {
+  taskLine?: { quiet: boolean };
+  roomMarker?: { quiet: boolean };
+}): boolean => m.taskLine?.quiet === true || m.roomMarker?.quiet === true;
 
 /** A message the author may edit: plain text of their own (no file, GIF, agent line or shared-task card or line). */
 export function isEditable(m: ChatMessage): boolean {
