@@ -1,6 +1,7 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { request } from "node:http";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentConfig, Session } from "@jarvis/core";
@@ -144,6 +145,7 @@ function harness(base: string) {
       activated.push(id);
     },
     async dropFixSession(_team: string, id: string) {
+      if (dropFails) throw new Error("server down");
       dropped.push(id);
       store.deleteFixSession(id);
     },
@@ -164,6 +166,9 @@ function harness(base: string) {
     },
   };
   let proxyFails = false;
+  let dropFails = false;
+  const bearerSink: { fn: (b: string) => void } = { fn: () => undefined };
+  let gitConfig = "";
   let ids = 0;
   const fs = createFixSessions({
     store,
@@ -173,7 +178,9 @@ function harness(base: string) {
         if (proxyFails) throw new Error("proxy down");
         return { url: "http://127.0.0.1:5555/mcp", port: 5555 };
       },
+      dropBearer: (b: string) => bearerSink.fn(b),
     },
+    gitGlobalConfig: async () => gitConfig,
     guard,
     manager,
     rows: () => [...sessions.values(), ...external],
@@ -225,6 +232,13 @@ function harness(base: string) {
     },
     setAlive: (v: boolean) => {
       alive = v;
+    },
+    setDropFails: (v: boolean) => {
+      dropFails = v;
+    },
+    bearerSink,
+    setGitConfig: (v: string) => {
+      gitConfig = v;
     },
     setProxyFails: (v: boolean) => {
       proxyFails = v;
@@ -301,7 +315,7 @@ describe("fix sessions", () => {
         activateFixSession: async () => undefined,
         dropFixSession: async () => undefined,
       },
-      member: { ensureProxy: async () => ({ url: "u", port: 1 }) },
+      member: { ensureProxy: async () => ({ url: "u", port: 1 }), dropBearer: () => undefined },
       guard: { prepare: async () => [], onCheckIn: () => () => undefined, retire: () => undefined },
       manager: h.manager,
       rows: () => [],
@@ -482,6 +496,7 @@ describe("fix sessions", () => {
     );
     expect(readdirSync(join(base, UUID_A)).sort()).toEqual([
       "gh",
+      "gitconfig",
       "mcp.json",
       "secret",
       "settings.json",
@@ -521,10 +536,15 @@ describe("fix sessions", () => {
     expect(env).toMatchObject({
       GIT_ASKPASS: "false",
       GIT_TERMINAL_PROMPT: "0",
-      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_COUNT: "2",
       GIT_CONFIG_KEY_0: "credential.helper",
       GIT_CONFIG_VALUE_0: "",
-      GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityFile=/dev/null",
+      GIT_CONFIG_KEY_1: "http.extraHeader",
+      GIT_CONFIG_VALUE_1: "",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: join(base, id, "gitconfig"),
+      GIT_SSH_COMMAND:
+        "ssh -F /dev/null -o IdentityAgent=none -o IdentitiesOnly=yes -o IdentityFile=/dev/null -o BatchMode=yes",
       GH_CONFIG_DIR: join(base, id, "gh"),
     });
     for (const k of ["SSH_AUTH_SOCK", "GH_TOKEN", "GITHUB_TOKEN"]) {
@@ -533,7 +553,7 @@ describe("fix sessions", () => {
     }
     expect(existsSync(join(base, id, "gh"))).toBe(true);
     expect(h.fs.envFor(UUID_B)).toEqual({});
-    expect(pushlessEnv("/x").GH_CONFIG_DIR).toBe("/x");
+    expect(pushlessEnv("/x", "/y").GH_CONFIG_DIR).toBe("/x");
   });
 
   it("disconnect: retires before the row goes, drops the member, keeps settings+secret, tells the session", async () => {
@@ -587,7 +607,7 @@ describe("fix sessions", () => {
     h.setHoldExit(true);
     h.add(session(UUID_A));
     const r = await h.fs.connect(HOST_TEAM, { kind: "existing", sessionId: UUID_A });
-    expect(r).toEqual({ error: "session-live" });
+    expect(r).toEqual({ error: "kill-timeout" });
     expect(h.rowOf(UUID_A)).toBeUndefined();
     expect(h.started).toEqual([]);
     expect(existsSync(join(base, UUID_A))).toBe(false);
@@ -687,6 +707,121 @@ describe("fix sessions", () => {
     expect(opts.brief).toMatch(/fix room/);
   });
 
+  it("the session's git config keeps safe keys and drops urls, http, credentials, includes, gpg", async () => {
+    h.setGitConfig(
+      [
+        "user.name\nAda Lovelace",
+        "user.email\nada@example.com",
+        "url.https://tok@github.com/.insteadof\nhttps://github.com/",
+        "http.extraheader\nAuthorization: bearer secret",
+        "credential.helper\nosxkeychain",
+        "credential.https://github.com.helper\nstore",
+        "include.path\n/x/other",
+        "includeif.gitdir:/a/.path\n/x/other",
+        "gpg.program\n/bin/evil",
+        "core.sshcommand\nssh -i key",
+        "core.hookspath\n/hooks",
+        "core.askpass\n/ask",
+        "core.editor\nvim",
+        "filter.lfs.clean\ngit-lfs clean -- %f",
+        "alias.co\ncheckout",
+        "push.default\nsimple",
+        "push.pushoption\nx",
+        "fetch.prune\ntrue",
+        "commit.gpgsign\ntrue",
+        "",
+      ].join("\0"),
+    );
+    h.add(session(UUID_A));
+    await h.fs.connect(HOST_TEAM, { kind: "existing", sessionId: UUID_A });
+    const file = join(base, UUID_A, "gitconfig");
+    const text = readFileSync(file, "utf8");
+    expect(text).toContain('name = "Ada Lovelace"');
+    expect(text).toContain('email = "ada@example.com"');
+    expect(text).toContain('editor = "vim"');
+    expect(text).toContain('[filter "lfs"]');
+    expect(text).toContain("default");
+    expect(text).toContain("prune");
+    expect(text).toContain('helper = ""');
+    for (const bad of [
+      "insteadof",
+      "tok@",
+      "extraheader",
+      "osxkeychain",
+      "store",
+      "include",
+      "gpg",
+      "evil",
+      "sshcommand",
+      "hookspath",
+      "askpass",
+      "pushoption",
+      "gpgsign",
+    ]) {
+      expect(text.toLowerCase()).not.toContain(bad);
+    }
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    h.end(UUID_A, "dead");
+    await vi.waitFor(() => expect(existsSync(file)).toBe(false));
+  });
+
+  it("a dropFixSession failure still fails closed: secret retired, row revoked and kept, args gone", async () => {
+    h.add(session(UUID_A));
+    await h.fs.connect(HOST_TEAM, { kind: "existing", sessionId: UUID_A });
+    const secret = h.rowOf(UUID_A)?.guardSecret ?? "";
+    h.setDropFails(true);
+    await h.fs.disconnect(UUID_A);
+    expect(h.order).toEqual(["retire:true"]);
+    expect(h.rowOf(UUID_A)?.state).toBe("revoked");
+    expect(h.fs.argsFor(UUID_A)).toEqual([]);
+    expect(h.fs.lookupSecret(secret)).toBeUndefined();
+    expect(existsSync(join(base, UUID_A, "mcp.json"))).toBe(false);
+    // a later retry (or sweep) finishes the job
+    h.setDropFails(false);
+    await h.fs.sweep();
+    expect(h.store.fixSessions()).toEqual([]);
+    expect(h.dropped).toEqual([UUID_A]);
+  });
+
+  it("member revoke refuses the bearer and drops its open streams even without a drop on the server", async () => {
+    h.joinMember();
+    const dropped: string[] = [];
+    h.bearerSink.fn = (b) => dropped.push(b);
+    h.add(session(UUID_A));
+    await h.fs.connect(MEMBER_TEAM, { kind: "existing", sessionId: UUID_A });
+    const bearer = h.rowOf(UUID_A)?.bearer ?? "";
+    h.checkIn(UUID_A);
+    await vi.waitFor(() => expect(h.rowOf(UUID_A)?.state).toBe("active"));
+    await h.fs.disconnect(UUID_A);
+    expect(dropped).toEqual([bearer]);
+    expect(h.fs.sessionBearer("gaber", bearer)).toEqual({ refuse: true });
+  });
+
+  it("a disconnect during a restart's exit wait wins: no row, no resume", async () => {
+    h.setHoldExit(true);
+    h.add(session(UUID_A));
+    const p = h.fs.connect(HOST_TEAM, { kind: "existing", sessionId: UUID_A });
+    await vi.waitFor(() => expect(h.killed).toEqual([UUID_A]));
+    await h.fs.disconnect(UUID_A);
+    h.exit(UUID_A);
+    expect(await p).toEqual({ error: "cancelled" });
+    expect(h.started).toEqual([]);
+    expect(h.rowOf(UUID_A)).toBeUndefined();
+    expect(h.fs.argsFor(UUID_A)).toEqual([]);
+    expect(existsSync(join(base, UUID_A))).toBe(false);
+  });
+
+  it("disconnectAll of the room also cancels a restart in its exit wait", async () => {
+    h.setHoldExit(true);
+    h.add(session(UUID_A));
+    const p = h.fs.connect(HOST_TEAM, { kind: "existing", sessionId: UUID_A });
+    await vi.waitFor(() => expect(h.killed).toEqual([UUID_A]));
+    await h.fs.disconnectAll(HOST_TEAM);
+    h.exit(UUID_A);
+    expect(await p).toEqual({ error: "cancelled" });
+    expect(h.started).toEqual([]);
+  });
+
   it("lookupSecret finds a live session by its guard secret only", async () => {
     h.add(session(UUID_A));
     await h.fs.connect(HOST_TEAM, { kind: "existing", sessionId: UUID_A });
@@ -726,7 +861,9 @@ describe("the proxy and per-session bearers", () => {
         throw new Error("no link in this test");
       },
       sessionBearer: (host, bearer) => h.fs.sessionBearer(host, bearer),
+      connectDeadlineMs: 30_000,
     });
+    h.bearerSink.fn = (b) => member.dropBearer(b);
   });
   afterEach(async () => {
     await member.close();
@@ -774,6 +911,37 @@ describe("the proxy and per-session bearers", () => {
     expect(r.status).toBe(401);
     expect(JSON.parse(r.body)).toEqual({ error: "fix room access revoked" });
     expect(dials).toBe(1);
+  });
+
+  it("disconnect closes a stream that was already open with that bearer", async () => {
+    h.add(session(UUID_A));
+    await h.fs.connect(MEMBER_TEAM, { kind: "existing", sessionId: UUID_A });
+    const bearer = h.rowOf(UUID_A)?.bearer ?? "";
+    h.checkIn(UUID_A);
+    await vi.waitFor(() => expect(h.rowOf(UUID_A)?.state).toBe("active"));
+    member = createRoomsMember({
+      store: {
+        contact: () => ({ login: "gaber", state: "active", mbox: "a".repeat(32) }) as never,
+      },
+      link: () => new Promise(() => undefined),
+      sessionBearer: (host, b) => h.fs.sessionBearer(host, b),
+      connectDeadlineMs: 30_000,
+    });
+    h.bearerSink.fn = (b) => member.dropBearer(b);
+    const { port } = await member.ensureProxy("gaber");
+    const sock = connect(port, "127.0.0.1");
+    sock.on("error", () => undefined);
+    let closed = false;
+    sock.on("close", () => {
+      closed = true;
+    });
+    sock.write(
+      `GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nAuthorization: Bearer ${bearer}\r\n\r\n`,
+    );
+    await new Promise((r) => setTimeout(r, 100));
+    expect(closed).toBe(false);
+    await h.fs.disconnect(UUID_A);
+    await vi.waitFor(() => expect(closed).toBe(true));
   });
 
   it("the real fix token sent directly to the proxy is refused", async () => {

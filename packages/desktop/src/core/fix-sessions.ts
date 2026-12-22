@@ -4,12 +4,13 @@
 // with those args (so its context carries over); disconnecting or the session ending takes the
 // token away again. Nothing here outlives Jarvis: `sweep` deletes every row and dir at startup.
 // No Electron imports.
+import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmod, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { type AgentConfig, normalizeLogin, type Session, sessionLabel } from "@jarvis/core";
 import type { CollabStore, FixRoomRow } from "@jarvis/platform";
-import { titleOf } from "./fix-rooms.js";
+import { constantTimeEqual, titleOf } from "./fix-rooms.js";
 import type { FixGuard } from "./fix-guard.js";
 import type { RoomsHost } from "./rooms-host.js";
 import type { RoomsMember } from "./rooms-member.js";
@@ -24,7 +25,9 @@ export type ConnectError =
   | "session-live"
   | "rooms-off"
   | "no-checkout"
-  | "start-failed";
+  | "start-failed"
+  | "kill-timeout"
+  | "cancelled";
 
 export type ConnectResult =
   | { sessionId: string; phase: "started" | "waiting-idle" | "waiting-exit" }
@@ -72,7 +75,7 @@ export type FixSessionsDeps = {
     "fixRoom" | "fixRooms" | "fixRoomJoin" | "fixSessions" | "putFixSession" | "deleteFixSession"
   >;
   rooms: Pick<RoomsHost, "fixSessionMember" | "activateFixSession" | "dropFixSession" | "port">;
-  member: Pick<RoomsMember, "ensureProxy">;
+  member: Pick<RoomsMember, "ensureProxy" | "dropBearer">;
   guard: Pick<FixGuard, "prepare" | "onCheckIn" | "retire">;
   manager: {
     start(input: {
@@ -103,6 +106,8 @@ export type FixSessionsDeps = {
   /** Tests inject these. */
   isAlive?(pid: number): boolean;
   newId?(): string;
+  /** The user's global git config as `git config --global --list -z` prints it (read at connect). */
+  gitGlobalConfig?(): Promise<string>;
   /** How long a restart waits for the old process to exit (default 5 s). */
   exitWaitMs?: number;
 };
@@ -122,15 +127,23 @@ const isClaude = (a: AgentConfig | undefined): a is AgentConfig =>
  * obfuscated agent push fails at the credential step whatever its text looks like. Jarvis itself
  * performs approved pushes with normal credentials.
  */
-export function pushlessEnv(ghConfigDir: string): Record<string, string | undefined> {
+export function pushlessEnv(
+  ghConfigDir: string,
+  gitConfigFile: string,
+): Record<string, string | undefined> {
   return {
     GIT_ASKPASS: "false",
     GIT_TERMINAL_PROMPT: "0",
-    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_GLOBAL: gitConfigFile,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_COUNT: "2",
     GIT_CONFIG_KEY_0: "credential.helper",
     GIT_CONFIG_VALUE_0: "",
+    GIT_CONFIG_KEY_1: "http.extraHeader",
+    GIT_CONFIG_VALUE_1: "",
     SSH_AUTH_SOCK: undefined,
-    GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityFile=/dev/null",
+    GIT_SSH_COMMAND:
+      "ssh -F /dev/null -o IdentityAgent=none -o IdentitiesOnly=yes -o IdentityFile=/dev/null -o BatchMode=yes",
     GH_TOKEN: undefined,
     GITHUB_TOKEN: undefined,
     GH_ENTERPRISE_TOKEN: undefined,
@@ -138,6 +151,43 @@ export function pushlessEnv(ghConfigDir: string): Record<string, string | undefi
     GH_CONFIG_DIR: ghConfigDir,
   };
 }
+
+const SAFE_KEY =
+  /^(user\.|core\.(?!sshcommand$|askpass$|hookspath$)|filter\.lfs\.|init\.|alias\.|color\.|diff\.|merge\.|pull\.|rebase\.|push\.default$|fetch\.prune$)/i;
+
+const quoteValue = (v: string): string =>
+  `"${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n")}"`;
+
+/** A global gitconfig holding only the safe keys of the user's own (`git config --list -z`
+ *  output): identity, LFS filters and plain preferences, never urls, http, credentials, includes,
+ *  gpg or program overrides. The empty credential.helper is kept. */
+export function sanitizedGitConfig(listZ: string): string {
+  const out = ['[credential]\n\thelper = ""\n'];
+  for (const entry of listZ.split("\0")) {
+    const nl = entry.indexOf("\n");
+    const key = nl < 0 ? entry : entry.slice(0, nl);
+    if (key === "" || !SAFE_KEY.test(key)) continue;
+    const value = nl < 0 ? "" : entry.slice(nl + 1);
+    const first = key.indexOf(".");
+    const last = key.lastIndexOf(".");
+    const section = key.slice(0, first);
+    const sub = first === last ? undefined : key.slice(first + 1, last);
+    const name = key.slice(last + 1);
+    const head = sub === undefined ? `[${section}]` : `[${section} ${quoteValue(sub)}]`;
+    out.push(`${head}\n\t${name} = ${quoteValue(value)}\n`);
+  }
+  return out.join("");
+}
+
+const readGitGlobal = (): Promise<string> =>
+  new Promise((resolve) => {
+    execFile(
+      "git",
+      ["config", "--global", "--list", "-z"],
+      { timeout: 5000, env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1" } },
+      (err, stdout) => resolve(err === null ? stdout : ""),
+    );
+  });
 
 function defaultBrief(room: FixRoomRow, author: boolean, lang: "en" | "ar"): string {
   const t = titleOf(room);
@@ -186,7 +236,9 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
   /** Disconnected sessions whose dir (settings, secret) stays until they exit or sweep runs. */
   const lingering = new Map<string, string>();
   /** Per-session bearers of member-side sessions that were revoked this run. */
-  const revokedBearers = new Set<string>();
+  const revokedBearers: string[] = [];
+  /** Restarts in flight: a disconnect during the exit wait marks them cancelled. */
+  const restartCtx = new Map<string, { team: string; cancelled: boolean }>();
   const chains = new Map<string, Promise<unknown>>();
 
   const emit = (r: { team: string; sessionId: string; error?: string }): void => {
@@ -235,15 +287,23 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
       }
       return;
     }
+    const firstTime = row.state !== "revoked";
+    // Fail closed first: everything in memory refuses this session before anything can throw.
     deps.guard.retire(id);
-    // Refused from here on: argsFor, sessionBearer and lookupSecret all ignore a revoked row.
     store.putFixSession({ ...row, state: "revoked" });
+    if (row.side === "member") {
+      revokedBearers.push(row.bearer);
+      deps.member.dropBearer(row.bearer);
+    }
     if (row.side === "host") {
-      await rooms.dropFixSession(row.team, id).catch((e: unknown) => {
+      try {
+        await rooms.dropFixSession(row.team, id);
+      } catch (e) {
+        // The row stays `revoked` (refused everywhere) and sweep / the next revoke retries.
         log(`could not drop the room member: ${e instanceof Error ? e.message : "error"}`);
-      });
-    } else {
-      revokedBearers.add(row.bearer);
+        await rm(join(row.dir, "mcp.json"), { force: true }).catch(() => undefined);
+        return;
+      }
     }
     store.deleteFixSession(id);
     if (why === "ended") {
@@ -252,7 +312,7 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
     } else {
       await rm(join(row.dir, "mcp.json"), { force: true }).catch(() => undefined);
       lingering.set(id, row.dir);
-      manager.sendWhenReady(id, DISCONNECTED[lang()]);
+      if (firstTime) manager.sendWhenReady(id, DISCONNECTED[lang()]);
     }
   }
   const revoke = (id: string, why: "disconnect" | "ended"): Promise<void> =>
@@ -263,7 +323,7 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
     for (const s of all) {
       if (s.state !== "done" && s.state !== "dead") continue;
       if (restarting.has(s.id)) continue;
-      if (live(s.id) !== undefined || lingering.has(s.id)) {
+      if (rowOf(s.id) !== undefined || lingering.has(s.id)) {
         void revoke(s.id, "ended").catch((e: unknown) => {
           log(`revoke on exit: ${e instanceof Error ? e.message : "error"}`);
         });
@@ -316,7 +376,11 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
 
   /** Mints the session's token, writes its row (pending-guard) and its dir, returns nothing: the
    *  spawner then asks `argsFor`. A failure takes everything it made back. */
-  async function install(a: Access, id: string): Promise<void> {
+  async function install(
+    a: Access,
+    id: string,
+    cancelled: () => boolean = () => false,
+  ): Promise<void> {
     const { room } = a;
     const dir = join(deps.dir, id);
     lingering.delete(id);
@@ -331,6 +395,11 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
     } else {
       name = `fx-${hash}`;
       bearer = randomBytes(32).toString("hex");
+    }
+    if (cancelled()) {
+      // A disconnect landed while we waited: nothing is written, nothing is resumed.
+      if (a.side === "host") await rooms.dropFixSession(room.team, id).catch(() => undefined);
+      throw new Error("cancelled");
     }
     // Before any server start or reconcile (a row-less member would be swept as stale).
     store.putFixSession({
@@ -349,6 +418,10 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
       await chmod(deps.dir, 0o700).catch(() => undefined);
       await mkdir(join(dir, "gh"), { recursive: true, mode: 0o700 });
       await deps.guard.prepare({ sessionId: id, dir, secret, platform: deps.platform });
+      const gitFile = join(dir, "gitconfig");
+      const listed = await (deps.gitGlobalConfig ?? readGitGlobal)().catch(() => "");
+      await writeFile(gitFile, sanitizedGitConfig(listed), { mode: 0o600 });
+      await chmod(gitFile, 0o600);
       const file = join(dir, "mcp.json");
       const server = {
         type: "http",
@@ -388,8 +461,9 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
     },
   ): Promise<ConnectError | undefined> {
     try {
-      await install(a, id);
+      await install(a, id, () => restartCtx.get(id)?.cancelled === true);
     } catch (e) {
+      if (e instanceof Error && e.message === "cancelled") return "cancelled";
       log(`install: ${e instanceof Error ? e.message : "error"}`);
       return "start-failed";
     }
@@ -430,6 +504,7 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
     killFirst: boolean,
   ): Promise<ConnectError | undefined> {
     restarting.add(id);
+    restartCtx.set(id, { team: a.room.team, cancelled: false });
     try {
       if (killFirst) {
         try {
@@ -437,8 +512,9 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
         } catch {
           // already gone
         }
-        if (!(await exitedWithin(id))) return "session-live";
+        if (!(await exitedWithin(id))) return "kill-timeout";
       }
+      if (restartCtx.get(id)?.cancelled === true) return "cancelled";
       const brief = defaultBrief(a.room, isAuthor(a.room), lang());
       return await startInto(a, id, {
         project: project.name,
@@ -449,6 +525,7 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
       });
     } finally {
       restarting.delete(id);
+      restartCtx.delete(id);
     }
   }
 
@@ -611,6 +688,7 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
   async function disconnectAll(team: string): Promise<void> {
     // A pending connect to this room must not fire once the room's access is gone.
     for (const w of [...waits.values()]) if (w.team === team) w.cancel();
+    for (const c of restartCtx.values()) if (c.team === team) c.cancelled = true;
     for (const r of store.fixSessions(team)) await revoke(r.sessionId, "disconnect");
   }
 
@@ -663,6 +741,8 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
 
     disconnect(sessionId) {
       waits.get(sessionId)?.cancel();
+      const ctx = restartCtx.get(sessionId);
+      if (ctx !== undefined) ctx.cancelled = true;
       return revoke(sessionId, "disconnect");
     },
 
@@ -678,21 +758,26 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
     envFor(sessionId) {
       if (sessionId === undefined) return {};
       const r = live(sessionId);
-      return r === undefined ? {} : pushlessEnv(join(r.dir, "gh"));
+      return r === undefined ? {} : pushlessEnv(join(r.dir, "gh"), join(r.dir, "gitconfig"));
     },
 
     sessionBearer(hostLogin, bearer) {
       if (bearer === undefined) return undefined;
-      if (revokedBearers.has(bearer)) return { refuse: true };
+      if (revokedBearers.some((b) => constantTimeEqual(b, bearer))) return { refuse: true };
       // A real fix token sent straight to the proxy is never accepted: only the swap reaches it.
       for (const r of store.fixRooms()) {
         if (r.hosted) continue;
         const j = store.fixRoomJoin(r.team);
-        if (j !== undefined && (j.agentToken === bearer || j.userToken === bearer)) {
+        if (
+          j !== undefined &&
+          (constantTimeEqual(j.agentToken, bearer) || constantTimeEqual(j.userToken, bearer))
+        ) {
           return { refuse: true };
         }
       }
-      const row = store.fixSessions().find((r) => r.side === "member" && r.bearer === bearer);
+      const row = store
+        .fixSessions()
+        .find((r) => r.side === "member" && constantTimeEqual(r.bearer, bearer));
       if (row === undefined) return undefined;
       const room = store.fixRoom(row.team);
       const join = store.fixRoomJoin(row.team);
@@ -711,8 +796,9 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
     },
 
     lookupSecret(secret) {
-      return store.fixSessions().find((r) => r.state !== "revoked" && r.guardSecret === secret)
-        ?.sessionId;
+      return store
+        .fixSessions()
+        .find((r) => r.state !== "revoked" && constantTimeEqual(r.guardSecret, secret))?.sessionId;
     },
 
     async sweep() {

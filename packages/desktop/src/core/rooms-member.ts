@@ -16,6 +16,7 @@ import {
   type RequestInfo,
   rewriteRequestHead,
 } from "./rooms-relabel.js";
+import { constantTimeEqual } from "./fix-rooms.js";
 import { tunnelLabel } from "./rooms-tunnel-host.js";
 
 export type RoomsMemberDeps = {
@@ -48,6 +49,8 @@ export type RoomsMemberDeps = {
 export type RoomsMember = {
   ensureProxy(hostLogin: string): Promise<{ url: string; port: number }>;
   closeProxy(hostLogin: string): Promise<void>;
+  /** Ends every open connection that was authorized with this per-session bearer. */
+  dropBearer(bearer: string): void;
   /** Closes the proxies of hosts that are no longer active contacts. */
   reconcile(): Promise<void>;
   close(): Promise<void>;
@@ -132,6 +135,8 @@ export function createRoomsMember(deps: RoomsMemberDeps): RoomsMember {
   const starting = new Map<string, Promise<Proxy>>();
   const tunnels = new WeakMap<PeerLink, TunnelEnd>();
   let closed = false;
+  /** Open connections that came in with a fix-session bearer, by that bearer. */
+  const fixSockets = new Map<Socket, string>();
   const key = (login: string): string => login.toLowerCase();
 
   function tunnelFor(link: PeerLink): TunnelEnd {
@@ -300,6 +305,10 @@ export function createRoomsMember(deps: RoomsMemberDeps): RoomsMember {
       const swap = deps.sessionBearer(login, bearer);
       if (swap !== undefined && "refuse" in swap) return finish(socket, REVOKED);
       if (swap !== undefined) {
+        if (bearer !== undefined) {
+          fixSockets.set(socket, bearer);
+          socket.once("close", () => fixSockets.delete(socket));
+        }
         bearer = swap.token;
         const swapped = withBearer(all.subarray(0, end).toString("latin1"), swap.token);
         all = Buffer.concat([Buffer.from(swapped, "latin1"), all.subarray(end)]);
@@ -416,6 +425,11 @@ export function createRoomsMember(deps: RoomsMemberDeps): RoomsMember {
       return { url: `http://127.0.0.1:${p.port}/mcp`, port: p.port };
     },
     closeProxy,
+    dropBearer(bearer) {
+      for (const [socket, b] of [...fixSockets]) {
+        if (constantTimeEqual(b, bearer)) socket.destroy();
+      }
+    },
     async reconcile() {
       for (const k of [...proxies.keys()]) {
         const c = deps.store.contact(k);

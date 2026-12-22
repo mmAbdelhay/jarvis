@@ -15,7 +15,7 @@ import {
   type RoomMarker,
   roleFor,
 } from "@jarvis/core";
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { CollabStore, FixRoomRow, FixSessionRow } from "@jarvis/platform";
 import { ROOM_TITLE_MAX, type RoomsApi } from "./rooms-api.js";
 import type { FixReply } from "./collab-peer.js";
@@ -153,6 +153,13 @@ export type FixRoomsDeps = {
 const MEMBERS_MAX = 20;
 const JOIN_WAIT_MS = 15_000;
 const ZERO_ROOM = "0".repeat(32);
+/** Length-checked constant-time string comparison (bearers, secrets). */
+export function constantTimeEqual(a: string, b: string): boolean {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
 export const titleOf = (ref: PrRef): string => {
   const t = `Fix · ${prRefKey(ref)}`;
   return t.length <= ROOM_TITLE_MAX ? t : `${t.slice(0, ROOM_TITLE_MAX - 1)}…`;
@@ -704,12 +711,16 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
 
     sessionBearer(hostLogin, bearer) {
       if (bearer === undefined) return undefined;
-      const own = internal.get(bearer);
+      let own: { team: string; as: "view" | "user" } | undefined;
+      for (const [b, v] of internal) if (constantTimeEqual(b, bearer)) own = v;
       if (own === undefined) {
         // A real fix token sent straight to the proxy is never accepted.
         for (const r of store.fixRooms()) {
           const j = r.hosted ? undefined : store.fixRoomJoin(r.team);
-          if (j !== undefined && (j.agentToken === bearer || j.userToken === bearer)) {
+          if (
+            j !== undefined &&
+            (constantTimeEqual(j.agentToken, bearer) || constantTimeEqual(j.userToken, bearer))
+          ) {
             return { refuse: true };
           }
         }
