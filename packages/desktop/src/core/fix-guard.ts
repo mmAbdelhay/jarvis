@@ -2,11 +2,12 @@
 // session through --settings and asks this loopback gate what to do with each Bash / MCP call. The
 // gate never trusts the hook's claims beyond its secret: the secret maps to the one session id it
 // was issued for. Partyline's room-guard is not involved.
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { chmod, mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
-import { dirname, join, win32 } from "node:path";
+import { dirname, join, resolve, sep, win32 } from "node:path";
 import { quoteShellArg } from "@jarvis/platform";
 import { FIX_GUARD_HOOK_SCRIPT } from "./fix-guard-hook.js";
 import { GUARD_TAG, ROOM_ID } from "./rooms-api.js";
@@ -38,6 +39,18 @@ const HOOK_TIMEOUT_S = 30;
 const PENDING_MAX = 256;
 const WRAPPER_FILE = "run-fix-guard.cmd";
 const ENV_ASSIGNMENT = /^[A-Z_]+=/;
+// Backstop in the per-session settings: if the hook never answers (cannot spawn, crashes, times
+// out) Claude Code proceeds, so push forms also need a permission rule. Spike (claude 2.1.355):
+// neither a deny nor an ask rule is overridden by a hook "allow", and with a dead hook an ask rule
+// blocks the call in -p mode (a human is prompted interactively). "ask" keeps a push approvable.
+export const PUSH_BACKSTOP_RULES = [
+  "Bash(git push:*)",
+  "Bash(git * push:*)",
+  "Bash(gh pr create:*)",
+  "Bash(gh pr merge:*)",
+  "Bash(gh repo sync:*)",
+];
+const EDIT_TOOLS = /^(Write|Edit|MultiEdit|NotebookEdit)$/;
 const ROOM_READ = /^mcp__fixroom-.+__(read_messages|list_tasks)$/;
 
 // Task 14 swaps these two for the real pushKind / isPushTool.
@@ -96,9 +109,10 @@ export function hookSettings(
     : [...nodeCommand, scriptPath, secretPath, String(port)].map(q).join(" ");
   const hook = [{ type: "command", command, timeout: HOOK_TIMEOUT_S }];
   return {
+    permissions: { ask: PUSH_BACKSTOP_RULES },
     hooks: {
       SessionStart: [{ hooks: hook }],
-      PreToolUse: [{ matcher: "^(Bash|mcp__.*)$", hooks: hook }],
+      PreToolUse: [{ matcher: "^(Bash|mcp__.*|Write|Edit|MultiEdit|NotebookEdit)$", hooks: hook }],
       PostToolUse: [{ matcher: "^Bash$", hooks: hook }],
       // A failed command (non-zero exit) reaches the hook as PostToolUseFailure, not PostToolUse.
       PostToolUseFailure: [{ matcher: "^Bash$", hooks: hook }],
@@ -106,10 +120,33 @@ export function hookSettings(
   };
 }
 
-async function writeIfChanged(path: string, content: string, mode: number): Promise<void> {
+/** Writes read-only (0400); rewrites go through a chmod first. */
+async function writeReadOnly(path: string, content: string): Promise<void> {
   const current = await readFile(path, "utf8").catch(() => undefined);
-  if (current !== content) await writeFile(path, content, { mode });
-  await chmod(path, mode);
+  if (current !== content) {
+    if (current !== undefined) await chmod(path, 0o600);
+    await writeFile(path, content, { mode: 0o600 });
+  }
+  await chmod(path, 0o400);
+}
+
+/** Created 0600 under a temp name and renamed, so the secret is never visible with looser modes. */
+async function writeSecret(path: string, secret: string): Promise<void> {
+  const tmp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  await writeFile(tmp, secret, { mode: 0o600, flag: "wx" });
+  await rename(tmp, path);
+}
+
+async function realish(p: string): Promise<string> {
+  try {
+    return await realpath(p);
+  } catch {
+    try {
+      return join(await realpath(dirname(p)), p.slice(dirname(p).length + 1));
+    } catch {
+      return p;
+    }
+  }
 }
 
 type Answer =
@@ -131,6 +168,7 @@ export function createFixGuard(deps: {
   const scriptDir = deps.scriptDir ?? defaultScriptDir();
   const checkInListeners = new Set<(sessionId: string) => void>();
   const resultListeners = new Set<(r: { sessionId: string; ok: boolean; cwd: string }) => void>();
+  const protectedDirs = new Set<string>([scriptDir]); // the guard's own files: never editable by a session
   const secretOf = new Map<string, string>(); // session id → secret (from prepare)
   const retired = new Set<string>();
   const checkedIn = new Set<string>(); // secrets whose first SessionStart was accepted
@@ -151,6 +189,23 @@ export function createFixGuard(deps: {
       }
     }
   };
+
+  async function touchesGuard(raw: string, cwd: string): Promise<boolean> {
+    const expanded = raw === "~" || raw.startsWith("~/") ? join(homedir(), raw.slice(1)) : raw;
+    const target = await realish(resolve(cwd || "/", expanded));
+    for (const d of protectedDirs) {
+      const root = await realish(resolve(d));
+      if (target === root || target.startsWith(root + sep)) return true;
+    }
+    return /fix-guard/i.test(target);
+  }
+
+  function referencesGuard(command: string): boolean {
+    const text = command.replace(/\\/g, "/");
+    if (/fix-guard|jarvis\/fix-rooms|fix-rooms\//i.test(text)) return true;
+    for (const d of protectedDirs) if (text.includes(d.replace(/\\/g, "/"))) return true;
+    return false;
+  }
 
   async function decide(
     sessionId: string,
@@ -181,6 +236,20 @@ export function createFixGuard(deps: {
 
     const tool = typeof p.tool_name === "string" ? p.tool_name : "";
     const input = (p.tool_input ?? {}) as Record<string, unknown>;
+    // A session must not rewrite its own guard (script, settings, secret).
+    if (EDIT_TOOLS.test(tool)) {
+      const raw = input.file_path ?? input.notebook_path;
+      if (typeof raw !== "string" || (await touchesGuard(raw, cwd))) {
+        return { decision: "deny", reason: "Fix-room guard files cannot be edited" };
+      }
+      return PASS;
+    }
+    if (
+      tool === "Bash" &&
+      referencesGuard(typeof input.command === "string" ? input.command : "")
+    ) {
+      return { decision: "deny", reason: "Fix-room guard files cannot be touched" };
+    }
     if (ROOM_READ.test(tool) && typeof input.room === "string" && ROOM_ID.test(input.room)) {
       // Partyline refuses room reads that lack its guard tag; this guard stamps it.
       return { decision: "pass", updatedInput: { ...input, guard: GUARD_TAG } };
@@ -276,23 +345,22 @@ export function createFixGuard(deps: {
       await mkdir(dir, { recursive: true, mode: 0o700 });
       await mkdir(scriptDir, { recursive: true, mode: 0o700 });
       const scriptPath = join(scriptDir, "fix-guard.mjs");
-      await writeIfChanged(scriptPath, FIX_GUARD_HOOK_SCRIPT, 0o600);
+      await writeReadOnly(scriptPath, FIX_GUARD_HOOK_SCRIPT);
       if (usesWrapper(nodeCommand, platform)) {
-        await writeIfChanged(
+        await writeReadOnly(
           join(scriptDir, WRAPPER_FILE),
           fixGuardWrapper(nodeCommand, scriptPath),
-          0o600,
         );
       }
       const secretPath = join(dir, "secret");
-      await writeFile(secretPath, secret, { mode: 0o600 });
-      await chmod(secretPath, 0o600);
+      await chmod(dir, 0o700);
+      await writeSecret(secretPath, secret);
       const settingsPath = join(dir, "settings.json");
-      await writeFile(
+      await writeReadOnly(
         settingsPath,
         JSON.stringify(hookSettings(nodeCommand, scriptPath, secretPath, port, platform), null, 2),
-        { mode: 0o600 },
       );
+      protectedDirs.add(dir);
       secretOf.set(sessionId, secret);
       retired.delete(secret);
       return ["--settings", settingsPath];

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { request } from "node:http";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -279,7 +279,76 @@ describe("hook script", () => {
   });
 });
 
+describe("self-protection", () => {
+  const decisionOf = async (tool: string, input: unknown, cwd = "/repo") =>
+    (await (await post(pre(tool, input, { cwd }))).json()).decision;
+
+  it("denies edits to the guard script, the fix-rooms dir and session settings", async () => {
+    for (const tool of ["Write", "Edit", "MultiEdit"]) {
+      expect(await decisionOf(tool, { file_path: join(tmp, "scripts", "fix-guard.mjs") })).toBe(
+        "deny",
+      );
+      expect(await decisionOf(tool, { file_path: join(tmp, "scripts", "other.txt") })).toBe("deny");
+      expect(await decisionOf(tool, { file_path: join(tmp, "s", "settings.json") })).toBe("deny");
+    }
+    expect(await decisionOf("NotebookEdit", { notebook_path: join(tmp, "s", "secret") })).toBe(
+      "deny",
+    );
+  });
+
+  it("resolves .. and relative paths and ~", async () => {
+    expect(
+      await decisionOf("Write", { file_path: join(tmp, "x", "..", "s", "settings.json") }),
+    ).toBe("deny");
+    expect(
+      await decisionOf("Write", { file_path: "../s/settings.json" }, join(tmp, "scripts")),
+    ).toBe("deny");
+    expect(
+      await decisionOf("Write", { file_path: "~/.config/jarvis/fix-rooms/fix-guard.mjs" }),
+    ).toBe("deny");
+    expect(await decisionOf("Write", { file_path: "/repo/src/a.ts" })).toBe("pass");
+    expect(await decisionOf("Write", {})).toBe("deny");
+  });
+
+  it("denies Bash that references the guard script or dir", async () => {
+    expect(
+      await decisionOf("Bash", { command: `echo > ${join(tmp, "scripts", "fix-guard.mjs")}` }),
+    ).toBe("deny");
+    expect(await decisionOf("Bash", { command: "rm -rf ~/.config/jarvis/fix-rooms/abc" })).toBe(
+      "deny",
+    );
+    expect(await decisionOf("Bash", { command: `cat ${join(tmp, "s", "secret")}` })).toBe("deny");
+    expect(await decisionOf("Bash", { command: "echo hi > fix-guard.mjs" })).toBe("deny");
+    expect(await decisionOf("Bash", { command: "ls" })).toBe("pass");
+  });
+
+  it("a read-only script is rewritten by prepare when it changes", async () => {
+    const path = join(tmp, "scripts", "fix-guard.mjs");
+    await chmod(path, 0o600);
+    await writeFile(path, "tampered");
+    await chmod(path, 0o400);
+    await guard.prepare({ sessionId: SID, dir: join(tmp, "s"), secret: SECRET, platform: "linux" });
+    expect(await readFile(path, "utf8")).toBe(FIX_GUARD_HOOK_SCRIPT);
+    expect((await stat(path)).mode & 0o777).toBe(0o400);
+  });
+});
+
 describe("prepare and settings", () => {
+  it("settings carry the permission backstop for push forms", async () => {
+    const s = JSON.parse(await readFile(join(tmp, "s", "settings.json"), "utf8"));
+    expect(s.permissions.ask).toEqual(
+      expect.arrayContaining([
+        "Bash(git push:*)",
+        "Bash(git * push:*)",
+        "Bash(gh pr create:*)",
+        "Bash(gh repo sync:*)",
+      ]),
+    );
+    expect(s.hooks.PreToolUse[0].matcher).toBe(
+      "^(Bash|mcp__.*|Write|Edit|MultiEdit|NotebookEdit)$",
+    );
+  });
+
   it("writes a 0600 secret and returns the --settings args", async () => {
     const args = await guard.prepare({
       sessionId: SID,
@@ -290,7 +359,8 @@ describe("prepare and settings", () => {
     expect(args).toEqual(["--settings", join(tmp, "s2", "settings.json")]);
     expect(await readFile(join(tmp, "s2", "secret"), "utf8")).toBe(SECRET);
     expect((await stat(join(tmp, "s2", "secret"))).mode & 0o777).toBe(0o600);
-    expect((await stat(join(tmp, "scripts", "fix-guard.mjs"))).mode & 0o777).toBe(0o600);
+    expect((await stat(join(tmp, "scripts", "fix-guard.mjs"))).mode & 0o777).toBe(0o400);
+    expect((await stat(join(tmp, "s2", "settings.json"))).mode & 0o777).toBe(0o400);
     const settings = await readFile(join(tmp, "s2", "settings.json"), "utf8");
     expect(settings).not.toContain(SECRET);
   });
@@ -315,7 +385,9 @@ describe("prepare and settings", () => {
       "SessionStart",
     ]);
     expect(s.hooks.SessionStart?.[0]?.matcher).toBeUndefined();
-    expect(s.hooks.PreToolUse?.[0]?.matcher).toBe("^(Bash|mcp__.*)$");
+    expect(s.hooks.PreToolUse?.[0]?.matcher).toBe(
+      "^(Bash|mcp__.*|Write|Edit|MultiEdit|NotebookEdit)$",
+    );
     expect(s.hooks.PostToolUse?.[0]?.matcher).toBe("^Bash$");
     const h = s.hooks.PreToolUse?.[0]?.hooks[0];
     expect(h?.timeout).toBe(30);
