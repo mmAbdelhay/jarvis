@@ -464,6 +464,61 @@ markers as ordinary two-line messages ("● Requested changes" with a line
 `jarvis-pr-state:changes-requested` under it) and acknowledges them like any
 message; it just does not draw the pill, header or chips.
 
+#### Fix rooms
+
+A fix room is one room for fixing one PR's review comments together. The
+reviewer files each finding as a task. An agent on the author's side fixes it.
+The reviewer confirms it. A person must approve every push.
+
+**Open one.** On a PR thread you track, **Open fix room** (laptop only) asks who
+joins. Only people with the agent-chat role on the project can be picked. The
+room's host is the PR's author (from your own `gh` data) or, when that is not
+known, the earliest person in the thread who tracked it. The host must be a
+current member of the conversation. Edited messages never count. Each person you
+add gets a notification and **Join** or **Decline** under the PR. The header then
+shows **Room · 3/7 confirmed**.
+
+**Connect an agent.** In the room, **Connect an agent** takes an existing Claude
+session, restarted into the room, or starts a new one in a worktree. A session
+starts on exactly the PR's head commit. Jarvis refuses when it cannot:
+`fork-pr` (fork PRs are not supported), `pr-head-mismatch` (the PR moved),
+`branch-diverged`, `worktree-dirty` or `fetch-failed`. Each session gets its own
+access to the room. It is dropped when the session ends, you disconnect it or the
+room closes.
+
+**The push gate.** The agent can commit but cannot push. Its `git` and `gh` run
+without push access: a cleaned copy of your global git config (name, email, core
+and lfs settings stay; urls, http, credentials, includes and signing are dropped),
+no SSH agent and no GitHub tokens. A hook also denies any push, including
+disguised ones. When the agent is done it asks to push. The **author** gets a
+notification and an Inbox request, on the laptop or the phone. **Push** makes
+Jarvis do the push itself: it copies only the approved commit from the session's
+worktree into a temporary repository of its own, with hooks off, and pushes it to
+the PR's branch on github.com with your own `gh` sign-in. It never forces. If
+the branch moved on GitHub, the push is refused and you see why. **Not yet**
+tells the agent to keep working and not push. A request expires if nobody answers.
+
+**Limits.** The gate is a safety net, not a sandbox. The agent runs as your OS
+user, so it could edit `~/.gitconfig` or other files of yours. Run agents you do
+not trust under another OS user or in a container. Signed commits do not work in
+a fix session. A token inside a repository's own `.git/config` is not handled.
+Pull requests on GitHub Enterprise are not matched when a member has no local
+checkout. Partyline deletes a room after 30 idle days.
+
+**Who is told.** A room opened tells the person added. Findings filed, a task that
+needs a human and all findings confirmed tell both the author and the reviewer,
+once each per task or room (findings filed may arrive as more than one line under
+load). A push waiting tells the author. A push done, or a re-check needed, tells the
+reviewer. A closed room tells no one. Each task's own steps are quiet lines in the
+thread: no alert and no unread count.
+
+**On the phone.** The phone shows progress and the thread lines, can read and post
+in the room, and gets the push request in its Inbox with one-tap **Push** and
+**Not yet**. Opening a room, joining and connecting an agent are laptop-only.
+
+**With an older Jarvis.** It shows the room's lines as ordinary messages, quiet
+ones included, and has no room buttons.
+
 ### Going back to an older Jarvis
 
 Opening your `collab.db` with an older Jarvis (for example v0.2.0) works: the

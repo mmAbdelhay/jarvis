@@ -43,9 +43,19 @@ Gaber, toward `you`:
 | `task status todo\|doing\|blocked\|done`, `task sub <n> done` | change the newest active shared task, or tick its nth sub-task. `done` is a loud event for the owner |
 | `task assign you\|gaber\|none`, `task owner you\|gaber`, `task unshare` | assign it, hand over ownership, stop sharing (owner only; a refusal is printed) |
 | `task flood <n>` | n quiet notes edits, 1.2 s apart: the chat should show quiet lines and no unread count |
+| `fixroom join` | Gaber joins the newest fix room that offers him a place (open one from a PR thread with him as a member first) |
+| `fixroom file <n>` | as the reviewer, file n findings (tasks) in the room |
+| `fixroom status <task> claimed\|done\|confirmed\|open` | take that step on a task as Gaber: claim, done (he must hold it), confirm (he must have filed it), release |
+| `fixroom block <task> "<reason>"` | files the reason as a task and makes the task wait for it, so the room marks it blocked ("needs a human") |
 | `edit-last <text>`, `react <emoji>` | edit his last message, react to yours |
 | `auto on\|off` | auto-reply ("got it: ...", in the thread when you replied in one) after 2 s, except to task lines; on by default |
 | `rpc <channel> [json]` | a raw call to the `you` daemon, for scripting checks |
+
+A person has no channel to file room tasks, so `fixroom` gives Gaber a stored
+fix session in his `collab.db` (as the e2e does) and speaks to the room through
+his member proxy. His daemon needs an agent config dir for that: the world adds
+one (`gaber/agent-cfg`) to his config when it starts, so restart a world that was
+started before (`pnpm sim stop`, `pnpm sim start`). Test tooling only.
 
 `pnpm -s sim pair` (silent) prints only the link, ready for
 `adb shell am start -d '<link>'`.

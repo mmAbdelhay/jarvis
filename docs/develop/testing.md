@@ -21,6 +21,19 @@ Guard tests that are not about behaviour: `id-contract`, `no-value-imports`,
 `dist-emit-resolution`, `route-nesting`, `view-display-css`, and the markup
 tests. Each pins something a type checker cannot see.
 
+## Fix rooms
+
+`src/daemon/fix-room.e2e.test.ts` runs three real daemons over a real rendezvous
+with a fake GitHub and a fake `gh`. It covers opening a room, joining, the member
+proxy and its per-session bearer (and that a real agent token is refused), filed
+findings, quiet task lines and their notification counts, and closing. Because
+the pump batches over about 3 s, "filed" may split under load, so the test
+counts what was filed, not how many lines carried it. The guard unit tests
+(`fix-guard.test.ts`) cover the push forms. The real `claude` hooks are
+**spiked, not tested**: whether `Bash(git * push:*)` matches `git -C d push` was
+checked by hand against `claude`, found not to, and the hook denies it instead.
+Rerun that spike when `claude` updates.
+
 ## Doubles
 
 xterm.js renders to a canvas and measures real character cells, neither of

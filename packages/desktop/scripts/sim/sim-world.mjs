@@ -8,12 +8,14 @@
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { closeSync, openSync, readFileSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { DatabaseSync } from "node:sqlite";
 import { homedir, networkInterfaces, userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startNodeRendezvous } from "@jarvis/rendezvous/node";
+import { makeFixroom } from "./sim-fixroom.mjs";
 import { makeTask } from "./sim-task.mjs";
 
 const DESKTOP = fileURLToPath(new URL("../../", import.meta.url));
@@ -44,6 +46,7 @@ const { avatarPng, fakeGithub, seedConfig, until } = SUPPORT;
 export const SIM = join(homedir(), ".jarvis-sim");
 export const YOU_HOME = join(SIM, "you");
 export const GABER_HOME = join(SIM, "gaber");
+const GABER_AGENT_CFG = join(GABER_HOME, "agent-cfg");
 export const STATE_FILE = join(SIM, "state.json");
 export const LOG_FILE = join(SIM, "sim.log");
 export const PORTS = { control: 7790, rendezvous: 7791, github: 7792, bridge: 7728, debug: 9312 };
@@ -153,6 +156,33 @@ const alive = (pid) => {
   }
 };
 
+/** One room tool call over the MCP endpoint at `url`: its text, or a rejection with the reason. */
+async function roomTool(url, token, name, args) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name, arguments: args },
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (res.status !== 200) throw new Error(`${name}: HTTP ${res.status}`);
+  const body = await res.text();
+  const line = body.split("\n").find((l) => l.startsWith("data:")) ?? body;
+  const json = JSON.parse(line.replace(/^data:\s*/, ""));
+  const text = json.result?.content?.[0]?.text;
+  if (json.result?.isError || typeof text !== "string")
+    throw new Error(`${name}: ${text ?? "error"}`);
+  return text;
+}
+
 /** The address the phone dials: the one the user's Wi-Fi gave this laptop, when it still has it. */
 function bridgeAddress() {
   const wanted = "192.168.100.188";
@@ -176,6 +206,19 @@ async function seedHomes(github, rendezvous, bridge) {
   const gaberYaml = join(GABER_HOME, ".config", "jarvis", "jarvis.yaml");
   if (!(await exists(gaberYaml))) {
     await seedConfig(GABER_HOME, github.forLogin(GABER), { url: rendezvous.url });
+  }
+  // An agent config dir for Gaber: the room proxy files land there, which is how `fixroom` finds
+  // his proxy to the room's host. Added to homes that were seeded before it existed.
+  await mkdir(GABER_AGENT_CFG, { recursive: true });
+  const gaberText = await readFile(gaberYaml, "utf8");
+  if (!gaberText.includes("claude-sim:")) {
+    await writeFile(
+      gaberYaml,
+      gaberText.replace(
+        /^agents:\n/m,
+        `agents:\n  claude-sim: { command: claude, configDir: ${JSON.stringify(GABER_AGENT_CFG)}, vendor: anthropic }\n`,
+      ),
+    );
   }
   const youYaml = join(YOU_HOME, ".config", "jarvis", "jarvis.yaml");
   if (!(await exists(youYaml))) {
@@ -367,6 +410,34 @@ export async function serve({ fresh = false, auto = true } = {}) {
   };
 
   const runTask = makeTask({ g: gTask, needConv, you: YOU, gaber: GABER, sleep });
+  const runFixroom = makeFixroom({
+    g: gTask,
+    you: YOU,
+    dir: join(GABER_HOME, "sim-fix-session"),
+    sleep,
+    db: (fn) => {
+      const db = new DatabaseSync(join(GABER_HOME, ".config", "jarvis", "collab.db"));
+      try {
+        db.exec("PRAGMA busy_timeout = 5000");
+        return fn(db);
+      } finally {
+        db.close();
+      }
+    },
+    servers: async () => {
+      const out = {};
+      for (const file of await readdir(GABER_AGENT_CFG).catch(() => [])) {
+        if (!/^jarvis-rooms\..+\.mcp\.json$/.test(file)) continue;
+        try {
+          const parsed = JSON.parse(await readFile(join(GABER_AGENT_CFG, file), "utf8"));
+          for (const [name, s] of Object.entries(parsed.mcpServers ?? {}))
+            out[name] = { url: s.url };
+        } catch {}
+      }
+      return out;
+    },
+    call: roomTool,
+  });
   const commands = {
     async status() {
       const you = await Promise.race([
@@ -499,6 +570,10 @@ export async function serve({ fresh = false, auto = true } = {}) {
     /** Sim Gaber works on shared todos: `task share|status|sub|assign|owner|unshare|flood`. */
     async task(args) {
       return runTask(args);
+    },
+    /** Sim Gaber as the reviewer in a fix room: `fixroom join|file|status|block`. */
+    async fixroom(args) {
+      return runFixroom(args);
     },
     async "call-miss"() {
       const started = await g("call:start", { logins: [YOU], kind: "audio" });
