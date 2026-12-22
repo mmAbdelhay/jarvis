@@ -2875,6 +2875,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   const roomsTunnelHost = createRoomsTunnelHost({
     store: collabStore,
     rooms: roomsHost,
+    fixTeams: (login) => roomsHost.fixTeamsFor(login),
     projects: collabProjects,
     log: (line) => console.error(`[collab] ${line}`),
   });

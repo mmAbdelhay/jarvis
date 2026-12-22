@@ -1865,6 +1865,7 @@ describe("dispatch table: collab", () => {
     link: vi.fn(),
     isOnline: vi.fn(),
     requestRoomJoin: vi.fn(async () => undefined),
+    requestFixJoin: vi.fn(async () => undefined),
     identity: vi.fn(async () => undefined),
     iceServers: vi.fn(() => []),
     selfLogin: vi.fn(() => undefined),
@@ -1877,6 +1878,7 @@ describe("dispatch table: collab", () => {
     contactKey: vi.fn(async () => undefined),
     requestRoomList: vi.fn(async () => undefined),
     notifyRoomDenied: vi.fn(),
+    notifyFixDenied: vi.fn(),
     announceRelay: vi.fn(),
     setNetwork: vi.fn(async () => ({
       home: "unconfigured" as const,

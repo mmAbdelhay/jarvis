@@ -21,7 +21,10 @@ import type { RoomsHost } from "./rooms-host.js";
 
 export type RoomsTunnelHostDeps = {
   store: Pick<CollabStore, "contacts" | "partylineTeams">;
-  rooms: Pick<RoomsHost, "port" | "onRevoked" | "warm">;
+  rooms: Pick<RoomsHost, "port" | "onRevoked" | "onFixRevoked" | "warm">;
+  /** Fix teams this login may reach right now (rooms-host fixTeamsFor): chosen, role, room open.
+   *  Asked afresh for every stream and upgrade, never cached. */
+  fixTeams(login: string): ReadonlySet<string>;
   /** The same list `collab:projects` serves: a team's project must still be one of ours. */
   projects?(): Promise<CollabProject[]>;
   /** Test seam: defaults to node:net's connect. */
@@ -104,9 +107,22 @@ export function createRoomsTunnelHost(deps: RoomsTunnelHostDeps): RoomsTunnelHos
     return out;
   }
 
-  /** Right now: an active contact with role >= agent-chat on a project that has a team. */
+  /** Fix teams this link's (active) contact may reach right now. */
+  function allowedFixTeams(link: PeerLink): ReadonlySet<string> {
+    const contact = deps.store.contacts().find((c) => c.mbox === link.remote.mbox);
+    if (contact === undefined || contact.state !== "active") return new Set();
+    return deps.fixTeams(contact.login);
+  }
+
+  /** Something this contact may reach: a project team (role >= agent-chat) or a fix team they
+   *  are chosen for. */
+  function hasAccess(link: PeerLink): boolean {
+    return allowedProjects(link).size > 0 || allowedFixTeams(link).size > 0;
+  }
+
+  /** Right now: an active contact with access, and partyline up. */
   function allowed(link: PeerLink): boolean {
-    return deps.rooms.port() !== undefined && allowedProjects(link).size > 0;
+    return deps.rooms.port() !== undefined && hasAccess(link);
   }
 
   async function ourProjectKeys(): Promise<Set<string> | undefined> {
@@ -159,7 +175,7 @@ export function createRoomsTunnelHost(deps: RoomsTunnelHostDeps): RoomsTunnelHos
     const gateOpen = (): number | undefined => {
       const port = deps.rooms.port();
       if (closed || !allowed(link)) {
-        if (!closed && port === undefined && allowedProjects(link).size > 0) {
+        if (!closed && port === undefined && hasAccess(link)) {
           deps.rooms.warm().catch(() => undefined);
         }
         refuse();
@@ -197,7 +213,13 @@ export function createRoomsTunnelHost(deps: RoomsTunnelHostDeps): RoomsTunnelHos
       const ours = await ourProjectKeys();
       if (sock.destroyed) return;
       if (closed || !allowed(link) || deps.rooms.port() !== port) return refuse();
-      if (ours !== undefined && ![...allowedProjects(link).values()].some((p) => ours.has(p))) {
+      // A contact who is only in fix rooms has no project of ours to check; partyline's own
+      // token still gates what a plain request may do.
+      if (
+        ours !== undefined &&
+        allowedFixTeams(link).size === 0 &&
+        ![...allowedProjects(link).values()].some((p) => ours.has(p))
+      ) {
         return refuse();
       }
       // Even plain requests dial through the one connect seam: loopback, partyline's port only.
@@ -233,12 +255,18 @@ export function createRoomsTunnelHost(deps: RoomsTunnelHostDeps): RoomsTunnelHos
           return refuse();
         }
         const project = allowedProjects(link).get(target.team);
-        if (project === undefined) return refuse();
+        const fix = project === undefined && allowedFixTeams(link).has(target.team);
+        if (project === undefined && !fix) return refuse();
         const ours = await ourProjectKeys();
         if (socket.destroyed) return;
-        if (ours !== undefined && !ours.has(project)) return refuse();
+        if (project !== undefined && ours !== undefined && !ours.has(project)) return refuse();
         // Re-check after the await: the role may have gone while the project list was read.
-        if (closed || !allowed(link) || allowedProjects(link).get(target.team) !== project) {
+        if (closed || !allowed(link)) return refuse();
+        if (
+          fix
+            ? !allowedFixTeams(link).has(target.team)
+            : allowedProjects(link).get(target.team) !== project
+        ) {
           return refuse();
         }
         tracked.team = target.team;
@@ -270,7 +298,7 @@ export function createRoomsTunnelHost(deps: RoomsTunnelHostDeps): RoomsTunnelHos
         if (closed) return false;
         if (allowed(link)) return true;
         // The role is fine but partyline is down (a restart): bring it back for the next try.
-        if (deps.rooms.port() === undefined && allowedProjects(link).size > 0) {
+        if (deps.rooms.port() === undefined && hasAccess(link)) {
           deps.rooms.warm().catch(() => undefined);
         }
         return false;
@@ -280,12 +308,11 @@ export function createRoomsTunnelHost(deps: RoomsTunnelHostDeps): RoomsTunnelHos
     return entry;
   }
 
-  const offRevoked = deps.rooms.onRevoked((login, projectKey) => {
+  /** Resets the login's streams tagged with `team`; the rest stay unless nothing is allowed. */
+  function revoke(login: string, team: string | undefined): void {
     const key = normalizeLogin(login);
-    const team = deps.store.partylineTeams().find((t) => t.projectKey === projectKey)?.team;
     for (const [link, entry] of entries) {
       if (normalizeLogin(link.remote.login) !== key) continue;
-      // Streams tagged with that project's team go; the rest stay unless nothing is allowed.
       for (const t of [...entry.streams]) {
         if (t.team !== undefined && t.team === team) t.stream.reset();
       }
@@ -295,7 +322,12 @@ export function createRoomsTunnelHost(deps: RoomsTunnelHostDeps): RoomsTunnelHos
       entry.tunnel.close();
       entries.set(link, makeEntry(link));
     }
-  });
+  }
+
+  const offRevoked = deps.rooms.onRevoked((login, projectKey) =>
+    revoke(login, deps.store.partylineTeams().find((t) => t.projectKey === projectKey)?.team),
+  );
+  const offFixRevoked = deps.rooms.onFixRevoked((login, team) => revoke(login, team));
 
   return {
     attach(link) {
@@ -319,6 +351,7 @@ export function createRoomsTunnelHost(deps: RoomsTunnelHostDeps): RoomsTunnelHos
     close() {
       closed = true;
       offRevoked();
+      offFixRevoked();
       for (const entry of entries.values()) entry.tunnel.close();
       entries.clear();
     },

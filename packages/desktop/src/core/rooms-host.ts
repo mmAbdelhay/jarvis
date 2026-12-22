@@ -61,7 +61,10 @@ export type JoinResult =
   | { ok: true; team: string; members: { name: string; token: string }[] }
   | { ok: false; reason: "no-role" | "no-project" };
 
-type JoinFail = { ok: false; reason: "no-role" | "no-project" | "not-member" | "closed" };
+/** A fix join never says `no-project`: rooms being off (or the project gone) is `closed`. */
+export type FixJoinResult =
+  | { ok: true; team: string; members: { name: string; token: string }[] }
+  | { ok: false; reason: "not-member" | "no-role" | "closed" };
 
 export type RoomsHostDeps = {
   store: Pick<
@@ -134,10 +137,7 @@ export type RoomsHost = {
   /** Mints (or reuses) the chosen contact's `<login>-agent` then `<login>-user` on a fix team.
    *  Refuses, deciding again right before minting, unless the contact is chosen for that room, may
    *  join the project, and the room is open. Never creates a team. */
-  fixJoin(
-    contact: Contact,
-    team: string,
-  ): Promise<JoinResult | { ok: false; reason: "not-member" | "closed" }>;
+  fixJoin(contact: Contact, team: string): Promise<FixJoinResult>;
   /** The only writer of the chosen list: stores it and removes the dropped logins' members, firing
    *  onFixRevoked (never onRevoked) for each. */
   setFixMembers(team: string, logins: string[]): Promise<void>;
@@ -675,11 +675,11 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
 
     async fixJoin(contact, team) {
       if (closed) throw new Error("rooms-closed");
-      if (deps.off !== undefined) return { ok: false, reason: "no-project" };
+      if (deps.off !== undefined) return { ok: false, reason: "closed" };
       if (!FIX_TEAM_RE.test(team)) return { ok: false, reason: "not-member" };
       const gate = ():
         | { ok: true; projectKey: string; login: string; contact: Contact }
-        | JoinFail => {
+        | Extract<FixJoinResult, { ok: false }> => {
         const room = deps.store.fixRooms().find((r) => r.hosted && r.team === team);
         const current = deps.store.contact(contact.login);
         const login = normalizeLogin(contact.login);
@@ -694,7 +694,7 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
       if (!first.ok) return first;
       const projects = await deps.projects();
       if (!projects.some((p) => p.key === first.projectKey)) {
-        return { ok: false, reason: "no-project" };
+        return { ok: false, reason: "closed" };
       }
       const pl = await start();
       if (closed) throw new Error("rooms-closed");
