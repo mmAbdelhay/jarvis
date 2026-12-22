@@ -9,7 +9,7 @@ import { errorMessage, MESSAGES } from "./messages.js";
 import type { TrayState } from "./tray-state.js";
 
 /** The page a menu item opens. */
-export type TrayTarget = "people" | "activity" | "office" | "settings" | "out-of-office";
+export type TrayTarget = "people" | "activity" | "office" | "settings" | "inbox" | "out-of-office";
 
 /** A macOS template image has no colours, so its unread one is a normal image per theme. */
 export type TrayImage = "normal" | "unread" | "template" | "unread-light" | "unread-dark";
@@ -35,7 +35,8 @@ export type NativeTray = {
 /** The coloured mark of a status, as the app's own status menu draws it. */
 type StatusIcon = (status: ChosenStatus) => NonNullable<MenuItemConstructorOptions["icon"]>;
 
-const unreadOf = (state: TrayState): number => state.chatUnread + state.extraUnread;
+const unreadOf = (state: TrayState): number =>
+  state.chatUnread + state.extraUnread + state.requests;
 
 export function trayImage(platform: NodeJS.Platform, unread: boolean, dark: boolean): TrayImage {
   if (platform !== "darwin") return unread ? "unread" : "normal";
@@ -64,7 +65,9 @@ export function trayMenu(
   const unread = unreadOf(state);
   const items: MenuItemConstructorOptions[] = [{ label: T.open, click: () => actions.focus() }];
   if (unread > 0) {
-    const target = state.chatUnread > 0 ? "people" : "activity";
+    // People and the Activity list both show a waiting request too; the Inbox is where it is answered.
+    const target: TrayTarget =
+      state.chatUnread > 0 ? "people" : state.extraUnread > 0 ? "activity" : "inbox";
     items.push({ label: T.unread(unread), click: () => actions.open(target) });
   }
   if (working + waiting > 0) {
@@ -114,7 +117,7 @@ export function createTray(deps: {
   actions: TrayActions;
   log(line: string): void;
 }): { update(state: TrayState): void; themeChanged(): void; destroy(): void } {
-  let state: TrayState = { chatUnread: 0, extraUnread: 0, working: 0, waiting: 0 };
+  let state: TrayState = { chatUnread: 0, extraUnread: 0, requests: 0, working: 0, waiting: 0 };
   let native: NativeTray | undefined;
   const imageNow = (): TrayImage => trayImage(deps.platform, unreadOf(state) > 0, deps.isDark());
   let image = imageNow();

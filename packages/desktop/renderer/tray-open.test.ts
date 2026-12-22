@@ -5,11 +5,13 @@ import { type TrayPages, wireTrayOpen } from "./tray-open.js";
 function world() {
   const calls: string[] = [];
   let push: (a: { target: TrayTarget }) => void = () => undefined;
-  const pages = {
+  const pages: TrayPages = {
+    thisMachine: () => calls.push("thisMachine"),
     people: () => calls.push("people"),
     activity: () => calls.push("activity"),
     office: () => calls.push("office"),
     settings: () => calls.push("settings"),
+    inbox: () => calls.push("inbox"),
     outOfOffice: () => calls.push("outOfOffice"),
   };
   wireTrayOpen({ onTrayOpen: (cb) => (push = cb) }, pages);
@@ -20,18 +22,19 @@ describe("a tray menu item's page", () => {
   it("opens People first, so the Activity list has a place to show", () => {
     const w = world();
     w.push("activity");
-    expect(w.calls).toEqual(["people", "activity"]);
+    expect(w.calls).toEqual(["thisMachine", "people", "activity"]);
   });
 
   it.each([
     ["people", "people"],
     ["office", "office"],
     ["settings", "settings"],
+    ["inbox", "inbox"],
     ["out-of-office", "outOfOffice"],
-  ])("opens %s", (target, page) => {
+  ])("leaves another machine's screen, then opens %s", (target, page) => {
     const w = world();
     w.push(target);
-    expect(w.calls).toEqual([page]);
+    expect(w.calls).toEqual(["thisMachine", page]);
   });
 
   it("ignores a page it does not know", () => {

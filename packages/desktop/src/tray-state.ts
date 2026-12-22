@@ -3,19 +3,27 @@
 // and it works the same with the core in the app or in jarvisd.
 //
 // Unread is the chat count (unread-badge.ts gives it, so the list is read once) plus the Activity
-// log's `extra`: the unread lines no other counter shows. Nothing is counted twice.
+// log's `extra`: the unread lines no other counter shows. Nothing is counted twice. A contact
+// request counts until it is answered.
 import { CHOSEN_STATUSES, type ChosenStatus } from "./core/collab-status.js";
 
 export type TrayState = {
   chatUnread: number;
   extraUnread: number;
+  /** Contact requests waiting for an answer. */
+  requests: number;
   working: number;
   waiting: number;
   /** Undefined while signed out. */
   status?: ChosenStatus;
 };
 
-type ReadChannel = "collab:status" | "collab:activity" | "status:get" | "office:activity";
+type ReadChannel =
+  | "collab:status"
+  | "collab:activity"
+  | "collab:requests"
+  | "status:get"
+  | "office:activity";
 
 export type TrayStateFollower = {
   /** Reads everything again (startup, another core). */
@@ -48,6 +56,7 @@ export function createTrayState(deps: {
   let signedIn = false;
   let chatUnread = 0;
   let extraUnread = 0;
+  let requests = 0;
   let working = 0;
   let waiting = 0;
   let status: ChosenStatus | undefined;
@@ -58,6 +67,7 @@ export function createTrayState(deps: {
   const current = (): TrayState => ({
     chatUnread: signedIn ? chatUnread : 0,
     extraUnread: signedIn ? extraUnread : 0,
+    requests: signedIn ? requests : 0,
     working,
     waiting,
     ...(signedIn && status !== undefined ? { status } : {}),
@@ -86,6 +96,9 @@ export function createTrayState(deps: {
     "collab:activity": (value) => {
       const extra = field(value, "extra");
       if (isCount(extra)) extraUnread = extra;
+    },
+    "collab:requests": (value) => {
+      if (Array.isArray(value)) requests = value.length;
     },
     "status:get": (value) => {
       const chosen = field(field(value, "mine"), "chosen");
@@ -126,11 +139,17 @@ export function createTrayState(deps: {
     announce();
   };
 
+  /** What only a signed-in person has. */
+  const readMine = (): void => {
+    read("collab:activity", [{ limit: 1 }]);
+    read("collab:requests");
+    read("status:get");
+  };
+
   const refresh = (): void => {
     if (stopped) return;
     read("collab:status");
-    read("collab:activity", [{ limit: 1 }]);
-    read("status:get");
+    readMine();
     read("office:activity");
   };
 
@@ -153,11 +172,13 @@ export function createTrayState(deps: {
           read("office:activity");
           return;
         case "collab:update":
-          // Contacts, requests and presence share the channel; only a sign-in state has `state`.
+          // Contacts and presence share the channel; only a sign-in state has `state`.
+          if (Array.isArray(field(payload, "requests"))) {
+            pushed("collab:requests", field(payload, "requests"));
+          }
           if (typeof field(payload, "state") !== "string") return;
           pushed("collab:status", payload);
-          read("collab:activity", [{ limit: 1 }]);
-          read("status:get");
+          readMine();
       }
     },
     current,

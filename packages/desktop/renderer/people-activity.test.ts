@@ -65,6 +65,20 @@ describe("Activity bell and popover", () => {
     expect(h.act.popover.querySelectorAll(".act-item")).toHaveLength(1);
   });
 
+  it("opened from outside, it shows everything and not the filter chosen last", async () => {
+    const h = harness([entry("a", { kind: "call" })]);
+    h.act.button.click();
+    await flush();
+    (h.act.popover.querySelector('[data-filter="mention"]') as HTMLButtonElement).click();
+    h.act.button.click();
+    await flush();
+    h.act.open();
+    await flush();
+    expect(h.api.collabActivity).toHaveBeenLastCalledWith({ filter: "all", limit: 50 });
+    const on = h.act.popover.querySelector('[aria-pressed="true"]') as HTMLElement;
+    expect(on.dataset["filter"]).toBe("all");
+  });
+
   it("asks the laptop for the chosen filter, so every kind is reachable", async () => {
     const h = harness([entry("a", { kind: "pr", title: "Your turn on acme/api #412" })]);
     h.act.button.click();

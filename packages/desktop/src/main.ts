@@ -43,6 +43,7 @@ import {
 import { createTray, type TrayImage } from "./tray.js";
 import { createTrayState } from "./tray-state.js";
 import { createUnreadBadge } from "./unread-badge.js";
+import { whenLoaded } from "./when-loaded.js";
 import { inProcessCoreClient, type CoreChannel, type CoreClient } from "./core/core-client.js";
 import type { SocketCoreClient } from "./core/socket-core-client.js";
 import { switchableCoreClient } from "./core/switchable-core-client.js";
@@ -722,11 +723,10 @@ function createDesktopHost(client: CoreClient) {
       open: (target) => {
         if (window.isDestroyed()) return;
         focusWindow();
-        // Another machine's client covers this window's own pages.
+        // Another machine's client covers this window's own pages. The page leaves it too
+        // (tray-open.ts); this also covers a page that reloaded and forgot it was up.
         machines.showLocal();
-        const send = (): void => local("tray:open", { target });
-        if (window.webContents.isLoading()) window.webContents.once("did-finish-load", send);
-        else send();
+        whenLoaded(window, () => local("tray:open", { target }));
       },
       setStatus: (status) => client.invoke("status:set", [{ status }]),
       setDnd: (on) => client.invoke("call:setDnd", [{ on }]),
@@ -774,14 +774,7 @@ function createDesktopHost(client: CoreClient) {
     focus: focusWindow,
     pending: trackerApproval,
     // Once the page has loaded (PT sendWhenLoaded); a page still loading takes it on start.
-    send: (actionId) => {
-      if (window.isDestroyed()) return;
-      if (window.webContents.isLoading()) {
-        window.webContents.once("did-finish-load", () => local("tracker:openApproval", actionId));
-        return;
-      }
-      local("tracker:openApproval", actionId);
-    },
+    send: (actionId) => whenLoaded(window, () => local("tracker:openApproval", actionId)),
     log: (line) => console.error(line),
   });
   const stopAlerts = client.onPush((channel, payload) => {

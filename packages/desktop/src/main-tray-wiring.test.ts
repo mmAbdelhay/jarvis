@@ -28,6 +28,6 @@ describe("main.ts: the tray icon", () => {
     expect(main.match(/followConnection\(/g)?.length).toBe(2);
   });
   it("opens a page once the window has loaded", () => {
-    expect(main).toContain('local("tray:open", { target })');
+    expect(main).toContain('whenLoaded(window, () => local("tray:open", { target }))');
   });
 });

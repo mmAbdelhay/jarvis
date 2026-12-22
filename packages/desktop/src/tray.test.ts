@@ -3,8 +3,15 @@ import { describe, expect, it, vi } from "vitest";
 import { createTray, trayImage, trayMenu, type TrayActions } from "./tray.js";
 import type { TrayState } from "./tray-state.js";
 
-const EMPTY: TrayState = { chatUnread: 0, extraUnread: 0, working: 0, waiting: 0 };
-const FULL: TrayState = { chatUnread: 1, extraUnread: 2, working: 2, waiting: 1, status: "busy" };
+const EMPTY: TrayState = { chatUnread: 0, extraUnread: 0, requests: 0, working: 0, waiting: 0 };
+const FULL: TrayState = {
+  chatUnread: 1,
+  extraUnread: 2,
+  requests: 0,
+  working: 2,
+  waiting: 1,
+  status: "busy",
+};
 
 const settle = async (): Promise<void> => {
   for (let i = 0; i < 10; i++) await Promise.resolve();
@@ -108,6 +115,16 @@ describe("tray menu", () => {
     expect(a.open).toHaveBeenLastCalledWith("people");
     click(trayMenu({ ...EMPTY, extraUnread: 1 }, a, "en"), "1 unread");
     expect(a.open).toHaveBeenLastCalledWith("activity");
+  });
+
+  it("counts contact requests, and opens the Inbox when they are all there is", () => {
+    const a = actions();
+    click(trayMenu({ ...EMPTY, requests: 2 }, a, "en"), "2 unread");
+    expect(a.open).toHaveBeenLastCalledWith("inbox");
+    click(trayMenu({ ...EMPTY, requests: 1, extraUnread: 1 }, a, "en"), "2 unread");
+    expect(a.open).toHaveBeenLastCalledWith("activity");
+    click(trayMenu({ ...EMPTY, requests: 1, chatUnread: 1 }, a, "en"), "2 unread");
+    expect(a.open).toHaveBeenLastCalledWith("people");
   });
 
   it("runs each item's own action", () => {
@@ -215,6 +232,12 @@ describe("tray", () => {
     expect(w.native.setToolTip).toHaveBeenLastCalledWith("Jarvis: 3 unread");
     w.t.update(EMPTY);
     expect(w.native.setImage).toHaveBeenLastCalledWith("normal");
+  });
+
+  it("puts the dot on for a contact request alone", () => {
+    const w = tray();
+    w.t.update({ ...EMPTY, requests: 1 });
+    expect(w.native.setImage).toHaveBeenLastCalledWith("unread");
   });
 
   it("keeps the dot during Do not disturb, and agents never light it", () => {

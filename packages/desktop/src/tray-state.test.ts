@@ -11,6 +11,7 @@ function world(over: Record<string, () => unknown> = {}) {
   const answers: Record<string, () => unknown> = {
     "collab:status": () => SIGNED_IN,
     "collab:activity": () => ({ entries: [], unread: 5, extra: 2 }),
+    "collab:requests": () => [],
     "status:get": () => ({ mine: { chosen: "busy", shown: "busy" }, contacts: {} }),
     "office:activity": () => ({
       panes: { a: { state: "busy" }, b: { state: "question" }, c: { state: "idle" } },
@@ -37,6 +38,7 @@ describe("tray state", () => {
     expect(tray.current()).toEqual({
       chatUnread: 0,
       extraUnread: 2,
+      requests: 0,
       working: 2,
       waiting: 1,
       status: "busy",
@@ -84,13 +86,42 @@ describe("tray state", () => {
     tray.setChatUnread(3);
     answers["collab:status"] = () => ({ state: "signed-out" });
     tray.handle("collab:update", { state: "signed-out" });
-    expect(tray.current()).toEqual({ chatUnread: 0, extraUnread: 0, working: 2, waiting: 1 });
+    expect(tray.current()).toEqual({
+      chatUnread: 0,
+      extraUnread: 0,
+      requests: 0,
+      working: 2,
+      waiting: 1,
+    });
     await settle();
-    expect(tray.current()).toEqual({ chatUnread: 0, extraUnread: 0, working: 2, waiting: 1 });
+    expect(tray.current()).toEqual({
+      chatUnread: 0,
+      extraUnread: 0,
+      requests: 0,
+      working: 2,
+      waiting: 1,
+    });
     answers["collab:status"] = () => SIGNED_IN;
     tray.handle("collab:update", SIGNED_IN);
     await settle();
     expect(tray.current()).toMatchObject({ chatUnread: 3, extraUnread: 2, status: "busy" });
+  });
+
+  it("counts the contact requests waiting, and follows them until they are answered", async () => {
+    const { tray } = await ready({ "collab:requests": () => [{ login: "a" }, { login: "b" }] });
+    expect(tray.current().requests).toBe(2);
+    tray.handle("collab:update", { requests: [{ login: "a" }] });
+    expect(tray.current().requests).toBe(1);
+    tray.handle("collab:update", { requests: "none" });
+    expect(tray.current().requests).toBe(1);
+    tray.handle("collab:update", { requests: [] });
+    expect(tray.current().requests).toBe(0);
+  });
+
+  it("has no contact request while signed out", async () => {
+    const { tray } = await ready({ "collab:requests": () => [{ login: "a" }] });
+    tray.handle("collab:update", { state: "signed-out" });
+    expect(tray.current().requests).toBe(0);
   });
 
   it("does not read again for a presence push", async () => {

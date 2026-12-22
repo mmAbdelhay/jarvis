@@ -9,11 +9,11 @@ The dot is on when something is unread:
 
 - a chat message, replies in threads included;
 - a missed call, or a pull request that is your turn, in the
-  [Activity list](people-and-chat.md).
+  [Activity list](people-and-chat.md);
+- a contact request, until you accept or decline it.
 
-It goes when you read them in Jarvis. It stays on during Do not disturb, which
-stops the interruptions and not the messages. Agents never turn it on, and
-contact requests don't either: the bell in the top bar counts those.
+The rest goes when you read it in Jarvis. The dot stays on during Do not disturb,
+which stops the interruptions and not the messages. Agents never turn it on.
 
 The number on the app's own icon (the Dock, or the Linux launcher) is separate
 and counts chat messages only.
@@ -26,7 +26,7 @@ and a right click opens the menu.
 | Item | What it does |
 |---|---|
 | **Open Jarvis** | Brings the window forward |
-| **3 unread** | Opens the People view, with the Activity list open when no chat is unread. Shown only when something is |
+| **3 unread** | Opens the People view, with the Activity list open when no chat is unread, or the Inbox when only contact requests are waiting. Shown only when something is unread |
 | **2 working, 1 waiting for you** | Your agents now. Opens the Office. Shown only when an agent is working or waiting for an answer |
 | **Set status** | Your status, with the same marks as in the app. **Out of office…** opens its dialog, for the end date and the reply |
 | **Do not disturb** | Turns it on or off. The same setting as in **Set status** |

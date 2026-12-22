@@ -8,6 +8,7 @@ import {
   holdMachineView,
   initMachineSwitcher,
   resetMachineHolds,
+  showThisMachine,
 } from "./machine-switcher.js";
 import { TOPBAR_COLLAPSE_ORDER } from "./topbar-fit.js";
 
@@ -469,6 +470,19 @@ describe("another machine's view, the status bar and menus over it", () => {
     } finally {
       window.ResizeObserver = original;
     }
+  });
+
+  it("goes back to this machine when asked from outside (a tray menu item)", async () => {
+    const api = await showStudio();
+    expect(stage().hidden).toBe(false);
+    showThisMachine();
+    await flush();
+    expect(stage().hidden).toBe(true);
+    expect(api.showLocalMachine).toHaveBeenCalledTimes(1);
+    expect(api.restoreWorkspace).toHaveBeenCalled();
+    expect(document.getElementById("machine-button")?.classList).not.toContain(
+      "machine-btn--remote",
+    );
   });
 
   it("a named hold (the account menu) hides the shown machine and the last release reshows it", async () => {

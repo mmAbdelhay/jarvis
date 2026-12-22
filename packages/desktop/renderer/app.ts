@@ -66,7 +66,7 @@ import { installCoeditStrip, mountCoeditStrip } from "./coedit-strip.js";
 import { initRemoteStatus } from "./remote-status.js";
 import { initKeepAwake } from "./keep-awake.js";
 import { initScreenshotButton } from "./screenshot-button.js";
-import { initMachineSwitcher } from "./machine-switcher.js";
+import { initMachineSwitcher, showThisMachine } from "./machine-switcher.js";
 import { initBattery, topbarDate } from "./topbar-status.js";
 import { initStatusbar, initTopbar } from "./statusbar.js";
 import { wireTrayOpen } from "./tray-open.js";
@@ -908,10 +908,12 @@ function wireNav(): void {
       people?.open(target);
     });
     wireTrayOpen(window.jarvis, {
+      thisMachine: showThisMachine,
       people: () => document.getElementById("nav-people")?.click(),
       activity: () => people?.openActivity(),
       office: openOffice,
       settings: () => document.getElementById("nav-settings")?.click(),
+      inbox: openInbox,
       outOfOffice: () => openStatusDialog("ooo"),
     });
     window.jarvis.onCallNotificationAction?.((a) => calls?.answer(a.call, a.action));
