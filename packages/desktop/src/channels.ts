@@ -1,10 +1,12 @@
 import type { RemoteStatus } from "@jarvis/remote";
+import type { NewTabChoice } from "./new-tab-menu.js";
 import type { DevToolsDock } from "./browser-host.js";
 import type { HostKey } from "./hosted-keys.js";
 import type { IpcChannels, RendererApi } from "./ipc.js";
 import type { AwakeStatus } from "./keep-awake.js";
 import type { MachineViewState } from "./machine-views.js";
 import type { ScreenshotOutcome } from "./screenshot.js";
+import type { TrackerActionChange, TrackerAlert } from "./tracker-action-events.js";
 
 import type { UpdateState } from "./updater.js";
 
@@ -36,6 +38,8 @@ export type PushChannels = IpcChannels & {
   // 2): the renderer owns the inline rename input, so main only names which
   // chip should start it.
   "workspace:tabRename": string;
+  // The "+" menu's choice: main draws the menu, the renderer does the opening.
+  "workspace:newTabChosen": NewTabChoice;
   // A key a focused native view swallowed (Cmd+Shift+A, a ringing call's accept/decline); the
   // renderer replays it as a keydown so the existing chord handlers see it.
   "workspace:hostKey": HostKey;
@@ -65,6 +69,18 @@ export type PushChannels = IpcChannels & {
   // Todos: any change to lists, points, comments or links. No payload; the
   // renderer and a paired phone re-read todosSnapshot on receipt.
   "todos:changed": null;
+  // Tracker (Task 9): any write or finished sync cycle. No payload; the window re-reads what it
+  // shows. Desktop-only (D10).
+  "tracker:changed": null;
+  // Tracker P4: an action's stored change, as PT's tracker:action event (its id and new state); the
+  // window re-reads the approval queue and conflicts. Desktop-only (D10).
+  "tracker:actionChanged": TrackerActionChange;
+  // Tracker P4 (D13): an action event that needs the user, for main to show natively (like
+  // collab:alert); a click opens Tracker → Approvals on it. Never forwarded to phones.
+  "tracker:alert": TrackerAlert;
+  // Main → window: a Tracker notification was clicked; open Approvals on that action id. The
+  // window then takes it with trackerTakeOpenApproval, which also covers a click before it listened.
+  "tracker:openApproval": string;
   // Keep awake (Task 18): the whole status, after it changes — small, and
   // nothing in it is private; the renderer and a paired phone redraw from it.
   "awake:changed": AwakeStatus;
@@ -190,6 +206,8 @@ export const INVOKE_CHANNELS = {
   // under it and immediately vanished. [tabId, x, y]; x/y are the click's
   // own clientX/clientY, so the menu opens where the user right-clicked.
   tabMenu: "workspace:tabMenu",
+  // The project tree's "+": native, like tabMenu above. [project, items, x, y].
+  newTabMenu: "workspace:newTabMenu",
   setWorkspaceVisible: "workspace:visible",
   hideAllTabs: "workspace:hideAll",
   requestPictureInPicture: "workspace:pip",
@@ -386,6 +404,90 @@ export const INVOKE_CHANNELS = {
   todosUnshare: "todos:unshare",
   todosFromMessage: "todos:fromMessage",
   todosShareTargets: "todos:shareTargets",
+  // Tracker (Task 9): one channel per TrackerService method, all desktop-only (D10).
+  trackerGetSettings: "tracker:getSettings",
+  trackerUpdateSettings: "tracker:updateSettings",
+  trackerListAccountProfiles: "tracker:listAccountProfiles",
+  trackerFindAccountProfile: "tracker:findAccountProfile",
+  trackerAddAccountProfile: "tracker:addAccountProfile",
+  trackerUpdateAccountProfile: "tracker:updateAccountProfile",
+  trackerRemoveAccountProfile: "tracker:removeAccountProfile",
+  trackerListGhAccounts: "tracker:listGhAccounts",
+  trackerSetProfileToken: "tracker:setProfileToken",
+  trackerClearProfileToken: "tracker:clearProfileToken",
+  trackerHasProfileToken: "tracker:hasProfileToken",
+  trackerCheckRepositoryAccess: "tracker:checkRepositoryAccess",
+  trackerGetRepositoryAccessCheck: "tracker:getRepositoryAccessCheck",
+  trackerDisableRepository: "tracker:disableRepository",
+  trackerListRepositories: "tracker:listRepositories",
+  trackerFindRepository: "tracker:findRepository",
+  trackerAddRepository: "tracker:addRepository",
+  trackerUpdateRepository: "tracker:updateRepository",
+  trackerSetRepositoryEnvironments: "tracker:setRepositoryEnvironments",
+  trackerRemoveRepository: "tracker:removeRepository",
+  trackerGetMirrorStatus: "tracker:getMirrorStatus",
+  trackerListRepositoryBranches: "tracker:listRepositoryBranches",
+  trackerGetSyncStatus: "tracker:getSyncStatus",
+  trackerGetAllSyncStatus: "tracker:getAllSyncStatus",
+  trackerListPullRequests: "tracker:listPullRequests",
+  trackerListWorkspaces: "tracker:listWorkspaces",
+  trackerGetDefaultWorkspaceId: "tracker:getDefaultWorkspaceId",
+  trackerCreateWorkspace: "tracker:createWorkspace",
+  trackerRenameWorkspace: "tracker:renameWorkspace",
+  trackerGetWorkspaceContents: "tracker:getWorkspaceContents",
+  trackerDeleteWorkspace: "tracker:deleteWorkspace",
+  trackerLinkWorkspaceProject: "tracker:linkWorkspaceProject",
+  trackerSetUpProjectTracker: "tracker:setUpProjectTracker",
+  trackerResolveWorkspace: "tracker:resolveWorkspace",
+  trackerListEnvironments: "tracker:listEnvironments",
+  trackerUpdateEnvironments: "tracker:updateEnvironments",
+  trackerRenameEnvironment: "tracker:renameEnvironment",
+  trackerListTrackedBranches: "tracker:listTrackedBranches",
+  trackerGetChangeSet: "tracker:getChangeSet",
+  trackerGetBranchPresence: "tracker:getBranchPresence",
+  trackerGetChangeSetWithPresence: "tracker:getChangeSetWithPresence",
+  trackerListFeatures: "tracker:listFeatures",
+  trackerGetFeature: "tracker:getFeature",
+  trackerFindFeature: "tracker:findFeature",
+  trackerGetFeatureWorkspace: "tracker:getFeatureWorkspace",
+  trackerListUnassigned: "tracker:listUnassigned",
+  trackerListSuggestions: "tracker:listSuggestions",
+  trackerCreateFeature: "tracker:createFeature",
+  trackerUpdateFeature: "tracker:updateFeature",
+  trackerLink: "tracker:link",
+  trackerUnlink: "tracker:unlink",
+  trackerAcceptSuggestion: "tracker:acceptSuggestion",
+  trackerDismissSuggestion: "tracker:dismissSuggestion",
+  trackerArchiveFeature: "tracker:archiveFeature",
+  trackerGetMatrix: "tracker:getMatrix",
+  trackerGetMatrixSnapshot: "tracker:getMatrixSnapshot",
+  trackerGetFeatureStatus: "tracker:getFeatureStatus",
+  trackerListNeedsAttention: "tracker:listNeedsAttention",
+  trackerCountNeedsAttention: "tracker:countNeedsAttention",
+  trackerListCleanup: "tracker:listCleanup",
+  trackerCompareEnvironments: "tracker:compareEnvironments",
+  trackerSetHold: "tracker:setHold",
+  trackerReleaseHold: "tracker:releaseHold",
+  // P4: plans, approvals, conflicts, the activity log, the overrides and the cleanup reads.
+  trackerListActions: "tracker:listActions",
+  trackerGetAction: "tracker:getAction",
+  trackerGetPlan: "tracker:getPlan",
+  trackerPlanAction: "tracker:planAction",
+  trackerConfirmPlan: "tracker:confirmPlan",
+  trackerApproveAction: "tracker:approveAction",
+  trackerOverrideGuard: "tracker:overrideGuard",
+  trackerRejectAction: "tracker:rejectAction",
+  trackerListActionConflicts: "tracker:listActionConflicts",
+  trackerListConflictDetails: "tracker:listConflictDetails",
+  trackerAbortConflict: "tracker:abortConflict",
+  trackerListActivity: "tracker:listActivity",
+  trackerGetApprovalOverrides: "tracker:getApprovalOverrides",
+  trackerUpdateApprovalOverrides: "tracker:updateApprovalOverrides",
+  trackerCheckBranchDeletions: "tracker:checkBranchDeletions",
+  trackerListDeletedBranches: "tracker:listDeletedBranches",
+  // Main's own (a clicked approval notification), never the core's: electron-bound.
+  trackerTakeOpenApproval: "tracker:takeOpenApproval",
+  trackerRefresh: "tracker:refresh",
   // Keep awake (Task 18, keep-awake.ts): both remote-legal — a phone may
   // read it and flip it; idleSeconds changes only through Settings' save.
   awakeStatus: "awake:status",
@@ -613,6 +715,7 @@ export const PUSH_CHANNELS = {
   onDockerLog: "docker:log",
   onRemoteStatus: "remote:update",
   onTabRename: "workspace:tabRename",
+  onNewTabChosen: "workspace:newTabChosen",
   onHostKey: "workspace:hostKey",
   onCollab: "collab:update",
   onCollabRelay: "collab:relay",
@@ -630,12 +733,17 @@ export const PUSH_CHANNELS = {
   onCollabAlert: "collab:alert",
   onCollabActivity: "collab:activityUpdate",
   onChatOpen: "chat:openTarget",
+  onTrayOpen: "tray:open",
   onCallNotificationAction: "call:notificationAction",
   onAppFocus: "window:appFocus",
   onSystemClock: "window:systemClock",
   onPlansChanged: "plans:changed",
   onReviewsChanged: "reviews:changed",
   onTodosChanged: "todos:changed",
+  onTrackerChanged: "tracker:changed",
+  onTrackerActionChanged: "tracker:actionChanged",
+  onTrackerAlert: "tracker:alert",
+  onTrackerOpenApproval: "tracker:openApproval",
   onAwakeChanged: "awake:changed",
   onTabPlans: "workspace:tabPlans",
   onUpdateState: "update:state",

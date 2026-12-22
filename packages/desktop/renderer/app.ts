@@ -8,6 +8,7 @@ import type {
   SessionState,
   SystemMetrics,
   Turn,
+  WorkspaceState,
 } from "@jarvis/core";
 import type { RendererApi, VoiceNotice } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
@@ -20,8 +21,10 @@ import {
 } from "./changes.js";
 import { currentView, onViewChange, setMachineShown, showView, syncHostedView } from "./views.js";
 import { initReviews, listTerminalPanes, type ReviewsView } from "./reviews-view.js";
+import { initTracker, type TrackerView } from "./tracker-view.js";
 import { initTodos, type TodosView } from "./todos-view.js";
 import {
+  applyWorkspaceLayout,
   focusTerminalPane,
   initWorkspace,
   NEW_TAB_URL,
@@ -32,6 +35,8 @@ import {
   reportWorkspaceBounds,
   restoreWorkspaceViews,
   setBrowserSnapshot,
+  setTreeScale,
+  setWorkspaceActivity,
 } from "./workspace.js";
 import { setTerminalLinksInternal } from "./terminal-links.js";
 import { initSettings, openSettings, savePrayerSettings } from "./settings.js";
@@ -54,6 +59,7 @@ import { mountHostKeys } from "./host-key.js";
 import { mountChatUnread } from "./chat-unread.js";
 import { mountCollabTopbar } from "./collab-topbar.js";
 import { mountAccountMenu } from "./account-menu.js";
+import { openStatusDialog } from "./status-dialog.js";
 import { initStatusStore } from "./status-ui.js";
 import { mountAddPerson } from "./add-person.js";
 import { type Inbox, mountInbox, wireInboxChord } from "./inbox-view.js";
@@ -64,14 +70,21 @@ import { installCoeditStrip, mountCoeditStrip } from "./coedit-strip.js";
 import { initRemoteStatus } from "./remote-status.js";
 import { initKeepAwake } from "./keep-awake.js";
 import { initScreenshotButton } from "./screenshot-button.js";
-import { initMachineSwitcher } from "./machine-switcher.js";
+import { initMachineSwitcher, showThisMachine } from "./machine-switcher.js";
 import { initBattery, topbarDate } from "./topbar-status.js";
 import { initStatusbar, initTopbar } from "./statusbar.js";
+import { wireTrayOpen } from "./tray-open.js";
 import { onAgentProgress, progressForSession, refreshAgentProgress } from "./agent-progress.js";
 import { initWorkspaceMenu } from "./workspace-menu.js";
 import { initOffice, type Office } from "./office-view.js";
 import type { OfficeTarget } from "./office-model.js";
-import { runningTerminalTabs, stageTerminalCarry, terminalCarry } from "./workspace-terminal.js";
+import {
+  focusedTerminalPane,
+  onTerminalFocusChange,
+  runningTerminalTabs,
+  stageTerminalCarry,
+  terminalCarry,
+} from "./workspace-terminal.js";
 import { focusPopped, initMainPopouts, viewingKeys } from "./popout-main.js";
 import { isPopped, onPoppedChange } from "./popped.js";
 import { initFontKeys } from "./terminal-addons.js";
@@ -465,6 +478,7 @@ function reportViewing(): void {
     view: currentView(),
     activeTabId,
     sessionId: openSessionId(),
+    focusedPane: activeTabId === undefined ? undefined : focusedTerminalPane(activeTabId),
     popped: isPopped,
   });
   try {
@@ -472,6 +486,28 @@ function reportViewing(): void {
   } catch {
     // A harness without the channel.
   }
+}
+
+/**
+ * Jarvis Settings, scrolled to its Tracker section (the Tracker route's links; cf.
+ * openCollabSettings), and to one of its parts when asked (Compare's "Open Settings → Tracker →
+ * Environments"): that part's heading takes focus, so a screen reader lands there too.
+ */
+function openTrackerSettings(section?: "environments"): void {
+  document.getElementById("nav-settings")?.click();
+  document.getElementById("settings-nav-tracker")?.click();
+  if (section === undefined) return;
+  const reveal = (): boolean => {
+    const part = document.querySelector<HTMLElement>(
+      `#settings-tracker [data-tracker-part="${section}"]`,
+    );
+    if (part === null) return false;
+    part.scrollIntoView?.({ block: "start" });
+    part.querySelector<HTMLElement>(".settings-tracker-h")?.focus({ preventScroll: true });
+    return true;
+  };
+  // Settings may draw the Tracker section only once it has shown.
+  if (!reveal()) requestAnimationFrame(() => void reveal());
 }
 
 function wireNav(): void {
@@ -663,6 +699,30 @@ function wireNav(): void {
     showView("reviews");
     void reviews?.open(prKey);
   });
+  // The Tracker route (PR Tracker port, Task 11). Guarded like Reviews: a minimal harness may
+  // lay down none of its markup. It reads once now, then on every tracker:changed push and its
+  // own 60 s sync-status poll while the route is on screen. "Tracker settings" opens Settings on
+  // its Tracker section, the way openCollabSettings opens Collaboration.
+  let tracker: TrackerView | undefined;
+  try {
+    tracker = initTracker({
+      api: window.jarvis,
+      openSettings: openTrackerSettings,
+      // P4: a Tracker notification click opens Approvals on its request.
+      onOpenApproval: () => {
+        releaseVoice();
+        showView("tracker");
+      },
+    });
+    void tracker.refresh();
+  } catch {
+    // The Tracker route's own markup is absent in this harness.
+  }
+  document.getElementById("nav-tracker")?.addEventListener("click", () => {
+    releaseVoice();
+    showView("tracker");
+    void tracker?.refresh();
+  });
   // The Todos page: guarded like Reviews. It reads once now so the nav badge
   // counts today's work before the page is opened, then on every push.
   let todos: TodosView | undefined;
@@ -703,13 +763,14 @@ function wireNav(): void {
   });
   // The Workspace button's chevron: Tabs (the button's own route) or the
   // Office. Absent markup (a minimal harness) wires nothing.
+  const openOffice = (): void => {
+    releaseVoice();
+    showView("office");
+    office?.show();
+  };
   const workspaceMenu = initWorkspaceMenu({
     openTabs: () => document.getElementById("nav-workspace")?.click(),
-    openOffice: () => {
-      releaseVoice();
-      showView("office");
-      office?.show();
-    },
+    openOffice,
   });
   try {
     office = initOffice({
@@ -738,6 +799,7 @@ function wireNav(): void {
     // Main holds back a hand-raised notice for what this window shows.
     onViewChange(reportViewing);
     onPoppedChange(reportViewing);
+    onTerminalFocusChange(reportViewing);
   } catch {
     // The Office's own markup is absent in this harness.
   }
@@ -769,6 +831,9 @@ function wireNav(): void {
         setPrayerSnapshot(settings.prayer);
         renderPrayer();
         setBrowserSnapshot(settings.browser);
+        // First, so that the column never appears at another size.
+        setTreeScale(settings.workspace.treeScale);
+        applyWorkspaceLayout(settings.workspace.layout);
         setTerminalLinksInternal(settings.browser.openTerminalLinksInternally);
         setKnownAgents(Object.keys(settings.registry.agents));
         todos?.setAgents(Object.keys(settings.registry.agents));
@@ -786,6 +851,9 @@ function wireNav(): void {
           setPrayerSnapshot(settings.prayer);
           renderPrayer();
           setBrowserSnapshot(settings.browser);
+          // First, so that the column never appears at another size.
+          setTreeScale(settings.workspace.treeScale);
+          applyWorkspaceLayout(settings.workspace.layout);
           setTerminalLinksInternal(settings.browser.openTerminalLinksInternally);
           setKnownAgents(Object.keys(settings.registry.agents));
           todos?.setAgents(Object.keys(settings.registry.agents));
@@ -857,6 +925,15 @@ function wireNav(): void {
       showView("people");
       people?.open(target);
     });
+    wireTrayOpen(window.jarvis, {
+      thisMachine: showThisMachine,
+      people: () => document.getElementById("nav-people")?.click(),
+      activity: () => people?.openActivity(),
+      office: openOffice,
+      settings: () => document.getElementById("nav-settings")?.click(),
+      inbox: openInbox,
+      outOfOffice: () => openStatusDialog("ooo"),
+    });
     window.jarvis.onCallNotificationAction?.((a) => calls?.answer(a.call, a.action));
     window.jarvis.onAppFocus?.((a) => calls?.appFocus(a.focused));
   } catch {
@@ -914,12 +991,43 @@ function wireNav(): void {
   } catch {
     // A harness or host without pop-outs.
   }
-  window.jarvis.onWorkspace((state) => {
+  // What each agent is doing, for the project tree's marks. The Office pulls
+  // the same for itself.
+  const pullActivity = async (): Promise<void> => {
+    try {
+      setWorkspaceActivity(await window.jarvis.officeActivity());
+    } catch {
+      // The marks stay as they were; the next push asks again.
+    }
+  };
+  try {
+    window.jarvis.onOfficeChanged(() => void pullActivity());
+    void pullActivity();
+  } catch {
+    // A harness without the channel.
+  }
+  const showWorkspace = (state: WorkspaceState): void => {
     renderWorkspace(state);
     office?.setWorkspace(state);
     activeTabId = state.activeTabId;
     reportViewing();
+  };
+  let pushed: WorkspaceState | undefined;
+  window.jarvis.onWorkspace((state) => {
+    pushed = state;
+    showWorkspace(state);
   });
+  // Tabs restored before the line above was reached were pushed to nobody, so
+  // the state is asked for as well.
+  const pullWorkspace = async (): Promise<WorkspaceState | undefined> => {
+    try {
+      return await window.jarvis.workspaceSnapshot();
+    } catch {
+      // A failed call or a harness without the channel: pushes still come.
+      return undefined;
+    }
+  };
+  const pulled = pullWorkspace();
   // No catch here would be an unhandled rejection in the renderer on any
   // failure downstream of the IPC call — including, as app.test.ts's
   // minimal harness proved, a DOM that has not laid down the workspace
@@ -934,6 +1042,14 @@ function wireNav(): void {
       // The centre may already have rendered its empty state before this
       // resolved; with the names in hand it has something to say.
       renderSessions(latestSessions);
+      // A push from before had no switcher to choose its project in.
+      if (pushed !== undefined) showWorkspace(pushed);
+    })
+    .catch(() => undefined)
+    // Drawn once the projects are in, for the same reason. Any push is newer.
+    .then(async () => {
+      const state = await pulled;
+      if (state !== undefined && pushed === undefined) showWorkspace(state);
     })
     .catch(() => undefined);
 }

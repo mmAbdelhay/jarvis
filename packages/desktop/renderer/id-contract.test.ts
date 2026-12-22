@@ -45,6 +45,17 @@ const reviewsViewSource = readFileSync(
   fileURLToPath(new URL("./reviews-view.ts", import.meta.url)),
   "utf8",
 );
+// settings-tracker.ts looks its host up by id (renderTracker in settings.ts) and builds the rest;
+// any `$()` it ever gains is held to the same contract.
+const settingsTrackerSource = readFileSync(
+  fileURLToPath(new URL("./settings-tracker.ts", import.meta.url)),
+  "utf8",
+);
+// tracker-view.ts's `$()` throws, same contract as app.ts/changes.ts.
+const trackerViewSource = readFileSync(
+  fileURLToPath(new URL("./tracker-view.ts", import.meta.url)),
+  "utf8",
+);
 const htmlSource = readFileSync(fileURLToPath(new URL("./index.html", import.meta.url)), "utf8");
 
 function idsPassedTo$(source: string): string[] {
@@ -67,6 +78,8 @@ describe("$() id contract", () => {
     ...idsPassedTo$(remoteStatusSource),
     ...idsPassedTo$(daemonSettingsSource),
     ...idsPassedTo$(reviewsViewSource),
+    ...idsPassedTo$(settingsTrackerSource),
+    ...idsPassedTo$(trackerViewSource),
   ];
 
   it("finds at least one $() call across the renderer modules (sanity check the extraction itself works)", () => {

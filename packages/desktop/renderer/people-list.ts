@@ -29,6 +29,8 @@ export type PeopleList = {
   /** Where the Calls page puts its left part (search, Call button, devices). */
   callsHost: HTMLElement;
   render(): void;
+  /** Opens the Activity log, as its bell does. */
+  openActivity(): void;
   /** The requests footer for the empty states; undefined with nothing waiting. */
   requestsFooter(): HTMLElement | undefined;
 };
@@ -355,5 +357,5 @@ export function createList(ctx: Ctx): PeopleList {
     render();
   }
 
-  return { el: root, callsHost, render, requestsFooter };
+  return { el: root, callsHost, render, openActivity: activity.open, requestsFooter };
 }

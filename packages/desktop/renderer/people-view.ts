@@ -54,6 +54,8 @@ export function mountPeopleView(
   open(target: { conv?: string; login?: string; thread?: string }): void;
   /** That conversation, scrolled to the message and flashing it (the Todos "From chat" link). */
   openMessage(conv: string, messageId: string): void;
+  /** The Activity log, as its bell opens it. */
+  openActivity(): void;
   /** The conversation shown now, when the view is in sight. */
   viewing(): string | undefined;
   /** The thread whose panel is open in that conversation, when it is in sight. */
@@ -538,6 +540,7 @@ export function mountPeopleView(
     },
     open: openTarget,
     openMessage: (conv, id) => ctx.openMessage(conv, id),
+    openActivity: () => list.openActivity(),
     viewing: viewingNow,
     viewingThread: viewingThreadNow,
   };

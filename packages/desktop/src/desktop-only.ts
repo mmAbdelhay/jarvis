@@ -11,6 +11,13 @@ import type { ChangeResult, DaemonStatus } from "./daemon/mode.js";
 import type { FileHandles } from "./file-handles.js";
 import type { ReportedRect } from "./ipc.js";
 import type { ProjectScan } from "./projects-scan.js";
+import {
+  NEW_TAB_KINDS,
+  newTabMenuTemplate,
+  type NewTabChoice,
+  type NewTabItem,
+  type NewTabKind,
+} from "./new-tab-menu.js";
 import { isMachineTarget, type MachineViews } from "./machine-views.js";
 import { errorMessage, MESSAGES } from "./messages.js";
 import type { DesktopOnlyChannel } from "./remote-policy.js";
@@ -35,6 +42,7 @@ export const ELECTRON_BOUND_CHANNELS: readonly (ElectronBoundChannel & DesktopOn
   "workspace:devtoolsBounds",
   "workspace:devtoolsDockMenu",
   "workspace:tabMenu",
+  "workspace:newTabMenu",
   "workspace:back",
   "workspace:forward",
   "workspace:reload",
@@ -86,6 +94,7 @@ export const ELECTRON_BOUND_CHANNELS: readonly (ElectronBoundChannel & DesktopOn
   "screenshot:save",
   "collab:myAvatar",
   "collab:avatarFor",
+  "tracker:takeOpenApproval",
 ];
 
 /** plans:openLink's own gate (Task 8, controller ruling). main's own
@@ -149,6 +158,8 @@ export type DesktopOnlyDeps = {
   closeTab: (tabId: string) => void;
   startTabRename: (tabId: string) => void; // broadcast.local("workspace:tabRename", tabId)
   startTabPlans: (tabId: string) => void; // broadcast.local("workspace:tabPlans", tabId)
+  /** The "+" menu's choice; the renderer does the opening, as its own buttons do. */
+  chooseNewTab: (choice: NewTabChoice) => void; // broadcast.local("workspace:newTabChosen", choice)
   // Task 8 fix round 1: whether `tabId` names a terminal tab — a non-
   // terminal tab (web, editor, database, api, cluster, docker, chat) has
   // no plan panel of its own, so its menu leaves the item off entirely
@@ -192,6 +203,8 @@ export type DesktopOnlyDeps = {
     setViewing(conv: string | undefined, thread?: string): void;
     test(): Promise<{ supported: boolean; failed?: string; unconfirmed?: true }>;
   };
+  /** Tracker P4: the approval a notification click left for the window (tracker-alerts.ts). */
+  trackerApproval?: { take(): string | null };
   /** Beta 2: the microphone/camera arm for a chat voice message or video clip. */
   clipMedia?: { arm(kinds: MediaKinds): Promise<boolean> };
   /** Tailnet machines: other machines' web clients over this window
@@ -245,6 +258,43 @@ function isReportedRect(value: unknown): value is ReportedRect {
   return ["x", "y", "width", "height", "devicePixelRatio"].every(
     (key) => typeof rect[key] === "number" && Number.isFinite(rect[key]),
   );
+}
+
+// Generous bounds on what the "+" menu may be asked to draw: only there so a
+// bad caller cannot make this process build an enormous menu.
+const MAX_PROJECT_LENGTH = 200;
+const MAX_MENU_NAMES = 100;
+const MAX_MENU_NAME_LENGTH = 500;
+
+function isBoundedText(value: unknown, max: number): value is string {
+  return typeof value === "string" && value !== "" && value.length <= max;
+}
+
+/** The "+" menu's rows, field by field; undefined refuses the whole request. */
+function parseNewTabItems(value: unknown): NewTabItem[] | undefined {
+  if (!Array.isArray(value) || value.length === 0 || value.length > NEW_TAB_KINDS.length) {
+    return undefined;
+  }
+  const items: NewTabItem[] = [];
+  for (const entry of value as unknown[]) {
+    if (typeof entry !== "object" || entry === null) return undefined;
+    const { kind, names, unread } = entry as Record<string, unknown>;
+    const known: NewTabKind | undefined = NEW_TAB_KINDS.find((candidate) => candidate === kind);
+    if (known === undefined) return undefined;
+    const item: NewTabItem = { kind: known };
+    if (names !== undefined) {
+      if (!Array.isArray(names) || names.length > MAX_MENU_NAMES) return undefined;
+      if (!names.every((name) => isBoundedText(name, MAX_MENU_NAME_LENGTH))) return undefined;
+      item.names = [...(names as string[])];
+    }
+    if (unread !== undefined) {
+      if (typeof unread !== "number" || !Number.isSafeInteger(unread) || unread < 0)
+        return undefined;
+      item.unread = unread;
+    }
+    items.push(item);
+  }
+  return items;
 }
 
 export function registerDesktopOnly(deps: DesktopOnlyDeps): void {
@@ -334,6 +384,26 @@ export function registerDesktopOnly(deps: DesktopOnlyDeps): void {
             }
           : {}),
       },
+    );
+    deps.buildMenu(template).popup({ window: deps.window, x: Math.round(x), y: Math.round(y) });
+  });
+  // The project tree's "+" (new-tab-menu.ts). The renderer says what the
+  // project has; the choice is pushed back for it to open.
+  deps.handle("workspace:newTabMenu", (_event, project, items, x, y) => {
+    if (!isBoundedText(project, MAX_PROJECT_LENGTH)) return;
+    const parsed = parseNewTabItems(items);
+    if (parsed === undefined) return;
+    if (typeof x !== "number" || !Number.isFinite(x)) return;
+    if (typeof y !== "number" || !Number.isFinite(y)) return;
+    const labels = Object.fromEntries(
+      NEW_TAB_KINDS.map((kind) => [kind, MESSAGES.newTabKind(kind, deps.language)]),
+    ) as Record<NewTabKind, string>;
+    const template = newTabMenuTemplate(parsed, labels, (kind, name) =>
+      deps.chooseNewTab({
+        project,
+        kind,
+        ...(name === undefined ? {} : { name }),
+      }),
     );
     deps.buildMenu(template).popup({ window: deps.window, x: Math.round(x), y: Math.round(y) });
   });
@@ -464,6 +534,8 @@ export function registerDesktopOnly(deps: DesktopOnlyDeps): void {
     "collab:testNotification",
     async () => (await deps.alerts?.test()) ?? { supported: false },
   );
+  // Tracker P4 (PT takeOpenApproval): taken once, so a reload doesn't open it again.
+  deps.handle("tracker:takeOpenApproval", () => deps.trackerApproval?.take() ?? null);
   deps.handle("call:screenSources", () => deps.callMedia.sources());
   // Beta 2 captions. Arguments are checked in call-translate.ts; the model's files and URLs are
   // fixed in whisper-model.ts, so no renderer value ever names a path or a host.

@@ -71,3 +71,4 @@ export * from "./plan-comments.js";
 export * from "./gh-reviews.js";
 export * from "./review-store.js";
 export * from "./todos-store.js";
+export type * as tracker from "./tracker/index.js";

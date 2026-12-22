@@ -525,6 +525,49 @@ the shell:
   Arabic; on web, where react-native-web ignores `forceRTL`, `direction` is
   the only thing doing the mirroring.
 
+## The tracker
+
+The Tracker route is a port of PR Tracker, and its code keeps the package rule:
+
+- **`packages/core/src/tracker/`** is pure: the domain types (PR Tracker's
+  `shared/model.ts`), errors, zod schemas, remote-URL parsing, rollups and the
+  sync scheduler's timing. No Node, no filesystem.
+- **`packages/platform/src/tracker/`** holds every side effect: the
+  `node:sqlite` store and its migrations, the git runner, the local mirrors,
+  the GitHub client and sync, accounts (`gh`, SSH, `secrets.json`) and the
+  `TrackerService` facade that IPC (and later MCP) calls. Data lives in
+  `~/.config/jarvis/tracker/`.
+- **`desktop/src/core/compose.ts`** builds the service and scheduler in
+  `createCore`, so `jarvisd` syncs with no window open.
+
+Both folders are reached through package subpaths, `@jarvis/core/tracker` and
+`@jarvis/platform/tracker`, not the root barrels. The tracker needs zod, and
+loading it costs about 70 ms; keeping it off `@jarvis/core` and
+`@jarvis/platform` means nothing that imports the root pays for a route it
+may never open. Each root barrel has only `export type * as tracker`, which
+also keeps the tracker's `PullRequest` from clashing with Reviews'.
+
+### A second git runner
+
+Jarvis now runs git two ways, on purpose:
+
+- **Changes** uses `platform/src/git.ts` (simple-git) with the user's login
+  environment. It works in the user's own clones, so it should see their
+  config: credential helpers, SSH keys, aliases, hooks.
+- **The tracker** runs git only through `platform/src/tracker/git/run.ts`
+  (`runGit`), never simple-git and never `child_process` directly. It works in
+  its own bare mirrors under `~/.config/jarvis/tracker/mirrors/`, and its
+  results (patch-ids, ref lists) must not depend on the user's settings. So
+  `runGit` sets `GIT_CONFIG_NOSYSTEM=1` and `GIT_ATTR_NOSYSTEM=1`, points
+  `GIT_CONFIG_GLOBAL` at an empty file (`/dev/null`), scrubs inherited
+  `GIT_DIR`, `GIT_INDEX_FILE` and similar variables, and sets
+  `GIT_TERMINAL_PROMPT=0` with stdin from `/dev/null`, so it never waits on a prompt.
+  It needs git 2.39 or newer for `patch-id --verbatim`
+  (`tracker/git/version.ts`).
+
+Neither runner ever prompts. The difference is whose config git reads: the
+user's for Changes, none for the tracker.
+
 ## Third-party components
 
 | | | |

@@ -95,6 +95,8 @@ export const REMOTE_PUSH_POLICY: {
   "workspace:devtoolsClosed": "desktop-only",
   // A phone has no chip of its own on the laptop's tab strip to rename.
   "workspace:tabRename": "desktop-only",
+  // Nor a "+" menu on the laptop whose choice it could be sent.
+  "workspace:newTabChosen": "desktop-only",
   "workspace:hostKey": "desktop-only",
   // Task 8: nor a laptop-side plan panel of its own to toggle — a phone
   // reads and edits plans through its own plans-store.ts (mobile) instead.
@@ -121,12 +123,18 @@ export const REMOTE_PUSH_POLICY: {
   // Beta 5: this laptop's own alerts, and main's answers to its notifications.
   "collab:alert": "desktop-only",
   "chat:openTarget": "desktop-only",
+  "tray:open": "desktop-only",
   "call:notificationAction": "desktop-only",
   "call:captionModel": "desktop-only",
   "window:appFocus": "desktop-only",
   "window:systemClock": "desktop-only",
   // The Office's activity changed; this window's own.
   "office:changed": "desktop-only",
+  // Tracker (D10): desktop only, its change notice too.
+  "tracker:changed": "desktop-only",
+  "tracker:actionChanged": "desktop-only",
+  "tracker:alert": "desktop-only",
+  "tracker:openApproval": "desktop-only",
 
   "metrics:update": { kind: "latest" },
   "sessions:update": { kind: "latest" },

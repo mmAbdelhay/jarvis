@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 420" role="img" aria-labelledby="t d"><title id="t">Connecting two Jarvis</title><desc id="d">Alice sends a signed offer through a relay to Bob, who verifies it against GitHub and answers. They swap signed ICE candidates, then a direct DTLS-encrypted link opens with labelled channels. The relay is not part of the final channel.</desc><style>text{font-family:-apple-system, "Segoe UI", Inter, sans-serif}@media (prefers-reduced-motion: no-preference){.flow{animation:dash 1.4s linear infinite}@keyframes dash{to{stroke-dashoffset:-24}}}</style><defs><marker id="a-5f8cff" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#5f8cff"/></marker><marker id="a-a070ff" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#a070ff"/></marker><marker id="a-25c488" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#25c488"/></marker><marker id="a-7f8bad" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#7f8bad"/></marker><marker id="a-e5707a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#e5707a"/></marker></defs>
+<rect x="40" y="16" width="140" height="40" rx="12" fill="#5f8cff" fill-opacity="0.07" stroke="#5f8cff" stroke-width="1.8"/>
+<text x="110.0" y="41.0" text-anchor="middle" fill="#5f8cff" font-size="13" font-weight="700">Alice's Jarvis</text>
+<path d="M110 56 L110 272" stroke="#5f8cff" stroke-width="1.5" stroke-dasharray="3 5" opacity="0.7"/>
+<rect x="320" y="16" width="140" height="40" rx="12" fill="#7f8bad" fill-opacity="0.07" stroke="#7f8bad" stroke-width="1.8" stroke-dasharray="5 5"/>
+<text x="390.0" y="41.0" text-anchor="middle" fill="#7f8bad" font-size="13" font-weight="700">Relay</text>
+<path d="M390 56 L390 272" stroke="#7f8bad" stroke-width="1.5" stroke-dasharray="3 5" opacity="0.7"/>
+<rect x="600" y="16" width="140" height="40" rx="12" fill="#a070ff" fill-opacity="0.07" stroke="#a070ff" stroke-width="1.8"/>
+<text x="670.0" y="41.0" text-anchor="middle" fill="#a070ff" font-size="13" font-weight="700">Bob's Jarvis</text>
+<path d="M670 56 L670 272" stroke="#a070ff" stroke-width="1.5" stroke-dasharray="3 5" opacity="0.7"/>
+<path d="M110 90 L390 90" fill="none" stroke="#5f8cff" stroke-width="2" marker-end="url(#a-5f8cff)"/>
+<text x="250.0" y="83" text-anchor="middle" fill="#5f8cff" font-size="12.5" font-weight="400">signed offer</text>
+<path d="M390 90 L670 90" fill="none" stroke="#5f8cff" stroke-width="2" marker-end="url(#a-5f8cff)"/>
+<text x="530.0" y="83" text-anchor="middle" fill="#5f8cff" font-size="12.5" font-weight="400"></text>
+<text x="530" y="83" text-anchor="middle" fill="#5f8cff" font-size="12.5" font-weight="400">signed offer</text>
+<text x="662" y="118" text-anchor="end" fill="#a070ff" font-size="12.5" font-weight="400">verifies against GitHub</text>
+<path d="M670 160 L390 160" fill="none" stroke="#a070ff" stroke-width="2" marker-end="url(#a-a070ff)"/>
+<text x="530.0" y="153" text-anchor="middle" fill="#a070ff" font-size="12.5" font-weight="400">signed answer</text>
+<path d="M390 160 L110 160" fill="none" stroke="#a070ff" stroke-width="2" marker-end="url(#a-a070ff)"/>
+<text x="250.0" y="153" text-anchor="middle" fill="#a070ff" font-size="12.5" font-weight="400"></text>
+<text x="250" y="153" text-anchor="middle" fill="#a070ff" font-size="12.5" font-weight="400">signed answer</text>
+<path d="M110 205 L390 205" fill="none" stroke="#25c488" stroke-width="2" marker-end="url(#a-25c488)"/>
+<text x="250.0" y="198" text-anchor="middle" fill="#25c488" font-size="12.5" font-weight="400">signed ICE candidates</text>
+<path d="M390 205 L670 205" fill="none" stroke="#25c488" stroke-width="2" marker-end="url(#a-25c488)"/>
+<text x="530.0" y="198" text-anchor="middle" fill="#25c488" font-size="12.5" font-weight="400"></text>
+<path d="M670 240 L390 240" fill="none" stroke="#25c488" stroke-width="2" marker-end="url(#a-25c488)"/>
+<text x="530.0" y="233" text-anchor="middle" fill="#25c488" font-size="12.5" font-weight="400">signed ICE candidates</text>
+<path d="M390 240 L110 240" fill="none" stroke="#25c488" stroke-width="2" marker-end="url(#a-25c488)"/>
+<text x="250.0" y="233" text-anchor="middle" fill="#25c488" font-size="12.5" font-weight="400"></text>
+<path d="M110 300 L670 300" stroke="#25c488" stroke-width="5" opacity="0.85"/>
+<path d="M110 300 L670 300" fill="none" stroke="#25c488" stroke-width="2" marker-end="url(#a-25c488)" marker-start="url(#a-25c488)"/>
+<text x="390" y="292" text-anchor="middle" fill="#25c488" font-size="12.5" font-weight="700">direct, DTLS-encrypted DataChannels</text>
+<text x="390" y="326" text-anchor="middle" fill="#25c488" font-size="13" font-weight="400">ctl · chat · file · call · pl:&lt;mailbox&gt;</text>
+<text x="390" y="375" text-anchor="middle" fill="#7f8bad" font-size="13" font-weight="400">After the handshake the relay is out of the picture.</text>
+</svg>

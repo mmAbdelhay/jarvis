@@ -21,7 +21,8 @@
 //                                   SOCKET_WAIT_MS; else ask: run inside the
 //                                   app this time (in-process, this session
 //                                   only, the setting stays on) or quit.
-//   turn on ....................... confirm (open terminals close) → write
+//   turn on ....................... confirm (open terminals close) → pause
+//                                   the in-process Tracker's actions → write
 //                                   the setting → install + start → wait for
 //                                   the socket → switch the app's CoreClient
 //                                   to it → stop the in-process core. Any
@@ -106,6 +107,12 @@ export type DaemonModeDeps<L extends DaemonLink> = {
   confirm(change: "enable" | "disable"): Promise<boolean>;
   /** The launch's error dialog: run inside the app this time, or quit. */
   chooseFallback(failure: Failure): Promise<"in-app" | "quit">;
+  /** The in-process Tracker stops taking actions and waits, bounded, for the
+   *  running ones to store their outcome: jarvisd's core fails every action
+   *  still `running` when it opens the store (recoverInterruptedActions). */
+  pauseInProcessActions(): Promise<void>;
+  /** A turn-on that failed: the in-process core goes on, taking actions again. */
+  resumeInProcessActions(): void;
   /** Stops the in-process core, awaited — its bridge's ports included. */
   stopInProcess(): Promise<void>;
   /** Switches the app's CoreClient to the daemon. */
@@ -266,6 +273,11 @@ export function createDaemonMode<L extends DaemonLink>(deps: DaemonModeDeps<L>):
     if (link !== undefined) return enabled ? { ok: true } : adoptAttached();
     if (!(await deps.confirm("enable"))) return { ok: false, reason: "cancelled" };
     failure = undefined;
+    // Before jarvisd's core can start (install starts it, on most systems):
+    // it would fail an action the in-process core is still running.
+    await deps.pauseInProcessActions().catch((error: unknown) => {
+      deps.log(`pausing the in-process actions failed: ${describe(error)}`);
+    });
     const wasEnabled = enabled;
     let installed = false;
     let connected: L | undefined;
@@ -281,6 +293,7 @@ export function createDaemonMode<L extends DaemonLink>(deps: DaemonModeDeps<L>):
       deps.log(`turning the background service on failed: ${failure.reason}`);
       // A daemon that came up after the wait (or, on Windows, one the
       // uninstall below would leave running) goes first.
+      // (Its actions stay paused then: that daemon may still take them.)
       if (installed && !(await stopStarted())) {
         failure = { ...failure, reason: stuck() };
         return { ok: false, reason: "failed", detail: stuck() };
@@ -295,6 +308,11 @@ export function createDaemonMode<L extends DaemonLink>(deps: DaemonModeDeps<L>):
           deps.log(`undoing daemon.enabled failed: ${describe(undo)}`);
         });
         enabled = false;
+      }
+      try {
+        deps.resumeInProcessActions();
+      } catch (undo: unknown) {
+        deps.log(`resuming the in-process actions failed: ${describe(undo)}`);
       }
       return { ok: false, reason: "failed", detail: failure.reason };
     }

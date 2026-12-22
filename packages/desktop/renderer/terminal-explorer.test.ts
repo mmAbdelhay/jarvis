@@ -1,6 +1,20 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
-import { createTerminalExplorer } from "./terminal-explorer.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createTerminalExplorer as createExplorer } from "./terminal-explorer.js";
+
+// Every explorer a test makes is disposed after it. One left running keeps its
+// poll, which could fire after this file's DOM is torn down and fail the run
+// with "document is not defined".
+const made: ReturnType<typeof createExplorer>[] = [];
+const createTerminalExplorer = (...args: Parameters<typeof createExplorer>) => {
+  const view = createExplorer(...args);
+  made.push(view);
+  return view;
+};
+afterEach(() => {
+  for (const view of made.splice(0)) view.dispose();
+  vi.useRealTimers();
+});
 
 const listing: Record<string, { name: string; directory: boolean }[]> = {
   "/proj": [
@@ -129,6 +143,26 @@ describe("the terminal explorer", () => {
     expect(view.element.hidden).toBe(false);
     expect(view.element.textContent).toContain("read me.md");
     expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays closed when told to before the shell has a directory, until toggled", async () => {
+    const { view } = explorer();
+    view.setOpen(false);
+    view.setRoot("tab-1", "/proj");
+    await settle();
+    expect(view.isOpen()).toBe(false);
+    view.toggle();
+    expect(view.isOpen()).toBe(true);
+  });
+
+  it("opens and closes on setOpen", async () => {
+    const { view } = explorer();
+    view.setRoot("tab-1", "/proj");
+    await settle();
+    view.setOpen(false);
+    expect(view.element.hidden).toBe(true);
+    view.setOpen(true);
+    expect(view.element.hidden).toBe(false);
   });
 
   it("reports every visibility change, and whether a toggle could act", async () => {

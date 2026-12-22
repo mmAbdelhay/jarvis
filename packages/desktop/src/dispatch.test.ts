@@ -335,6 +335,11 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
       fromMessage: vi.fn(() => ({}) as never),
       shareTargets: vi.fn(() => ({ convs: [] })),
     },
+    // Every service call rejects (no method on the fake); tracker-ipc.test.ts brings its own.
+    tracker: {
+      service: {} as DispatchDeps["tracker"]["service"],
+      refresh: vi.fn(async () => ({ outcome: "not-running" as const, results: [] })),
+    },
     awake: {
       status: vi.fn(() => AWAKE_OFF),
       set: vi.fn(async () => AWAKE_OFF),
@@ -831,6 +836,17 @@ describe("dispatch table: workspace and docker", () => {
     expect(deps.workspace.navigate).not.toHaveBeenCalled();
     expect(deps.terminal.open).not.toHaveBeenCalled();
     expect(deps.terminal.split).not.toHaveBeenCalled();
+  });
+
+  it("workspace:ui forwards the vertical sidebar choice and drops a non-boolean", async () => {
+    const deps = fakeDeps();
+    const table = createDispatchTable(deps);
+    await call(table, "workspace:ui", "tab-1", { explorerOpenVertical: true });
+    await call(table, "workspace:ui", "tab-1", { explorerOpenVertical: "yes" });
+    expect(deps.workspace.patchTerminal).toHaveBeenNthCalledWith(1, "tab-1", {
+      explorerOpenVertical: true,
+    });
+    expect(deps.workspace.patchTerminal).toHaveBeenNthCalledWith(2, "tab-1", {});
   });
 
   it("workspace:rename forwards typed arguments and drops a non-string title", async () => {

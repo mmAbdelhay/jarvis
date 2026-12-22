@@ -18,6 +18,7 @@ function layout(): void {
     <button id="nav-people"></button>
     <button id="nav-changes"></button>
     <button id="nav-reviews"></button>
+    <button id="nav-tracker"></button>
     <button id="nav-session"></button>
     <button id="nav-workspace"></button>
     <button id="nav-settings"></button>
@@ -25,6 +26,7 @@ function layout(): void {
     <div id="view-people" hidden></div>
     <div id="view-changes" hidden></div>
     <div id="view-reviews" hidden></div>
+    <div id="view-tracker" hidden></div>
     <div id="view-session" hidden></div>
     <div id="view-workspace" hidden></div>
     <div id="view-office" hidden></div>
@@ -109,6 +111,20 @@ describe("showView", () => {
     expect(document.getElementById("view-workspace")?.hasAttribute("hidden")).toBe(true);
     expect(document.getElementById("nav-reviews")?.classList.contains("nav-btn--on")).toBe(true);
     expect(currentView()).toBe("reviews");
+    expect(calls.at(-1)).toBe(false);
+  });
+
+  it("shows the Tracker page and hides every other route", () => {
+    const calls = stubBridge();
+    showView("workspace");
+
+    showView("tracker");
+
+    expect(document.getElementById("view-tracker")?.hasAttribute("hidden")).toBe(false);
+    expect(document.getElementById("view-reviews")?.hasAttribute("hidden")).toBe(true);
+    expect(document.getElementById("view-workspace")?.hasAttribute("hidden")).toBe(true);
+    expect(document.getElementById("nav-tracker")?.classList.contains("nav-btn--on")).toBe(true);
+    expect(currentView()).toBe("tracker");
     expect(calls.at(-1)).toBe(false);
   });
 

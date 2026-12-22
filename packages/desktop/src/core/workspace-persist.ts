@@ -248,7 +248,10 @@ export type WorkspaceRestoreDeps = {
     openRoom(project: string): string;
     rename(id: string, title: string): void;
     activate(id: string): void;
-    patchTerminal(id: string, patch: { explorerOpen?: boolean; planOpen?: boolean }): void;
+    patchTerminal(
+      id: string,
+      patch: { explorerOpen?: boolean; explorerOpenVertical?: boolean; planOpen?: boolean },
+    ): void;
   };
   /** Opens a terminal through the terminal handlers; undefined on refusal. */
   openTerminal(project: string, cwd: string): string | undefined;
@@ -403,6 +406,9 @@ async function restoreTab(
         ...(tab.terminal?.explorerOpen === undefined
           ? {}
           : { explorerOpen: tab.terminal.explorerOpen }),
+        ...(tab.terminal?.explorerOpenVertical === undefined
+          ? {}
+          : { explorerOpenVertical: tab.terminal.explorerOpenVertical }),
         ...(tab.terminal?.planOpen === undefined ? {} : { planOpen: tab.terminal.planOpen }),
       });
       if (plan.resume !== undefined) {

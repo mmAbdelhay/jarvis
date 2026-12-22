@@ -10,7 +10,7 @@ import type {
   DockerEntry,
   EditorRoot,
 } from "@jarvis/platform";
-import type { AwakeConfig, JarvisConfig } from "../src/config.js";
+import type { AwakeConfig, JarvisConfig, WorkspaceConfig, WorkspaceLayout } from "../src/config.js";
 import type { AwakeStatus } from "../src/keep-awake.js";
 import { latestAwakeStatus, onAwakeStatusChange } from "./keep-awake.js";
 import type { ReviewStatus } from "../src/review-service.js";
@@ -22,8 +22,18 @@ import { latestRemoteStatus, onRemoteStatusChange, withNameInBdi } from "./remot
 import { remoteDeviceClient, remoteWebState, remoteWebUrl } from "../src/remote-web.js";
 import { encodeQr, qrToCanvas } from "./vendor/qr.js";
 import { syncPrayerSettings } from "./prayer.js";
+import {
+  type ProjectTrackerButtons,
+  createProjectTrackerButtons,
+} from "./settings-project-tracker.js";
+import {
+  renderTrackerSettings,
+  type TrackerSettingsOpen,
+  type TrackerSettingsView,
+} from "./settings-tracker.js";
 import { setTerminalFontBase } from "./terminal-font.js";
 import { isTerminalFontSize } from "../src/terminal-font-size.js";
+import { TREE_SCALE_MAX, TREE_SCALE_MIN, TREE_SCALE_STEP } from "../src/tree-scale.js";
 
 // Settings' own route. One in-memory draft, edited in place and re-rendered
 // wholesale on every mutation — every field commits on "change" (blur or
@@ -184,7 +194,13 @@ export function initSettings(): void {
     for (const type of ["change", "click"]) {
       document.addEventListener(type, (event) => {
         const view = document.getElementById("view-settings");
-        if (view === null || (event.target instanceof Node && view.contains(event.target))) {
+        const target = event.target instanceof Node ? event.target : null;
+        // Settings → Tracker writes through its own channels at once and never edits the
+        // draft, so nothing inside it is a jarvis.yaml edit.
+        if (target !== null && document.getElementById("settings-tracker")?.contains(target)) {
+          return;
+        }
+        if (view === null || (target !== null && view.contains(target))) {
           scheduleAutosave();
         }
       });
@@ -251,7 +267,13 @@ export async function openSettings(): Promise<void> {
   // Awaited before the first render so the Enable switch is never drawn
   // enabled and then snapped shut a moment later.
   await refreshOwnerStatus();
+  // Reopening Settings re-reads the tracker (PT reloads each Settings screen on mount); the
+  // first open mounts it inside renderSettings, which reads it already.
+  const trackerWasMounted =
+    trackerView !== undefined && trackerHost === document.getElementById("settings-tracker");
   renderSettings();
+  if (trackerWasMounted) void trackerView?.reload();
+  void projectTrackers?.load();
 
   void loadVoices();
   void loadReviewsStatus();
@@ -282,10 +304,32 @@ function renderSettings(): void {
   renderVoice();
   renderTerminal();
   renderBrowser();
+  renderWorkspaceLayout();
   renderWhisper();
   renderRemote();
   renderReviews();
+  renderTracker();
   renderAwake();
+}
+
+// Tracker (PR Tracker port, Task 10): its own module, mounted once and kept. It writes through
+// the tracker channels at once and never touches `draft`, so renderSettings' wholesale redraws
+// (one per draft edit) must not rebuild it: that would drop a half-filled tracker form. Looked up
+// without `$()`, like Reviews: the test harness lays down Settings without this section.
+let trackerView: TrackerSettingsView | undefined;
+let trackerHost: HTMLElement | undefined;
+
+function renderTracker(): void {
+  const host = document.getElementById("settings-tracker");
+  if (host === null) return;
+  const title = MESSAGES.trackerSettingsUi(PRIMARY_LANGUAGE).title;
+  const heading = document.getElementById("settings-tracker-title");
+  if (heading !== null) heading.textContent = title;
+  const navLink = document.getElementById("settings-nav-tracker");
+  if (navLink !== null) navLink.textContent = title;
+  if (trackerView !== undefined && trackerHost === host) return;
+  trackerHost = host;
+  trackerView = renderTrackerSettings(host, window.jarvis);
 }
 
 function renderTerminal(): void {
@@ -299,6 +343,35 @@ function renderBrowser(): void {
   ($("settings-terminal-links-internal") as HTMLInputElement).checked =
     draft.browser.openTerminalLinksInternally;
   ($("settings-browser-homepage") as HTMLInputElement).value = draft.browser.homePage ?? "";
+}
+
+function renderWorkspaceLayout(): void {
+  if (draft === undefined) return;
+  ($("settings-workspace-layout") as HTMLSelectElement).value = draft.workspace.layout;
+  renderTreeScale(draft.workspace);
+}
+
+function renderTreeScale({ layout, treeScale }: WorkspaceConfig): void {
+  $("settings-tree-scale-row").hidden = layout !== "vertical";
+  const offered = new Set<number>();
+  for (let scale = TREE_SCALE_MIN; scale <= TREE_SCALE_MAX; scale += TREE_SCALE_STEP) {
+    offered.add(scale);
+  }
+  // jarvis.yaml may hold a size between two steps; without an option of its
+  // own the field would show empty.
+  offered.add(treeScale);
+  const select = $("settings-tree-scale") as HTMLSelectElement;
+  select.replaceChildren(
+    ...[...offered]
+      .sort((a, b) => a - b)
+      .map((scale) => {
+        const option = document.createElement("option");
+        option.value = String(scale);
+        option.textContent = MESSAGES.settingsTreeScaleOption(scale, PRIMARY_LANGUAGE);
+        return option;
+      }),
+  );
+  select.value = String(treeScale);
 }
 
 // ---------------------------------------------------------- Keep awake
@@ -1208,8 +1281,22 @@ function addRoutingRule(): void {
 
 // --------------------------------------------------------------- Projects
 
+// The Tracker button on each project row: made on the first draw, from window.jarvis (null per row
+// when the bridge has no tracker API). Its redraw touches only #settings-projects.
+let projectTrackers: ProjectTrackerButtons | undefined;
+
+function openTrackerFor(request: TrackerSettingsOpen): void {
+  document.getElementById("settings-nav-tracker")?.click();
+  void trackerView?.open(request);
+}
+
 function renderProjects(): void {
   if (draft === undefined) return;
+  projectTrackers ??= createProjectTrackerButtons(window.jarvis, {
+    language: PRIMARY_LANGUAGE,
+    onChange: renderProjects,
+    openTracker: openTrackerFor,
+  });
   const container = $("settings-projects");
   container.replaceChildren();
   for (const [name, path] of Object.entries(draft.projects)) {
@@ -1222,12 +1309,11 @@ function renderProjectRow(name: string, path: string): HTMLElement {
   row.className = "settings-row";
   const nameField = fieldInput("name", name, (value) => renameProject(name, value));
   const pathField = fieldPath("path", path, "directory", (value) => updateProject(name, value));
-  row.append(
-    nameField,
-    pathField,
-    spacer(),
-    removeControl(() => removeProject(name)),
-  );
+  const saved = path !== "" && savedBaseline?.projects[name] === path;
+  const tracker = projectTrackers?.button({ name, saved }) ?? null;
+  row.append(nameField, pathField, spacer());
+  if (tracker !== null) row.append(tracker);
+  row.append(removeControl(() => removeProject(name)));
   return row;
 }
 
@@ -3568,6 +3654,12 @@ export async function saveSettings(): Promise<void> {
     status.classList.add("settings-status--error");
   } else {
     savedBaseline = sent;
+    // compose.ts merges a saved config in place, so collab:projects reflects it at once.
+    if (JSON.stringify(sent.projects) !== JSON.stringify(before?.projects)) {
+      // Redrawn first: the rows are now saved, which the Tracker button reads.
+      renderProjects();
+      void projectTrackers?.load();
+    }
     if (
       !wasUndo &&
       before !== undefined &&
@@ -3759,6 +3851,31 @@ function wireStaticFields(): void {
     const value = ($("settings-browser-homepage") as HTMLInputElement).value.trim();
     if (value === "") delete draft.browser.homePage;
     else draft.browser.homePage = value;
+    clearSaveStatus();
+  });
+  const layout = $("settings-workspace-layout") as HTMLSelectElement;
+  $("settings-workspace-layout-label").textContent =
+    MESSAGES.settingsWorkspaceLayout(PRIMARY_LANGUAGE);
+  // Replaced, not appended: initSettings can run again over the same markup.
+  layout.replaceChildren(
+    ...(["horizontal", "vertical"] as const).map((value) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = MESSAGES.settingsWorkspaceLayoutOption(value, PRIMARY_LANGUAGE);
+      return option;
+    }),
+  );
+  layout.addEventListener("change", () => {
+    if (draft === undefined) return;
+    draft.workspace.layout = layout.value as WorkspaceLayout;
+    renderTreeScale(draft.workspace);
+    clearSaveStatus();
+  });
+  $("settings-tree-scale-label").textContent = MESSAGES.settingsTreeScale(PRIMARY_LANGUAGE);
+  $("settings-tree-scale-note").textContent = MESSAGES.settingsTreeScaleNote(PRIMARY_LANGUAGE);
+  $("settings-tree-scale").addEventListener("change", () => {
+    if (draft === undefined) return;
+    draft.workspace.treeScale = Number(($("settings-tree-scale") as HTMLSelectElement).value);
     clearSaveStatus();
   });
   $("settings-speak-greeting").addEventListener("change", () => {

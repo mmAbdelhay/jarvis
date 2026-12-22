@@ -1,6 +1,8 @@
 import { homedir } from "node:os";
+import type { NewTabChoice, NewTabItem } from "./new-tab-menu.js";
 import type { DevToolsDock } from "./browser-host.js";
 import type { HostKey } from "./hosted-keys.js";
+import type { TrayTarget } from "./tray.js";
 import {
   checkAgent,
   gitFailureText,
@@ -34,6 +36,9 @@ import {
 import type { AgentAttachResult } from "./agent-attach.js";
 import type { TaskView } from "./core/collab-tasks.js";
 import type { PointDetail, ShareTargets, TodoSnapshot } from "./todo-service.js";
+import type { UnusedSettingsKey as UnusedTrackerSettingsKey } from "./tracker-ipc.js";
+import type * as Tracker from "@jarvis/core/tracker";
+import type { TrackerActionChange, TrackerAlert } from "./tracker-action-events.js";
 import type { NewPoint, PointPatch } from "@jarvis/platform";
 import type { AgentChatView } from "./agent-chat-doc.js";
 import type { AgentCommandResult, AgentModeResult, AgentStopResult } from "./agent-controls.js";
@@ -268,6 +273,8 @@ export type IpcChannels = {
   "collab:activityUpdate": { unread: number; extra: number };
   // Main → window: a notification was clicked; open that conversation (or person).
   "chat:openTarget": { conv?: string; login?: string; thread?: string };
+  // Main → window: a tray menu item was clicked; open its page.
+  "tray:open": { target: TrayTarget };
   // Main → window: Accept or Decline pressed on an incoming call's notification.
   "call:notificationAction": { call: string; action: "accept" | "decline" };
   // Main → window: the speech model download for captions (whisper-model.ts).
@@ -861,7 +868,10 @@ export type RendererApi = {
   activateTab(id: string): Promise<void>;
   renameTab(id: string, title: string): Promise<void>;
   /** A terminal tab's file sidebar / plan panel opened or closed. */
-  setTabUi(id: string, ui: { explorerOpen?: boolean; planOpen?: boolean }): Promise<void>;
+  setTabUi(
+    id: string,
+    ui: { explorerOpen?: boolean; explorerOpenVertical?: boolean; planOpen?: boolean },
+  ): Promise<void>;
   moveTab(id: string, targetId: string, after: boolean): Promise<void>;
   navigateTab(id: string, input: string): Promise<void>;
   tabBack(id: string): Promise<void>;
@@ -893,6 +903,10 @@ export type RendererApi = {
    *  whether the panel is open. */
   tabMenu(tabId: string, x: number, y: number): Promise<void>;
   onTabRename(cb: (tabId: string) => void): void;
+  /** Pops the "+" menu of tab kinds for `project` at (x, y). What the project
+   *  has is the caller's to say; the choice arrives on onNewTabChosen. */
+  newTabMenu(project: string, items: NewTabItem[], x: number, y: number): Promise<void>;
+  onNewTabChosen(cb: (choice: NewTabChoice) => void): void;
   /** A key a focused native view swallowed that the renderer handles (see hosted-keys.ts). */
   onHostKey(cb: (key: HostKey) => void): void;
   onTabPlans(cb: (tabId: string) => void): void;
@@ -1672,6 +1686,7 @@ export type RendererApi = {
   onCollabAlert(cb: (alert: CollabAlert) => void): void;
   onCollabActivity(cb: (update: { unread: number; extra: number }) => void): void;
   onChatOpen(cb: (target: { conv?: string; login?: string; thread?: string }) => void): void;
+  onTrayOpen(cb: (a: { target: TrayTarget }) => void): void;
   onCallNotificationAction(cb: (a: { call: string; action: "accept" | "decline" }) => void): void;
   onAppFocus(cb: (a: { focused: boolean }) => void): void;
   onSystemClock(cb: (a: { hour12?: boolean }) => void): void;
@@ -1849,6 +1864,253 @@ export type RendererApi = {
   todosShareTargets(input: { pointId: string }): Promise<ShareTargets>;
   /** Something in the todos changed; re-read with todosSnapshot. */
   onTodosChanged(cb: () => void): void;
+  // Tracker (PR Tracker port, Task 9): one channel per TrackerService method (tracker-ipc.ts),
+  // all desktop-only (D10). Each answers PT's TrackerResult: a failure is data (kind, message,
+  // what it names), never a rejection. No answer carries a token (tracker-ipc.test.ts).
+  trackerGetSettings(): Promise<Tracker.TrackerResult<Tracker.AppSettings>>;
+  /**
+   * Only the keys given change; the saved settings come back. theme, startAtLogin, mcpEnabled and
+   * mcpPort are refused (`validation`): nothing in Jarvis acts on them in P1.
+   */
+  trackerUpdateSettings(
+    partial: Partial<Omit<Tracker.AppSettings, UnusedTrackerSettingsKey>>,
+  ): Promise<Tracker.TrackerResult<Tracker.AppSettings>>;
+  trackerListAccountProfiles(): Promise<Tracker.TrackerResult<Tracker.AccountProfile[]>>;
+  trackerFindAccountProfile(label: string): Promise<Tracker.TrackerResult<Tracker.AccountProfile>>;
+  trackerAddAccountProfile(
+    input: Tracker.AccountProfileInput,
+  ): Promise<Tracker.TrackerResult<Tracker.AccountProfile>>;
+  trackerUpdateAccountProfile(
+    id: string,
+    changes: Tracker.AccountProfileUpdate,
+  ): Promise<Tracker.TrackerResult<Tracker.AccountProfile>>;
+  trackerRemoveAccountProfile(id: string): Promise<Tracker.TrackerResult<void>>;
+  /** The github.com accounts `gh` is logged in to; never a token. */
+  trackerListGhAccounts(): Promise<Tracker.TrackerResult<Tracker.GhAccount[]>>;
+  /** Stores a pasted token in secrets.json; nothing comes back, and errors never echo it. */
+  trackerSetProfileToken(id: string, token: string): Promise<Tracker.TrackerResult<void>>;
+  trackerClearProfileToken(id: string): Promise<Tracker.TrackerResult<void>>;
+  trackerHasProfileToken(id: string): Promise<Tracker.TrackerResult<boolean>>;
+  /** Runs the account check; a failed check (no gh, no SSH key, …) is a value with its fix hint. */
+  trackerCheckRepositoryAccess(
+    id: string,
+  ): Promise<Tracker.TrackerResult<Tracker.RepositoryAccessCheck>>;
+  trackerGetRepositoryAccessCheck(
+    id: string,
+  ): Promise<Tracker.TrackerResult<Tracker.RepositoryAccessCheck | undefined>>;
+  trackerDisableRepository(id: string): Promise<Tracker.TrackerResult<Tracker.Repository>>;
+  trackerListRepositories(): Promise<Tracker.TrackerResult<Tracker.Repository[]>>;
+  /** By `owner/name` or label. */
+  trackerFindRepository(reference: string): Promise<Tracker.TrackerResult<Tracker.Repository>>;
+  trackerAddRepository(
+    input: Tracker.RepositoryInput,
+  ): Promise<Tracker.TrackerResult<Tracker.Repository>>;
+  trackerUpdateRepository(
+    id: string,
+    changes: Tracker.RepositoryUpdate,
+  ): Promise<Tracker.TrackerResult<Tracker.RepositoryUpdateResult>>;
+  trackerSetRepositoryEnvironments(
+    id: string,
+    mapping: Tracker.RepoEnvironmentBranch[],
+  ): Promise<Tracker.TrackerResult<Tracker.Repository>>;
+  trackerRemoveRepository(id: string): Promise<Tracker.TrackerResult<void>>;
+  trackerGetMirrorStatus(
+    id: string,
+  ): Promise<Tracker.TrackerResult<Tracker.RepositoryMirrorStatus | undefined>>;
+  trackerListRepositoryBranches(
+    id: string,
+  ): Promise<Tracker.TrackerResult<Tracker.RepositoryBranch[]>>;
+  trackerGetSyncStatus(id: string): Promise<Tracker.TrackerResult<Tracker.RepositorySyncOverview>>;
+  /** Every repo of every workspace, for the top bar. */
+  trackerGetAllSyncStatus(): Promise<Tracker.TrackerResult<Tracker.RepositorySyncOverview[]>>;
+  trackerListPullRequests(
+    id: string,
+    filter?: Tracker.PullRequestFilter,
+  ): Promise<Tracker.TrackerResult<Tracker.PullRequest[]>>;
+  trackerListWorkspaces(): Promise<Tracker.TrackerResult<Tracker.Workspace[]>>;
+  trackerGetDefaultWorkspaceId(): Promise<Tracker.TrackerResult<string>>;
+  trackerCreateWorkspace(name: string): Promise<Tracker.TrackerResult<Tracker.Workspace>>;
+  trackerRenameWorkspace(
+    id: string,
+    name: string,
+  ): Promise<Tracker.TrackerResult<Tracker.Workspace>>;
+  trackerGetWorkspaceContents(
+    id: string,
+  ): Promise<Tracker.TrackerResult<Tracker.WorkspaceContents>>;
+  trackerDeleteWorkspace(id: string): Promise<Tracker.TrackerResult<void>>;
+  trackerLinkWorkspaceProject(
+    id: string,
+    projectKey: string | null,
+  ): Promise<Tracker.TrackerResult<Tracker.Workspace>>;
+  trackerSetUpProjectTracker(
+    input: Tracker.ProjectTrackerSetUpInput,
+  ): Promise<Tracker.TrackerResult<Tracker.ProjectTrackerSetUp>>;
+  trackerResolveWorkspace(
+    scope?: Tracker.WorkspaceReadScope,
+  ): Promise<Tracker.TrackerResult<Tracker.Workspace>>;
+  trackerListEnvironments(
+    workspaceId?: string,
+  ): Promise<Tracker.TrackerResult<Tracker.Environment[]>>;
+  trackerUpdateEnvironments(
+    list: Tracker.Environment[],
+    workspaceId?: string,
+  ): Promise<Tracker.TrackerResult<Tracker.Environment[]>>;
+  trackerRenameEnvironment(
+    from: string,
+    to: string,
+    workspaceId?: string,
+  ): Promise<Tracker.TrackerResult<Tracker.Environment[]>>;
+  // P2: change identity, features, the matrix and its status reads, and the organise writes.
+  // Optional arguments may be left out or null (null is "not given", as over the jarvisd socket).
+  trackerListTrackedBranches(
+    id: string,
+    options?: { includeDeleted?: boolean },
+  ): Promise<Tracker.TrackerResult<Tracker.TrackedBranch[]>>;
+  /** A tracked branch's own commits since its fork point; from the mirror, no network. */
+  trackerGetChangeSet(
+    id: string,
+    branch: string,
+  ): Promise<Tracker.TrackerResult<Tracker.ChangeSet>>;
+  /** Which of a branch's change-set commits reached `environment`, and how each matched. */
+  trackerGetBranchPresence(
+    id: string,
+    branch: string,
+    environment: string,
+  ): Promise<Tracker.TrackerResult<Tracker.BranchPresence>>;
+  trackerGetChangeSetWithPresence(
+    id: string,
+    branch: string,
+    environment: string,
+  ): Promise<Tracker.TrackerResult<Tracker.ChangeSetWithPresence>>;
+  trackerListFeatures(
+    filter?: Tracker.FeatureFilter,
+  ): Promise<Tracker.TrackerResult<Tracker.FeatureSummary[]>>;
+  /** By id, `repo:branch`, a PR or a branch name. */
+  trackerGetFeature(reference: string): Promise<Tracker.TrackerResult<Tracker.FeatureDetail>>;
+  trackerFindFeature(
+    reference: string,
+    scope?: Tracker.WorkspaceScope,
+  ): Promise<Tracker.TrackerResult<Tracker.FeatureLookup>>;
+  trackerGetFeatureWorkspace(reference: string): Promise<Tracker.TrackerResult<Tracker.Workspace>>;
+  trackerListUnassigned(
+    scope?: Tracker.WorkspaceScope,
+  ): Promise<Tracker.TrackerResult<Tracker.UnassignedBranch[]>>;
+  trackerListSuggestions(
+    filter?: Tracker.SuggestionListFilter,
+  ): Promise<Tracker.TrackerResult<Tracker.OpenSuggestion[]>>;
+  trackerCreateFeature(
+    input: Tracker.FeatureInput,
+  ): Promise<Tracker.TrackerResult<Tracker.FeatureSummary>>;
+  trackerUpdateFeature(
+    reference: string,
+    edit: Tracker.FeatureEdit,
+  ): Promise<Tracker.TrackerResult<Tracker.Feature>>;
+  /** Links `repo:branch` to a feature as main, env-copy or stack. */
+  trackerLink(
+    member: string,
+    feature: string,
+    role: Tracker.MemberRole,
+    options?: Tracker.MemberLinkOptions,
+  ): Promise<Tracker.TrackerResult<Tracker.FeatureMember>>;
+  trackerUnlink(
+    member: string,
+    feature: string,
+  ): Promise<Tracker.TrackerResult<Tracker.UnlinkResult>>;
+  trackerAcceptSuggestion(id: number): Promise<Tracker.TrackerResult<Tracker.AcceptedSuggestion>>;
+  trackerDismissSuggestion(id: number): Promise<Tracker.TrackerResult<Tracker.GroupingSuggestion>>;
+  trackerArchiveFeature(reference: string): Promise<Tracker.TrackerResult<Tracker.Feature>>;
+  /** Runs status when the kept one is stale (git reads, no network). */
+  trackerGetMatrix(
+    filter?: Tracker.MatrixFilter,
+  ): Promise<Tracker.TrackerResult<Tracker.MatrixRow[]>>;
+  /** The last launch's matrix, shown at once; null before any status run was kept. */
+  trackerGetMatrixSnapshot(
+    filter?: Tracker.MatrixFilter,
+  ): Promise<Tracker.TrackerResult<Tracker.MatrixSnapshot | null>>;
+  trackerGetFeatureStatus(
+    reference: string,
+  ): Promise<Tracker.TrackerResult<Tracker.FeatureStatusReport>>;
+  trackerListNeedsAttention(
+    scope?: Tracker.WorkspaceScope,
+  ): Promise<Tracker.TrackerResult<Tracker.NeedsAttentionItem[]>>;
+  /** Per workspace, for the rail's badges. */
+  trackerCountNeedsAttention(): Promise<Tracker.TrackerResult<Tracker.WorkspaceAttentionCount[]>>;
+  trackerListCleanup(
+    filter?: Tracker.CleanupFilter,
+  ): Promise<Tracker.TrackerResult<Tracker.CleanupItem[]>>;
+  trackerCompareEnvironments(
+    environmentA: string,
+    environmentB: string,
+    filter?: Tracker.EnvironmentComparisonFilter,
+  ): Promise<Tracker.TrackerResult<Tracker.EnvironmentComparison>>;
+  trackerSetHold(
+    reference: string,
+    environment: string,
+    note?: string,
+  ): Promise<Tracker.TrackerResult<Tracker.Feature>>;
+  trackerReleaseHold(
+    reference: string,
+    environment: string,
+  ): Promise<Tracker.TrackerResult<Tracker.HoldReleaseResult>>;
+  // P4 (PT's 017–021 channels): always as the user; approve, confirm and delete are desktop-only
+  // like every tracker channel (D10).
+  /** Newest first; `state` keeps only that state (the approval queue). */
+  trackerListActions(state?: Tracker.ActionState): Promise<Tracker.TrackerResult<Tracker.Action[]>>;
+  trackerGetAction(actionId: string): Promise<Tracker.TrackerResult<Tracker.Action>>;
+  trackerGetPlan(planId: string): Promise<Tracker.TrackerResult<Tracker.ActionPlan>>;
+  /** Plans only: nothing runs until trackerConfirmPlan. */
+  trackerPlanAction(
+    kind: string,
+    target?: Tracker.ActionTarget,
+  ): Promise<Tracker.TrackerResult<Tracker.ActionPlan>>;
+  /** The user's own confirmation; `count` is the branches typed, for a delete plan. */
+  trackerConfirmPlan(
+    planId: string,
+    count?: number,
+  ): Promise<Tracker.TrackerResult<Tracker.Action>>;
+  trackerApproveAction(actionId: string): Promise<Tracker.TrackerResult<Tracker.Action>>;
+  trackerOverrideGuard(actionId: string): Promise<Tracker.TrackerResult<Tracker.Action>>;
+  trackerRejectAction(actionId: string): Promise<Tracker.TrackerResult<Tracker.Action>>;
+  /** An action's conflicts, or every open one; no worktree path. */
+  trackerListActionConflicts(
+    actionId?: string,
+  ): Promise<Tracker.TrackerResult<Tracker.ActionConflictSummary[]>>;
+  /** As trackerListActionConflicts, with each open conflict's worktree path. */
+  trackerListConflictDetails(
+    actionId?: string,
+  ): Promise<Tracker.TrackerResult<Tracker.ActionConflictDetails[]>>;
+  trackerAbortConflict(
+    actionId: string,
+    repositoryId?: string,
+  ): Promise<Tracker.TrackerResult<Tracker.Action>>;
+  /** Oldest first; `since` (ISO 8601) keeps entries at or after it. */
+  trackerListActivity(since?: string): Promise<Tracker.TrackerResult<Tracker.ActivityEntry[]>>;
+  trackerGetApprovalOverrides(): Promise<Tracker.TrackerResult<Tracker.ApprovalOverrides>>;
+  /** Sets each listed override, or clears it with null. */
+  trackerUpdateApprovalOverrides(
+    update: Tracker.ApprovalOverridesUpdate,
+  ): Promise<Tracker.TrackerResult<Tracker.ApprovalOverrides>>;
+  trackerCheckBranchDeletions(
+    repository: string,
+  ): Promise<Tracker.TrackerResult<Tracker.BranchDeletionCheck[]>>;
+  trackerListDeletedBranches(
+    repository?: string,
+  ): Promise<Tracker.TrackerResult<Tracker.DeletedBranch[]>>;
+  /**
+   * The action a Tracker notification click left for this window, taken once (null when none):
+   * main's own state, not the core's, so a click before the window listened isn't lost.
+   */
+  trackerTakeOpenApproval(): Promise<string | null>;
+  /** The Refresh button: a sync cycle now, or the running one joined. */
+  trackerRefresh(): Promise<Tracker.TrackerResult<Tracker.RefreshResult>>;
+  /** Something in the Tracker changed (a write, a sync cycle); re-read what is shown. */
+  onTrackerChanged(cb: () => void): void;
+  /** P4: an action's stored change (its id and new state); re-read the queue and conflicts. */
+  onTrackerActionChanged(cb: (change: TrackerActionChange) => void): void;
+  /** P4: an action event that needs the user; main shows it natively, the window needs nothing. */
+  onTrackerAlert(cb: (alert: TrackerAlert) => void): void;
+  /** P4: a Tracker notification was clicked: open Approvals on that action (take it first). */
+  onTrackerOpenApproval(cb: (actionId: string) => void): void;
   /** Keep awake (Task 18): whether Jarvis holds the screen and machine
    *  awake now, and why. */
   awakeStatus(): Promise<AwakeStatus>;

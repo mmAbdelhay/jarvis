@@ -46,6 +46,9 @@ the service and leaves the running daemon as it is. If the running daemon
 can't be attached, because it is from another build, the app asks whether to
 stop it and **Run inside the app this time**, or **Quit**.
 
+The [tray icon](tray.md) belongs to the window: with the window closed there is
+no icon and no desktop notification, though the daemon keeps working.
+
 Jarvis runs one window per user. Opening it again, from the Dock, a launcher
 or a shortcut, brings the open window forward instead of starting a second
 copy.

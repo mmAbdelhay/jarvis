@@ -1,4 +1,11 @@
-# Installation
+---
+title: Installation (from source)
+description: Prerequisites, optional tools, Windows notes and launcher setup for running Jarvis from a source checkout.
+---
+
+# Installation (from source)
+
+This page is the reference for running Jarvis from a source checkout: what it needs to start, which optional tools unlock what, and how to verify the install. It is for developers and for Windows users, who have no download. If you installed a release build, start at [Install](../start/install.md) instead.
 
 ## What Jarvis needs to start
 
@@ -30,17 +37,11 @@ with install scripts disabled deliberately (see the comment in
 node-pty unbuilt. It performs exactly those two steps, is idempotent, and
 should be re-run after every `pnpm install`.
 
-The first run reads `~/.config/jarvis/jarvis.yaml`. **There must be one**: with
-no config file Jarvis shows "Jarvis failed to start" and quits, because a
-sensible default for "which agent runs your code" does not exist. The smallest
-file that works declares one agent and an empty brain — see
-**[SETUP.md](../../SETUP.md)** for it, and [configuration](configuration.md)
-for everything else.
+On first launch Jarvis writes `~/.config/jarvis/jarvis.yaml` with one agent and an empty brain if there is none, so you do not write a config file first. See [configuration](configuration.md) for every key.
 
 ## Jarvis installs these for you
 
-On its first run — and on any launch where the agent CLI is missing — Jarvis
-shows a setup screen listing every tool below, what each one unlocks, and
+On its first run Jarvis opens the [welcome wizard](../start/install.md#the-welcome-wizard), which installs the tools below that it can. Later, **Settings → Tools…** lists every tool below, what each one unlocks, and
 whether this machine has it. Tick what you want and press install.
 
 Two things it will not do. It never installs anything until you press the
@@ -88,7 +89,7 @@ PSReadLine's history rather than a shell's history file.
 belongs to the shell. Ctrl+Shift+P for the palette, Ctrl+Shift+D to split.
 
 **Voice.** Replies speak through Windows' own System.Speech voices with
-nothing installed; Piper is better and the setup screen installs it. An Arabic
+nothing installed; Piper is better and the wizard or Settings installs it. An Arabic
 voice is a language pack: Settings → Time & language → Speech. Recording needs
 ffmpeg, and records from the first DirectShow capture device ffmpeg lists.
 
@@ -217,3 +218,7 @@ pnpm typecheck
 A green suite says the code is sound; it says nothing about whether the
 external tools above are present. Those show up the first time you click the
 tab that needs one.
+
+## Next
+
+[Your first 30 minutes](../start/first-30-minutes.md).

@@ -150,6 +150,8 @@ import {
 } from "./collab-network-settings.js";
 import { createReviewService } from "../review-service.js";
 import { openTodoService } from "../todo-service.js";
+import { openTrackerService } from "../tracker-service.js";
+import { createTrackerActionEvents } from "../tracker-action-events.js";
 import {
   createKeepAwake,
   IDLE_TIME_COMMAND,
@@ -524,6 +526,12 @@ export type Core = {
   /** Writes `daemon.enabled` through the core's own serialized config
    *  writer — the Settings toggle's write, in whichever core is live. */
   setDaemonEnabled(enabled: boolean): Promise<void>;
+  /** Task 23's turn-on, before jarvisd's core opens the Tracker's store:
+   *  this core's Tracker stops taking actions and waits (bounded) for the
+   *  running ones, which jarvisd would otherwise fail at its open. */
+  pauseTrackerActions(): Promise<void>;
+  /** The turn-on failed: this core's Tracker takes actions again. */
+  resumeTrackerActions(): void;
   /** The greeting, the startup health line and the capacity report —
    *  once the window has loaded. */
   announceStartup(): Promise<void>;
@@ -1517,6 +1525,14 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // session's state wins over its history row.
     sessions: () => [...mergedSessions(), ...sessionStore.history()],
   });
+  // Tracker: ~/.config/jarvis/tracker/ (tracker.db, mirrors, secrets.json).
+  // Like Todos, a store that won't open leaves the Tracker unavailable and
+  // the core starting. Its sync scheduler runs here, so jarvisd keeps
+  // syncing with no window; idle until the first repo exists (D8). Like the
+  // Reviews poller, it runs in whichever core is live: only one is, bar the
+  // seconds of a hand-over to jarvisd, where WAL and the busy timeout cover
+  // the two stores and the leaving core's shutdown stops its scheduler.
+  const tracker = await openTrackerService({ platform, home: homedir() });
   const reviewStore = createReviewStore(join(homedir(), ".config/jarvis/reviews.json"));
   const reviews = createReviewService({
     shells,
@@ -2074,6 +2090,19 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // are cleared by reviews.dispose() at shutdown.
   reviews.onChanged((prKey) => broadcast.send("reviews:changed", prKey));
   todos.onChanged(() => broadcast.send("todos:changed", null));
+  tracker.onChanged(() => broadcast.send("tracker:changed", null));
+  // Tracker P4 (D13): each action's stored change reaches the window (tracker:actionChanged), and
+  // each event that needs the user (an approval request, a run finished, failed or stopped on a
+  // conflict) is a desktop notification: local to the attached app, which shows it natively
+  // (main's tracker-alerts.ts, like collab:alert). Not the phone notifier: a push kind would touch
+  // @jarvis/wire's PUSH_KINDS and the mobile app, and the Tracker is desktop-only (D10).
+  const trackerActions = createTrackerActionEvents({
+    service: tracker.service,
+    changed: (change) => broadcast.send("tracker:actionChanged", change),
+    alert: (alert) => broadcast.local("tracker:alert", alert),
+    onError: (error) => console.error(`tracker: action alert failed: ${errorMessage(error)}`),
+  });
+  tracker.onActionEvent((event) => trackerActions.handle(event));
   reviews.onNotify((event) => notifier.review(event));
 
   // Keep awake (Task 18): the core decides when the machine must stay
@@ -2325,6 +2354,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // (bounded) by shutdown() like the shells.
   let tabNamesStopped: Promise<void> = Promise.resolve();
   let ghStopped: Promise<void> = Promise.resolve();
+  // The Tracker's running sync cycle, then its store's close; awaited (bounded) the same way.
+  let trackerStopped: Promise<void> = Promise.resolve();
   // Set by shutdown({ processExiting: false }): the app's own core stopping
   // while the process lives on, its tabs handed to the daemon.
   let handingOver = false;
@@ -2407,6 +2438,14 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     safely("session importer", () => sessionImporter.stop());
     // The review poller's timer and the delivery timers.
     safely("reviews", () => reviews.dispose());
+    // Nothing more reaches the window or a notification about actions, then the
+    // Tracker refuses new actions, the sync scheduler stops (a running cycle is
+    // aborted between steps and waited for) beside the running actions, and
+    // tracker.db closes. dispose() never rejects.
+    safely("tracker actions", () => trackerActions.dispose());
+    safely("tracker", () => {
+      trackerStopped = tracker.dispose();
+    });
     safely("todos", () => todos.dispose());
     // Releases the stay-awake and the fallback's timers.
     safely("keep awake", () => awake.dispose());
@@ -4525,6 +4564,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     openExternal: (url) => host.openExternal(url),
     reviews,
     todos,
+    tracker,
     awake,
     tailnetPeers,
     claudeView,
@@ -4538,7 +4578,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     },
     office: {
       read: () => officeWatcher.read(),
-      setViewing: (keys) => officeViewing.set(keys),
+      setViewing: (keys) => {
+        officeViewing.set(keys);
+        officeWatcher.viewingChanged();
+      },
       screen: (target) => officeScreen.read(target),
     },
     attachUpload: paneAttach,
@@ -5008,6 +5051,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       tailnetGuard.start();
     },
     reapplyRemote: () => applyFromDisk(),
+    pauseTrackerActions: () => tracker.pauseActions(),
+    resumeTrackerActions: () => tracker.resumeActions(),
     setDaemonEnabled: async (enabled) => {
       await writeConfig({ daemonEnabled: enabled });
     },
@@ -5021,14 +5066,17 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       await uploadsStopped;
       // Bounded: a shell (or gh child) that ignores its kill must not hold
       // the daemon's exit. Until they exit, their cwds stay open (on
-      // Windows, locked); the tab namer's in-flight check is awaited too.
+      // Windows, locked); the tab namer's in-flight check and the Tracker's
+      // sync cycle and store close are awaited too.
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, SHELL_EXIT_WAIT_MS);
         timer.unref();
-        void Promise.allSettled([shellsStopped, tabNamesStopped, ghStopped]).then(() => {
-          clearTimeout(timer);
-          resolve();
-        });
+        void Promise.allSettled([shellsStopped, tabNamesStopped, ghStopped, trackerStopped]).then(
+          () => {
+            clearTimeout(timer);
+            resolve();
+          },
+        );
       });
       // Last: sessions killed above still persist their ended rows first.
       // The store ignores any write that lands after this.

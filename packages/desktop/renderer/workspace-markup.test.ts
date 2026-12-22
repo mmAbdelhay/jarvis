@@ -19,6 +19,11 @@ describe("workspace markup", () => {
 
   it.each([
     "workspace-project",
+    "workspace-head",
+    "workspace-column",
+    "workspace-column-head",
+    "workspace-column-foot",
+    "workspace-tree",
     "workspace-tabs",
     "workspace-new-tab",
     "workspace-back",
@@ -228,5 +233,100 @@ describe("bookmarks sidebar layout", () => {
   // use for it than the bar did.
   it("carries no domain line", () => {
     expect(css).not.toContain(".workspace-bookmark-domain");
+  });
+});
+
+describe("vertical layout", () => {
+  it("puts the column first in the view, hidden by default", () => {
+    expect(html).toMatch(
+      /id="view-workspace"[^>]*>\s*(<!--[\s\S]*?-->\s*)?<div id="workspace-column"[^>]*hidden/,
+    );
+  });
+
+  it("turns the view into a row beside the column", () => {
+    expect(css).toMatch(/\.main--workspace--vertical \{[^}]*flex-direction:\s*row/);
+    expect(css).toMatch(
+      /\.workspace-column \{[^}]*flex:\s*0 0 var\(--workspace-column-width, 240px\)/,
+    );
+    // However narrow the window, half of it stays with the tab.
+    expect(css).toMatch(/\.workspace-column \{[^}]*max-width:\s*50%/);
+    expect(css).toMatch(
+      /\.workspace-column--strip \{[^}]*flex-basis:\s*calc\(44px \* var\(--tree-scale\)\)/,
+    );
+  });
+
+  it("draws the switcher's arrow itself, at the column's size and past any name", () => {
+    expect(css).toMatch(/\.workspace-column \.workspace-project \{[^}]*appearance:\s*none/);
+    expect(css).toMatch(
+      /\.workspace-column-head::after \{[^}]*inset-inline-end:[^}]*pointer-events:\s*none/,
+    );
+  });
+
+  it("scales every size in the column, and nothing outside it", () => {
+    const from = css.indexOf("\n.workspace-column {");
+    const to = css.indexOf("@keyframes workspace-tree-spin");
+    expect(from).toBeGreaterThan(-1);
+    expect(to).toBeGreaterThan(from);
+    const unscaled = css
+      .slice(from, to)
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/calc\((-?\d+px|var\(--s\d\)) \* var\(--tree-scale\)\)/g, "")
+      // What stays as it is: focus outlines, hairlines, the least a thick line
+      // may be, and the width, which workspace-column.ts works out.
+      .replace(/outline(-offset)?: [^;]*;/g, "")
+      .replace(/max\(2px, /g, "")
+      .replace("var(--workspace-column-width, 240px)", "")
+      .replace(/\b1px solid/g, "");
+    expect(unscaled.match(/[^;{]*(\d+px|var\(--s\d\))[^;}]*/g) ?? []).toEqual([]);
+    expect(css.slice(0, from) + css.slice(to)).not.toContain("--tree-scale");
+  });
+
+  // Both set `display`, which beats the UA's own [hidden] rule.
+  it.each([
+    ".workspace-column",
+    ".workspace-column-head",
+    ".workspace-column-foot",
+    ".workspace-column-strip",
+    ".workspace-head",
+    ".workspace-tree-row",
+  ])("lets %s be hidden", (selector) => {
+    expect(css).toContain(`${selector}[hidden] { display: none; }`);
+  });
+
+  it("spins the working ring only when motion is welcome", () => {
+    const at = css.indexOf("animation: workspace-tree-spin");
+    expect(at).toBeGreaterThan(-1);
+    expect(css.indexOf("animation: workspace-tree-spin", at + 1)).toBe(-1);
+    const media = css.lastIndexOf("@media", at);
+    expect(css.slice(media, at)).toMatch(/^@media \(prefers-reduced-motion: no-preference\)/);
+    expect(css.slice(media, at)).not.toContain("\n}");
+  });
+
+  // Terminal tabs always count as loading, so theirs would pulse for ever.
+  it("keeps a loading tab's label still and at full strength in the column", () => {
+    const rule =
+      ".workspace-tree .workspace-tab--loading .workspace-tab-title { animation: none; opacity: 1; }";
+    // At the start of a line: in no media query, so it holds with reduced
+    // motion too, where the strip's own rule dims the label.
+    expect(css).toContain(`\n${rule}\n`);
+    expect(css).toContain(
+      "\n.workspace-tab--loading .workspace-tab-title { animation: workspace-tab-loading-pulse",
+    );
+    expect(css).toContain(
+      "\n  .workspace-tab--loading .workspace-tab-title { animation: none; opacity: 0.7; }",
+    );
+  });
+
+  it("marks the selected project with more than a text colour", () => {
+    expect(css).toMatch(/\.workspace-tree-row--project-on \{[^}]*border-inline-start-color/);
+  });
+
+  it("marks the selected project's badge with a bar, not only a colour", () => {
+    expect(css).toMatch(/\.workspace-column-badge\[aria-current="true"\]::before \{/);
+  });
+
+  it("cuts long names short and never the +", () => {
+    expect(css).toMatch(/\.workspace-tree-name \{[^}]*text-overflow:\s*ellipsis/);
+    expect(css).toMatch(/\.workspace-tree-add \{[^}]*flex:\s*none/);
   });
 });

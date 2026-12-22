@@ -8,6 +8,24 @@ import { errorMessage, isWayland, MESSAGES } from "./messages.js";
 // strings beside @jarvis/core's bilingual MESSAGES table — every string a
 // person can see or hear must survive Arabic.
 describe("MESSAGES", () => {
+  it("says the tray's counts in both languages", () => {
+    const en = MESSAGES.tray("en");
+    const ar = MESSAGES.tray("ar");
+    expect(en.agents(2, 1)).toBe("2 working, 1 waiting for you");
+    expect(en.agents(2, 0)).toBe("2 working");
+    expect(en.agents(0, 1)).toBe("1 waiting for you");
+    expect(en.unread(99)).toBe("99 unread");
+    expect(en.unread(100)).toBe("99+ unread");
+    expect(en.tooltip(0)).toBe("Jarvis");
+    expect(en.tooltip(3)).toBe("Jarvis: 3 unread");
+    for (const key of ["open", "setStatus", "outOfOffice", "settings", "quit"] as const) {
+      expect(ar[key]).not.toBe(en[key]);
+      expect(ar[key]).toMatch(/[\u0600-\u06ff]/);
+    }
+    expect(ar.agents(2, 1)).toMatch(/2.*1/);
+    expect(ar.unread(100)).toContain("99+");
+  });
+
   it("localises settings-save, menu, block, and every prayer string", () => {
     const unary = [
       MESSAGES.settingsSavedLive,
@@ -64,6 +82,7 @@ describe("MESSAGES", () => {
       MESSAGES.officePreviewScreen,
       MESSAGES.unknownAgent,
       MESSAGES.cannotEditLiveSessionState,
+      MESSAGES.trackerUnavailable,
     ];
     for (const message of unary) expect(message("ar")).not.toBe(message("en"));
     expect(MESSAGES.officeHandTitle("x", "ar")).not.toBe(MESSAGES.officeHandTitle("x", "en"));
@@ -1140,5 +1159,666 @@ describe("shared task strings", () => {
     expect(MESSAGES.taskUi("fromLogin", "en", "gaber")).toBe("from @gaber");
     expect(MESSAGES.taskUi("waitingOnMe", "ar")).not.toBe("");
     expect(MESSAGES.taskShareRefusal("unreachable", "en")).toMatch(/reach/);
+  });
+});
+
+// Settings → Tracker (renderer/settings-tracker.ts): every entry of the table, plain or filled
+// in, has both lanes and they differ — except the few that are only names (`gh: <state>`) or a
+// join of what the caller passes.
+describe("trackerSettingsUi", () => {
+  const SAMPLES: Record<string, unknown[]> = {
+    partTitle: ["profiles"],
+    loading: ["repositories"],
+    loadFailed: ["environments"],
+    reloadFailed: ["workspaces"],
+    cardTitle: ["sync"],
+    cardDescription: ["thresholds"],
+    cardSaved: ["kinds"],
+    fieldLabel: ["syncIntervalMinutes"],
+    fieldHint: ["firstSyncWindowDays"],
+    settingName: ["doneAfterDays"],
+    changedSince: [["x"]],
+    kindName: ["bug"],
+    prefixesLegend: ["hotfix"],
+    prefixesHint: ["feature"],
+    tokenSourceName: ["keychain"],
+    tokenSourceHint: ["gh"],
+    removeProfileBody: ["work", "octo", ["backend"]],
+    profileField: ["commitEmail"],
+    repositoryField: ["remoteUrl"],
+    checkPart: ["ssh"],
+    renamedTo: ["acme/api", { members: 3, manualMembers: 1, unlinks: 2, dismissedSuggestions: 11 }],
+    switchedOffBecause: ["profile"],
+    removeEnvironmentBody: ["uat", [{ repository: "backend", branch: "staging" }]],
+    cantDelete: ["Shop", { kind: "repositories", count: 2 }],
+    projectRemoved: ["api"],
+    cantDeleteReason: [{ kind: "repositories", count: 2 }],
+    linked: ["api"],
+    unlinked: ["api"],
+    deleteWorkspaceBody: ["Shop", 2],
+    movedTo: ["dev", 2, 3],
+    approvalOption: ["self"],
+    approvalMode: ["user"],
+    overrideKindName: ["delete-branches"],
+    overrideKindHint: ["rebase-stack-child"],
+  };
+  const SAME_IN_BOTH = new Set(["listItem", "ghState"]);
+  const en = MESSAGES.trackerSettingsUi("en") as Record<string, unknown>;
+  const ar = MESSAGES.trackerSettingsUi("ar") as Record<string, unknown>;
+
+  it.each(Object.keys(en))("%s has a distinct Arabic and English form", (key) => {
+    const read = (table: Record<string, unknown>): string => {
+      const entry = table[key];
+      const value =
+        typeof entry === "function"
+          ? (entry as (...args: unknown[]) => unknown)(...(SAMPLES[key] ?? ["x", "y", "z"]))
+          : entry;
+      if (Array.isArray(value)) return value.join(" ");
+      return typeof value === "object" && value !== null ? JSON.stringify(value) : String(value);
+    };
+    expect(read(en)).not.toBe("");
+    expect(read(ar)).not.toBe("");
+    if (!SAME_IN_BOTH.has(key)) expect(read(ar)).not.toBe(read(en));
+  });
+
+  // The Tracker UI says "project" and "tracker", never "workspace". Core's own error wording
+  // (`noEntityMatches`' entity table) is not one of these tables, so it keeps its word.
+  it("no Tracker UI string says 'workspace' in English", () => {
+    const flatten = (table: Record<string, unknown>, samples: Record<string, unknown[]>) =>
+      Object.entries(table).map(([key, entry]): [string, string] => {
+        const call = (args: unknown[]): unknown =>
+          typeof entry === "function" ? (entry as (...a: unknown[]) => unknown)(...args) : entry;
+        let value: unknown;
+        try {
+          value = call(samples[key] ?? ["x", "y", "z"]);
+        } catch {
+          // A helper that wants a list (not a string) as its first argument.
+          value = call([["x"], ["x"], ["x"]]);
+        }
+        return [key, typeof value === "object" ? JSON.stringify(value) : String(value)];
+      });
+    const settings = flatten(MESSAGES.trackerSettingsUi("en") as Record<string, unknown>, {
+      ...SAMPLES,
+      reloadFailed: ["environments"],
+    });
+    const route = flatten(MESSAGES.trackerRouteUi("en") as Record<string, unknown>, {
+      section: ["compare"],
+      stepTitle: ["connection"],
+      stepDescription: ["environments"],
+      failedSummary: [3, 5],
+      featureTitle: ["F-0042"],
+    });
+    const feature = flatten(MESSAGES.trackerFeatureScreenUi("en") as Record<string, unknown>, {});
+    // Allow-listed: none. (`noEntityMatches("workspace")` is a core token in, not a table value.)
+    const offenders = [...settings, ...route, ...feature]
+      .filter(([, text]) => /workspace/i.test(text))
+      .map(([key]) => key);
+    expect(offenders).toEqual([]);
+  });
+
+  it("writes positions and numbered names in Arabic digits, as the counted strings do", () => {
+    const T = MESSAGES.trackerSettingsUi("ar");
+    expect(T.movedTo("dev", 2, 3)).toContain("٢");
+    expect(T.movedTo("dev", 2, 3)).toContain("٣");
+    expect(T.movedTo("dev", 2, 3)).not.toMatch(/[0-9]/);
+    expect(T.labelN(3)).toBe("الوسم ٣");
+    expect(T.listItem("الأنماط", "نمط", 12)).toBe("الأنماط: نمط ١٢");
+    const en = MESSAGES.trackerSettingsUi("en");
+    expect(en.labelN(3)).toBe("Label 3");
+    expect(en.listItem("Patterns", "pattern", 12)).toBe("Patterns: pattern 12");
+  });
+
+  it("gives a zero count in renamedTo its own Arabic form, not a bare ٠", () => {
+    const T = MESSAGES.trackerSettingsUi("ar");
+    const line = T.renamedTo("acme/api", {
+      members: 3,
+      manualMembers: 0,
+      unlinks: 0,
+      dismissedSuggestions: 0,
+    });
+    expect(line).toContain("٣ روابط ميزات");
+    expect(line).toContain("لا فك ربط يدوي");
+    expect(line).toContain("لا اقتراحات مرفوضة");
+    expect(line).not.toMatch(/٠ (حالة|اقتراح)/);
+  });
+
+  it('says "Enter a token" in both languages', () => {
+    expect(MESSAGES.trackerSettingsUi("en").enterToken).toBe("Enter a token");
+    expect(MESSAGES.trackerSettingsUi("ar").enterToken).not.toBe("Enter a token");
+  });
+
+  it("counts Arabic nouns with their dual and plural forms", () => {
+    const T = MESSAGES.trackerSettingsUi("ar");
+    expect(T.deleteWorkspaceBody("Shop", 2)).toContain("ميزتين");
+    expect(T.deleteWorkspaceBody("Shop", 5)).toContain("ميزات");
+    expect(T.cantDelete("Shop", { kind: "repositories", count: 2 })).toContain("مستودعان");
+    expect(T.cantDelete("Shop", { kind: "repositories", count: 1 })).toContain("مستودع واحد");
+    const en = MESSAGES.trackerSettingsUi("en");
+    expect(en.cantDelete("Shop", { kind: "repositories", count: 2 })).toBe(
+      "Shop can't be deleted. It still has 2 repositories: remove them in Settings → Repositories first.",
+    );
+  });
+});
+
+// Settings → Projects Tracker button (renderer/settings-project-tracker.ts): same rule.
+describe("projectTrackerUi", () => {
+  const SAMPLES: Record<string, unknown[]> = {
+    inOther: ["API"],
+    notGithub: ["gitlab.com"],
+    failed: ["x"],
+    addProfileFirst: ["api"],
+  };
+  const en = MESSAGES.projectTrackerUi("en") as Record<string, unknown>;
+  const ar = MESSAGES.projectTrackerUi("ar") as Record<string, unknown>;
+
+  it.each(Object.keys(en))("%s has a distinct Arabic and English form", (key) => {
+    const read = (table: Record<string, unknown>): string => {
+      const entry = table[key];
+      const value =
+        typeof entry === "function"
+          ? (entry as (...args: unknown[]) => unknown)(...(SAMPLES[key] ?? ["x"]))
+          : entry;
+      return String(value);
+    };
+    expect(read(en)).not.toBe("");
+    expect(read(ar)).not.toBe("");
+    expect(read(ar)).not.toBe(read(en));
+  });
+
+  it("isolates names and hosts in Arabic", () => {
+    const T = MESSAGES.projectTrackerUi("ar");
+    expect(T.inOther("API")).toContain("\u2068API\u2069");
+    expect(T.notGithub("gitlab.com")).toContain("\u2068gitlab.com\u2069");
+    expect(T.notGithub("github-work")).toContain("SSH");
+    expect(MESSAGES.projectTrackerUi("en").notGithub("github-work")).toContain(
+      "add a profile whose SSH host is github-work",
+    );
+    expect(T.addProfileFirst("api")).toContain("\u2068api\u2069");
+  });
+});
+
+// The Tracker route (renderer/tracker-view.ts): same rule as trackerSettingsUi.
+describe("trackerRouteUi", () => {
+  const SAMPLES: Record<string, unknown[]> = {
+    section: ["compare"],
+    stepTitle: ["connection"],
+    stepDescription: ["environments"],
+    failedSummary: [3, 5],
+    featureTitle: ["F-0042"],
+  };
+  const en = MESSAGES.trackerRouteUi("en") as Record<string, unknown>;
+  const ar = MESSAGES.trackerRouteUi("ar") as Record<string, unknown>;
+
+  it.each(Object.keys(en))("%s has a distinct Arabic and English form", (key) => {
+    const read = (table: Record<string, unknown>): string => {
+      const entry = table[key];
+      const value =
+        typeof entry === "function"
+          ? (entry as (...args: unknown[]) => unknown)(...(SAMPLES[key] ?? ["x"]))
+          : entry;
+      return String(value);
+    };
+    expect(read(en)).not.toBe("");
+    expect(read(ar)).not.toBe("");
+    expect(read(ar)).not.toBe(read(en));
+  });
+
+  it("names the switcher by project and isolates a removed project's name", () => {
+    expect(MESSAGES.trackerRouteUi("en").workspace).toBe("Project");
+    expect(MESSAGES.trackerRouteUi("en").acrossWorkspaces).toBe("Across every project");
+    expect(MESSAGES.trackerRouteUi("ar").projectRemoved("api")).toBe(
+      "\u2068api\u2069 (أُزيل المشروع)",
+    );
+  });
+
+  it("keeps PR Tracker's English wording", () => {
+    const T = MESSAGES.trackerRouteUi("en");
+    expect(T.failedSummary(1, 3)).toBe("1 of 3 repos failed to sync");
+    expect(T.lastSync("Dec 2, 2026")).toBe("Last sync Dec 2, 2026");
+    expect(T.rateLimited("noon")).toBe("rate limited by GitHub until noon");
+    expect(T.switchFailed("taken")).toBe("Couldn't switch: taken");
+    expect(T.refreshing).toBe("Refreshing…");
+  });
+
+  it("counts the repos in Arabic with their dual and plural forms", () => {
+    const T = MESSAGES.trackerRouteUi("ar");
+    expect(T.failedSummary(1, 2)).toContain("مستودعين");
+    expect(T.failedSummary(3, 5)).toContain("٥ مستودعات");
+    expect(T.failedSummary(3, 5)).not.toMatch(/[0-9]/);
+    expect(T.failedSummary(1, 12)).toContain("١٢ مستودعًا");
+  });
+
+  it("names the nav tile in both languages", () => {
+    expect(MESSAGES.navTracker("en")).toBe("Tracker");
+    expect(MESSAGES.navTracker("ar")).toBe("المتتبّع");
+  });
+
+  it("names itself as Settings → Tracker does, in Arabic too", () => {
+    for (const language of ["ar", "en"] as const) {
+      const name = MESSAGES.trackerSettingsUi(language).title;
+      const T = MESSAGES.trackerRouteUi(language);
+      expect(MESSAGES.navTracker(language)).toBe(name);
+      expect(T.title).toBe(name);
+      const arrow = language === "ar" ? "←" : "→";
+      expect(T.setupLead).toContain(`${MESSAGES.navSettings(language)} ${arrow} ${name}`);
+    }
+    const ar = MESSAGES.trackerRouteUi("ar");
+    for (const text of [ar.railLabel, ar.settingsLink, ar.setupTitle, ar.openSettings]) {
+      expect(text).toContain("المتتبّع");
+      expect(text).not.toContain("المتابعة");
+    }
+  });
+});
+
+// The Tracker screens (renderer/tracker/**): every entry of each table has both lanes and they
+// differ, filled in with a sample for each argument. Tables keyed by a core enum are walked whole
+// by the lib tests beside them (status-display, attention-display, evidence-display).
+describe("Tracker screen tables", () => {
+  const SAMPLES: Record<string, unknown[]> = {
+    statusLabel: ["partial"],
+    statusDescription: ["missing"],
+    flagLabel: ["conflict"],
+    flagDescription: ["draft"],
+    kindLabel: ["hotfix"],
+    stateLabel: ["archived"],
+    commits: [3],
+    missing: [2],
+    behind: ["uat-copy", 2, "feature/x"],
+    count: [3],
+    rankHeading: [4],
+    mergeOrder: [["feature/a", "feature/b"]],
+    asRole: ["into F-0001", "main"],
+    suggestionAction: ["accept", "feature/x", "into F-0001 as main"],
+    suggestionGone: [true],
+    suggestionClosed: ["dismiss"],
+    suggestionFailed: ["accept", "boom", true],
+    evidenceKind: ["pr-base"],
+    confidence: ["weak"],
+    roleCopy: ["uat", "feature/x"],
+    roleStack: ["feature/base"],
+    errorTitle: ["service-closed"],
+    refreshingAsOf: ["3 Nov 2026"],
+    showingAsOf: ["3 Nov 2026"],
+    expandRepos: ["F-0001", true],
+    noPart: ["uat"],
+    // The feature page (trackerFeatureUi's helpers and trackerFeatureScreenUi).
+    sourceLabel: ["manual"],
+    pullRequestState: ["merged"],
+    memberPrFlag: ["checks-pending"],
+    targetList: [["dev", "uat"]],
+    correctionFailed: ["link", "boom", true],
+    correctionGone: ["hold", true],
+    correctionClosed: ["archive"],
+    editField: ["targets"],
+    linkRole: ["env-copy"],
+    onMain: ["not-present"],
+    collapse: ["incomplete"],
+    depth: [2],
+    mergedByPr: [4],
+    rebaseSquashed: [9],
+    problemCycle: [["feature/a", "feature/b"]],
+    stackWarning: ["feature/login", 5, "open", "release/uat", "uat"],
+    matchPr: [7],
+    pullRequestNumber: [12],
+    unknownCommitReason: ["empty-commit"],
+    statusReadReason: ["no-boundary", 'No change set for branch "x": no-boundary.'],
+    sectionCount: [3],
+    changedMeanwhile: [["title", "notes"]],
+    // Approvals, the plan dialog and the conflict panels (trackerApprovalsUi).
+    actionStateLabel: ["conflict"],
+    planStateLabel: ["confirmed"],
+    stepLabel: ["cherry-pick"],
+    refusalLabel: ["protected-branch"],
+    waitingCount: [3],
+    waitingLabel: [2],
+    approvedBy: ["asked by you", true],
+    teammateBranch: ["backend", "feature/shared", ["sam@example.com", "sam-dev"]],
+    decisionFailed: ["override"],
+    sendRoute: ["copy"],
+    stackAction: ["retarget"],
+    remainingPicks: [4],
+    conflictedPick: ["c0ffee1", "feature/login--dev"],
+    continueFailed: ["boom"],
+    abortFailed: [undefined],
+    account: ["backend", "jane-work", "Jane Doe", "jane@example.com"],
+    refusedLine: ["backend", "uat", "it is an environment branch"],
+    byAuthors: [["sam@example.com", "sam-dev"]],
+    teammatePullRequest: [42, null],
+    protectionUnknown: [["backend", "mobile"]],
+    // The feature page's plans and Cleanup's delete and restore (P4 T6).
+    stackPlanFailed: ["merge", "Nothing to merge next."],
+    syncFailed: ["Nothing to sync."],
+  };
+  const tables = {
+    trackerStatusUi: MESSAGES.trackerStatusUi,
+    trackerAttentionUi: MESSAGES.trackerAttentionUi,
+    trackerFeatureUi: MESSAGES.trackerFeatureUi,
+    trackerScreenUi: MESSAGES.trackerScreenUi,
+    trackerMatrixUi: MESSAGES.trackerMatrixUi,
+    trackerFeatureScreenUi: MESSAGES.trackerFeatureScreenUi,
+    trackerApprovalsUi: MESSAGES.trackerApprovalsUi,
+  };
+  const cases = Object.entries(tables).flatMap(([name, table]) =>
+    Object.keys(table("en")).map((key) => [name, key] as const),
+  );
+
+  it.each(cases)("%s.%s has a distinct Arabic and English form", (name, key) => {
+    const table = tables[name as keyof typeof tables];
+    const read = (language: "ar" | "en"): string => {
+      const entry = (table(language) as Record<string, unknown>)[key];
+      return String(
+        typeof entry === "function"
+          ? (entry as (...args: unknown[]) => unknown)(...(SAMPLES[key] ?? ["x", "y"]))
+          : entry,
+      );
+    };
+    expect(read("en")).not.toBe("");
+    expect(read("ar")).not.toBe("");
+    expect(read("ar")).not.toBe(read("en"));
+  });
+
+  it("writes Arabic counts in Arabic digits", () => {
+    const T = MESSAGES.trackerStatusUi("ar");
+    expect(T.missing(5)).toContain("٥");
+    expect(T.behind("c", 12, undefined)).toContain("١٢");
+    expect(MESSAGES.trackerAttentionUi("ar").count(7)).not.toMatch(/[0-9]/);
+  });
+
+  // A branch name is LTR text in an RTL sentence: unisolated, "feature/a ← feature/b" reorders
+  // around the arrow. Each name goes in between U+2068 and U+2069 so the arrow and the
+  // punctuation take the Arabic direction; English stays PT's own, unwrapped.
+  it("isolates each branch name in Arabic attention sentences", () => {
+    const A = MESSAGES.trackerAttentionUi("ar");
+    const iso = (text: string): string => `\u2068${text}\u2069`;
+    expect(A.mergeOrder(["feature/a", "feature/b"])).toBe(
+      `ترتيب الدمج: ${iso("feature/a")} ← ${iso("feature/b")}`,
+    );
+    expect(A.withBranch("feature/x")).toBe(`مع ${iso("feature/x")}`);
+    expect(A.intoFeature("F-0001")).toBe(`إلى ${iso("F-0001")}`);
+    expect(A.asRole("مع feature/x", "رئيسي")).toBe(`${iso("مع feature/x")} بدور رئيسي`);
+    expect(A.suggestionAction("accept", "feature/x", "إلى F-0001")).toBe(
+      `اقبل: ${iso("feature/x")} إلى F-0001`,
+    );
+    const F = MESSAGES.trackerFeatureUi("ar");
+    expect(F.roleCopy("uat", "feature/x")).toBe(`نسخة لـ ${iso("uat")} من ${iso("feature/x")}`);
+    expect(F.roleStack("feature/base")).toBe(`مكدّس على ${iso("feature/base")}`);
+
+    const D = MESSAGES.trackerFeatureScreenUi("ar");
+    expect(D.unlinkTitle("feature/x")).toBe(`فك ربط ${iso("feature/x")}؟`);
+    expect(D.linked("feature/x", "F-0001")).toBe(`رُبط ${iso("feature/x")} بـ ${iso("F-0001")}.`);
+    expect(F.problemCycle(["a", "b"])).toBe(`حلقة أصول: ${iso("a")} ← ${iso("b")} ← ${iso("a")}`);
+
+    const E = MESSAGES.trackerAttentionUi("en");
+    expect(E.mergeOrder(["feature/a", "feature/b"])).toBe("Merge order: feature/a → feature/b");
+    expect(E.suggestionAction("accept", "feature/x", "into F-0001 as main")).toBe(
+      "Accept: feature/x into F-0001 as main",
+    );
+    expect(E.asRole("into F-0001", "main")).toBe("into F-0001 as main");
+  });
+
+  it("names a missing thing by words, not core's token, in both languages", () => {
+    const en = MESSAGES.trackerFeatureScreenUi("en");
+    const ar = MESSAGES.trackerFeatureScreenUi("ar");
+    expect(en.noEntityMatches("tracked branch")).toBe("No tracked branch matches this ref");
+    expect(ar.noEntityMatches("tracked branch")).toBe("لا يطابق هذا المرجع أيُّ فرع متتبَّع");
+    expect(ar.noEntityMatches("repository")).toBe("لا يطابق هذا المرجع أيُّ مستودع");
+    for (const token of ["account profile", "workspace", "mirror", "action plan", "action kind"]) {
+      expect(ar.noEntityMatches(token)).not.toMatch(/[a-z]/);
+    }
+    // A token core adds later still shows, isolated.
+    expect(ar.noEntityMatches("widget")).toContain("⁨widget⁩");
+  });
+
+  // Approvals (trackerApprovalsUi): counts in Arabic digits, names isolated, English PT's own.
+  it("writes approval counts in Arabic digits and isolates names in Arabic", () => {
+    const iso = (text: string): string => `\u2068${text}\u2069`;
+    const A = MESSAGES.trackerApprovalsUi("ar");
+    expect(A.waitingCount(3)).toBe("٣ بالانتظار");
+    expect(A.waitingLabel(12)).not.toMatch(/[0-9]/);
+    expect(A.remainingPicks(5)).toContain("٥");
+    expect(A.targetEnvironment("F-0001", "dev")).toBe(`${iso("F-0001")} ← ${iso("dev")}`);
+    expect(A.conflictIn("backend")).toBe(`تعارض في ${iso("backend")}`);
+    expect(A.teammatePullRequest(42, "sam-dev")).toBe(`طلب السحب #٤٢ من ${iso("sam-dev")}`);
+    const E = MESSAGES.trackerApprovalsUi("en");
+    expect(E.waitingCount(3)).toBe("3 waiting");
+    expect(E.waitingLabel(1)).toBe("1 approval request waiting");
+    expect(E.targetEnvironment("F-0001", "dev")).toBe("F-0001 → dev");
+  });
+
+  // P4 T6: the delete's counts in Arabic digits (one and two say the noun alone), names isolated.
+  it("writes Cleanup's delete counts in Arabic digits and isolates names in Arabic", () => {
+    const iso = (text: string): string => `\u2068${text}\u2069`;
+    const C = MESSAGES.trackerCleanupUi("ar");
+    expect(C.deleteSelected("backend", 12)).toBe(`احذف المحدّد في ${iso("backend")} (١٢)…`);
+    expect(C.deleteConfirm(2)).toBe("احذف فرعان");
+    expect(C.deleteTitle(14, "backend")).toContain("١٤ فرعًا");
+    expect(C.countHint(5, "x")).toContain("٥");
+    expect(C.overLimit(51, 50)).not.toMatch(/[0-9]/);
+    expect(C.unmergedWarning(3)).toBe("٣ إيداعات خارج كل البيئات");
+    expect(C.selectLabel("backend", "feature/old")).toBe(
+      `حدّد ${iso("backend")} ${iso("feature/old")} للحذف`,
+    );
+    const E = MESSAGES.trackerCleanupUi("en");
+    expect(E.deleteConfirm(1)).toBe("Delete 1 branch");
+    expect(E.countHint(2, "x")).toBe("2 branches will be deleted; type 2 to confirm. Expires x.");
+    const F = MESSAGES.trackerFeatureScreenUi("ar");
+    expect(F.sendTo("dev")).toBe(`أرسل إلى ${iso("dev")}`);
+    expect(MESSAGES.trackerFeatureScreenUi("en").sendTo("dev")).toBe("Send to dev");
+  });
+
+  it("writes PR numbers in Arabic digits in Arabic", () => {
+    expect(MESSAGES.trackerStatusUi("en").pullRequestNumber(12)).toBe("#12");
+    expect(MESSAGES.trackerStatusUi("ar").pullRequestNumber(12)).toBe("#١٢");
+  });
+
+  it("keeps PR Tracker's English for the status cell and the error states", () => {
+    const S = MESSAGES.trackerStatusUi("en");
+    expect(S.missing(2)).toBe("2 commits missing");
+    expect(S.behind("feature/login-dev", 1, "feature/login")).toBe(
+      "feature/login-dev is 1 commit behind feature/login",
+    );
+    expect(S.behind("c", 2, undefined)).toBe("c is 2 commits behind its source");
+    expect(S.heldNote("Wait")).toBe("Held: Wait");
+    const E = MESSAGES.trackerScreenUi("en");
+    expect(E.errorTitle("not-found")).toBe("Not found");
+    expect(E.errorTitle("validation")).toBe("Invalid request");
+    expect(E.tryAgain).toBe("Try again");
+  });
+});
+
+// The Compare and Cleanup screens (renderer/tracker/compare.ts, cleanup.ts; P3 T5): same rule as
+// the Tracker screen tables above, every entry filled in with a sample of its own.
+describe("Tracker compare and cleanup tables", () => {
+  const SAMPLES: Record<string, unknown[]> = {
+    gone: ["staging"],
+    hint: ["uat", "master"],
+    environmentGone: ["staging"],
+    repoGone: ["acme/web"],
+    sectionTitle: ["inANotB", "uat", "master"],
+    sectionEmpty: ["heldOrNotTargeted", "uat", "master"],
+    sectionCount: [3],
+    bothSides: ["uat", "master"],
+    noMatchTitle: ["Portal UI"],
+    reasonLabel: ["inactive"],
+    reasonDescription: ["merged-everywhere"],
+    idleDays: [45],
+    count: [12],
+    pullRequestNumbers: [[12, 14]],
+    fromIt: ["#12"],
+    intoIt: ["#14"],
+    // Deleting and restoring (P4 T6).
+    unmergedWarning: [3],
+    overLimit: [51, 50],
+    deleteSelected: ["backend", 2],
+    deleteTitle: [2, "backend"],
+    countHint: [2, "3 Nov 2026, 10:00"],
+    deleteConfirm: [2],
+    branchOutcome: ["already-gone"],
+    noResults: ["The store is locked."],
+    deletedOn: ["3 Nov 2026", "you"],
+  };
+  const tables = {
+    trackerCompareUi: MESSAGES.trackerCompareUi,
+    trackerCleanupUi: MESSAGES.trackerCleanupUi,
+  };
+  const cases = Object.entries(tables).flatMap(([name, table]) =>
+    Object.keys(table("en")).map((key) => [name, key] as const),
+  );
+
+  it.each(cases)("%s.%s has a distinct Arabic and English form", (name, key) => {
+    const table = tables[name as keyof typeof tables];
+    const read = (language: "ar" | "en"): string => {
+      const entry = (table(language) as Record<string, unknown>)[key];
+      return String(
+        typeof entry === "function"
+          ? (entry as (...args: unknown[]) => unknown)(...(SAMPLES[key] ?? ["x", "y"]))
+          : entry,
+      );
+    };
+    expect(read("en")).not.toBe("");
+    expect(read("ar")).not.toBe("");
+    expect(read("ar")).not.toBe(read("en"));
+  });
+
+  it("words every compare section apart in both languages", () => {
+    for (const language of ["ar", "en"] as const) {
+      const C = MESSAGES.trackerCompareUi(language);
+      const titles = (["inANotB", "inBNotA", "heldOrNotTargeted", "unknown"] as const).map(
+        (section) => C.sectionTitle(section, "uat", "master"),
+      );
+      expect(new Set(titles).size).toBe(4);
+    }
+  });
+
+  it("isolates names in Arabic and keeps PR Tracker's English", () => {
+    const iso = (text: string): string => `⁨${text}⁩`;
+    const A = MESSAGES.trackerCompareUi("ar");
+    expect(A.sectionTitle("inANotB", "uat", "master")).toBe(
+      `في ${iso("uat")}، وليس في ${iso("master")}`,
+    );
+    expect(A.environmentGone("staging")).toContain(iso("staging"));
+    expect(MESSAGES.trackerCleanupUi("ar").noMatchTitle("Portal UI")).toContain(iso("Portal UI"));
+    const C = MESSAGES.trackerCompareUi("en");
+    expect(C.hint("uat", "master")).toBe(
+      "What reaches master if uat is promoted, and what master has that uat doesn’t.",
+    );
+    expect(C.environmentGone(undefined)).toBe("The environment no longer exists");
+    expect(MESSAGES.trackerCleanupUi("en").noMatchTitle("Portal UI")).toBe(
+      "No stale branches in Portal UI",
+    );
+  });
+
+  it("writes Arabic counts in Arabic digits", () => {
+    expect(MESSAGES.trackerCompareUi("ar").sectionCount(12)).toBe("(١٢)");
+    const L = MESSAGES.trackerCleanupUi("ar");
+    expect(L.idleDays(11)).toBe("١١ يومًا");
+    expect(L.count(7)).toBe("٧");
+    expect(L.pullRequestNumbers([3])).toBe("#٣");
+  });
+});
+
+// Needs attention and Unassigned (renderer/tracker/attention.ts, unassigned.ts; P3 T4): every
+// entry has both lanes and they differ; counts in Arabic digits; names isolated in Arabic.
+describe("Tracker attention and unassigned tables", () => {
+  const SAMPLES: Record<string, unknown[]> = {
+    groupCount: [3],
+    total: [3],
+    selected: [3],
+    joinHint: [3],
+    linkedAll: [3, "F-0001"],
+    linkedNone: [2, "F-0001"],
+    linkedSome: [1, 3, 2, "F-0001"],
+    outcome: ["backend", "feature/a", null],
+    createFailed: ["boom", true],
+    linkSubmit: [3],
+  };
+  const tables = {
+    trackerAttentionScreenUi: MESSAGES.trackerAttentionScreenUi,
+    trackerUnassignedUi: MESSAGES.trackerUnassignedUi,
+  };
+  const cases = Object.entries(tables).flatMap(([name, table]) =>
+    Object.keys(table("en")).map((key) => [name, key] as const),
+  );
+
+  it.each(cases)("%s.%s has a distinct Arabic and English form", (name, key) => {
+    const table = tables[name as keyof typeof tables];
+    const read = (language: "ar" | "en"): string => {
+      const entry = (table(language) as Record<string, unknown>)[key];
+      return String(
+        typeof entry === "function"
+          ? (entry as (...args: unknown[]) => unknown)(...(SAMPLES[key] ?? ["x", "y"]))
+          : entry,
+      );
+    };
+    expect(read("en")).not.toBe("");
+    expect(read("ar")).not.toBe("");
+    expect(read("ar")).not.toBe(read("en"));
+  });
+
+  it("keeps PR Tracker's English", () => {
+    const U = MESSAGES.trackerUnassignedUi("en");
+    expect(U.joinHint(1)).toBe(
+      "The branch joins as main branches; other roles are set on the feature's page.",
+    );
+    expect(U.joinHint(2)).toBe(
+      "The 2 branches join as main branches; other roles are set on the feature's page.",
+    );
+    expect(U.linkSubmit(1)).toBe("Link 1 branch");
+    expect(U.linkSubmit(4)).toBe("Link 4 branches");
+    expect(MESSAGES.trackerAttentionScreenUi("en").showInUnassigned("feature/x")).toBe(
+      "Show feature/x in Unassigned",
+    );
+  });
+
+  it("writes Arabic counts in Arabic digits", () => {
+    const U = MESSAGES.trackerUnassignedUi("ar");
+    for (const text of [
+      U.total(12),
+      U.selected(12),
+      U.linkSubmit(12),
+      U.linkedSome(4, 12, 8, "F"),
+      MESSAGES.trackerAttentionScreenUi("ar").groupCount(12),
+    ]) {
+      expect(text).not.toMatch(/[0-9]/);
+    }
+    expect(U.selected(12)).toContain("١٢");
+  });
+
+  it("counts the branches in Arabic with the singular, dual, plural and accusative forms", () => {
+    const U = MESSAGES.trackerUnassignedUi("ar");
+    const rest = "؛ تُضبط الأدوار الأخرى في صفحة الميزة.";
+    expect(U.joinHint(1)).toBe(`ينضم الفرع فرعًا رئيسيًا${rest}`);
+    expect(U.joinHint(2)).toBe(`ينضم الفرعان فرعين رئيسيين${rest}`);
+    expect(U.joinHint(3)).toBe(`ينضم ٣ فروع فروعًا رئيسية${rest}`);
+    expect(U.joinHint(11)).toBe(`ينضم ١١ فرعًا فروعًا رئيسية${rest}`);
+    const iso = (text: string): string => `⁨${text}⁩`;
+    expect(U.linkedAll(1, "F-1")).toBe(`رُبط فرع واحد بـ ${iso("F-1")}.`);
+    expect(U.linkedAll(2, "F-1")).toBe(`رُبط فرعان بـ ${iso("F-1")}.`);
+    expect(U.linkedAll(3, "F-1")).toBe(`رُبطت ٣ فروع بـ ${iso("F-1")}.`);
+    expect(U.linkedAll(11, "F-1")).toBe(`رُبطت ١١ فرعًا بـ ${iso("F-1")}.`);
+  });
+
+  it("names Unassigned one way in Arabic: the rail, the title and the jump", () => {
+    const term = "غير المُسندة";
+    expect(MESSAGES.trackerRouteUi("ar").section("unassigned")).toBe(term);
+    expect(MESSAGES.trackerUnassignedUi("ar").title).toBe(term);
+    expect(MESSAGES.trackerAttentionScreenUi("ar").unassignedLink).toBe(term);
+    expect(MESSAGES.trackerAttentionScreenUi("ar").showInUnassigned("x")).toContain(term);
+  });
+
+  it("isolates each branch, repo and feature id in Arabic sentences", () => {
+    const iso = (text: string): string => `⁨${text}⁩`;
+    const U = MESSAGES.trackerUnassignedUi("ar");
+    expect(U.selectBranch("backend", "feature/x")).toBe(
+      `حدّد ${iso("backend")} ${iso("feature/x")}`,
+    );
+    expect(U.waitForSuggestion("feature/x")).toContain(iso("feature/x"));
+    expect(U.created("F-0042")).toContain(iso("F-0042"));
+    expect(U.outcome("backend", "feature/x", null)).toBe(
+      `${iso("backend")} ${iso("feature/x")}: رُبط`,
+    );
+    expect(MESSAGES.trackerAttentionScreenUi("ar").showInUnassigned("feature/x")).toContain(
+      iso("feature/x"),
+    );
   });
 });

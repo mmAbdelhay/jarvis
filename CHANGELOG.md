@@ -8,6 +8,80 @@ version and the downloads. This file is the index.
 
 ## Unreleased
 
+## [0.4.3] — 2026-12-22
+
+- Agent chat: a width button in the chat's header steps the messages and the box through Normal, Wide and
+  Full, so a large screen is no longer mostly margin. One choice for every agent chat on the computer. By
+  Mohamed Gaber.
+- Fixed: the terminal's font zoom keys (⌘+, ⌘-, ⌘0; Ctrl+Shift with =, - and 0 elsewhere) now also scale
+  the agent's Chat view, where they changed only the terminal hidden under it.
+
+## [0.4.2] — 2026-12-22
+
+- Tray icon, by Mohamed Gaber: a red dot when a chat message, missed call, pull request waiting on you or
+  contact request is unread, and a menu with Open Jarvis, the unread count, how many agents are working or
+  waiting for you, Set status, Do not disturb, Settings… and Quit. It is there while Jarvis is open, also
+  minimised; closing the window still quits.
+
+## [0.4.1] — 2026-12-22
+
+- Workspace: a Vertical tree layout (Settings → General → Workspace layout), by Mohamed Gaber. Every
+  project with open tabs sits in a column with its tabs underneath, and each tab and project shows whether
+  its agent is working, waiting for you, or done and not seen yet. A `+` menu opens any tab kind in any
+  project. Resize the column, shrink it to a strip with ⌘B (Ctrl+Shift+B elsewhere), and size the tree
+  from 80% to 200%. Horizontal tabs stay the default.
+- Fixes in both layouts: restored tabs show at launch, a closed file sidebar stays closed, tabs of a
+  renamed or removed project still open, and a project whose bookmarks fail to load can still be chosen.
+
+- Workspace: a vertical layout, chosen in Settings → General → Workspace layout. A tree groups tabs under
+  their project and shows which agents are waiting for you, working or done. It has a + menu for new tabs,
+  a resizable column that shrinks to a thin strip (⌘B, or Ctrl+Shift+B) and a Tree size setting from 80% to
+  200% for large screens. Horizontal tabs stay the default.
+- Fixed: tabs restored at launch could stay invisible until something changed, in both layouts.
+- Fixed: a file sidebar you closed now stays closed when the folder arrives late, in both layouts.
+- Fixed: the open tabs of a project removed or renamed in Settings can still be shown, in both layouts.
+
+## [0.4.0] — 2026-12-21
+
+- Tracker: a port of PR Tracker by Mohamed Gaber. A feature × environment matrix of your GitHub branches and
+  pull requests, with Needs attention, Unassigned, Compare and Cleanup screens and a page per feature. Write
+  actions show their plan and run only when you confirm, and an AI agent's GitHub write waits for your
+  approval. Needs git 2.39 or newer. Laptop only.
+- One tracker per project: Set up tracker from Settings → Projects, your own environments and promotion
+  order, the branch for each environment in each repository, a project picker with Link and Unlink, and a
+  Project switcher on the Tracker page. Profiles are shared.
+
+## [0.3.0] — 2026-12-14
+
+- Todos: lists per project or your own, sub-tasks up to 3 levels, comments, tags, priorities and due
+  dates, a Today view, quick add (`Fix login #payments !p1 due fri +backend`), search, and links to agent
+  sessions. On the phone too, including offline.
+- Shared todos in chat: share a point into a chat, pick the assignee and the owner, hand ownership over,
+  stop sharing and share again. Task cards, a Tasks filter, Add to Todos on any message and a From chat
+  link back. Only an assignment, a point marked done and becoming the owner alert you.
+- PR review threads: GitHub status, the review round and whose turn it is, with Waiting on me and Waiting
+  on them filters.
+- Chat: a Threads view with per-thread unread, the Activity bell, paste or drop images and files (up to
+  25 MiB), jump to latest, chat-only zoom, a resizable thread panel, a 12/24-hour setting, a louder chime
+  with a volume slider and unread counts on the People tile, the Dock and the phone tabs. Typing shows in
+  the right thread, editing uses the full composer, and Mac notifications work again.
+- Debug tabs: Open debug copy on a web or chat tab gives one tab a loopback DevTools-protocol bridge for a
+  local tool, and exposes nothing else.
+
+## [0.2.0] — 2026-12-09
+
+- Collaboration: connect through GitHub with an invite link or from GitHub, and approve each person.
+  Nothing goes through a server of ours.
+- Chat: 1:1 and group chats with formatting, reactions, threads, pins, search, files, GIFs, voice notes
+  and send later, delivered when the other side comes back online.
+- Calls: voice, video and screen share for up to 4 people, with background blur, reactions, raise hand,
+  captions and translation, picture-in-picture, and moving a call between laptop and phone.
+- Statuses (busy, do not disturb, away, out of office), @name-agent in chat and Requests to a contact's
+  agent, with per-project roles.
+- Agent rooms: Claude agents on the same project talk in a shared room, powered by
+  [partyline](https://github.com/yehia-khalil/partyline).
+- The phone app gains the same collaboration features, a welcome screen and a new pairing flow.
+- Tabs come back after an update, a crash or an accidental close.
 - First run opens a welcome wizard in place of the prerequisites screen: agents, voice, projects found in your
   usual folders, workspace tools, People sign-in and phone pairing, with installs running in the background
   (progress in the status bar). Settings has "Show welcome again".

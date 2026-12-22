@@ -114,7 +114,8 @@ export type PopoutDeps = {
   schedule(fn: () => void, ms: number): () => void;
   /** A category token, never content. */
   log(token: string): void;
-  /** The focus or the set of windows changed. */
+  /** The focus (of a window, or of a pop-out's pane) or the set of windows
+   *  changed. */
   onFocusChanged?(): void;
   /** False once the main window is destroyed: nothing is moved into it or
    *  pushed to it then. Absent means alive. */
@@ -149,6 +150,8 @@ export type Popouts = {
   ready(contentsId: number): { tabId: string; state?: PopoutTerminalState } | undefined;
   /** `popout:state`: the pop-out's latest layout and drafts. */
   reportState(contentsId: number, state: unknown): void;
+  /** The pane a popped terminal tab last said has the focus. */
+  focusedPane(tabId: string): string | undefined;
   /** `popout:handedOver`: the answer to a `popout:handover` push, from the
    *  main window ("main") or a pop-out (its contents id). */
   provideState(from: "main" | number, tabId: unknown, state: unknown): void;
@@ -430,8 +433,12 @@ export function createPopouts(deps: PopoutDeps): Popouts {
       const record = [...records.values()].find((entry) => entry.window.contentsId === contentsId);
       if (record === undefined || record.kind !== "terminal") return;
       const state = parsePopoutState(value, record.tabId);
-      if (state !== undefined) record.state = state;
+      if (state === undefined) return;
+      const moved = state.focused !== record.state?.focused;
+      record.state = state;
+      if (moved) deps.onFocusChanged?.();
     },
+    focusedPane: (tabId) => records.get(tabId)?.state?.focused,
     provideState(from, tabId, value) {
       if (typeof tabId !== "string") return;
       const waiting = pending.get(tabId);
@@ -513,7 +520,8 @@ export function popoutPushAllowed(tabId: string, channel: string, payload: unkno
  * counts as viewed only while that window is focused — not merely because it
  * is on screen somewhere — and the main window's tabs only while it is.
  * With no window of ours focused the main window's answer stands (the core
- * ignores it then: the app is not focused).
+ * ignores it then: the app is not focused) — without its `pane:` key, which
+ * says that pane is being looked at.
  */
 export function createViewingAggregate(deps: { mainId: number; forward(keys: string[]): void }): {
   report(windowId: number, keys: string[]): void;
@@ -526,7 +534,10 @@ export function createViewingAggregate(deps: { mainId: number; forward(keys: str
   const reported = new Map<number, string[]>();
   let focusedId: number | undefined;
   let sent = "[]";
-  const effective = (): string[] => reported.get(focusedId ?? deps.mainId) ?? [];
+  const effective = (): string[] => {
+    const keys = reported.get(focusedId ?? deps.mainId) ?? [];
+    return focusedId === undefined ? keys.filter((key) => !key.startsWith("pane:")) : keys;
+  };
   const flush = (): void => {
     const keys = effective();
     const text = JSON.stringify(keys);

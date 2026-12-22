@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 420" role="img" aria-labelledby="t d"><title id="t">The big picture</title><desc id="d">The Core is hosted by the Jarvis window or by jarvisd, and reaches the platform, the remote bridge and PeerLinks. A rendezvous relay carries signalling only; GitHub supplies identity.</desc><style>text{font-family:-apple-system, "Segoe UI", Inter, sans-serif}@media (prefers-reduced-motion: no-preference){.flow{animation:dash 1.4s linear infinite}@keyframes dash{to{stroke-dashoffset:-24}}}</style><defs><marker id="a-5f8cff" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#5f8cff"/></marker><marker id="a-a070ff" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#a070ff"/></marker><marker id="a-25c488" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#25c488"/></marker><marker id="a-7f8bad" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#7f8bad"/></marker><marker id="a-e5707a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9 z" fill="#e5707a"/></marker></defs>
+<rect x="230" y="20" width="300" height="70" rx="12" fill="#5f8cff" fill-opacity="0.12" stroke="#5f8cff" stroke-width="1.8"/>
+<text x="380.0" y="51" text-anchor="middle" fill="#5f8cff" font-size="14" font-weight="700">The Core</text>
+<text x="380.0" y="68" text-anchor="middle" fill="#7f8bad" font-size="12.5">agents · ptys · tabs · todos · collab</text>
+<rect x="20" y="140" width="200" height="66" rx="12" fill="#7f8bad" fill-opacity="0.07" stroke="#7f8bad" stroke-width="1.8"/>
+<text x="120.0" y="169" text-anchor="middle" fill="#7f8bad" font-size="14" font-weight="700">Host</text>
+<text x="120.0" y="186" text-anchor="middle" fill="#7f8bad" font-size="12.5">the Jarvis window, or jarvisd</text>
+<rect x="250" y="140" width="170" height="66" rx="12" fill="#7f8bad" fill-opacity="0.07" stroke="#7f8bad" stroke-width="1.8"/>
+<text x="335.0" y="163" text-anchor="middle" fill="#7f8bad" font-size="14" font-weight="700">Platform</text>
+<text x="335.0" y="180" text-anchor="middle" fill="#7f8bad" font-size="12.5">processes, ptys,</text>
+<text x="335.0" y="194" text-anchor="middle" fill="#7f8bad" font-size="12.5">sqlite, git, files</text>
+<rect x="450" y="140" width="140" height="66" rx="12" fill="#25c488" fill-opacity="0.07" stroke="#25c488" stroke-width="1.8"/>
+<text x="520.0" y="169" text-anchor="middle" fill="#25c488" font-size="14" font-weight="700">Remote bridge</text>
+<text x="520.0" y="186" text-anchor="middle" fill="#7f8bad" font-size="12.5">phone, browser · TLS</text>
+<rect x="610" y="140" width="130" height="66" rx="12" fill="#a070ff" fill-opacity="0.07" stroke="#a070ff" stroke-width="1.8"/>
+<text x="675.0" y="169" text-anchor="middle" fill="#a070ff" font-size="14" font-weight="700">PeerLinks</text>
+<text x="675.0" y="186" text-anchor="middle" fill="#7f8bad" font-size="12.5">WebRTC to people</text>
+<path d="M380 90 L120 140" fill="none" stroke="#7f8bad" stroke-width="2" marker-end="url(#a-7f8bad)"/>
+<text x="180" y="108" text-anchor="middle" fill="#7f8bad" font-size="12.5" font-weight="400">hosted by</text>
+<path d="M380 90 L335 140" fill="none" stroke="#7f8bad" stroke-width="2" marker-end="url(#a-7f8bad)"/>
+<path d="M430 90 L520 140" fill="none" stroke="#25c488" stroke-width="2" marker-end="url(#a-25c488)"/>
+<path d="M500 90 L675 140" fill="none" stroke="#a070ff" stroke-width="2" marker-end="url(#a-a070ff)"/>
+<rect x="580" y="270" width="160" height="60" rx="12" fill="#7f8bad" fill-opacity="0.07" stroke="#7f8bad" stroke-width="1.8" stroke-dasharray="5 5"/>
+<text x="660.0" y="296" text-anchor="middle" fill="#7f8bad" font-size="14" font-weight="700">Rendezvous relay</text>
+<text x="660.0" y="313" text-anchor="middle" fill="#7f8bad" font-size="12.5">signalling only</text>
+<path d="M675 206 L660 270" fill="none" stroke="#a070ff" stroke-width="2" stroke-dasharray="6 6" marker-end="url(#a-a070ff)"/>
+<text x="745" y="246" text-anchor="middle" fill="#7f8bad" font-size="1" font-weight="400"></text>
+<text x="668" y="240" text-anchor="start" fill="#7f8bad" font-size="12.5" font-weight="400">signalling</text>
+<rect x="380" y="270" width="150" height="60" rx="12" fill="#7f8bad" fill-opacity="0.07" stroke="#7f8bad" stroke-width="1.8" stroke-dasharray="5 5"/>
+<text x="455.0" y="296" text-anchor="middle" fill="#7f8bad" font-size="14" font-weight="700">GitHub</text>
+<text x="455.0" y="313" text-anchor="middle" fill="#7f8bad" font-size="12.5">identity</text>
+<path d="M530 300 L580 300" fill="none" stroke="#7f8bad" stroke-width="2" stroke-dasharray="6 6" marker-end="url(#a-7f8bad)"/>
+<text x="20" y="296" text-anchor="start" fill="#7f8bad" font-size="12.5" font-weight="400">Two Jarvis connect through PeerLinks.</text>
+<text x="20" y="314" text-anchor="start" fill="#7f8bad" font-size="12.5" font-weight="400">The relay never carries content.</text>
+<rect x="20" y="360" width="720" height="40" rx="12" fill="#7f8bad" fill-opacity="0.03" stroke="#7f8bad" stroke-width="1.8" stroke-dasharray="5 5"/>
+<text x="380.0" y="385.0" text-anchor="middle" fill="#7f8bad" font-size="12.5" font-weight="700">No central server: every Jarvis is its own host.</text>
+</svg>

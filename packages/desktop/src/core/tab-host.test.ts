@@ -408,4 +408,11 @@ describe("TabHost.patchTerminal", () => {
     expect(host.state().tabs[1]?.cwd).toBeUndefined();
     expect(states).toHaveLength(1);
   });
+
+  it("records the vertical layout's sidebar choice", () => {
+    const host = new TabHost();
+    const term = host.openTerminal("acme");
+    host.patchTerminal(term, { explorerOpenVertical: true });
+    expect(host.state().tabs[0]).toMatchObject({ explorerOpenVertical: true });
+  });
 });

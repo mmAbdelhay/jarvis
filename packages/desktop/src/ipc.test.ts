@@ -1687,6 +1687,7 @@ const sampleConfig: JarvisConfig = {
     terminalScrollback: 5000,
   },
   browser: { allowPopups: true, openTerminalLinksInternally: true },
+  workspace: { layout: "horizontal", treeScale: 100 },
   sessions: { importWindowDays: 30 },
   remote: {
     enabled: false,

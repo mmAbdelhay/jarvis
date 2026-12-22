@@ -49,8 +49,8 @@ systemd unit or launcher pointing at it keeps working. The AppImage's folder
 has to be one you can write to. A Jarvis run any other way gets the release
 page link.
 
-**Windows** — the release ships a `.zip`, which the updater does not install.
-The card links to the release page; download the new build from there.
+**Windows** — the 0.4.3 release has no Windows download, and a source run never installs an
+update. Update by pulling the repository and running it again.
 
 **From source** — a development run (not the packaged app) never installs an
 update; the card says so and links the release page.
