@@ -51,6 +51,7 @@ export const ICONS = {
   search: ["M7 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z", "M10 10l4 4"],
   files: ["M2.5 3.5h11v9h-11z", "M6 3.5v9"],
   panel: ["M2.5 3.5h11v9h-11z", "M10 3.5v9"],
+  width: ["M2 3v10M14 3v10", "M4.5 8h7", "M6.5 6l-2 2 2 2", "M9.5 6l2 2-2 2"],
   menu: ["M2.5 4.5h11M2.5 8h11M2.5 11.5h11"],
   up: ["M8 13V3M4 7l4-4 4 4"],
   down: ["M8 3v10M4 9l4 4 4-4"],
@@ -117,4 +118,12 @@ export function fmtNode(
   }
   if (cursor < template.length) out.append(document.createTextNode(template.slice(cursor)));
   return out;
+}
+
+/** The chat's height in `node`'s own pixels: the column is zoomed (--terminal-font-scale)
+ *  and the chat around it is not. 0 before there is a layout. */
+export function chatHeight(node: HTMLElement): number {
+  const height = node.closest<HTMLElement>(".agent-chat")?.clientHeight ?? 0;
+  const zoom = (node as { currentCSSZoom?: number }).currentCSSZoom ?? 1;
+  return zoom > 0 ? height / zoom : height;
 }

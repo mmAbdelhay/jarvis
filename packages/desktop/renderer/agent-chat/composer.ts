@@ -16,7 +16,17 @@ import { argumentChoices, rankCommands, readToken } from "./command-match.js";
 import type { AgentSendResult } from "../../src/agent-view.js";
 import type { MessageKey } from "../../src/messages.js";
 import type { AgentOf, StorageLike } from "./agent-types.js";
-import { basename, dirname, el, fmt, ICONS, icon, quotePath, type Translate } from "./dom.js";
+import {
+  basename,
+  chatHeight,
+  dirname,
+  el,
+  fmt,
+  ICONS,
+  icon,
+  quotePath,
+  type Translate,
+} from "./dom.js";
 import { hostPlatform } from "../keys.js";
 import { clockText, createDictationControl, type DictationApi } from "./dictation.js";
 import { fileIcon } from "../file-icons.js";
@@ -820,7 +830,7 @@ export function createComposer(options: ComposerOptions): Composer {
         first.aliases?.some((alias) => alias.toLowerCase() === typed) === true);
     suggestState = { kind: "name", atStart: found.atStart, exact };
     // At most 45% of the pane's height, wherever the pane is (split, pop-out).
-    const paneHeight = element.closest<HTMLElement>(".agent-chat")?.clientHeight ?? 0;
+    const paneHeight = chatHeight(element);
     suggest.element.style.maxHeight = paneHeight > 0 ? `${Math.floor(paneHeight * 0.45)}px` : "";
     const signature = `name|${found.trigger}|${found.query}`;
     suggest.setEmpty(t("agentChatNoSuggestions"));

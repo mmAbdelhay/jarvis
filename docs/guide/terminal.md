@@ -19,7 +19,7 @@ Scrollback survives switching tabs; closing the tab kills the shell.
 makes it mean *newline* to Claude Code and every other agent UI. **⌘F** finds,
 **⌘C** copies the selection, **⌘V** pastes, **⌘K** clears. **⌘+**, **⌘-** and
 **⌘0** make every terminal's font bigger, smaller, or back to the size in
-Settings → Terminal. Ctrl chords are left alone — those are real control
+Settings → Terminal, and scale an agent's Chat view with it. Ctrl chords are left alone — those are real control
 bytes a program may want.
 
 **On Linux and Windows** the chords are mostly Ctrl+Shift plus the same letter
@@ -243,6 +243,10 @@ the phone's chat view is unchanged.
   message has **Copy**. Older history loads as you scroll up, and a reader who
   has scrolled up is never moved; *Jump to latest* brings you back. **⌘F**
   (Ctrl+F) searches the chat, loading older pages as it goes, with a Stop.
+- **Width.** The width button in the header steps the chat through Normal, Wide
+  and Full (the whole pane), for the messages and the box together. The choice
+  is remembered on this computer and applies to every agent chat. The button
+  shows in Chat only, in a pane wide enough for it to change something.
 - **Writing.** The box grows as you type; Enter sends, Shift+Enter is a new
   line. Attach files with the **+** button, paste an image, or drop files on
   the chat: a file with a path on disk is sent as that path, anything else

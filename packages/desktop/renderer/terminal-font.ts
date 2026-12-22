@@ -5,7 +5,9 @@
 // command's output changes size the moment it finishes — the same reason
 // terminal-theme.ts keeps one palette. xterm takes the number through its
 // options (each pane subscribes below); the stylesheet reads it as
-// `--terminal-font-size`, set on the root element.
+// `--terminal-font-size`, set on the root element. Beside it,
+// `--terminal-font-scale` is the zoom alone (1 at the saved size): the agent
+// chat over a terminal has sizes of its own and scales by it.
 //
 // Two layers. The base is `terminal.fontSize` from jarvis.yaml: set when the
 // settings payload arrives, and again whenever Settings saves a new one. The
@@ -37,7 +39,9 @@ export function terminalFontSize(): number {
 function publish(): void {
   const size = terminalFontSize();
   try {
-    document.documentElement.style.setProperty("--terminal-font-size", `${size}px`);
+    const { style } = document.documentElement;
+    style.setProperty("--terminal-font-size", `${size}px`);
+    style.setProperty("--terminal-font-scale", String(size / base));
   } catch {
     // No document (a test without jsdom). xterm still hears about it below.
   }

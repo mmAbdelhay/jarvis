@@ -1,5 +1,5 @@
 // The chat's frame: the header row (files toggle, title, search, Chat | Term)
-// and the layout under it — a centred 820px column (feed, question, composer)
+// and the layout under it — a centred column (feed, question, composer; width.ts)
 // beside a 320px side panel. The panel's own visibility and the narrow layout
 // are decided by the caller; this file only builds the places.
 import { el, ICONS, icon, type Translate } from "./dom.js";

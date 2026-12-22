@@ -48,6 +48,17 @@ describe("terminal font size", () => {
     expect(cssSize()).toBe("12px");
   });
 
+  it("tells the stylesheet how far the zoom is from the saved size, for the agent chat", () => {
+    const scale = (): string =>
+      document.documentElement.style.getPropertyValue("--terminal-font-scale");
+    setTerminalFontBase(16);
+    expect(scale()).toBe("1");
+    for (let step = 0; step < 4; step++) zoomTerminalFont(1);
+    expect(scale()).toBe("1.25");
+    resetTerminalFontZoom();
+    expect(scale()).toBe("1");
+  });
+
   it("stops at the ends of the range, and zooming back moves at once", () => {
     for (let step = 0; step < 100; step++) zoomTerminalFont(1);
     expect(terminalFontSize()).toBe(TERMINAL_FONT_SIZE_MAX);
