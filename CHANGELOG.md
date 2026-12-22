@@ -8,6 +8,16 @@ version and the downloads. This file is the index.
 
 ## Unreleased
 
+## [0.4.1] — 2026-12-22
+
+- Workspace: a Vertical tree layout (Settings → General → Workspace layout), by Mohamed Gaber. Every
+  project with open tabs sits in a column with its tabs underneath, and each tab and project shows whether
+  its agent is working, waiting for you, or done and not seen yet. A `+` menu opens any tab kind in any
+  project. Resize the column, shrink it to a strip with ⌘B (Ctrl+Shift+B elsewhere), and size the tree
+  from 80% to 200%. Horizontal tabs stay the default.
+- Fixes in both layouts: restored tabs show at launch, a closed file sidebar stays closed, tabs of a
+  renamed or removed project still open, and a project whose bookmarks fail to load can still be chosen.
+
 - Workspace: a vertical layout, chosen in Settings → General → Workspace layout. A tree groups tabs under
   their project and shows which agents are waiting for you, working or done. It has a + menu for new tabs,
   a resizable column that shrinks to a thin strip (⌘B, or Ctrl+Shift+B) and a Tree size setting from 80% to
