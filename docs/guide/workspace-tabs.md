@@ -21,6 +21,93 @@ Browser chrome belongs to browser tabs: anything that is not a plain page hides
 the address bar and the bookmarks sidebar beside it, because nobody navigates
 an editor or a shell the way they navigate a website.
 
+## Vertical layout
+
+The tabs can sit in a strip along the top, or in a tree down the side that
+groups them under their project and shows what each agent is doing. Choose with
+**Settings → General → Workspace layout**: **Horizontal tabs** (the default) or
+**Vertical tree**. It applies as soon as it is saved, and nothing running is
+restarted.
+
+In the vertical layout the tree takes the first column (on the right in a
+right-to-left layout), with the project selector at the top and the status line
+at the bottom. The strip and the row of tool buttons above it are gone.
+
+### The tree
+
+The tree lists every project that has an open tab, and the selected project even
+when it has none.
+
+- A project's **arrow** expands or collapses it without changing the tab you are
+  on. A collapsed project shows how many tabs it has.
+- A project's **name** switches to it, opens the tab you last used there and
+  expands it.
+- A project's **+** opens the menu for a new tab (below).
+
+Each tab has a row under its project. Click to open it, double-click to rename,
+**×** to close, right-click for its menu, and drag up or down to reorder within
+the project. A tab in its own window keeps its row and its window mark. The
+project's name is left out of a tab's label, and labels do not pulse while a tab
+loads.
+
+A Terminal tab with two or more agents in split panes also gets a row for each
+agent. Click one to go to its pane.
+
+With the keyboard, **↑** and **↓** move, **→** and **←** expand and collapse,
+and **Enter** opens.
+
+### Agent status
+
+A terminal that runs an agent carries a mark:
+
+| Mark | Status | Meaning |
+|---|---|---|
+| Amber **?** | Waiting for you | A question or a permission menu is on screen. The row is tinted; hover it to read the question. |
+| Spinning ring | Working | The agent is busy. |
+| Green **✓** | Done, not seen yet | The agent finished and you have not looked at that terminal since. |
+| Faint dot | Idle | Nothing new. |
+
+A tab, a project and a badge on the thin strip show the most urgent status under
+them: waiting, then done, working, idle. **✓** clears when the terminal is on
+screen in a focused window (in a split, when its pane has the focus), or when a
+new turn starts.
+
+The marks are read from the terminal screen, so:
+
+- A change can take about 3 seconds to show, and a newly started agent up to 15.
+- A turn too short to be noticed leaves no **✓**.
+- **✓** means the turn ended, not that the work is right. A question asked in
+  plain text, with no menu, shows as done.
+- An update to an agent's own screen can make the marks wrong until Jarvis
+  catches up.
+
+### The + menu
+
+**Terminal**, **Editor**, **Room**, **Database**, **API**, **Cluster**,
+**Docker**, **Chat** and **Web page**. Cluster, Docker and Chat appear only for
+a project that has them configured. A project with several editor folders,
+clusters or chats gets a submenu. The Room item shows its unread count, and so
+does an open Room tab's row. **Personal** offers only **Web page**.
+
+### Column width and the thin strip
+
+Drag the column's edge to resize it; double-click the edge for the default
+width. **«**, or **⌘B** (Ctrl+Shift+B on Linux and Windows), shrinks the column
+to a thin strip with one badge per project: its initial, colour and status.
+Click a badge to switch to that project, and **»** to bring the column back.
+
+The shortcut works only on the Workspace in the vertical layout. It does nothing
+while a page (a web page, Editor, Database, Cluster or Chat tab) has the
+keyboard. On macOS, **⌘B** in the Room's message box or the plan editor still
+makes text bold.
+
+The column's width, the strip and the collapsed projects are remembered.
+
+On a large screen, make everything in the column bigger with
+**Settings → General → Tree size**, from 80% to 200%. The setting is shown only
+for the vertical layout. Until you drag the edge, the column's default width
+grows with it.
+
 ## The browser
 
 <p align="center">
@@ -52,6 +139,9 @@ bearing the first letter of its title.
 The sidebar is a fixed width beside the hosted page, not a resizable split —
 its width is the page's left inset. **☰** collapses it out of the way.
 
+In the [vertical layout](#vertical-layout) **☰** sits beside the address bar,
+the sidebar starts closed, and your choice is remembered.
+
 **⚙** opens DevTools for the current
 page — the real DevTools front end, network and application panels included,
 rendered into a panel you can drag to size rather than a detached window.
@@ -64,8 +154,8 @@ above Jarvis's other routes, and above other applications entirely. See
 [the spike](../../spikes/pip/FINDINGS.md) for why it is that window and not one
 of ours.
 
-Tabs from other projects collapse into a counted, coloured pill; the selected
-project's tabs expand. Eight hosted pages is the cap — each is a Chromium
+In the horizontal layout, tabs from other projects collapse into a counted,
+coloured pill; the selected project's tabs expand. Eight hosted pages is the cap — each is a Chromium
 process — and terminal and API tabs are exempt, since they are neither.
 
 ## Tabs you are not looking at

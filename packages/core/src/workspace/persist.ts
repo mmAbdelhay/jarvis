@@ -46,6 +46,7 @@ export type PersistedTerminal = {
   session?: PersistedSession;
   /** The file sidebar and plan panel, as the user left them. */
   explorerOpen?: boolean;
+  explorerOpenVertical?: boolean;
   planOpen?: boolean;
   /** File name, beside the state file, holding the saved (sanitised) scrollback. */
   scrollback?: string;
@@ -343,6 +344,9 @@ export function serializeWorkspace(
       const info = options.terminalInfo(tab);
       const terminal: PersistedTerminal = {};
       if (tab.explorerOpen !== undefined) terminal.explorerOpen = tab.explorerOpen;
+      if (tab.explorerOpenVertical !== undefined) {
+        terminal.explorerOpenVertical = tab.explorerOpenVertical;
+      }
       if (tab.planOpen !== undefined) terminal.planOpen = tab.planOpen;
       if (info?.cwd !== undefined) terminal.cwd = info.cwd;
       if (info?.session !== undefined) terminal.session = info.session;
@@ -376,6 +380,9 @@ function parseTerminal(raw: unknown): PersistedTerminal | undefined {
   const terminal: PersistedTerminal = {};
   if (isString(raw["cwd"]) && raw["cwd"] !== "") terminal.cwd = raw["cwd"];
   if (typeof raw["explorerOpen"] === "boolean") terminal.explorerOpen = raw["explorerOpen"];
+  if (typeof raw["explorerOpenVertical"] === "boolean") {
+    terminal.explorerOpenVertical = raw["explorerOpenVertical"];
+  }
   if (typeof raw["planOpen"] === "boolean") terminal.planOpen = raw["planOpen"];
   if (isString(raw["scrollback"]) && SCROLLBACK_FILE_PATTERN.test(raw["scrollback"])) {
     terminal.scrollback = raw["scrollback"];

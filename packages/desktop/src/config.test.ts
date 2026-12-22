@@ -769,6 +769,43 @@ describe("voice", () => {
     );
   });
 
+  it("lays Workspace tabs out horizontally unless jarvis.yaml says vertical", () => {
+    expect(parseConfig(base).workspace.layout).toBe("horizontal");
+    expect(parseConfig({ ...base, workspace: {} }).workspace.layout).toBe("horizontal");
+    expect(parseConfig({ ...base, workspace: { layout: "vertical" } }).workspace.layout).toBe(
+      "vertical",
+    );
+  });
+
+  it("refuses a workspace layout it does not know", () => {
+    expect(() => parseConfig({ ...base, workspace: { layout: "side" } })).toThrow(
+      'Config `workspace.layout` must be "horizontal" or "vertical"',
+    );
+    expect(() => parseConfig({ ...base, workspace: ["vertical"] })).toThrow(
+      "Config `workspace` must be an object",
+    );
+  });
+
+  it("draws the project tree at 100% unless jarvis.yaml says otherwise", () => {
+    expect(parseConfig(base).workspace.treeScale).toBe(100);
+    expect(parseConfig({ ...base, workspace: { layout: "vertical" } }).workspace).toEqual({
+      layout: "vertical",
+      treeScale: 100,
+    });
+    for (const treeScale of [80, 150, 200]) {
+      expect(parseConfig({ ...base, workspace: { treeScale } }).workspace).toEqual({
+        layout: "horizontal",
+        treeScale,
+      });
+    }
+  });
+
+  it.each([70, 210, 105.5, "150", null])("refuses a tree scale of %j", (treeScale) => {
+    expect(() => parseConfig({ ...base, workspace: { treeScale } })).toThrow(
+      "Config `workspace.treeScale` must be a whole number from 80 to 200",
+    );
+  });
+
   it("takes the configured voices and greetings", () => {
     const config = parseConfig({
       ...base,

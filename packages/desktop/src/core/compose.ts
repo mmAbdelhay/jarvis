@@ -4373,7 +4373,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     },
     office: {
       read: () => officeWatcher.read(),
-      setViewing: (keys) => officeViewing.set(keys),
+      setViewing: (keys) => {
+        officeViewing.set(keys);
+        officeWatcher.viewingChanged();
+      },
       screen: (target) => officeScreen.read(target),
     },
     attachUpload: paneAttach,

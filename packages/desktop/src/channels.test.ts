@@ -98,6 +98,7 @@ describe("the channel table", () => {
       "workspace:devtoolsClosed",
       "workspace:devtoolsDockChosen",
       "workspace:hostKey",
+      "workspace:newTabChosen",
       "workspace:tabPlans",
       "workspace:tabRename",
       "workspace:update",

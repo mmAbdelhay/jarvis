@@ -38,7 +38,8 @@ export type ChordAction =
   | "fontReset"
   | "sendRequest"
   | "saveRequest"
-  | "inbox";
+  | "inbox"
+  | "toggleColumn";
 
 /** A chord a caller can ask for a label of, including the two the main
  *  process owns — the voice hotkeys are registered by globalShortcut, not
@@ -215,6 +216,12 @@ const BINDINGS: Record<LabelledChord, Binding> = {
     darwin: { key: "a", meta: true, shift: true },
     linux: { key: "a", ctrl: true, shift: true },
     label: { darwin: "⌘⇧A", linux: "Ctrl+Shift+A" },
+  },
+  // The vertical layout's column and its thin strip (workspace.ts).
+  toggleColumn: {
+    darwin: { key: "b", meta: true },
+    linux: { key: "b", ctrl: true, shift: true },
+    label: { darwin: "⌘B", linux: "Ctrl+Shift+B" },
   },
   // Registered by the main process with globalShortcut, never matched here —
   // but advertised in the Dashboard hint, the mic button's label and the

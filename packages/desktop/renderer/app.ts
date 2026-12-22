@@ -8,6 +8,7 @@ import type {
   SessionState,
   SystemMetrics,
   Turn,
+  WorkspaceState,
 } from "@jarvis/core";
 import type { RendererApi, VoiceNotice } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
@@ -23,6 +24,7 @@ import { initReviews, listTerminalPanes, type ReviewsView } from "./reviews-view
 import { initTracker, type TrackerView } from "./tracker-view.js";
 import { initTodos, type TodosView } from "./todos-view.js";
 import {
+  applyWorkspaceLayout,
   focusTerminalPane,
   initWorkspace,
   NEW_TAB_URL,
@@ -33,6 +35,8 @@ import {
   reportWorkspaceBounds,
   restoreWorkspaceViews,
   setBrowserSnapshot,
+  setTreeScale,
+  setWorkspaceActivity,
 } from "./workspace.js";
 import { setTerminalLinksInternal } from "./terminal-links.js";
 import { initSettings, openSettings, savePrayerSettings } from "./settings.js";
@@ -74,7 +78,13 @@ import { onAgentProgress, progressForSession, refreshAgentProgress } from "./age
 import { initWorkspaceMenu } from "./workspace-menu.js";
 import { initOffice, type Office } from "./office-view.js";
 import type { OfficeTarget } from "./office-model.js";
-import { runningTerminalTabs, stageTerminalCarry, terminalCarry } from "./workspace-terminal.js";
+import {
+  focusedTerminalPane,
+  onTerminalFocusChange,
+  runningTerminalTabs,
+  stageTerminalCarry,
+  terminalCarry,
+} from "./workspace-terminal.js";
 import { focusPopped, initMainPopouts, viewingKeys } from "./popout-main.js";
 import { isPopped, onPoppedChange } from "./popped.js";
 import { initFontKeys } from "./terminal-addons.js";
@@ -468,6 +478,7 @@ function reportViewing(): void {
     view: currentView(),
     activeTabId,
     sessionId: openSessionId(),
+    focusedPane: activeTabId === undefined ? undefined : focusedTerminalPane(activeTabId),
     popped: isPopped,
   });
   try {
@@ -788,6 +799,7 @@ function wireNav(): void {
     // Main holds back a hand-raised notice for what this window shows.
     onViewChange(reportViewing);
     onPoppedChange(reportViewing);
+    onTerminalFocusChange(reportViewing);
   } catch {
     // The Office's own markup is absent in this harness.
   }
@@ -819,6 +831,9 @@ function wireNav(): void {
         setPrayerSnapshot(settings.prayer);
         renderPrayer();
         setBrowserSnapshot(settings.browser);
+        // First, so that the column never appears at another size.
+        setTreeScale(settings.workspace.treeScale);
+        applyWorkspaceLayout(settings.workspace.layout);
         setTerminalLinksInternal(settings.browser.openTerminalLinksInternally);
         setKnownAgents(Object.keys(settings.registry.agents));
         todos?.setAgents(Object.keys(settings.registry.agents));
@@ -836,6 +851,9 @@ function wireNav(): void {
           setPrayerSnapshot(settings.prayer);
           renderPrayer();
           setBrowserSnapshot(settings.browser);
+          // First, so that the column never appears at another size.
+          setTreeScale(settings.workspace.treeScale);
+          applyWorkspaceLayout(settings.workspace.layout);
           setTerminalLinksInternal(settings.browser.openTerminalLinksInternally);
           setKnownAgents(Object.keys(settings.registry.agents));
           todos?.setAgents(Object.keys(settings.registry.agents));
@@ -973,12 +991,43 @@ function wireNav(): void {
   } catch {
     // A harness or host without pop-outs.
   }
-  window.jarvis.onWorkspace((state) => {
+  // What each agent is doing, for the project tree's marks. The Office pulls
+  // the same for itself.
+  const pullActivity = async (): Promise<void> => {
+    try {
+      setWorkspaceActivity(await window.jarvis.officeActivity());
+    } catch {
+      // The marks stay as they were; the next push asks again.
+    }
+  };
+  try {
+    window.jarvis.onOfficeChanged(() => void pullActivity());
+    void pullActivity();
+  } catch {
+    // A harness without the channel.
+  }
+  const showWorkspace = (state: WorkspaceState): void => {
     renderWorkspace(state);
     office?.setWorkspace(state);
     activeTabId = state.activeTabId;
     reportViewing();
+  };
+  let pushed: WorkspaceState | undefined;
+  window.jarvis.onWorkspace((state) => {
+    pushed = state;
+    showWorkspace(state);
   });
+  // Tabs restored before the line above was reached were pushed to nobody, so
+  // the state is asked for as well.
+  const pullWorkspace = async (): Promise<WorkspaceState | undefined> => {
+    try {
+      return await window.jarvis.workspaceSnapshot();
+    } catch {
+      // A failed call or a harness without the channel: pushes still come.
+      return undefined;
+    }
+  };
+  const pulled = pullWorkspace();
   // No catch here would be an unhandled rejection in the renderer on any
   // failure downstream of the IPC call — including, as app.test.ts's
   // minimal harness proved, a DOM that has not laid down the workspace
@@ -993,6 +1042,14 @@ function wireNav(): void {
       // The centre may already have rendered its empty state before this
       // resolved; with the names in hand it has something to say.
       renderSessions(latestSessions);
+      // A push from before had no switcher to choose its project in.
+      if (pushed !== undefined) showWorkspace(pushed);
+    })
+    .catch(() => undefined)
+    // Drawn once the projects are in, for the same reason. Any push is newer.
+    .then(async () => {
+      const state = await pulled;
+      if (state !== undefined && pushed === undefined) showWorkspace(state);
     })
     .catch(() => undefined);
 }

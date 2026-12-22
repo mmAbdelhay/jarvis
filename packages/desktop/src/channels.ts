@@ -1,4 +1,5 @@
 import type { RemoteStatus } from "@jarvis/remote";
+import type { NewTabChoice } from "./new-tab-menu.js";
 import type { DevToolsDock } from "./browser-host.js";
 import type { HostKey } from "./hosted-keys.js";
 import type { IpcChannels, RendererApi } from "./ipc.js";
@@ -37,6 +38,8 @@ export type PushChannels = IpcChannels & {
   // 2): the renderer owns the inline rename input, so main only names which
   // chip should start it.
   "workspace:tabRename": string;
+  // The "+" menu's choice: main draws the menu, the renderer does the opening.
+  "workspace:newTabChosen": NewTabChoice;
   // A key a focused native view swallowed (Cmd+Shift+A, a ringing call's accept/decline); the
   // renderer replays it as a keydown so the existing chord handlers see it.
   "workspace:hostKey": HostKey;
@@ -203,6 +206,8 @@ export const INVOKE_CHANNELS = {
   // under it and immediately vanished. [tabId, x, y]; x/y are the click's
   // own clientX/clientY, so the menu opens where the user right-clicked.
   tabMenu: "workspace:tabMenu",
+  // The project tree's "+": native, like tabMenu above. [project, items, x, y].
+  newTabMenu: "workspace:newTabMenu",
   setWorkspaceVisible: "workspace:visible",
   hideAllTabs: "workspace:hideAll",
   requestPictureInPicture: "workspace:pip",
@@ -699,6 +704,7 @@ export const PUSH_CHANNELS = {
   onDockerLog: "docker:log",
   onRemoteStatus: "remote:update",
   onTabRename: "workspace:tabRename",
+  onNewTabChosen: "workspace:newTabChosen",
   onHostKey: "workspace:hostKey",
   onCollab: "collab:update",
   onCollabRelay: "collab:relay",

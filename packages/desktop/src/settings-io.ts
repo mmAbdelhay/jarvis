@@ -12,6 +12,7 @@ import {
   DEFAULT_SESSIONS,
   DEFAULT_TERMINAL,
   DEFAULT_AWAKE,
+  DEFAULT_WORKSPACE,
   parseConfig,
   parseCollabSection,
   parseDaemon,
@@ -142,6 +143,7 @@ export function toRawConfig(config: JarvisConfig): unknown {
       ? {}
       : { performance: config.performance }),
     ...(isDefault(config.browser, DEFAULT_BROWSER) ? {} : { browser: config.browser }),
+    ...(isDefault(config.workspace, DEFAULT_WORKSPACE) ? {} : { workspace: config.workspace }),
     ...(isDefault(config.prayer, DEFAULT_PRAYER) ? {} : { prayer: config.prayer }),
     // The three sections below were missing from this list until 2026-09-06,
     // which meant every save through the Settings route silently deleted

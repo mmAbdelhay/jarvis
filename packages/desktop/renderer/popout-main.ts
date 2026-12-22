@@ -63,12 +63,15 @@ export function viewingKeys(input: {
   view: string;
   activeTabId?: string | undefined;
   sessionId?: string | undefined;
+  /** The focused pane of the active tab, when it is a terminal. */
+  focusedPane?: string | undefined;
   popped: (tabId: string) => boolean;
 }): string[] {
   if (input.view === "workspace") {
-    return input.activeTabId !== undefined && !input.popped(input.activeTabId)
+    if (input.activeTabId === undefined || input.popped(input.activeTabId)) return [];
+    return input.focusedPane === undefined
       ? [input.activeTabId]
-      : [];
+      : [input.activeTabId, `pane:${input.focusedPane}`];
   }
   if (input.view === "session") return input.sessionId === undefined ? [] : [input.sessionId];
   return [];

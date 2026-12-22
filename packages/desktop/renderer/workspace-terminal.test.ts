@@ -194,6 +194,85 @@ beforeAll(async () => {
 describe("workspace terminals", () => {
   beforeEach(() => harness());
 
+  describe("the keys, while the project tree has them", () => {
+    const terminal = (id: string) => tab({ id });
+    async function show() {
+      const { renderWorkspaceTerminals } = await load();
+      renderWorkspaceTerminals([terminal("tab-1"), terminal("tab-2")], "tab-1", "acme");
+      const focusIn = (html: string) => {
+        document.body.insertAdjacentHTML("beforeend", html);
+        document.querySelector<HTMLElement>("[data-keys]")?.focus();
+        return document.querySelector("[data-keys]");
+      };
+      const focused = () => FakeTerminal.instances.reduce((sum, term) => sum + term.focused, 0);
+      const render = (active: string) =>
+        renderWorkspaceTerminals([terminal("tab-1"), terminal("tab-2")], active, "acme");
+      return { focusIn, focused, render };
+    }
+
+    it("leaves them on a row when a push redraws the same terminal", async () => {
+      const { focusIn, focused, render } = await show();
+      focusIn(`<div id="workspace-column"><div data-keys tabindex="0"></div></div>`);
+      const before = focused();
+      render("tab-1");
+      expect(focused()).toBe(before);
+    });
+
+    it("takes them from a row when another terminal comes on screen", async () => {
+      const { focusIn, focused, render } = await show();
+      focusIn(`<div id="workspace-column"><div data-keys tabindex="0"></div></div>`);
+      const before = focused();
+      render("tab-2");
+      expect(focused()).toBeGreaterThan(before);
+    });
+
+    it("leaves them alone while a tab in the tree is pressed, whatever comes on screen", async () => {
+      const { focusIn, focused, render } = await show();
+      focusIn(
+        `<div id="workspace-column"><div data-pressed><div data-keys tabindex="0"></div></div></div>`,
+      );
+      const before = focused();
+      render("tab-2");
+      expect(focused()).toBe(before);
+    });
+
+    it("never takes them from a rename", async () => {
+      const { focusIn, focused, render } = await show();
+      focusIn(`<div id="workspace-column"><input data-keys /></div>`);
+      const before = focused();
+      render("tab-2");
+      expect(focused()).toBe(before);
+    });
+
+    it("takes them from the project switcher only for the terminal a choice brings", async () => {
+      const { focusIn, focused, render } = await show();
+      focusIn(`<div id="workspace-column"><select data-keys></select></div>`);
+      const before = focused();
+      // A push over the same terminal must not close an open list.
+      render("tab-1");
+      expect(focused()).toBe(before);
+      render("tab-2");
+      expect(focused()).toBeGreaterThan(before);
+    });
+
+    it("gives them to the terminal on screen when asked, and says if there is none", async () => {
+      const { focused } = await show();
+      const before = focused();
+      expect(loaded?.focusVisibleTerminal()).toBe(true);
+      expect(focused()).toBe(before + 1);
+      loaded?.renderWorkspaceTerminals([], undefined, "acme");
+      expect(loaded?.focusVisibleTerminal()).toBe(false);
+    });
+
+    it("takes them as before outside the column", async () => {
+      const { focusIn, focused, render } = await show();
+      focusIn(`<div id="workspace-tabs"><input data-keys /></div>`);
+      const before = focused();
+      render("tab-1");
+      expect(focused()).toBeGreaterThan(before);
+    });
+  });
+
   it("builds one terminal for the active terminal tab", async () => {
     const { renderWorkspaceTerminals } = await load();
 
@@ -1088,6 +1167,45 @@ describe("splitting a terminal tab", () => {
     expect(branch?.style.flexDirection).toBe("column");
   });
 
+  it("says which pane has the focus, and when that moves", async () => {
+    const { renderWorkspaceTerminals, focusedTerminalPane, onTerminalFocusChange } = await load();
+    const seen: (string | undefined)[] = [];
+    const off = onTerminalFocusChange(() => seen.push(focusedTerminalPane("tab-1")));
+    expect(focusedTerminalPane("tab-1")).toBeUndefined();
+
+    renderWorkspaceTerminals([tab()], "tab-1", "acme");
+    expect(seen.at(-1)).toBe("tab-1");
+
+    await split("d");
+    expect(focusedTerminalPane("tab-1")).toBe("tab-1:p1");
+    expect(seen.at(-1)).toBe("tab-1:p1");
+
+    document
+      .querySelector(".terminal-split-leaf")
+      ?.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(seen.at(-1)).toBe("tab-1");
+
+    off();
+    const heard = seen.length;
+    await split("d");
+    expect(seen).toHaveLength(heard);
+  });
+
+  it("has no focused pane while its project's terminal is hidden, and says so", async () => {
+    const { renderWorkspaceTerminals, focusedTerminalPane, onTerminalFocusChange } = await load();
+    renderWorkspaceTerminals([tab()], "tab-1", "acme");
+    const seen: (string | undefined)[] = [];
+    onTerminalFocusChange(() => seen.push(focusedTerminalPane("tab-1")));
+
+    renderWorkspaceTerminals([tab()], "tab-1", "other");
+    expect(focusedTerminalPane("tab-1")).toBeUndefined();
+    expect(seen).toEqual([undefined]);
+
+    renderWorkspaceTerminals([tab()], "tab-1", "acme");
+    expect(focusedTerminalPane("tab-1")).toBe("tab-1");
+    expect(seen).toEqual([undefined, "tab-1"]);
+  });
+
   describe("the clear button", () => {
     const clearButton = () => document.querySelector<HTMLButtonElement>(".clear-toggle");
 
@@ -1397,6 +1515,122 @@ describe("the terminal tab's file sidebar", () => {
       expect(reported).toEqual([["tab-1", { explorerOpen: true }]]);
       toggle()?.click();
       expect(reported.at(-1)).toEqual(["tab-1", { explorerOpen: false }]);
+    });
+  });
+
+  describe("the file sidebar in each layout", () => {
+    const toggle = () => document.querySelector<HTMLButtonElement>(".explorer-toggle");
+
+    async function reportingTab() {
+      const reported: unknown[][] = [];
+      const jarvis = (window as unknown as { jarvis: Record<string, unknown> }).jarvis;
+      jarvis["setTabUi"] = (id: string, ui: unknown) => {
+        reported.push([id, ui]);
+        return Promise.resolve();
+      };
+      return Object.assign(await tabWithSidebar(), { reported });
+    }
+
+    it("starts closed in vertical with nothing stored, and reports nothing", async () => {
+      const { renderWorkspaceTerminals, setTerminalLayout, reported } = await reportingTab();
+      setTerminalLayout("vertical");
+      renderWorkspaceTerminals([tab({ cwd: "/p" })], "tab-1", "acme");
+      await settle();
+      expect(sidebar()?.hidden).toBe(true);
+      expect(toggle()?.disabled).toBe(false);
+      expect(reported).toEqual([]);
+    });
+
+    it("stays closed when the directory arrives late, then reports one open", async () => {
+      const { renderWorkspaceTerminals, setTerminalLayout, reported } = await reportingTab();
+      setTerminalLayout("vertical");
+      renderWorkspaceTerminals([tab()], "tab-1", "acme");
+      await settle();
+      dataListener?.("tab-1", CWD("/proj"));
+      await settle();
+      expect(sidebar()?.hidden).toBe(true);
+      expect(reported).toEqual([]);
+      toggle()?.click();
+      expect(reported).toEqual([["tab-1", { explorerOpenVertical: true }]]);
+    });
+
+    it("keeps a stored closed sidebar closed when the directory arrives late", async () => {
+      const { renderWorkspaceTerminals, reported } = await reportingTab();
+      renderWorkspaceTerminals([tab({ explorerOpen: false })], "tab-1", "acme");
+      await settle();
+      dataListener?.("tab-1", CWD("/proj"));
+      await settle();
+      expect(sidebar()?.hidden).toBe(true);
+      expect(reported).toEqual([]);
+      toggle()?.click();
+      expect(reported).toEqual([["tab-1", { explorerOpen: true }]]);
+    });
+
+    it("opens a vertical sidebar stored as open", async () => {
+      const { renderWorkspaceTerminals, setTerminalLayout } = await reportingTab();
+      setTerminalLayout("vertical");
+      renderWorkspaceTerminals(
+        [tab({ cwd: "/p", explorerOpen: false, explorerOpenVertical: true })],
+        "tab-1",
+        "acme",
+      );
+      await settle();
+      expect(sidebar()?.hidden).toBe(false);
+    });
+
+    it("switches built terminals both ways without reporting, hidden ones too", async () => {
+      const { renderWorkspaceTerminals, setTerminalLayout, reported } = await reportingTab();
+      const tabs = [tab({ cwd: "/p" }), tab({ id: "tab-2", cwd: "/q" })];
+      renderWorkspaceTerminals(tabs, "tab-1", "acme");
+      await settle();
+      renderWorkspaceTerminals(tabs, "tab-2", "acme");
+      await settle();
+      const hidden = () =>
+        [...document.querySelectorAll<HTMLElement>(".terminal-explorer")].map((e) => e.hidden);
+      expect(hidden()).toEqual([false, false]);
+      setTerminalLayout("vertical");
+      setTerminalLayout("vertical");
+      expect(hidden()).toEqual([true, true]);
+      setTerminalLayout("horizontal");
+      expect(hidden()).toEqual([false, false]);
+      expect(reported).toEqual([]);
+    });
+
+    it("leaves a toggle made since the last switch alone when the layout is repeated", async () => {
+      const { renderWorkspaceTerminals, setTerminalLayout } = await reportingTab();
+      setTerminalLayout("vertical");
+      renderWorkspaceTerminals([tab({ cwd: "/p" })], "tab-1", "acme");
+      await settle();
+      toggle()?.click();
+      setTerminalLayout("vertical");
+      expect(sidebar()?.hidden).toBe(false);
+    });
+
+    it("comes back to what the user last chose in each layout", async () => {
+      const { renderWorkspaceTerminals, setTerminalLayout, reported } = await reportingTab();
+      renderWorkspaceTerminals([tab({ cwd: "/p" })], "tab-1", "acme");
+      await settle();
+      toggle()?.click(); // horizontal: closed
+      setTerminalLayout("vertical");
+      toggle()?.click(); // vertical: open
+      setTerminalLayout("horizontal");
+      expect(sidebar()?.hidden).toBe(true);
+      setTerminalLayout("vertical");
+      expect(sidebar()?.hidden).toBe(false);
+      expect(reported).toEqual([
+        ["tab-1", { explorerOpen: false }],
+        ["tab-1", { explorerOpenVertical: true }],
+      ]);
+    });
+
+    it("uses stored choices that arrived after the pane was built", async () => {
+      const { renderWorkspaceTerminals, setTerminalLayout } = await reportingTab();
+      renderWorkspaceTerminals([tab({ cwd: "/p" })], "tab-1", "acme");
+      await settle();
+      renderWorkspaceTerminals([tab({ cwd: "/p", explorerOpenVertical: true })], "tab-1", "acme");
+      await settle();
+      setTerminalLayout("vertical");
+      expect(sidebar()?.hidden).toBe(false);
     });
   });
 

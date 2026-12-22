@@ -35,6 +35,7 @@ import type { AwakeStatus } from "./keep-awake.js";
 import type { TaskLoud } from "@jarvis/core";
 import type * as Tracker from "@jarvis/core/tracker";
 import type { TaskLineKey } from "./core/collab-tasks.js";
+import type { NewTabKind } from "./new-tab-menu.js";
 
 export const PRIMARY_LANGUAGE = "en";
 
@@ -1775,6 +1776,12 @@ export const MESSAGES = {
     language === "ar"
       ? "المتصفح الشخصي بلا مجلد على القرص — لا محرر ولا قاعدة بيانات ولا طرفية ولا واجهة برمجة."
       : "The personal browser has no folder on disk — no editor, database, terminal or API.",
+  // Why the same buttons are dead for a project removed or renamed in Settings
+  // that still has tabs open.
+  projectNotInSettings: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لم يعد هذا المشروع في الإعدادات. تبويباته المفتوحة تبقى حتى تغلقها."
+      : "This project is no longer in Settings. Its open tabs stay until you close them.",
   // The Picture-in-Picture button, shown only while the page actually has a
   // video playing.
   pictureInPicture: (language: "ar" | "en"): string =>
@@ -1863,6 +1870,27 @@ export const MESSAGES = {
     language === "ar"
       ? "لم يُحفظ بعد: هناك صف ينقصه حقل مطلوب. أكمله ليُحفظ."
       : "Not saved yet: a row is missing a required value. Fill it in and it saves.",
+  // Settings → General, the Workspace's tab layout.
+  settingsWorkspaceLayout: (language: "ar" | "en"): string =>
+    language === "ar" ? "تخطيط مساحة العمل" : "Workspace layout",
+  settingsWorkspaceLayoutOption: (
+    layout: "horizontal" | "vertical",
+    language: "ar" | "en",
+  ): string => {
+    const names = {
+      horizontal: { ar: "تبويبات أفقية", en: "Horizontal tabs" },
+      vertical: { ar: "شجرة عمودية", en: "Vertical tree" },
+    } as const;
+    return names[layout][language];
+  },
+  settingsTreeScale: (language: "ar" | "en"): string =>
+    language === "ar" ? "حجم الشجرة" : "Tree size",
+  settingsTreeScaleOption: (percent: number, language: "ar" | "en"): string =>
+    language === "ar" ? `${percent}٪` : `${percent}%`,
+  settingsTreeScaleNote: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "للشاشات الكبيرة: يكبّر أو يصغّر كل ما في عمود الشجرة."
+      : "For large screens: makes everything in the tree's column larger or smaller.",
   // The few config keys that would read as code if shown as they are. Any
   // other key is shown unchanged, so this answers undefined for it.
   settingsFieldCaption: (field: string, language: "ar" | "en"): string | undefined => {
@@ -2120,6 +2148,54 @@ export const MESSAGES = {
     language === "ar" ? "العودة إلى النافذة الرئيسية" : "Return to main window",
   tabMenuDebugCopy: (language: "ar" | "en"): string =>
     language === "ar" ? "فتح نسخة تصحيح" : "Open debug copy",
+  // The rows of the project tree's "+" menu (new-tab-menu.ts).
+  newTabKind: (kind: NewTabKind, language: "ar" | "en"): string => {
+    const names: Record<NewTabKind, [string, string]> = {
+      terminal: ["Terminal", "طرفية"],
+      editor: ["Editor", "محرر"],
+      room: ["Room", "غرفة"],
+      database: ["Database", "قاعدة بيانات"],
+      api: ["API", "واجهة API"],
+      cluster: ["Cluster", "عنقود"],
+      docker: ["Docker", "حاويات Docker"],
+      chat: ["Chat", "دردشة"],
+      web: ["Web page", "صفحة ويب"],
+    };
+    return names[kind][language === "ar" ? 1 : 0];
+  },
+  // The project tree (renderer/workspace-tree.ts). A row's status is a drawn
+  // mark, so these words are all a screen reader has of it.
+  treeLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "المشاريع وعلامات التبويب" : "Projects and tabs",
+  treeStatus: (status: "waiting" | "done" | "working" | "idle", language: "ar" | "en"): string => {
+    const words: Record<typeof status, [string, string]> = {
+      waiting: ["Waiting for you", "بانتظارك"],
+      done: ["Done, not seen yet", "انتهى ولم تره بعد"],
+      working: ["Working", "يعمل"],
+      idle: ["Idle", "خامل"],
+    };
+    return words[status][language === "ar" ? 1 : 0];
+  },
+  treeStatusUnavailable: (language: "ar" | "en"): string =>
+    language === "ar" ? "الحالة غير متاحة" : "Status unavailable",
+  treeTabs: (count: number, language: "ar" | "en"): string =>
+    language === "ar" ? arabicTabsCount(count) : `${count} ${count === 1 ? "tab" : "tabs"}`,
+  treeUnread: (count: number, language: "ar" | "en"): string =>
+    language === "ar" ? `غير المقروءة: ${count}` : `${count} unread`,
+  treeNewTab: (project: string, language: "ar" | "en"): string =>
+    language === "ar" ? `علامة تبويب جديدة في ${project}` : `New tab in ${project}`,
+  /** A row's whole accessible name: what it is, then what is true of it. */
+  treeRowName: (parts: readonly string[], language: "ar" | "en"): string =>
+    parts.join(language === "ar" ? "، " : ", "),
+  // The column the tree stands in, and the thin strip it shrinks to
+  // (renderer/workspace-column.ts). `keys` is the shortcut, as written.
+  columnShrink: (keys: string, language: "ar" | "en"): string =>
+    language === "ar" ? `تصغير العمود (${keys})` : `Shrink the column (${keys})`,
+  columnExpand: (keys: string, language: "ar" | "en"): string =>
+    language === "ar" ? `توسيع العمود (${keys})` : `Expand the column (${keys})`,
+  columnWidth: (language: "ar" | "en"): string =>
+    language === "ar" ? "عرض العمود" : "Column width",
+  columnProjects: (language: "ar" | "en"): string => (language === "ar" ? "المشاريع" : "Projects"),
   // The topbar screenshot button, its native menu and its result popover.
   screenshotButtonLabel: (language: "ar" | "en"): string =>
     language === "ar" ? "لقطة شاشة" : "Screenshot",
@@ -8531,6 +8607,16 @@ function arabicSessionsCount(count: number): string {
   if (count === 2) return "جلستان";
   if (count <= 10) return `${count} جلسات`;
   return `${count} جلسة`;
+}
+
+/** Tabs, standing alone (nominative) — arabicSessionsCount's position, with a
+ *  noun of its own. */
+function arabicTabsCount(count: number): string {
+  if (count === 0) return "لا علامات تبويب";
+  if (count === 1) return "علامة تبويب واحدة";
+  if (count === 2) return "علامتا تبويب";
+  if (count <= 10) return `${count} علامات تبويب`;
+  return `${count} علامة تبويب`;
 }
 
 export function errorMessage(error: unknown): string {

@@ -111,6 +111,8 @@ export const CHANNEL_POLICY = {
   // screen coordinate — the same class of laptop-screen concern
   // workspace:devtoolsDockMenu is desktop-only for.
   "workspace:tabMenu": "desktop-only",
+  // The same, for the project tree's "+" menu.
+  "workspace:newTabMenu": "desktop-only",
   "workspace:visible": "desktop-only",
   "workspace:hideAll": "desktop-only",
   "workspace:pip": "desktop-only",

@@ -396,7 +396,13 @@ export async function connectSocketCoreClient(
     },
     hostConfig: () => ({ ...hostConfig }),
 
-    invoke: (channel, args) => request(channel, args),
+    invoke(channel, args) {
+      // The core clears a pane's unseen mark only while a window has the focus.
+      // Left to the poll, the focus could arrive after the keys, and the mark
+      // of the pane now looked at would stay.
+      if (channel === "office:viewing") reportHost();
+      return request(channel, args);
+    },
     attachAgentFile(paneKey, name, bytes) {
       if (connection === undefined) {
         return Promise.reject(new Error("The Jarvis daemon is not connected"));

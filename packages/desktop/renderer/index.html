@@ -652,7 +652,14 @@
 
   <div class="main main--workspace" id="view-workspace" hidden>
 
-    <div class="workspace-head">
+    <!-- The vertical layout's first column. workspace.ts fills it: the project
+         switcher and the status line move in from the row below. -->
+    <div id="workspace-column" class="workspace-column" hidden>
+      <div id="workspace-column-head" class="workspace-column-head"></div>
+      <div id="workspace-tree" class="workspace-tree"></div>
+      <div id="workspace-column-foot" class="workspace-column-foot"></div>
+    </div>
+    <div id="workspace-head" class="workspace-head">
       <select id="workspace-project" class="workspace-project mono"></select>
       <div class="workspace-menu-anchor">
         <button id="workspace-open-editor" class="workspace-nav" type="button"
@@ -1008,6 +1015,21 @@
         <div class="settings-daemon-actions">
           <button id="settings-daemon-restart" class="settings-add" type="button" hidden></button>
           <button id="settings-daemon-stop" class="settings-add" type="button" hidden></button>
+        </div>
+        <!-- How the Workspace lays out its tabs. Strings are set by settings.ts. -->
+        <div class="settings-field">
+          <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by settings.ts, not baked into markup -->
+          <label id="settings-workspace-layout-label" for="settings-workspace-layout"></label>
+          <select id="settings-workspace-layout"></select>
+        </div>
+        <!-- Shown by settings.ts only while the layout is the vertical one. -->
+        <div id="settings-tree-scale-row" hidden>
+          <div class="settings-field">
+            <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by settings.ts, not baked into markup -->
+            <label id="settings-tree-scale-label" for="settings-tree-scale"></label>
+            <select id="settings-tree-scale" aria-describedby="settings-tree-scale-note"></select>
+          </div>
+          <div id="settings-tree-scale-note" class="settings-note"></div>
         </div>
         <!-- updates -->
         <!-- Updates (update-settings.ts sets every string and toggles every

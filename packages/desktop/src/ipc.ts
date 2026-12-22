@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import type { NewTabChoice, NewTabItem } from "./new-tab-menu.js";
 import type { DevToolsDock } from "./browser-host.js";
 import type { HostKey } from "./hosted-keys.js";
 import type { TrayTarget } from "./tray.js";
@@ -863,7 +864,10 @@ export type RendererApi = {
   activateTab(id: string): Promise<void>;
   renameTab(id: string, title: string): Promise<void>;
   /** A terminal tab's file sidebar / plan panel opened or closed. */
-  setTabUi(id: string, ui: { explorerOpen?: boolean; planOpen?: boolean }): Promise<void>;
+  setTabUi(
+    id: string,
+    ui: { explorerOpen?: boolean; explorerOpenVertical?: boolean; planOpen?: boolean },
+  ): Promise<void>;
   moveTab(id: string, targetId: string, after: boolean): Promise<void>;
   navigateTab(id: string, input: string): Promise<void>;
   tabBack(id: string): Promise<void>;
@@ -895,6 +899,10 @@ export type RendererApi = {
    *  whether the panel is open. */
   tabMenu(tabId: string, x: number, y: number): Promise<void>;
   onTabRename(cb: (tabId: string) => void): void;
+  /** Pops the "+" menu of tab kinds for `project` at (x, y). What the project
+   *  has is the caller's to say; the choice arrives on onNewTabChosen. */
+  newTabMenu(project: string, items: NewTabItem[], x: number, y: number): Promise<void>;
+  onNewTabChosen(cb: (choice: NewTabChoice) => void): void;
   /** A key a focused native view swallowed that the renderer handles (see hosted-keys.ts). */
   onHostKey(cb: (key: HostKey) => void): void;
   onTabPlans(cb: (tabId: string) => void): void;

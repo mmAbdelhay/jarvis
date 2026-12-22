@@ -131,6 +131,26 @@ describe("the terminal explorer", () => {
     expect(list).toHaveBeenCalledTimes(1);
   });
 
+  it("stays closed when told to before the shell has a directory, until toggled", async () => {
+    const { view } = explorer();
+    view.setOpen(false);
+    view.setRoot("tab-1", "/proj");
+    await settle();
+    expect(view.isOpen()).toBe(false);
+    view.toggle();
+    expect(view.isOpen()).toBe(true);
+  });
+
+  it("opens and closes on setOpen", async () => {
+    const { view } = explorer();
+    view.setRoot("tab-1", "/proj");
+    await settle();
+    view.setOpen(false);
+    expect(view.element.hidden).toBe(true);
+    view.setOpen(true);
+    expect(view.element.hidden).toBe(false);
+  });
+
   it("reports every visibility change, and whether a toggle could act", async () => {
     const host = document.createElement("div");
     document.body.append(host);

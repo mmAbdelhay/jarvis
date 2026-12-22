@@ -605,6 +605,72 @@ describe("desktop-only registrations", () => {
   });
 });
 
+describe("workspace:newTabMenu", () => {
+  function newTabListener(deps: DesktopOnlyDeps) {
+    const handle = vi.fn();
+    registerDesktopOnly({ ...deps, handle });
+    return handle.mock.calls.find(([c]) => c === "workspace:newTabMenu")![1] as (
+      event: unknown,
+      ...args: unknown[]
+    ) => unknown;
+  }
+
+  const items = [{ kind: "terminal" }, { kind: "web" }];
+
+  it.each([
+    ["a non-string project", [42, items, 1, 2]],
+    ["an empty project", ["", items, 1, 2]],
+    ["an over-long project", ["p".repeat(201), items, 1, 2]],
+    ["items that are not a list", ["acme", "terminal", 1, 2]],
+    ["no items", ["acme", [], 1, 2]],
+    ["too many items", ["acme", Array.from({ length: 10 }, () => ({ kind: "web" })), 1, 2]],
+    ["an item that is not an object", ["acme", [null], 1, 2]],
+    ["an unknown kind", ["acme", [{ kind: "shell" }], 1, 2]],
+    ["names that are not a list", ["acme", [{ kind: "chat", names: "slack" }], 1, 2]],
+    ["a non-string name", ["acme", [{ kind: "chat", names: [7] }], 1, 2]],
+    ["an empty name", ["acme", [{ kind: "chat", names: [""] }], 1, 2]],
+    ["an over-long name", ["acme", [{ kind: "chat", names: ["n".repeat(501)] }], 1, 2]],
+    [
+      "too many names",
+      ["acme", [{ kind: "chat", names: Array.from({ length: 101 }, () => "n") }], 1, 2],
+    ],
+    ["a negative unread", ["acme", [{ kind: "room", unread: -1 }], 1, 2]],
+    ["a non-finite unread", ["acme", [{ kind: "room", unread: Number.NaN }], 1, 2]],
+    ["a fractional unread", ["acme", [{ kind: "room", unread: 1.5 }], 1, 2]],
+    ["a non-finite x", ["acme", items, Number.NaN, 2]],
+    ["a non-finite y", ["acme", items, 1, Number.POSITIVE_INFINITY]],
+  ])("does nothing for %s", (_name, args) => {
+    const buildMenu = vi.fn();
+    const listener = newTabListener({ ...fakeDesktopDeps(), buildMenu });
+
+    listener({}, ...args);
+
+    expect(buildMenu).not.toHaveBeenCalled();
+  });
+
+  it("pops the menu at the point and sends the choice back with its project", () => {
+    const popup = vi.fn();
+    let template: MenuItemConstructorOptions[] = [];
+    const buildMenu = vi.fn((built: MenuItemConstructorOptions[]) => {
+      template = built;
+      return { popup };
+    });
+    const deps = { ...fakeDesktopDeps(), buildMenu };
+    const listener = newTabListener(deps);
+
+    listener({}, "acme", [{ kind: "terminal" }, { kind: "chat", names: ["slack"] }], 4.4, 8.6);
+
+    expect(popup).toHaveBeenCalledWith({ window: deps.window, x: 4, y: 9 });
+    expect(template.map((item) => item.label)).toEqual(["Terminal", "Chat"]);
+    (template[0] as { click: () => void }).click();
+    (template[1] as { click: () => void }).click();
+    expect(vi.mocked(deps.chooseNewTab).mock.calls).toEqual([
+      [{ project: "acme", kind: "terminal" }],
+      [{ project: "acme", kind: "chat", name: "slack" }],
+    ]);
+  });
+});
+
 describe("isAllowedPlanLinkUrl", () => {
   it("accepts http, https and mailto", () => {
     expect(isAllowedPlanLinkUrl("http://example.com")).toBe(true);
@@ -651,6 +717,7 @@ function fakeDesktopDeps(): DesktopOnlyDeps {
     startTabRename: vi.fn(),
     startTabPlans: vi.fn(),
     isTerminalTab: vi.fn(() => true),
+    chooseNewTab: vi.fn(),
     shell: { openExternal: vi.fn(async () => {}) },
     updater: {
       checkNow: vi.fn(async () => ({ phase: "current" as const, current: "0.1.5" })),
