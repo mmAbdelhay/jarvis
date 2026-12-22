@@ -85,6 +85,9 @@ export type WorkspaceTab = {
   /** Terminal tabs: whether the file sidebar / the plan panel is open, as the
    *  renderer last reported — kept so a restart can put them back. */
   explorerOpen?: boolean;
+  /** The sidebar's choice under the vertical layout, where it starts closed —
+   *  its own field so that switching back restores the horizontal one. */
+  explorerOpenVertical?: boolean;
   planOpen?: boolean;
 };
 

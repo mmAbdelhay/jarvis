@@ -860,7 +860,10 @@ export type RendererApi = {
   activateTab(id: string): Promise<void>;
   renameTab(id: string, title: string): Promise<void>;
   /** A terminal tab's file sidebar / plan panel opened or closed. */
-  setTabUi(id: string, ui: { explorerOpen?: boolean; planOpen?: boolean }): Promise<void>;
+  setTabUi(
+    id: string,
+    ui: { explorerOpen?: boolean; explorerOpenVertical?: boolean; planOpen?: boolean },
+  ): Promise<void>;
   moveTab(id: string, targetId: string, after: boolean): Promise<void>;
   navigateTab(id: string, input: string): Promise<void>;
   tabBack(id: string): Promise<void>;

@@ -1,4 +1,5 @@
 import type { WorkspaceTab } from "@jarvis/core";
+import type { WorkspaceLayout } from "../src/config.js";
 import { LOGIN_TERMINAL_DETAIL } from "../src/login-terminal.js";
 import { MESSAGES, PRIMARY_LANGUAGE, type MessageKey } from "../src/messages.js";
 import { type AgentChat, createAgentChat, forgetAgentDraft } from "./agent-chat.js";
@@ -44,6 +45,32 @@ const $ = (id: string): HTMLElement => {
   return element;
 };
 
+type ExplorerSaved = {
+  explorerOpen?: boolean | undefined;
+  explorerOpenVertical?: boolean | undefined;
+};
+
+/** Pop-out windows are never told otherwise, so they stay horizontal. */
+let terminalLayout: WorkspaceLayout = "horizontal";
+
+/** Which layout the file sidebars follow, for terminals already built and
+ *  those built later. */
+export function setTerminalLayout(layout: WorkspaceLayout): void {
+  if (layout === terminalLayout) return;
+  terminalLayout = layout;
+  for (const pane of panes.values()) pane.applyExplorerLayout();
+  handlePlanPanelWindowResize();
+}
+
+/** A field a tab does not carry says nothing, and must not erase what the
+ *  pane already knows. */
+function rememberExplorer(saved: ExplorerSaved, latest: ExplorerSaved): void {
+  if (latest.explorerOpen !== undefined) saved.explorerOpen = latest.explorerOpen;
+  if (latest.explorerOpenVertical !== undefined) {
+    saved.explorerOpenVertical = latest.explorerOpenVertical;
+  }
+}
+
 /** The outer element belongs to the Workspace — one per tab, shown and
  *  hidden as tabs change — and the tree is what draws inside it.
  *
@@ -70,6 +97,10 @@ type Pane = {
   element: HTMLElement;
   tree: SplitTree;
   explorer: TerminalExplorer;
+  /** The sidebar's choices as last known, one per layout. */
+  explorerSaved: ExplorerSaved;
+  /** Puts the sidebar how the current layout's choice says. */
+  applyExplorerLayout: () => void;
   planPanel: PlanPanel;
   sessionPlanPath: string | undefined;
   sessionPlanTimer: ReturnType<typeof setTimeout> | undefined;
@@ -939,8 +970,15 @@ export function renderWorkspaceTerminals(
     ensurePane(showing, selectedProject, host, active?.detail === LOGIN_TERMINAL_DETAIL, {
       cwd: active?.cwd,
       explorerOpen: active?.explorerOpen,
+      explorerOpenVertical: active?.explorerOpenVertical,
       planOpen: active?.planOpen,
     });
+  }
+  // Hidden terminals too: a layout switch reads what was stored last, which
+  // may be newer than the pane.
+  for (const tab of tabs) {
+    const pane = panes.get(tab.id);
+    if (pane !== undefined) rememberExplorer(pane.explorerSaved, tab);
   }
   for (const [tabId, pane] of panes) pane.element.hidden = tabId !== showing;
   // Reviews: workspace.ts may have just rebuilt a tab's element, badge and
@@ -1056,9 +1094,8 @@ function ensurePane(
   project: string,
   host: HTMLElement,
   isLoginTerminal: boolean,
-  start: {
+  start: ExplorerSaved & {
     cwd?: string | undefined;
-    explorerOpen?: boolean | undefined;
     planOpen?: boolean | undefined;
   },
 ): Pane {
@@ -1122,7 +1159,11 @@ function ensurePane(
   // Whether the sidebar's or the plan panel's visibility is being applied
   // from saved state rather than chosen by the user: not reported back.
   let applyingSavedUi = true;
-  const reportUi = (ui: { explorerOpen?: boolean; planOpen?: boolean }): void => {
+  const reportUi = (ui: {
+    explorerOpen?: boolean;
+    explorerOpenVertical?: boolean;
+    planOpen?: boolean;
+  }): void => {
     if (applyingSavedUi) return;
     try {
       void Promise.resolve(window.jarvis.setTabUi(tabId, ui)).catch(() => {});
@@ -1130,8 +1171,11 @@ function ensurePane(
       // A preload without the channel: the layout just is not remembered.
     }
   };
-  let reportedExplorer: boolean | undefined;
-  const explorerHasRoot = (): boolean => !explorerToggle.disabled;
+  const explorerSaved: ExplorerSaved = {};
+  rememberExplorer(explorerSaved, start);
+  // What the sidebar is meant to be, directory or not: only a difference from
+  // it is the user's doing, so one that takes effect late is not reported.
+  let reportedExplorer = true;
   const explorer = createTerminalExplorer(element, terminalSettings.home, {
     onVisibility: (open, canToggle) => {
       explorerToggle.setAttribute("aria-pressed", String(open));
@@ -1139,7 +1183,11 @@ function ensurePane(
       // Only a sidebar that has a directory has a state worth keeping.
       if (canToggle && open !== reportedExplorer) {
         reportedExplorer = open;
-        reportUi({ explorerOpen: open });
+        if (applyingSavedUi) return;
+        const choice =
+          terminalLayout === "vertical" ? { explorerOpenVertical: open } : { explorerOpen: open };
+        rememberExplorer(explorerSaved, choice);
+        reportUi(choice);
       }
     },
     // Guarded: a preload without the channel leaves a sidebar with nothing
@@ -1404,10 +1452,26 @@ function ensurePane(
     reviewsDock.element.style.width = `${clampReviewsDockWidth(savedDockWidth, element.clientWidth)}px`;
   }
 
+  /** Horizontal opens unless closed before; vertical, where the project tree
+   *  already takes the left edge, stays closed unless opened before. */
+  function applyExplorerLayout(): void {
+    const open =
+      terminalLayout === "vertical"
+        ? explorerSaved.explorerOpenVertical === true
+        : explorerSaved.explorerOpen !== false;
+    const wasApplying = applyingSavedUi;
+    applyingSavedUi = true;
+    reportedExplorer = open;
+    explorer.setOpen(open);
+    applyingSavedUi = wasApplying;
+  }
+
   const pane: Pane = {
     element,
     tree: built,
     explorer,
+    explorerSaved,
+    applyExplorerLayout,
     planPanel: builtPanel,
     sessionPlanPath: undefined,
     sessionPlanTimer: undefined,
@@ -1428,9 +1492,8 @@ function ensurePane(
   if (start.cwd !== undefined && !lastCwd.has(tabId)) reportCwd(tabId, start.cwd);
   // The sidebar and plan panel as they were left, applied without being
   // reported back as if the user had just chosen them.
-  if (start.explorerOpen === false && explorer.isOpen()) explorer.toggle();
+  applyExplorerLayout();
   if (start.planOpen === true) void builtPanel.open().catch(() => undefined);
-  reportedExplorer = explorer.isOpen() ? true : explorerHasRoot() ? false : undefined;
   applyingSavedUi = false;
   // What this tab shows comes from the shared list: drawn from it now, and
   // re-read soon so a brand-new tab need not wait for the next push.

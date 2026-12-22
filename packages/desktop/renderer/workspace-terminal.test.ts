@@ -1439,6 +1439,122 @@ describe("the terminal tab's file sidebar", () => {
     });
   });
 
+  describe("the file sidebar in each layout", () => {
+    const toggle = () => document.querySelector<HTMLButtonElement>(".explorer-toggle");
+
+    async function reportingTab() {
+      const reported: unknown[][] = [];
+      const jarvis = (window as unknown as { jarvis: Record<string, unknown> }).jarvis;
+      jarvis["setTabUi"] = (id: string, ui: unknown) => {
+        reported.push([id, ui]);
+        return Promise.resolve();
+      };
+      return Object.assign(await tabWithSidebar(), { reported });
+    }
+
+    it("starts closed in vertical with nothing stored, and reports nothing", async () => {
+      const { renderWorkspaceTerminals, setTerminalLayout, reported } = await reportingTab();
+      setTerminalLayout("vertical");
+      renderWorkspaceTerminals([tab({ cwd: "/p" })], "tab-1", "acme");
+      await settle();
+      expect(sidebar()?.hidden).toBe(true);
+      expect(toggle()?.disabled).toBe(false);
+      expect(reported).toEqual([]);
+    });
+
+    it("stays closed when the directory arrives late, then reports one open", async () => {
+      const { renderWorkspaceTerminals, setTerminalLayout, reported } = await reportingTab();
+      setTerminalLayout("vertical");
+      renderWorkspaceTerminals([tab()], "tab-1", "acme");
+      await settle();
+      dataListener?.("tab-1", CWD("/proj"));
+      await settle();
+      expect(sidebar()?.hidden).toBe(true);
+      expect(reported).toEqual([]);
+      toggle()?.click();
+      expect(reported).toEqual([["tab-1", { explorerOpenVertical: true }]]);
+    });
+
+    it("keeps a stored closed sidebar closed when the directory arrives late", async () => {
+      const { renderWorkspaceTerminals, reported } = await reportingTab();
+      renderWorkspaceTerminals([tab({ explorerOpen: false })], "tab-1", "acme");
+      await settle();
+      dataListener?.("tab-1", CWD("/proj"));
+      await settle();
+      expect(sidebar()?.hidden).toBe(true);
+      expect(reported).toEqual([]);
+      toggle()?.click();
+      expect(reported).toEqual([["tab-1", { explorerOpen: true }]]);
+    });
+
+    it("opens a vertical sidebar stored as open", async () => {
+      const { renderWorkspaceTerminals, setTerminalLayout } = await reportingTab();
+      setTerminalLayout("vertical");
+      renderWorkspaceTerminals(
+        [tab({ cwd: "/p", explorerOpen: false, explorerOpenVertical: true })],
+        "tab-1",
+        "acme",
+      );
+      await settle();
+      expect(sidebar()?.hidden).toBe(false);
+    });
+
+    it("switches built terminals both ways without reporting, hidden ones too", async () => {
+      const { renderWorkspaceTerminals, setTerminalLayout, reported } = await reportingTab();
+      const tabs = [tab({ cwd: "/p" }), tab({ id: "tab-2", cwd: "/q" })];
+      renderWorkspaceTerminals(tabs, "tab-1", "acme");
+      await settle();
+      renderWorkspaceTerminals(tabs, "tab-2", "acme");
+      await settle();
+      const hidden = () =>
+        [...document.querySelectorAll<HTMLElement>(".terminal-explorer")].map((e) => e.hidden);
+      expect(hidden()).toEqual([false, false]);
+      setTerminalLayout("vertical");
+      setTerminalLayout("vertical");
+      expect(hidden()).toEqual([true, true]);
+      setTerminalLayout("horizontal");
+      expect(hidden()).toEqual([false, false]);
+      expect(reported).toEqual([]);
+    });
+
+    it("leaves a toggle made since the last switch alone when the layout is repeated", async () => {
+      const { renderWorkspaceTerminals, setTerminalLayout } = await reportingTab();
+      setTerminalLayout("vertical");
+      renderWorkspaceTerminals([tab({ cwd: "/p" })], "tab-1", "acme");
+      await settle();
+      toggle()?.click();
+      setTerminalLayout("vertical");
+      expect(sidebar()?.hidden).toBe(false);
+    });
+
+    it("comes back to what the user last chose in each layout", async () => {
+      const { renderWorkspaceTerminals, setTerminalLayout, reported } = await reportingTab();
+      renderWorkspaceTerminals([tab({ cwd: "/p" })], "tab-1", "acme");
+      await settle();
+      toggle()?.click(); // horizontal: closed
+      setTerminalLayout("vertical");
+      toggle()?.click(); // vertical: open
+      setTerminalLayout("horizontal");
+      expect(sidebar()?.hidden).toBe(true);
+      setTerminalLayout("vertical");
+      expect(sidebar()?.hidden).toBe(false);
+      expect(reported).toEqual([
+        ["tab-1", { explorerOpen: false }],
+        ["tab-1", { explorerOpenVertical: true }],
+      ]);
+    });
+
+    it("uses stored choices that arrived after the pane was built", async () => {
+      const { renderWorkspaceTerminals, setTerminalLayout } = await reportingTab();
+      renderWorkspaceTerminals([tab({ cwd: "/p" })], "tab-1", "acme");
+      await settle();
+      renderWorkspaceTerminals([tab({ cwd: "/p", explorerOpenVertical: true })], "tab-1", "acme");
+      await settle();
+      setTerminalLayout("vertical");
+      expect(sidebar()?.hidden).toBe(false);
+    });
+  });
+
   describe("the file sidebar toggle button", () => {
     const toggle = () => document.querySelector<HTMLButtonElement>(".explorer-toggle");
 
