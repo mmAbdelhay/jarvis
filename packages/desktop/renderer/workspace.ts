@@ -11,9 +11,16 @@ import { roomSummary, onRoomSummary } from "./room-summary.js";
 import { showRoom } from "./room-view.js";
 import { showCoeditStrip } from "./coedit-strip.js";
 import { isPopped, onPoppedChange } from "./popped.js";
+import { hostPlatform, matchChord } from "./keys.js";
 import { focusPopped } from "./popout-main.js";
 import { colorFor, projectLabel } from "./project-look.js";
 import { createTabChip, type TabChipHandle, tabName } from "./workspace-tab-chip.js";
+import {
+  createWorkspaceColumn,
+  loadColumnState,
+  saveColumnState,
+  type WorkspaceColumn,
+} from "./workspace-column.js";
 import { createWorkspaceTree } from "./workspace-tree.js";
 import { buildTree } from "./workspace-tree-model.js";
 import { attachDockerPane, detachDockerPane } from "./workspace-docker.js";
@@ -304,9 +311,45 @@ function leaveTreeFor(tab: WorkspaceTab): void {
 let layout: WorkspaceLayout = "horizontal";
 let activity: OfficeActivity = { panes: {}, sessions: {} };
 let tree: ReturnType<typeof createWorkspaceTree> | undefined;
+let column: WorkspaceColumn | undefined;
+/** What the vertical layout remembers, read once, here. */
+const columnState = loadColumnState();
 /** Projects folded in the tree. The closed ones, so that one never seen
  *  before is open. */
-const collapsedProjects = new Set<string>();
+const collapsedProjects = new Set(columnState.collapsed);
+
+function rememberColumn(): void {
+  saveColumnState({ ...columnState, collapsed: [...collapsedProjects] });
+}
+
+function selectTreeProject(project: string): void {
+  if (collapsedProjects.delete(project)) rememberColumn();
+  const active = activeTab();
+  if (active?.project === project && project === selectedProject()) leaveTreeFor(active);
+  void switchToProject(project);
+}
+
+/** Gives the keys to the terminal, or at least takes them off the column. */
+function releaseColumnKeys(): void {
+  if (focusVisibleTerminal()) return;
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+}
+
+/** Fields that have a use of their own for ⌘B: a room's message box and a plan
+ *  being edited make the text bold. */
+const BOLD_FIELDS = ".chat-input, [contenteditable]";
+
+/** ⌘B (Ctrl+Shift+B), listened for in the vertical layout only. Capture phase,
+ *  so a focused terminal never sees the keystroke. */
+function onColumnChord(event: KeyboardEvent): void {
+  if (matchChord(event, hostPlatform()) !== "toggleColumn") return;
+  // Another route is showing, or a page has the whole window.
+  if ($("view-workspace").hidden || $("workspace-column").hidden) return;
+  if (event.metaKey && event.target instanceof Element && event.target.closest(BOLD_FIELDS)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (!event.repeat) column?.toggleStrip();
+}
 
 /** Where each control the column borrowed stood, held by a comment left in its
  *  place. */
@@ -330,29 +373,41 @@ export function applyWorkspaceLayout(next: WorkspaceLayout): void {
   if (vertical) {
     borrow($("workspace-project"), (control) => $("workspace-column-head").append(control));
     borrow($("workspace-tool-status"), (control) => $("workspace-column-foot").append(control));
+    // After the status line is in it: the shrink button goes to the end.
+    column = createWorkspaceColumn(
+      {
+        column: $("workspace-column"),
+        foot: $("workspace-column-foot"),
+        status: $("workspace-tool-status"),
+      },
+      columnState,
+      {
+        selectProject: selectTreeProject,
+        releaseKeys: releaseColumnKeys,
+        resized: reportStage,
+        remember: rememberColumn,
+      },
+    );
+    document.addEventListener("keydown", onColumnChord, true);
     borrow($("workspace-toggle-bookmarks"), (control) => $("workspace-bar").prepend(control));
     tree = createWorkspaceTree($("workspace-tree"), {
-      selectProject: (project) => {
-        collapsedProjects.delete(project);
-        const active = activeTab();
-        if (active?.project === project && project === selectedProject()) leaveTreeFor(active);
-        void switchToProject(project);
-      },
+      selectProject: selectTreeProject,
       toggleProject: (project) => {
         if (!collapsedProjects.delete(project)) collapsedProjects.add(project);
+        rememberColumn();
         renderTree();
       },
       newTab: (project, x, y) => void openNewTabMenu(project, x, y),
       openAgent: openTreeAgent,
       chipFor: (tab) => (tabChips.get(tab.id) ?? chipOf(tab, shownTabId())).element,
       roomUnread: (project) => roomSummary(project)?.unread ?? 0,
-      releaseKeys: () => {
-        if (focusVisibleTerminal()) return;
-        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-      },
+      releaseKeys: releaseColumnKeys,
       tabMenu: (tabId, x, y) => void window.jarvis.tabMenu(tabId, x, y),
     });
   } else {
+    document.removeEventListener("keydown", onColumnChord, true);
+    column?.dispose();
+    column = undefined;
     for (const { home, control } of borrowed) home.replaceWith(control);
     borrowed = [];
     tree?.render([]);
@@ -363,7 +418,13 @@ export function applyWorkspaceLayout(next: WorkspaceLayout): void {
   showTabArea();
   setTerminalLayout(next);
   renderTabs();
-  // The stage is a new size, and the DevTools panel is a share of it.
+  // Each layout has its own answer. A page that holds the window has neither.
+  renderBookmarksVisibility(document.body.classList.contains("page-fullscreen") ? true : undefined);
+  reportStage();
+}
+
+/** The stage is a new size, and the DevTools panel is a share of it. */
+function reportStage(): void {
   renderDevTools();
   reportWorkspaceBounds();
 }
@@ -401,6 +462,7 @@ function renderTree(): void {
   const shown = shownTabId();
   for (const { tab, question } of rows.flatMap((row) => row.tabs)) chipOf(tab, shown, question);
   tree.render(rows);
+  column?.render(rows);
 }
 
 /** Counts the "+" presses, so that a slow answer to an earlier one is known
@@ -514,8 +576,14 @@ let bookmarks: BookmarkView[] = [];
 /** Whether the user wants the bookmarks sidebar at all. Their preference
  *  for browser tabs only — a hosted app has no sidebar to show either way, so
  *  this is ANDed with the chrome rule rather than replacing it. Session-local
- *  on purpose: it is a glance-level choice, not a setting. */
+ *  on purpose: it is a glance-level choice, not a setting. The horizontal
+ *  layout's only: the vertical one starts closed and remembers its own
+ *  (columnState). */
 let bookmarksVisible = true;
+
+function bookmarksWanted(): boolean {
+  return layout === "vertical" ? columnState.bookmarks : bookmarksVisible;
+}
 
 /** Which tabs have DevTools open. DevTools belong to one page, so this
  *  follows the tab rather than the window: switching to a tab that never
@@ -1074,12 +1142,17 @@ async function toggleBookmark(): Promise<void> {
 function renderBookmarksVisibility(
   hostedApp = activeTab() !== undefined && activeTab()?.kind !== "web",
 ): void {
-  ($("workspace-bookmarks") as HTMLElement).hidden = hostedApp || !bookmarksVisible;
-  $("workspace-toggle-bookmarks").classList.toggle("workspace-nav--on", bookmarksVisible);
+  ($("workspace-bookmarks") as HTMLElement).hidden = hostedApp || !bookmarksWanted();
+  $("workspace-toggle-bookmarks").classList.toggle("workspace-nav--on", bookmarksWanted());
 }
 
 function toggleBookmarksSidebar(): void {
-  bookmarksVisible = !bookmarksVisible;
+  if (layout === "vertical") {
+    columnState.bookmarks = !columnState.bookmarks;
+    rememberColumn();
+  } else {
+    bookmarksVisible = !bookmarksVisible;
+  }
   renderBookmarksVisibility();
   // The sidebar is a column beside the page slot; showing or hiding it
   // moves the slot's left edge, and a hosted view pinned to the old
@@ -1292,8 +1365,8 @@ export function initWorkspace(projects: string[]): void {
   // The panel's size is a share of the stage, held as pixels; a resized
   // window has to recompute it before the page slot is measured.
   window.addEventListener("resize", () => {
-    renderDevTools();
-    reportWorkspaceBounds();
+    column?.fit();
+    reportStage();
   });
 
   $("workspace-open-editor").addEventListener("click", () => void openEditor());

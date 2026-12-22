@@ -5539,13 +5539,41 @@
    tool row and the strip. */
 .workspace-head[hidden] { display: none; }
 .main--workspace--vertical { flex-direction: row; }
-.workspace-column { box-sizing: border-box; flex: 0 0 240px; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-inline-end: 1px solid var(--hairline-soft); background: var(--surface-dim); }
+/* workspace-column.ts sets the width; however narrow the window, half of it
+   stays with the tab. */
+.workspace-column { position: relative; box-sizing: border-box; flex: 0 0 var(--workspace-column-width, 240px); max-width: 50%; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding-inline-end: 6px; background: var(--surface-dim); }
 .workspace-column[hidden] { display: none; }
 .workspace-column-head { flex: none; display: flex; border-block-end: 1px solid var(--hairline-soft); }
+.workspace-column-head[hidden] { display: none; }
 .workspace-column .workspace-project { flex: 1 1 auto; width: auto; min-width: 0; height: 40px; border-inline-end-width: 0; }
-.workspace-column-foot { flex: none; max-height: 30%; overflow-y: auto; padding: var(--s2) var(--s3); border-block-start: 1px solid var(--hairline-soft); overflow-wrap: anywhere; }
-/* No line of its own while there is nothing to say. */
-.workspace-column-foot:has(> #workspace-tool-status:empty:only-child) { display: none; }
+/* The line scrolls rather than the row, so a long error never takes the
+   shrink button out of sight. */
+.workspace-column-foot { flex: none; display: flex; max-height: 30%; padding: var(--s1); border-block-start: 1px solid var(--hairline-soft); }
+.workspace-column-foot[hidden] { display: none; }
+.workspace-column-foot > #workspace-tool-status { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-y: auto; padding: var(--s1) var(--s2); overflow-wrap: anywhere; }
+.workspace-column-button { flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-dim); font: 400 16px/1 var(--font-ui); cursor: pointer; }
+.workspace-column-button:hover { background: var(--selected); color: var(--text); }
+.workspace-column-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.workspace-column-shrink { align-self: flex-end; margin-inline-start: auto; }
+/* In room of its own beside the contents: over them, it would cover the
+   tree's scrollbar, and past them, a hosted page would cover it. */
+.workspace-column-handle { position: absolute; inset-block: 0; inset-inline-end: 0; width: 6px; background: var(--hairline-soft); cursor: col-resize; }
+.workspace-column-handle:hover, .workspace-column-handle:focus-visible { outline: none; background: var(--accent); }
+.workspace-column--strip { flex-basis: 44px; padding-inline-end: 0; border-inline-end: 1px solid var(--hairline-soft); }
+.workspace-column-strip { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: var(--s1); padding-block: 6px; }
+.workspace-column-strip[hidden] { display: none; }
+/* A shape as well as a colour, like the status marks. */
+.workspace-column-expand--error, .workspace-column-expand--error:hover { position: relative; background: var(--bad-quiet); color: var(--bad); }
+.workspace-column-expand--error::after { content: "!"; position: absolute; inset-block-start: -3px; inset-inline-end: -3px; display: grid; place-items: center; width: 14px; height: 14px; border-radius: 4px; background: var(--bad); color: var(--ground); font: 800 11px/1 var(--font-ui); }
+.workspace-column-badges { flex: 1 1 auto; align-self: stretch; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; align-items: center; gap: var(--s2); padding-block: var(--s1); }
+.workspace-column-badge { position: relative; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: var(--tab-color, var(--hairline)); color: var(--ground); font: 700 13px/1 var(--font-ui); cursor: pointer; }
+.workspace-column-badge:hover { filter: brightness(1.12); }
+.workspace-column-badge:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.workspace-column-badge[aria-current="true"]::before { content: ""; position: absolute; inset-block: 3px; inset-inline-start: -7px; width: 3px; border-radius: 2px; background: var(--accent); }
+.workspace-column-initial { text-transform: uppercase; }
+/* On a ground of its own, not the project's colour. Before the marks' own
+   rules, whose backgrounds win. */
+.workspace-column-badge .workspace-tree-mark { position: absolute; inset-block-end: -4px; inset-inline-end: -4px; border-radius: 50%; background: var(--surface-dim); }
 .workspace-tree { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--s1); }
 .workspace-tree-row { position: relative; box-sizing: border-box; display: flex; align-items: center; gap: 6px; height: 28px; padding-inline-end: 4px;
   border-inline-start: 2px solid transparent; border-radius: 6px; color: var(--text-secondary); font-size: 12px; cursor: pointer; }

@@ -177,6 +177,25 @@ describe("matchChord matching rules", () => {
   });
 });
 
+describe("the column chord", () => {
+  it("is Cmd+B on macOS and Ctrl+Shift+B elsewhere, exactly", () => {
+    expect(matchChord(key({ key: "b", metaKey: true }), "darwin")).toBe("toggleColumn");
+    expect(matchChord(key({ key: "B", ctrlKey: true, shiftKey: true }), "linux")).toBe(
+      "toggleColumn",
+    );
+    // Ctrl+B is a control byte: back one character, and tmux's prefix.
+    for (const platform of ["darwin", "linux"] as const) {
+      expect(matchChord(key({ key: "b", ctrlKey: true }), platform)).toBeUndefined();
+    }
+    expect(matchChord(key({ key: "B", metaKey: true, shiftKey: true }), "darwin")).toBeUndefined();
+    expect(
+      matchChord(key({ key: "B", ctrlKey: true, shiftKey: true, altKey: true }), "linux"),
+    ).toBeUndefined();
+    expect(keyLabel("toggleColumn", "darwin")).toBe("⌘B");
+    expect(keyLabel("toggleColumn", "linux")).toBe("Ctrl+Shift+B");
+  });
+});
+
 describe("keyLabel", () => {
   it("shows the glyphs a Mac user reads", () => {
     expect(keyLabel("palette", "darwin")).toBe("⌘P");
@@ -217,6 +236,7 @@ describe("keyLabel", () => {
         "sendRequest",
         "saveRequest",
         "inbox",
+        "toggleColumn",
         "voiceStart",
         "voiceStop",
       ] as const) {

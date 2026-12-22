@@ -4296,6 +4296,195 @@ describe("the vertical layout", () => {
     });
   });
 
+  describe("the column's width, strip and shortcut", () => {
+    const KEY = "jarvis.workspaceColumn";
+    const stored = () => JSON.parse(window.localStorage.getItem(KEY) ?? "{}");
+    const strip = () => $("workspace-column").classList.contains("workspace-column--strip");
+    const chord = (target: EventTarget = document.body, over: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent("keydown", {
+        key: "B",
+        ctrlKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+        ...over,
+      });
+      target.dispatchEvent(event);
+      return event;
+    };
+
+    beforeEach(() => {
+      jarvis["platform"] = "linux";
+      $("workspace-page").getBoundingClientRect = () => new DOMRect(240, 40, 600, 500);
+      calls.length = 0;
+    });
+    afterEach(() => {
+      if (strip()) chord();
+    });
+
+    it("toggles the strip before a focused terminal can see the key", () => {
+      const field = document.createElement("textarea");
+      const seen = vi.fn();
+      field.addEventListener("keydown", seen);
+      $("workspace-browser").append(field);
+      field.focus();
+
+      expect(chord(field).defaultPrevented).toBe(true);
+      expect(strip()).toBe(true);
+      expect(stored().strip).toBe(true);
+      expect(seen).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(field);
+      expect(called("setWorkspaceBounds")).toHaveLength(1);
+      chord(field);
+      expect(strip()).toBe(false);
+    });
+
+    it("answers a held key once", () => {
+      chord();
+      expect(chord(document.body, { repeat: true }).defaultPrevented).toBe(true);
+      expect(strip()).toBe(true);
+    });
+
+    it.each([
+      ["on another route", () => ($("view-workspace").hidden = true)],
+      ["in the horizontal layout", () => applyWorkspaceLayout("horizontal")],
+      [
+        "under a full-screen page",
+        () => renderWorkspace({ tabs: [tab({ pageFullscreen: true })], activeTabId: "tab-1" }),
+      ],
+    ])("leaves the key alone %s", (_where, go) => {
+      go();
+      const seen = vi.fn();
+      document.body.addEventListener("keydown", seen, { once: true });
+      expect(chord().defaultPrevented).toBe(false);
+      expect(seen).toHaveBeenCalledTimes(1);
+      expect(strip()).toBe(false);
+    });
+
+    it("leaves Cmd+B to a field where it makes text bold", () => {
+      jarvis["platform"] = "darwin";
+      const mac = { key: "b", metaKey: true, ctrlKey: false, shiftKey: false };
+      const message = document.createElement("textarea");
+      message.className = "chat-input";
+      const plan = document.createElement("p");
+      plan.setAttribute("contenteditable", "true");
+      $("workspace-browser").append(message, plan);
+      expect(chord(message, mac).defaultPrevented).toBe(false);
+      expect(chord(plan, mac).defaultPrevented).toBe(false);
+      expect(chord(document.body, mac).defaultPrevented).toBe(true);
+      expect(strip()).toBe(true);
+      chord(document.body, mac);
+    });
+
+    it("lists the tree's projects as badges that switch to them", () => {
+      chord();
+      const badges = all(".workspace-column-badge");
+      expect(badges.map((badge) => badge.title)).toEqual(["acme", "storefront"]);
+      setWorkspaceActivity({ panes: { "tab-3": { state: "question" } }, sessions: {} });
+      expect(badges[1]?.dataset["status"]).toBe("waiting");
+      calls.length = 0;
+      badges[1]?.click();
+      expect(called("activateTab")).toEqual([{ call: "activateTab", args: ["tab-3"] }]);
+      expect(($("workspace-project") as HTMLSelectElement).value).toBe("storefront");
+    });
+
+    it("reports the page's bounds as the edge is dragged", () => {
+      const at = (type: string, clientX: number) => new MouseEvent(type, { clientX });
+      document
+        .querySelector(".workspace-column-handle")
+        ?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      window.dispatchEvent(at("mousemove", 300));
+      window.dispatchEvent(at("mousemove", 320));
+      expect(called("setWorkspaceBounds")).toHaveLength(2);
+      window.dispatchEvent(at("mouseup", 320));
+      expect(stored().width).toBe(320);
+      document.querySelector(".workspace-column-handle")?.dispatchEvent(new MouseEvent("dblclick"));
+      expect(stored().width).toBe(240);
+    });
+
+    it("keeps the shrink button after the status line", () => {
+      expect($("workspace-column-foot").lastElementChild?.className).toContain(
+        "workspace-column-shrink",
+      );
+    });
+
+    it("remembers what is folded, and forgets it when unfolded", () => {
+      all(".workspace-tree-arrow")[1]?.click();
+      expect(stored().collapsed).toEqual(["storefront"]);
+      all(".workspace-tree-name")[1]?.click();
+      expect(stored().collapsed).toEqual([]);
+    });
+  });
+
+  describe("the bookmarks sidebar", () => {
+    const shown = () => !$("workspace-bookmarks").hidden;
+    const toggle = () => $("workspace-toggle-bookmarks").click();
+
+    it("starts closed, apart from the horizontal layout's own choice", () => {
+      expect(shown()).toBe(false);
+      expect($("workspace-toggle-bookmarks").classList.contains("workspace-nav--on")).toBe(false);
+      applyWorkspaceLayout("horizontal");
+      // Module state outlives a test: another may have left it closed.
+      if (!shown()) toggle();
+      toggle();
+      applyWorkspaceLayout("vertical");
+      toggle();
+      expect(shown()).toBe(true);
+      applyWorkspaceLayout("horizontal");
+      expect(shown()).toBe(false);
+      toggle();
+      applyWorkspaceLayout("vertical");
+      expect(shown()).toBe(true);
+      toggle();
+      expect(shown()).toBe(false);
+    });
+
+    it("stays away from a full-screen page and a hosted app when a layout is applied", () => {
+      renderWorkspace({ tabs: [tab({ pageFullscreen: true })], activeTabId: "tab-1" });
+      applyWorkspaceLayout("horizontal");
+      expect(shown()).toBe(false);
+      renderWorkspace({ tabs: [tab({ kind: "editor" })], activeTabId: "tab-1" });
+      applyWorkspaceLayout("vertical");
+      applyWorkspaceLayout("horizontal");
+      expect(shown()).toBe(false);
+    });
+  });
+
+  describe("after a reload", () => {
+    async function reload() {
+      applyWorkspaceLayout("horizontal");
+      vi.resetModules();
+      calls = harness();
+      const fresh = await import("./workspace.js");
+      fresh.initWorkspace(["acme", "storefront"]);
+      fresh.renderWorkspace(twoProjects);
+      return fresh;
+    }
+
+    it("restores the width, the strip, the folds and the bookmarks", async () => {
+      window.localStorage.setItem(
+        "jarvis.workspaceColumn",
+        JSON.stringify({ width: 333, strip: true, collapsed: ["storefront"], bookmarks: true }),
+      );
+      const fresh = await reload();
+      fresh.applyWorkspaceLayout("vertical");
+      const column = $("workspace-column");
+      expect(column.style.getPropertyValue("--workspace-column-width")).toBe("333px");
+      expect(column.classList.contains("workspace-column--strip")).toBe(true);
+      expect(levels()).toEqual(["1", "2", "2", "1"]);
+      expect($("workspace-bookmarks").hidden).toBe(false);
+      fresh.applyWorkspaceLayout("horizontal");
+      window.localStorage.removeItem("jarvis.workspaceColumn");
+    });
+
+    it("starts horizontal with the bookmarks shown, whatever vertical remembers", async () => {
+      window.localStorage.setItem("jarvis.workspaceColumn", JSON.stringify({ bookmarks: false }));
+      await reload();
+      expect($("workspace-bookmarks").hidden).toBe(false);
+      window.localStorage.removeItem("jarvis.workspaceColumn");
+    });
+  });
+
   it("follows a room's unread count", () => {
     renderWorkspace({ tabs: [tab({ kind: "room" })], activeTabId: "tab-1" });
     const badge = () => document.querySelector("#workspace-tree .workspace-tree-unread");

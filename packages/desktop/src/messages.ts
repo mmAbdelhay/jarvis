@@ -2173,6 +2173,15 @@ export const MESSAGES = {
   /** A row's whole accessible name: what it is, then what is true of it. */
   treeRowName: (parts: readonly string[], language: "ar" | "en"): string =>
     parts.join(language === "ar" ? "، " : ", "),
+  // The column the tree stands in, and the thin strip it shrinks to
+  // (renderer/workspace-column.ts). `keys` is the shortcut, as written.
+  columnShrink: (keys: string, language: "ar" | "en"): string =>
+    language === "ar" ? `تصغير العمود (${keys})` : `Shrink the column (${keys})`,
+  columnExpand: (keys: string, language: "ar" | "en"): string =>
+    language === "ar" ? `توسيع العمود (${keys})` : `Expand the column (${keys})`,
+  columnWidth: (language: "ar" | "en"): string =>
+    language === "ar" ? "عرض العمود" : "Column width",
+  columnProjects: (language: "ar" | "en"): string => (language === "ar" ? "المشاريع" : "Projects"),
   // The topbar screenshot button, its native menu and its result popover.
   screenshotButtonLabel: (language: "ar" | "en"): string =>
     language === "ar" ? "لقطة شاشة" : "Screenshot",

@@ -243,18 +243,27 @@ describe("vertical layout", () => {
     );
   });
 
-  it("turns the view into a row beside a fixed column", () => {
+  it("turns the view into a row beside the column", () => {
     expect(css).toMatch(/\.main--workspace--vertical \{[^}]*flex-direction:\s*row/);
-    expect(css).toMatch(/\.workspace-column \{[^}]*flex:\s*0 0 240px/);
+    expect(css).toMatch(
+      /\.workspace-column \{[^}]*flex:\s*0 0 var\(--workspace-column-width, 240px\)/,
+    );
+    // However narrow the window, half of it stays with the tab.
+    expect(css).toMatch(/\.workspace-column \{[^}]*max-width:\s*50%/);
+    expect(css).toMatch(/\.workspace-column--strip \{[^}]*flex-basis:\s*44px/);
   });
 
   // Both set `display`, which beats the UA's own [hidden] rule.
-  it.each([".workspace-column", ".workspace-head", ".workspace-tree-row"])(
-    "lets %s be hidden",
-    (selector) => {
-      expect(css).toContain(`${selector}[hidden] { display: none; }`);
-    },
-  );
+  it.each([
+    ".workspace-column",
+    ".workspace-column-head",
+    ".workspace-column-foot",
+    ".workspace-column-strip",
+    ".workspace-head",
+    ".workspace-tree-row",
+  ])("lets %s be hidden", (selector) => {
+    expect(css).toContain(`${selector}[hidden] { display: none; }`);
+  });
 
   it("spins the working ring only when motion is welcome", () => {
     const at = css.indexOf("animation: workspace-tree-spin");
@@ -282,6 +291,10 @@ describe("vertical layout", () => {
 
   it("marks the selected project with more than a text colour", () => {
     expect(css).toMatch(/\.workspace-tree-row--project-on \{[^}]*border-inline-start-color/);
+  });
+
+  it("marks the selected project's badge with a bar, not only a colour", () => {
+    expect(css).toMatch(/\.workspace-column-badge\[aria-current="true"\]::before \{/);
   });
 
   it("cuts long names short and never the +", () => {
