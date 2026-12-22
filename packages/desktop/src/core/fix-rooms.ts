@@ -18,7 +18,7 @@ import {
 import type { CollabStore, FixRoomRow, FixSessionRow } from "@jarvis/platform";
 import { ROOM_TITLE_MAX, type RoomsApi } from "./rooms-api.js";
 import type { FixReply } from "./collab-peer.js";
-import type { RoomsHost } from "./rooms-host.js";
+import { memberName, type RoomsHost } from "./rooms-host.js";
 import type { RoomsMember } from "./rooms-member.js";
 
 export type FixMemberOption = {
@@ -169,7 +169,12 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
   /** Joins waiting for an answer, by team. */
   const pending = new Map<
     string,
-    { host: string; promise: Promise<FixJoinOutcome>; settle(r: FixJoinOutcome): void }
+    {
+      promise: Promise<FixJoinOutcome>;
+      /** Takes the pending join: stops the timer, so nothing else can answer it. */
+      claim(): void;
+      settle(r: FixJoinOutcome): void;
+    }
   >();
   const needsUpdate = new Set<string>();
 
@@ -539,19 +544,23 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
         return Promise.resolve({ ok: false, reason: "host-offline" });
       }
       let settle: (r: FixJoinOutcome) => void = () => undefined;
+      let claim: () => void = () => undefined;
       const promise = new Promise<FixJoinOutcome>((resolve) => {
         const timer = setTimeout(() => {
           needsUpdate.add(team);
           deps.push?.({ conv: room.conv });
           settle({ ok: false, reason: "no-answer" });
         }, deps.joinWaitMs ?? JOIN_WAIT_MS);
-        settle = (r) => {
+        claim = () => {
           clearTimeout(timer);
-          pending.delete(team);
+          if (pending.get(team)?.promise === promise) pending.delete(team);
+        };
+        settle = (r) => {
+          claim();
           resolve(r);
         };
       });
-      pending.set(team, { host: room.hostLogin, promise, settle });
+      pending.set(team, { promise, claim, settle });
       needsUpdate.delete(team);
       request(host.mbox, team).catch(() => settle({ ok: false, reason: "host-offline" }));
       return promise;
@@ -561,6 +570,8 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       const room = memberRoom(team);
       if (room === undefined || room.state !== "offered") return;
       store.putFixRoom({ ...room, state: "declined" });
+      // A join still waiting is over: a late answer finds nothing pending.
+      pending.get(team)?.settle({ ok: false, reason: "closed" });
       deps.push?.({ conv: room.conv });
     },
 
@@ -571,8 +582,18 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       const waiting = pending.get(msg.team);
       if (msg.t === "fix-joined") {
         if (waiting === undefined) return;
+        const me = deps.self();
         const [agent, user] = msg.members;
-        if (agent === undefined) return waiting.settle({ ok: false, reason: "not-member" });
+        if (
+          me === undefined ||
+          msg.members.length > 2 ||
+          agent?.name !== memberName(normalizeLogin(me), "agent") ||
+          (user !== undefined && user.name !== memberName(normalizeLogin(me), "user"))
+        ) {
+          return waiting.settle({ ok: false, reason: "not-member" });
+        }
+        // Claimed before anything awaits: a replay or the timer finds nothing pending.
+        waiting.claim();
         needsUpdate.delete(msg.team);
         store.putFixRoomJoin({
           team: msg.team,
@@ -589,6 +610,13 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
             waiting.settle({ ok: true });
           } catch (e) {
             log(`fix rooms: proxy: ${e instanceof Error ? e.message : "error"}`);
+            // Back to the offer: state and answer agree, and no token stays behind.
+            store.deleteFixRoomJoin(msg.team);
+            const now = memberRoom(msg.team);
+            if (now !== undefined && now.state === "joined") {
+              store.putFixRoom({ ...now, state: "offered" });
+            }
+            deps.push?.({ conv: room.conv });
             waiting.settle({ ok: false, reason: "host-offline" });
           }
         })();
@@ -607,7 +635,9 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       if (room.state === "offered" && (msg.reason === "not-member" || msg.reason === "no-role")) {
         return;
       }
-      void revoke(room, msg.reason === "closed" ? "closed" : "denied");
+      revoke(room, msg.reason === "closed" ? "closed" : "denied").catch((e: unknown) => {
+        log(`fix rooms: revoke: ${e instanceof Error ? e.message : "error"}`);
+      });
     },
 
     async restore() {

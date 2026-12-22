@@ -437,7 +437,7 @@ describe("fix rooms, member side", () => {
   const USER_TOKEN = "e".repeat(64);
   const join = { team: TEAM };
 
-  function member(withProject = true) {
+  function member(withProject = true, slowProxy?: { gate: Promise<void>; fail?: boolean }) {
     const store: CollabStore = createSqliteCollabStore(":memory:");
     store.upsertContact(contact(HOST, "agent-chat"));
     const requests: string[] = [];
@@ -461,6 +461,10 @@ describe("fix rooms, member side", () => {
       member: {
         ensureProxy: async (h) => {
           proxies.push(h);
+          if (slowProxy !== undefined) {
+            await slowProxy.gate;
+            if (slowProxy.fail) throw new Error("proxy down");
+          }
           return { url: "http://127.0.0.1:1/mcp", port: 1 };
         },
         closeProxy: async (h) => {
@@ -603,5 +607,122 @@ describe("fix rooms, member side", () => {
     m.proxies.length = 0;
     await m.svc.restore();
     expect(m.proxies).toEqual([HOST]);
+  });
+
+  it("a slow proxy: no needsUpdate, and a replayed fix-joined stores nothing again", async () => {
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>((r) => {
+      open = r;
+    });
+    const m = member(true, { gate });
+    await m.offer();
+    const p = m.svc.join(join);
+    m.svc.onFixReply(m.reply(), m.joined);
+    m.store.deleteFixRoomJoin(TEAM);
+    m.svc.onFixReply(m.reply(), {
+      ...m.joined,
+      members: [{ name: "me-agent", token: "a".repeat(64) }],
+    });
+    expect(m.store.fixRoomJoin(TEAM)).toBeUndefined();
+    expect(m.proxies).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(m.svc.viewFor(CONV, ROOT)?.needsUpdate).toBeUndefined();
+    open();
+    expect(await p).toEqual({ ok: true });
+    expect(m.svc.viewFor(CONV, ROOT)?.needsUpdate).toBeUndefined();
+  });
+
+  it("a failed proxy rolls the join back to the offer", async () => {
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>((r) => {
+      open = r;
+    });
+    const m = member(true, { gate, fail: true });
+    await m.offer();
+    const p = m.svc.join(join);
+    m.svc.onFixReply(m.reply(), m.joined);
+    open();
+    expect(await p).toEqual({ ok: false, reason: "host-offline" });
+    expect(m.store.fixRoomJoin(TEAM)).toBeUndefined();
+    expect(m.store.fixRoom(TEAM)?.state).toBe("offered");
+  });
+
+  it("a decline during a pending join wins over a late fix-joined", async () => {
+    const m = member();
+    await m.offer();
+    const p = m.svc.join(join);
+    m.svc.decline(join);
+    expect(await p).toEqual({ ok: false, reason: "closed" });
+    m.svc.onFixReply(m.reply(), m.joined);
+    expect(m.store.fixRoomJoin(TEAM)).toBeUndefined();
+    expect(m.store.fixRoom(TEAM)?.state).toBe("declined");
+  });
+
+  it("refuses a fix-joined whose members are not our own agent and user names", async () => {
+    const m = member();
+    await m.offer();
+    const p = m.svc.join(join);
+    m.svc.onFixReply(m.reply(), {
+      ...m.joined,
+      members: [{ name: "sara-agent", token: TOKEN }],
+    });
+    expect(await p).toEqual({ ok: false, reason: "not-member" });
+    expect(m.store.fixRoomJoin(TEAM)).toBeUndefined();
+    const q = m.svc.join(join);
+    m.svc.onFixReply(m.reply(), {
+      ...m.joined,
+      members: [
+        { name: "me-agent", token: TOKEN },
+        { name: "sara-user", token: USER_TOKEN },
+      ],
+    });
+    expect(await q).toEqual({ ok: false, reason: "not-member" });
+    expect(m.store.fixRoomJoin(TEAM)).toBeUndefined();
+  });
+
+  it("the proxy stays while another joined fix room or project room uses the host", async () => {
+    const m = member();
+    await m.offer();
+    const p = m.svc.join(join);
+    m.svc.onFixReply(m.reply(), m.joined);
+    await p;
+    const denied = { t: "fix-denied" as const, team: TEAM, reason: "removed" as const };
+    // another joined fix room on the same host
+    m.store.putFixRoom({
+      ...(m.store.fixRoom(TEAM) as NonNullable<ReturnType<typeof m.store.fixRoom>>),
+      team: "j-other0000000",
+      root: "other".padEnd(22, "x"),
+      state: "joined",
+    });
+    m.svc.onFixReply(m.reply(), denied);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(m.closedProxies).toEqual([]);
+    // a project room on the same host
+    const m2 = member();
+    await m2.offer();
+    const p2 = m2.svc.join(join);
+    m2.svc.onFixReply(m2.reply(), m2.joined);
+    await p2;
+    m2.store.putRemoteRoom({
+      hostLogin: HOST,
+      projectKey: KEY,
+      team: "j-project00000",
+      memberName: "me-agent",
+      token: TOKEN,
+      joinedAt: 1,
+      status: "joined",
+      role: "agent",
+    });
+    m2.svc.onFixReply(m2.reply(), denied);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(m2.closedProxies).toEqual([]);
+  });
+
+  it("close settles pending joins", async () => {
+    const m = member();
+    await m.offer();
+    const p = m.svc.join(join);
+    m.svc.close();
+    expect(await p).toEqual({ ok: false, reason: "host-offline" });
   });
 });
