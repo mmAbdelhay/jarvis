@@ -1,6 +1,7 @@
 import type { WorkspaceState, WorkspaceTab } from "@jarvis/core";
 import type { BrowserConfig } from "../src/config.js";
 import type { DevToolsDock } from "../src/browser-host.js";
+import type { NewTabChoice, NewTabItem } from "../src/new-tab-menu.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { PERSONAL_PROJECT, isPersonalProject } from "../src/personal.js";
 import { detectLanguage } from "./format.js";
@@ -1145,11 +1146,7 @@ export function initWorkspace(projects: string[]): void {
     address.blur();
   });
 
-  $("workspace-new-tab").addEventListener("click", () => {
-    void window.jarvis.openTab(selectedProject(), browserSnapshot.homePage ?? NEW_TAB_URL);
-    address.focus();
-    address.select();
-  });
+  $("workspace-new-tab").addEventListener("click", () => openWebTab(selectedProject()));
   $("workspace-back").addEventListener("click", () => {
     const tab = activeTab();
     if (tab !== undefined) void window.jarvis.tabBack(tab.id);
@@ -1269,6 +1266,7 @@ export function initWorkspace(projects: string[]): void {
   // main only names which chip should start it, and the chip already knows
   // how (the same input double-click opens).
   window.jarvis.onTabRename((tabId) => tabChips.get(tabId)?.startRename());
+  window.jarvis.onNewTabChosen((choice) => void openChosenTab(choice));
   if (!poppedWired) {
     poppedWired = true;
     onPoppedChange(() => {
@@ -1290,6 +1288,75 @@ export function initWorkspace(projects: string[]): void {
   void renderDockerButton();
   void renderChatButton();
   void refreshBookmarks();
+}
+
+/** A blank web tab in `project`, with the address bar selected to type over. */
+function openWebTab(project: string): void {
+  void window.jarvis.openTab(project, browserSnapshot.homePage ?? NEW_TAB_URL);
+  const address = $("workspace-address") as HTMLInputElement;
+  address.focus();
+  address.select();
+}
+
+/** What the "+" menu offers for `project`, in menu order. A lookup that fails
+ *  costs its own item only. */
+export async function newTabItems(project: string): Promise<NewTabItem[]> {
+  if (isPersonalProject(project)) return [{ kind: "web" }];
+  const [roots, clusters, containers, chats] = await Promise.all([
+    window.jarvis.editorRoots(project).catch(() => undefined),
+    window.jarvis.clusterNames(project).catch(() => []),
+    window.jarvis.dockerNames(project).catch(() => undefined),
+    window.jarvis.chatNames(project).catch(() => []),
+  ]);
+  const unread = roomSummary(project)?.unread ?? 0;
+
+  const items: NewTabItem[] = [{ kind: "terminal" }];
+  // No roots still has an editor: the project's own directory.
+  if (roots !== undefined) {
+    items.push({
+      kind: "editor",
+      ...(roots.length > 0 ? { names: roots } : {}),
+    });
+  }
+  items.push(
+    { kind: "room", ...(unread > 0 ? { unread } : {}) },
+    { kind: "database" },
+    { kind: "api" },
+  );
+  if (clusters.length > 0) items.push({ kind: "cluster", names: clusters });
+  // Docker is one tab per project, so its containers are not a submenu.
+  if (containers?.ok === true && containers.value.length > 0) items.push({ kind: "docker" });
+  if (chats.length > 0) items.push({ kind: "chat", names: chats });
+  items.push({ kind: "web" });
+  return items;
+}
+
+/** Opens what was picked from the "+" menu, switching to its project first.
+ *  Every opener is handed the project: the selector can move again meanwhile. */
+export async function openChosenTab({ project, kind, name }: NewTabChoice): Promise<void> {
+  if (project !== selectedProject()) await switchToProject(project);
+  switch (kind) {
+    case "terminal":
+      return openTerminal(project);
+    case "editor":
+      return openEditorRoot(project, name);
+    case "room":
+      return openRoom(project);
+    case "database":
+      return openDatabase(project);
+    case "api":
+      return openApi(project);
+    case "cluster":
+      if (name !== undefined) await openClusterNamed(project, name);
+      return;
+    case "docker":
+      return openDocker(project);
+    case "chat":
+      if (name !== undefined) await openChatNamed(project, name);
+      return;
+    case "web":
+      return openWebTab(project);
+  }
 }
 
 /** Refreshes the project choices after Settings saves, without wiring the
@@ -1655,9 +1722,7 @@ function preWarm(kind: "editor" | "database" | "cluster"): void {
  *  instances are guarded by a login generated at spawn. The desktop answers
  *  that login itself (Electron's `login` event, main.ts), so the tab opens
  *  already authenticated and the credential is never shown here. */
-async function openDatabase(): Promise<void> {
-  const project = selectedProject();
-
+async function openDatabase(project: string = selectedProject()): Promise<void> {
   // Already open for this project — a tab switch, not a second instance.
   const existing = latest.tabs.find((tab) => tab.kind === "database" && tab.project === project);
   if (existing !== undefined) {
@@ -1683,18 +1748,18 @@ async function openDatabase(): Promise<void> {
   void window.jarvis.openTab(project, result.value.url, "database");
 }
 
-/** Opens a shell in the selected project's directory as a new tab.
+/** Opens a shell in the project's directory as a new tab.
  *
  *  Unlike the editor and the database this always opens a *new* one: two
  *  terminals in the same project is an ordinary thing to want, and there is
  *  no instance to reuse — the tab and its pty are created together by main,
  *  and the tab arrives here through the ordinary workspace update. */
-async function openTerminal(): Promise<void> {
+async function openTerminal(project: string = selectedProject()): Promise<void> {
   const status = $("workspace-tool-status");
   status.textContent = "";
   status.classList.remove("workspace-tool-status--error");
 
-  const result = await window.jarvis.openTerminal(selectedProject());
+  const result = await window.jarvis.openTerminal(project);
   if (!result.ok) {
     status.textContent = result.text;
     status.classList.add("workspace-tool-status--error");
@@ -1706,9 +1771,7 @@ async function openTerminal(): Promise<void> {
  *  Unlike a terminal there is exactly one per project: a collection tree is
  *  a view of the filesystem rather than a session, so a second tab would be
  *  a duplicate of the first, not a second workspace. */
-async function openApi(): Promise<void> {
-  const project = selectedProject();
-
+async function openApi(project: string = selectedProject()): Promise<void> {
   const existing = latest.tabs.find((tab) => tab.kind === "api" && tab.project === project);
   if (existing !== undefined) {
     void window.jarvis.activateTab(existing.id);
@@ -1731,9 +1794,7 @@ async function openApi(): Promise<void> {
  *  One per project, for the same reason the API tab is: the tab shows the
  *  containers a project declares, not a session, so a second tab would show
  *  the same thing the first already does. */
-async function openDocker(): Promise<void> {
-  const project = selectedProject();
-
+async function openDocker(project: string = selectedProject()): Promise<void> {
   const existing = latest.tabs.find((tab) => tab.kind === "docker" && tab.project === project);
   if (existing !== undefined) {
     void window.jarvis.activateTab(existing.id);

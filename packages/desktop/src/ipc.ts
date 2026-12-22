@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import type { NewTabChoice, NewTabItem } from "./new-tab-menu.js";
 import type { DevToolsDock } from "./browser-host.js";
 import type { HostKey } from "./hosted-keys.js";
 import {
@@ -895,6 +896,10 @@ export type RendererApi = {
    *  whether the panel is open. */
   tabMenu(tabId: string, x: number, y: number): Promise<void>;
   onTabRename(cb: (tabId: string) => void): void;
+  /** Pops the "+" menu of tab kinds for `project` at (x, y). What the project
+   *  has is the caller's to say; the choice arrives on onNewTabChosen. */
+  newTabMenu(project: string, items: NewTabItem[], x: number, y: number): Promise<void>;
+  onNewTabChosen(cb: (choice: NewTabChoice) => void): void;
   /** A key a focused native view swallowed that the renderer handles (see hosted-keys.ts). */
   onHostKey(cb: (key: HostKey) => void): void;
   onTabPlans(cb: (tabId: string) => void): void;

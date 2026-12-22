@@ -35,6 +35,7 @@ import type { AwakeStatus } from "./keep-awake.js";
 import type { TaskLoud } from "@jarvis/core";
 import type * as Tracker from "@jarvis/core/tracker";
 import type { TaskLineKey } from "./core/collab-tasks.js";
+import type { NewTabKind } from "./new-tab-menu.js";
 
 export const PRIMARY_LANGUAGE = "en";
 
@@ -2133,6 +2134,21 @@ export const MESSAGES = {
     language === "ar" ? "العودة إلى النافذة الرئيسية" : "Return to main window",
   tabMenuDebugCopy: (language: "ar" | "en"): string =>
     language === "ar" ? "فتح نسخة تصحيح" : "Open debug copy",
+  // The rows of the project tree's "+" menu (new-tab-menu.ts).
+  newTabKind: (kind: NewTabKind, language: "ar" | "en"): string => {
+    const names: Record<NewTabKind, [string, string]> = {
+      terminal: ["Terminal", "طرفية"],
+      editor: ["Editor", "محرر"],
+      room: ["Room", "غرفة"],
+      database: ["Database", "قاعدة بيانات"],
+      api: ["API", "واجهة API"],
+      cluster: ["Cluster", "عنقود"],
+      docker: ["Docker", "حاويات Docker"],
+      chat: ["Chat", "دردشة"],
+      web: ["Web page", "صفحة ويب"],
+    };
+    return names[kind][language === "ar" ? 1 : 0];
+  },
   // The topbar screenshot button, its native menu and its result popover.
   screenshotButtonLabel: (language: "ar" | "en"): string =>
     language === "ar" ? "لقطة شاشة" : "Screenshot",

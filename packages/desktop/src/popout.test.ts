@@ -706,6 +706,7 @@ describe("popoutPushAllowed", () => {
       "setup:output",
       "office:changed",
       "workspace:tabRename",
+      "workspace:newTabChosen",
       "workspace:tabPlans",
       "workspace:devtoolsClosed",
       "workspace:devtoolsDockChosen",

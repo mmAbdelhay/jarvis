@@ -1178,6 +1178,7 @@ app.whenReady().then(async () => {
           );
       },
       startTabRename: (tabId) => local("workspace:tabRename", tabId),
+      chooseNewTab: (choice) => local("workspace:newTabChosen", choice),
       // Task 8: the tab menu's own Plans item — the renderer owns every
       // tab's plan panel, so main only names which tab to toggle.
       startTabPlans: (tabId) => local("workspace:tabPlans", tabId),

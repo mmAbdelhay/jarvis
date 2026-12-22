@@ -256,6 +256,7 @@ export type ElectronBoundChannel =
   | "workspace:devtoolsBounds"
   | "workspace:devtoolsDockMenu"
   | "workspace:tabMenu"
+  | "workspace:newTabMenu"
   | "workspace:back"
   | "workspace:forward"
   | "workspace:reload"

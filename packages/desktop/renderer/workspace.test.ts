@@ -14,9 +14,13 @@ vi.mock("./vendor/xterm.mjs", () => ({ Terminal: FakeTerminal }));
 vi.mock("./vendor/addon-fit.mjs", () => ({ FitAddon: FakeFitAddon }));
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { setPoppedTabs } from "./popped.js";
+import type { NewTabChoice } from "../src/new-tab-menu.js";
+import { setRoomSummaries } from "./room-summary.js";
 import {
   focusTerminalPane,
   initWorkspace,
+  newTabItems,
+  openChosenTab,
   renderWorkspace,
   reportWorkspaceBounds,
   restoreWorkspaceViews,
@@ -167,6 +171,9 @@ function harness(): Recorded[] {
       devToolsHooks.closed = cb;
     },
     tabMenu: record("tabMenu"),
+    onNewTabChosen: (cb: (choice: NewTabChoice) => void) => {
+      newTabHooks.chosen = cb;
+    },
     popoutFocus: record("popoutFocus"),
     popoutReturn: record("popoutReturn"),
     onTabRename: (cb: (tabId: string) => void) => {
@@ -3723,5 +3730,169 @@ describe("a tab shown in another window", () => {
     renderWorkspace(state({ pageFullscreen: true }));
     expect(document.body.classList.contains("page-fullscreen")).toBe(false);
     document.body.classList.remove("page-fullscreen");
+  });
+});
+
+const newTabHooks: { chosen?: (choice: NewTabChoice) => void } = {};
+
+describe("the new-tab menu", () => {
+  let calls: Recorded[];
+  let jarvis: Record<string, unknown>;
+
+  const called = (name: string) => calls.filter((entry) => entry.call === name);
+  const projectSelect = () => $("workspace-project") as HTMLSelectElement;
+
+  beforeEach(() => {
+    calls = harness();
+    jarvis = (window as unknown as { jarvis: Record<string, unknown> }).jarvis;
+    setRoomSummaries(new Map());
+    setBrowserSnapshot({
+      allowPopups: true,
+      openTerminalLinksInternally: true,
+    });
+    renderWorkspace({ tabs: [], activeTabId: undefined });
+    initWorkspace(["acme", "other"]);
+  });
+
+  it("lists every kind in order, with the configured names", async () => {
+    jarvis["editorRoots"] = () => Promise.resolve(["api", "web"]);
+    jarvis["clusterNames"] = () => Promise.resolve(["dev"]);
+    jarvis["chatNames"] = () => Promise.resolve(["slack", "teams"]);
+    setRoomSummaries(new Map([["other", { rooms: 1, messages: 5, unread: 3 }]]));
+
+    expect(await newTabItems("other")).toEqual([
+      { kind: "terminal" },
+      { kind: "editor", names: ["api", "web"] },
+      { kind: "room", unread: 3 },
+      { kind: "database" },
+      { kind: "api" },
+      { kind: "cluster", names: ["dev"] },
+      { kind: "docker" },
+      { kind: "chat", names: ["slack", "teams"] },
+      { kind: "web" },
+    ]);
+  });
+
+  it("leaves out cluster, docker and chat when nothing is configured", async () => {
+    jarvis["dockerNames"] = () => Promise.resolve({ ok: true, value: [] });
+
+    expect((await newTabItems("acme")).map((item) => item.kind)).toEqual([
+      "terminal",
+      "editor",
+      "room",
+      "database",
+      "api",
+      "web",
+    ]);
+  });
+
+  it("offers Personal only a web page", async () => {
+    expect(await newTabItems("__personal__")).toEqual([{ kind: "web" }]);
+  });
+
+  it.each([
+    ["editorRoots", "editor"],
+    ["clusterNames", "cluster"],
+    ["dockerNames", "docker"],
+    ["chatNames", "chat"],
+  ])("leaves out only its own item when %s fails", async (lookup, kind) => {
+    jarvis["clusterNames"] = () => Promise.resolve(["dev"]);
+    jarvis["chatNames"] = () => Promise.resolve(["slack"]);
+    jarvis[lookup] = () => Promise.reject(new Error("no"));
+
+    const kinds = (await newTabItems("acme")).map((item) => item.kind);
+
+    expect(kinds).not.toContain(kind);
+    expect(kinds).toHaveLength(8);
+  });
+
+  it("switches to the chosen project before opening there", async () => {
+    newTabHooks.chosen?.({ project: "other", kind: "terminal" });
+    await flush();
+
+    expect(projectSelect().value).toBe("other");
+    const order = calls.map((entry) => entry.call);
+    expect(order.indexOf("hideAllTabs")).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf("hideAllTabs")).toBeLessThan(order.indexOf("openTerminal"));
+    expect(called("openTerminal")).toEqual([{ call: "openTerminal", args: ["other"] }]);
+  });
+
+  it.each([
+    ["api", "openApiTab"],
+    ["docker", "openDockerTab"],
+    ["room", "openRoomTab"],
+  ] as const)("opens the %s tab of the chosen project", async (kind, call) => {
+    await openChosenTab({ project: "other", kind });
+
+    expect(called(call)).toEqual([{ call, args: ["other"] }]);
+  });
+
+  it("opens the chosen project's database", async () => {
+    await openChosenTab({ project: "other", kind: "database" });
+    await flush();
+
+    expect(called("openTab")).toEqual([
+      {
+        call: "openTab",
+        args: ["other", "http://127.0.0.1:51234/", "database"],
+      },
+    ]);
+  });
+
+  it.each([["web"], [undefined]])("opens the editor at root %s", async (name) => {
+    const openEditor = vi.fn(() => Promise.resolve({ ok: true, value: "http://editor/" }));
+    jarvis["openEditor"] = openEditor;
+
+    await openChosenTab({
+      project: "other",
+      kind: "editor",
+      ...(name && { name }),
+    });
+
+    expect(openEditor).toHaveBeenCalledExactlyOnceWith("other", name);
+    expect(called("openTab")).toEqual([
+      { call: "openTab", args: ["other", "http://editor/", "editor", name] },
+    ]);
+  });
+
+  it.each([
+    ["cluster", "openCluster"],
+    ["chat", "openChat"],
+  ] as const)("opens the named %s", async (kind, call) => {
+    await openChosenTab({ project: "other", kind, name: "dev" });
+
+    expect(called(call)).toEqual([{ call, args: ["other", "dev"] }]);
+  });
+
+  it("opens the home page in the chosen project and selects the address bar", async () => {
+    setBrowserSnapshot({
+      allowPopups: true,
+      openTerminalLinksInternally: true,
+      homePage: "https://home.example",
+    });
+    const address = $("workspace-address") as HTMLInputElement;
+    const select = vi.spyOn(address, "select");
+
+    await openChosenTab({ project: "other", kind: "web" });
+
+    expect(called("openTab")).toEqual([
+      { call: "openTab", args: ["other", "https://home.example"] },
+    ]);
+    expect(document.activeElement).toBe(address);
+    expect(select).toHaveBeenCalled();
+  });
+
+  it("keeps the header buttons opening in the selected project", async () => {
+    projectSelect().value = "other";
+
+    for (const id of ["terminal", "api", "docker", "database"]) {
+      $(`workspace-open-${id}`).click();
+    }
+    await flush();
+
+    expect(called("openTerminal")).toEqual([{ call: "openTerminal", args: ["other"] }]);
+    expect(called("openApiTab")).toEqual([{ call: "openApiTab", args: ["other"] }]);
+    expect(called("openDockerTab")).toEqual([{ call: "openDockerTab", args: ["other"] }]);
+    expect(called("openTab")[0]?.args[0]).toBe("other");
   });
 });

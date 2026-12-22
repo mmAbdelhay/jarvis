@@ -31,6 +31,7 @@ describe("remote policy", () => {
     "workspace:devtoolsDock",
     "workspace:devtoolsDockMenu",
     "workspace:tabMenu",
+    "workspace:newTabMenu",
     "workspace:visible",
     "workspace:hideAll",
     "workspace:pip",
