@@ -54,6 +54,12 @@ const GIT = [
   "git http-push http://h/r.git main",
   "git subtree push --prefix=x origin main",
   "git -C d subtree push -P x origin main",
+  "git subtree -P x push ../b.git main",
+  "git subtree --prefix x push ../b.git main",
+  "git subtree --prefix=x push ../b.git main",
+  "git subtree push -P x ../b.git main",
+  "git subtree -q --prefix=x -d push origin main",
+  "git -C d subtree -P x push origin main",
   "git -c alias.x=status x",
   "git -c alias.ship='!sh deploy.sh' ship",
 ];

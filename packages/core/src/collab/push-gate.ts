@@ -79,14 +79,8 @@ function gitPushAt(w: string[], start: number): boolean {
     const sub = t.toLowerCase();
     // An unresolvable subcommand (`git $X origin`) could be anything: treat it as a push.
     if (PUSHING_SUBCOMMANDS.has(sub) || t.includes("$")) return true;
-    // `git subtree push`: the next non-option word.
-    if (sub === "subtree")
-      return (
-        w
-          .slice(i + 1)
-          .find((x) => !x.startsWith("-"))
-          ?.toLowerCase() === "push"
-      );
+    // `git subtree [-P x | --prefix x] push`: -P/--prefix take a value, so any later `push` word counts.
+    if (sub === "subtree") return w.slice(i + 1).some((x) => x.toLowerCase() === "push");
     return false;
   }
   return false;
