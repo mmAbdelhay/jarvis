@@ -159,9 +159,10 @@ export function createWorkspaceTree(
     element.setAttribute("aria-level", String(level));
     const view: RowView = { element, level, ...build(element) };
     element.addEventListener("mousedown", onPress);
-    element.addEventListener("focusin", () => {
+    element.addEventListener("focusin", (event) => {
       setCurrent(view);
-      if (pressing) actions.releaseKeys();
+      // The row's own focus only: a rename opening in it is wanted there.
+      if (pressing && event.target === element) actions.releaseKeys();
     });
     element.addEventListener("keydown", (event) => onKey(view, event));
     views.set(key, view);

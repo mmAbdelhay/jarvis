@@ -402,6 +402,16 @@ describe("the pointer", () => {
     expect(actions.releaseKeys).not.toHaveBeenCalled();
   });
 
+  it("lets a rename open while the press that asked for it is still settling", () => {
+    pressOn(chips.get("t1") ?? null);
+    actions.releaseKeys.mockClear();
+    const input = document.createElement("input");
+    chips.get("t1")?.replaceChildren(input);
+    input.focus();
+    expect(actions.releaseKeys).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(input);
+  });
+
   it("does not mistake later keyboard focus for its own", async () => {
     pressOn(chips.get("t1") ?? null);
     await new Promise((resolve) => setTimeout(resolve));

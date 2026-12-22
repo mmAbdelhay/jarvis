@@ -234,12 +234,15 @@ describe("workspace terminals", () => {
       expect(focused()).toBe(before);
     });
 
-    it("never takes them from the project switcher", async () => {
+    it("takes them from the project switcher only for the terminal a choice brings", async () => {
       const { focusIn, focused, render } = await show();
       focusIn(`<div id="workspace-column"><select data-keys></select></div>`);
       const before = focused();
-      render("tab-2");
+      // A push over the same terminal must not close an open list.
+      render("tab-1");
       expect(focused()).toBe(before);
+      render("tab-2");
+      expect(focused()).toBeGreaterThan(before);
     });
 
     it("gives them to the terminal on screen when asked, and says if there is none", async () => {
