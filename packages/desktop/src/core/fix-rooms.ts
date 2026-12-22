@@ -71,7 +71,7 @@ export type FixSessionsRevoker = {
 
 /** A fix-room milestone for the person at this Jarvis (compose raises the `fix-room` alert). */
 export type FixRoomAlert = {
-  event: "added" | "filed" | "human" | "done" | "pushed";
+  event: "added" | "filed" | "human" | "done" | "pushed" | "push";
   conv: string;
   thread: string;
   team: string;

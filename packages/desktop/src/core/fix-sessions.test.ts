@@ -340,6 +340,16 @@ describe("fix sessions", () => {
     expect(h.fs.envFor(UUID_B)).toEqual({});
   });
 
+  it("worktreeOf is the registered path of a live session only", async () => {
+    h.add(session(UUID_A));
+    expect(h.fs.worktreeOf(UUID_A)).toBeUndefined();
+    await h.fs.connect(HOST_TEAM, { kind: "existing", sessionId: UUID_A });
+    expect(h.fs.worktreeOf(UUID_A)).toBe(PATH);
+    expect(h.fs.worktreeOf(UUID_B)).toBeUndefined();
+    await h.fs.disconnect(UUID_A);
+    expect(h.fs.worktreeOf(UUID_A)).toBeUndefined();
+  });
+
   it("restart of an idle Jarvis session resumes the same id, with the room args at spawn", async () => {
     h.add(session(UUID_A));
     const r = await h.fs.connect(HOST_TEAM, { kind: "existing", sessionId: UUID_A });

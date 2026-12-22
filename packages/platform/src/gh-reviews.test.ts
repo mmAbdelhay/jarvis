@@ -336,6 +336,8 @@ describe("createGhPrState", () => {
     headRefName: "fix/sync",
     headRefOid: "ABCDEF0123456789ABCDEF0123456789ABCDEF01",
     isCrossRepository: false,
+    headRepositoryOwner: { login: "acme" },
+    headRepository: { name: "api" },
     reviewDecision: "CHANGES_REQUESTED",
     reviews: [
       { author: { login: "me" }, state: "CHANGES_REQUESTED", submittedAt: "2026-12-10T09:40:00Z" },
@@ -368,6 +370,8 @@ describe("createGhPrState", () => {
         headRefName: "fix/sync",
         headRefOid: "abcdef0123456789abcdef0123456789abcdef01",
         isCrossRepository: false,
+        headRepoOwner: "acme",
+        headRepoName: "api",
         reviewDecision: "CHANGES_REQUESTED",
         reviews: [
           { author: "me", state: "CHANGES_REQUESTED", at: Date.parse("2026-12-10T09:40:00Z") },

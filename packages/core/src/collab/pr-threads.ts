@@ -148,6 +148,9 @@ export type PrGhSnapshot = {
   headRefOid?: string;
   /** True for a PR from a fork: its branch name is not origin's. */
   isCrossRepository?: boolean;
+  /** The repository the head branch lives in (the push target's URL is built from these). */
+  headRepoOwner?: string;
+  headRepoName?: string;
   reviewDecision?: string;
   reviews: PrReview[];
   /** Logins asked for a review. */

@@ -285,6 +285,8 @@ type GhPrView = {
   headRefName?: string;
   headRefOid?: string;
   isCrossRepository?: boolean;
+  headRepositoryOwner?: { login?: string };
+  headRepository?: { name?: string };
   reviewDecision?: string;
   reviews?: { author?: { login?: string }; state?: string; submittedAt?: string }[];
   reviewRequests?: { login?: string }[];
@@ -293,8 +295,12 @@ type GhPrView = {
   closedAt?: string | null;
 };
 
+/** A GitHub owner or repository name: the pieces of the URL Jarvis pushes to. */
+const isRepoPart = (v: unknown): v is string =>
+  typeof v === "string" && /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/.test(v);
+
 const PR_VIEW_FIELDS =
-  "state,reviewDecision,reviews,reviewRequests,author,mergedAt,closedAt,isDraft,commits,title,headRefName,headRefOid,isCrossRepository";
+  "state,reviewDecision,reviews,reviewRequests,author,mergedAt,closedAt,isDraft,commits,title,headRefName,headRefOid,isCrossRepository,headRepositoryOwner,headRepository";
 const REVIEW_STATES = new Set([
   "APPROVED",
   "CHANGES_REQUESTED",
@@ -357,6 +363,12 @@ export function createGhPrState({ gh }: { gh: GhRunner }): PrGhPort {
             : {}),
           ...(typeof view.isCrossRepository === "boolean"
             ? { isCrossRepository: view.isCrossRepository }
+            : {}),
+          ...(isRepoPart(view.headRepositoryOwner?.login)
+            ? { headRepoOwner: view.headRepositoryOwner?.login as string }
+            : {}),
+          ...(isRepoPart(view.headRepository?.name)
+            ? { headRepoName: view.headRepository?.name as string }
             : {}),
           ...(view.reviewDecision ? { reviewDecision: view.reviewDecision } : {}),
           reviews: (view.reviews ?? []).flatMap((r) => {

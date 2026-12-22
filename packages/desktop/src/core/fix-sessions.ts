@@ -77,6 +77,8 @@ export type FixSessions = {
     hostLogin: string,
     bearer: string | undefined,
   ): { token: string } | { refuse: true } | undefined;
+  /** The worktree a live fix session was started in (registered by Jarvis, never from a hook). */
+  worktreeOf(sessionId: string): string | undefined;
   /** The fix guard's secret → session id lookup (rows that are not revoked). */
   lookupSecret(secret: string): string | undefined;
   /** Startup, before the rooms host warms: every row and every session dir is deleted. */
@@ -268,6 +270,8 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
   /** Restarts in flight: a disconnect during the exit wait marks them cancelled. */
   const restartCtx = new Map<string, { team: string; cancelled: boolean }>();
   const chains = new Map<string, Promise<unknown>>();
+  /** Session id → the worktree it was started in (the push request's source). */
+  const worktrees = new Map<string, string>();
 
   const emit = (r: { team: string; sessionId: string; error?: string }): void => {
     for (const l of listeners) {
@@ -318,6 +322,7 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
     const firstTime = row.state !== "revoked";
     // Fail closed first: everything in memory refuses this session before anything can throw.
     deps.guard.retire(id);
+    worktrees.delete(id);
     store.putFixSession({ ...row, state: "revoked" });
     if (row.side === "member") {
       revokedBearers.push(row.bearer);
@@ -506,6 +511,7 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
       await revoke(id, "ended").catch(() => undefined);
       return startFailure(e);
     }
+    worktrees.set(id, input.projectPath);
     manager.sendWhenReady(id, input.text);
     return undefined;
   }
@@ -855,6 +861,10 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
         return { refuse: true };
       }
       return { token: join.agentToken };
+    },
+
+    worktreeOf(sessionId) {
+      return live(sessionId) === undefined ? undefined : worktrees.get(sessionId);
     },
 
     lookupSecret(secret) {
