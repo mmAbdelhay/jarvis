@@ -8,6 +8,12 @@ version and the downloads. This file is the index.
 
 ## Unreleased
 
+## [0.4.2] — 2026-12-22
+
+- Tray icon, by Mohamed Gaber: a red dot when a chat message, missed call, pull request waiting on you or
+  contact request is unread, and a menu with Open Jarvis, the unread count, how many agents are working or
+  waiting for you, Set status, Do not disturb, Settings… and Quit. Closing the window still quits.
+
 - Tray icon: a red dot when a chat message, a missed call, a pull request turn or a contact request is waiting,
   and a menu with your unread count, working and waiting agents, status, Do not disturb and Settings. It is there
   while Jarvis is open, also minimised; closing the window still quits.
