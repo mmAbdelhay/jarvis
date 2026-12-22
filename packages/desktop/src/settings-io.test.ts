@@ -49,6 +49,7 @@ const draft: JarvisConfig = {
     terminalScrollback: 5000,
   },
   browser: { allowPopups: true, openTerminalLinksInternally: true },
+  workspace: { layout: "horizontal" },
   sessions: { importWindowDays: 30 },
   remote: {
     enabled: false,
@@ -92,6 +93,7 @@ const fullDraft: JarvisConfig = {
     terminalScrollback: 20000,
   },
   browser: { allowPopups: false, openTerminalLinksInternally: false },
+  workspace: { layout: "vertical" },
   sessions: { importWindowDays: 90 },
   remote: {
     enabled: true,
@@ -146,6 +148,7 @@ const FILE_KEYS: Record<keyof JarvisConfig, readonly string[] | null> = {
   terminal: ["terminal"],
   performance: ["performance"],
   browser: ["browser"],
+  workspace: ["workspace"],
   prayer: ["prayer"],
   brain: ["brain"],
   voice: ["voice"],
@@ -160,6 +163,12 @@ const FILE_KEYS: Record<keyof JarvisConfig, readonly string[] | null> = {
   // truth. See toRawConfig's own note.
   sessionsDbPath: null,
 };
+
+describe("the workspace section", () => {
+  it("is not written at its default", () => {
+    expect(toRawConfig(draft)).not.toHaveProperty("workspace");
+  });
+});
 
 describe("toRawConfig covers every section", () => {
   const raw = toRawConfig(fullDraft) as Record<string, unknown>;
@@ -186,6 +195,7 @@ describe("toRawConfig covers every section", () => {
     expect(reparsed.sessions).toEqual(fullDraft.sessions);
     expect(reparsed.performance).toEqual(fullDraft.performance);
     expect(reparsed.browser).toEqual(fullDraft.browser);
+    expect(reparsed.workspace).toEqual(fullDraft.workspace);
     expect(reparsed.databases).toEqual(fullDraft.databases);
     expect(reparsed.editors).toEqual(fullDraft.editors);
     expect(reparsed.clusters).toEqual(fullDraft.clusters);

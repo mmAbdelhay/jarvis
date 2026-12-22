@@ -10,7 +10,7 @@ import type {
   DockerEntry,
   EditorRoot,
 } from "@jarvis/platform";
-import type { AwakeConfig, JarvisConfig } from "../src/config.js";
+import type { AwakeConfig, JarvisConfig, WorkspaceLayout } from "../src/config.js";
 import type { AwakeStatus } from "../src/keep-awake.js";
 import { latestAwakeStatus, onAwakeStatusChange } from "./keep-awake.js";
 import type { ReviewStatus } from "../src/review-service.js";
@@ -303,6 +303,7 @@ function renderSettings(): void {
   renderVoice();
   renderTerminal();
   renderBrowser();
+  renderWorkspaceLayout();
   renderWhisper();
   renderRemote();
   renderReviews();
@@ -341,6 +342,11 @@ function renderBrowser(): void {
   ($("settings-terminal-links-internal") as HTMLInputElement).checked =
     draft.browser.openTerminalLinksInternally;
   ($("settings-browser-homepage") as HTMLInputElement).value = draft.browser.homePage ?? "";
+}
+
+function renderWorkspaceLayout(): void {
+  if (draft === undefined) return;
+  ($("settings-workspace-layout") as HTMLSelectElement).value = draft.workspace.layout;
 }
 
 // ---------------------------------------------------------- Keep awake
@@ -3820,6 +3826,23 @@ function wireStaticFields(): void {
     const value = ($("settings-browser-homepage") as HTMLInputElement).value.trim();
     if (value === "") delete draft.browser.homePage;
     else draft.browser.homePage = value;
+    clearSaveStatus();
+  });
+  const layout = $("settings-workspace-layout") as HTMLSelectElement;
+  $("settings-workspace-layout-label").textContent =
+    MESSAGES.settingsWorkspaceLayout(PRIMARY_LANGUAGE);
+  // Replaced, not appended: initSettings can run again over the same markup.
+  layout.replaceChildren(
+    ...(["horizontal", "vertical"] as const).map((value) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = MESSAGES.settingsWorkspaceLayoutOption(value, PRIMARY_LANGUAGE);
+      return option;
+    }),
+  );
+  layout.addEventListener("change", () => {
+    if (draft === undefined) return;
+    draft.workspace.layout = layout.value as WorkspaceLayout;
     clearSaveStatus();
   });
   $("settings-speak-greeting").addEventListener("change", () => {

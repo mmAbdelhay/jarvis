@@ -1863,6 +1863,19 @@ export const MESSAGES = {
     language === "ar"
       ? "لم يُحفظ بعد: هناك صف ينقصه حقل مطلوب. أكمله ليُحفظ."
       : "Not saved yet: a row is missing a required value. Fill it in and it saves.",
+  // Settings → General, the Workspace's tab layout.
+  settingsWorkspaceLayout: (language: "ar" | "en"): string =>
+    language === "ar" ? "تخطيط مساحة العمل" : "Workspace layout",
+  settingsWorkspaceLayoutOption: (
+    layout: "horizontal" | "vertical",
+    language: "ar" | "en",
+  ): string => {
+    const names = {
+      horizontal: { ar: "تبويبات أفقية", en: "Horizontal tabs" },
+      vertical: { ar: "شجرة عمودية", en: "Vertical tree" },
+    } as const;
+    return names[layout][language];
+  },
   // The few config keys that would read as code if shown as they are. Any
   // other key is shown unchanged, so this answers undefined for it.
   settingsFieldCaption: (field: string, language: "ar" | "en"): string | undefined => {

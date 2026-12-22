@@ -769,6 +769,23 @@ describe("voice", () => {
     );
   });
 
+  it("lays Workspace tabs out horizontally unless jarvis.yaml says vertical", () => {
+    expect(parseConfig(base).workspace.layout).toBe("horizontal");
+    expect(parseConfig({ ...base, workspace: {} }).workspace.layout).toBe("horizontal");
+    expect(parseConfig({ ...base, workspace: { layout: "vertical" } }).workspace.layout).toBe(
+      "vertical",
+    );
+  });
+
+  it("refuses a workspace layout it does not know", () => {
+    expect(() => parseConfig({ ...base, workspace: { layout: "side" } })).toThrow(
+      'Config `workspace.layout` must be "horizontal" or "vertical"',
+    );
+    expect(() => parseConfig({ ...base, workspace: ["vertical"] })).toThrow(
+      "Config `workspace` must be an object",
+    );
+  });
+
   it("takes the configured voices and greetings", () => {
     const config = parseConfig({
       ...base,

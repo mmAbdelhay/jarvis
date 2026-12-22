@@ -1009,6 +1009,12 @@
           <button id="settings-daemon-restart" class="settings-add" type="button" hidden></button>
           <button id="settings-daemon-stop" class="settings-add" type="button" hidden></button>
         </div>
+        <!-- How the Workspace lays out its tabs. Strings are set by settings.ts. -->
+        <div class="settings-field">
+          <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by settings.ts, not baked into markup -->
+          <label id="settings-workspace-layout-label" for="settings-workspace-layout"></label>
+          <select id="settings-workspace-layout"></select>
+        </div>
         <!-- updates -->
         <!-- Updates (update-settings.ts sets every string and toggles every
              part from the updater's state). -->

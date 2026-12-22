@@ -110,6 +110,7 @@ function sample(): JarvisConfig {
       terminalScrollback: 5000,
     },
     browser: { allowPopups: true, openTerminalLinksInternally: true },
+    workspace: { layout: "horizontal" },
     sessions: { importWindowDays: 30 },
     remote: {
       enabled: false,
@@ -174,6 +175,8 @@ function harness(config: JarvisConfig = sample()): { calls: Recorded[]; config: 
     <input id="settings-allow-popups" type="checkbox" />
     <input id="settings-terminal-links-internal" type="checkbox" />
     <input id="settings-browser-homepage" />
+    <label id="settings-workspace-layout-label"></label>
+    <select id="settings-workspace-layout"></select>
     <input id="settings-whisper-binary" />
     <input id="settings-whisper-model" />
     <div id="settings-remote-title"></div>
@@ -4781,5 +4784,49 @@ describe("Settings → Tracker host", () => {
     expect(document.querySelector("#settings-projects .settings-project-tracker")).toBeNull();
     // name, path, spacer, remove: nothing added between them.
     for (const row of rows) expect(row.children).toHaveLength(4);
+  });
+});
+
+describe("Settings, General: the Workspace layout", () => {
+  const select = (): HTMLSelectElement =>
+    document.getElementById("settings-workspace-layout") as HTMLSelectElement;
+
+  async function open(config: JarvisConfig): Promise<Recorded[]> {
+    const { calls } = harness(config);
+    initSettings();
+    await openSettings();
+    await flush();
+    return calls;
+  }
+
+  it("names the choice and its two layouts", async () => {
+    await open(sample());
+
+    expect(document.getElementById("settings-workspace-layout-label")?.textContent).toBe(
+      MESSAGES.settingsWorkspaceLayout(PRIMARY_LANGUAGE),
+    );
+    expect([...select().options].map((option) => [option.value, option.textContent])).toEqual([
+      ["horizontal", MESSAGES.settingsWorkspaceLayoutOption("horizontal", PRIMARY_LANGUAGE)],
+      ["vertical", MESSAGES.settingsWorkspaceLayoutOption("vertical", PRIMARY_LANGUAGE)],
+    ]);
+  });
+
+  it("shows the saved layout", async () => {
+    await open({ ...sample(), workspace: { layout: "vertical" } });
+
+    expect(select().value).toBe("vertical");
+  });
+
+  it("saves the chosen layout without asking for a restart", async () => {
+    const calls = await open(sample());
+    expect(select().value).toBe("horizontal");
+
+    select().value = "vertical";
+    change(select());
+    await flush();
+
+    const saved = savedConfig(calls.findLast((entry) => entry.call === "saveSettings"));
+    expect(saved.workspace.layout).toBe("vertical");
+    expect((document.getElementById("settings-restart") as HTMLElement).hidden).toBe(true);
   });
 });
