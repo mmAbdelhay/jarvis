@@ -268,6 +268,28 @@ describe("policy", () => {
     expect(h.alerts[0]).toMatchObject({ event: "push", team: TEAM, conv: CONV, thread: ROOT });
   });
 
+  it("onChange fires for a new request, a decision and an expiry; close stops it all", async () => {
+    h.commit("b.txt");
+    const seen: number[] = [];
+    const off = h.fp.onChange(() => void seen.push(h.fp.pending().length));
+    await h.fp.policy(h.call());
+    expect(seen).toEqual([1]);
+    const id = h.fp.pending()[0]?.id as string;
+    await h.fp.decide({ id, push: false });
+    expect(seen).toEqual([1, 0]);
+    // A second request expires by its timer.
+    h.commit("c.txt");
+    vi.useFakeTimers();
+    await h.fp.policy(h.call());
+    expect(seen).toEqual([1, 0, 1]);
+    h.advance(11 * 60_000);
+    await vi.advanceTimersByTimeAsync(11 * 60_000);
+    expect(seen).toEqual([1, 0, 1, 0]);
+    off();
+    h.fp.close();
+    expect(h.fp.pending()).toEqual([]);
+  });
+
   it("a second push while pending creates no second request", async () => {
     h.commit("b.txt");
     await h.fp.policy(h.call());

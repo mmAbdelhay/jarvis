@@ -115,6 +115,7 @@ import type {
 } from "./core/collab-chat.js";
 import type { ClipKind, TransferView } from "./core/collab-files.js";
 import type { PrListFilter } from "./core/collab-prs.js";
+import type { FixRoomApi, FixRoomUpdate } from "./core/fix-room-api.js";
 import type { ActivityEntry, ActivityFilter } from "./core/collab-activity.js";
 import type { PrManualState } from "@jarvis/core";
 import type { GifSearchResult } from "./core/giphy.js";
@@ -240,6 +241,9 @@ export type IpcChannels = {
   "collab:github": DiscoveryEvent;
   // Rooms (A1): the room list with per-host status. Forwarded to phones (reliable); never a token.
   "rooms:update": RoomsUpdate;
+  // PR fix rooms: the push requests waiting for the author. Forwarded to phones (latest); never
+  // a command, path, URL, token or secret. The PR views ride chat:update.
+  "fixroom:update": FixRoomUpdate;
   // Live co-editing (B4): the whole session state each time. Forwarded to phones (latest);
   // logins, project keys and shared paths only, never file contents.
   "coedit:update": CoeditStatus;
@@ -1366,27 +1370,42 @@ export type RendererApi = {
   roomsList(): Promise<RoomsUpdate>;
   roomsJoin(input: { projectKey: string; host: string }): Promise<JoinOutcome>;
   roomsLeave(input: { projectKey: string; host: string }): Promise<void>;
-  roomsMessages(input: {
-    projectKey: string;
-    host?: string;
-    roomId: string;
-    since?: number;
-  }): Promise<RoomMessagesResult>;
+  roomsMessages(
+    input:
+      | { projectKey: string; host?: string; roomId: string; since?: number }
+      // A fix room: read through the fix join (the room id comes from its stored row).
+      | { fix: string; since?: number },
+  ): Promise<RoomMessagesResult>;
   /** A2: a titled room on this Jarvis's own team, created as `host.user`. Desktop-only. */
   roomsCreate(input: { projectKey: string; title: string }): Promise<{ roomId: string }>;
   /** A2: posts as the person (`host.user` / `<login>-user`), 1..8000 characters. Never queued. */
-  roomsPost(input: {
-    projectKey: string;
-    host?: string;
-    roomId: string;
-    text: string;
-  }): Promise<{ seq: number }>;
-  roomsTasks(input: {
-    projectKey: string;
-    host?: string;
-    roomId: string;
-  }): Promise<RoomTasksResult>;
+  roomsPost(
+    input:
+      | { projectKey: string; host?: string; roomId: string; text: string }
+      | { fix: string; text: string },
+  ): Promise<{ seq: number }>;
+  roomsTasks(
+    input: { projectKey: string; host?: string; roomId: string } | { fix: string },
+  ): Promise<RoomTasksResult>;
   onRooms(cb: (update: RoomsUpdate) => void): void;
+  /** PR fix rooms. Only fixroomPending and fixroomDecidePush reach a paired phone; the rest are
+   *  this laptop's own. Nothing returned carries a token, secret, path, URL or command. */
+  fixroomOpenOptions(
+    input: Parameters<FixRoomApi["openOptions"]>[0],
+  ): ReturnType<FixRoomApi["openOptions"]>;
+  fixroomOpen(input: Parameters<FixRoomApi["open"]>[0]): ReturnType<FixRoomApi["open"]>;
+  fixroomSetMembers(input: Parameters<FixRoomApi["setMembers"]>[0]): Promise<void>;
+  fixroomJoin(input: { team: string }): ReturnType<FixRoomApi["join"]>;
+  fixroomDecline(input: { team: string }): Promise<void>;
+  fixroomConnectOptions(input: { team: string }): ReturnType<FixRoomApi["connectOptions"]>;
+  fixroomConnect(input: {
+    team: string;
+    target: Parameters<FixRoomApi["connect"]>[1];
+  }): ReturnType<FixRoomApi["connect"]>;
+  fixroomDisconnect(input: { sessionId: string }): Promise<void>;
+  fixroomPending(): Promise<ReturnType<FixRoomApi["pending"]>>;
+  fixroomDecidePush(input: { id: string; push: boolean }): ReturnType<FixRoomApi["decidePush"]>;
+  onFixroom(cb: (update: FixRoomUpdate) => void): void;
   /** Live co-editing (B4). A paired phone may read the status and end a session it shows;
    *  start, invite, kick, join and leave are desktop-only. */
   coeditStatus(): Promise<CoeditStatus>;

@@ -254,6 +254,31 @@ describe("remote policy", () => {
     expect(isRemoteAllowed("rooms:messages")).toBe(true);
   });
 
+  // PR fix rooms: a phone sees the waiting push requests and answers them; nothing else.
+  it("makes exactly fixroom:pending and fixroom:decidePush remote", () => {
+    const fix = Object.entries(CHANNEL_POLICY).filter(([c]) => c.startsWith("fixroom:"));
+    expect(new Set(fix.filter(([, a]) => a === "remote").map(([c]) => c))).toEqual(
+      new Set(["fixroom:pending", "fixroom:decidePush"]),
+    );
+    expect(new Set(fix.filter(([, a]) => a === "desktop-only").map(([c]) => c))).toEqual(
+      new Set([
+        "fixroom:openOptions",
+        "fixroom:open",
+        "fixroom:setMembers",
+        "fixroom:join",
+        "fixroom:decline",
+        "fixroom:connectOptions",
+        "fixroom:connect",
+        "fixroom:disconnect",
+      ]),
+    );
+    expect(REMOTE_EFFECT["fixroom:pending"]).toBe("read");
+    expect(REMOTE_EFFECT["fixroom:decidePush"]).toBe("mutate");
+    // The approval is audited every time; the read never is.
+    expect(auditPolicyFor("fixroom:decidePush", () => false)).toBe("always");
+    expect(auditPolicyFor("fixroom:pending", () => false)).toBe("never");
+  });
+
   // The Room tab (collab UI Task 4): opening a tab is a laptop-window decision, like docker:open.
   it("keeps room:open desktop-only", () => {
     expect(CHANNEL_POLICY["room:open"]).toBe("desktop-only");

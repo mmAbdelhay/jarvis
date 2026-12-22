@@ -75,4 +75,48 @@ describe("withCollabAudit", () => {
     expect(COLLAB_AUDITED_CHANNELS).not.toContain("chat:send");
     expect(events).toEqual([]);
   });
+
+  it("audits the fix-room decisions, names the team, and calls a returned error a refusal", async () => {
+    const { events, call } = setup({
+      "fixroom:decidePush": async (a) =>
+        (a[0] as { id: string }).id === "gone" ? { error: "unknown" } : { ok: true },
+      "fixroom:setMembers": async () => undefined,
+      "fixroom:connect": async () => ({ sessionId: "s", phase: "started" }),
+    });
+    await call("fixroom:decidePush", { id: "req-1", push: true }, phone);
+    await call("fixroom:decidePush", { id: "gone", push: true }, phone);
+    await call("fixroom:setMembers", { team: "j-0123456789ab", members: ["Sara", "bob"] });
+    await call("fixroom:connect", { team: "j-0123456789ab", target: { brief: "never recorded" } });
+    expect(events).toEqual([
+      {
+        kind: "collab",
+        channel: "fixroom:decidePush",
+        origin: "remote:dev1",
+        outcome: "ok",
+        id: "req-1",
+      },
+      {
+        kind: "collab",
+        channel: "fixroom:decidePush",
+        origin: "remote:dev1",
+        outcome: "refused",
+        id: "gone",
+      },
+      {
+        kind: "collab",
+        channel: "fixroom:setMembers",
+        origin: "desktop",
+        outcome: "ok",
+        login: "sara,bob",
+        id: "j-0123456789ab",
+      },
+      {
+        kind: "collab",
+        channel: "fixroom:connect",
+        origin: "desktop",
+        outcome: "ok",
+        id: "j-0123456789ab",
+      },
+    ]);
+  });
 });

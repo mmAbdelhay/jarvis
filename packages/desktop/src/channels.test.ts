@@ -58,6 +58,7 @@ describe("the channel table", () => {
       "collab:relay",
       "collab:update",
       "docker:log",
+      "fixroom:update",
       "git:counts",
       "machine:state",
       "metrics:update",

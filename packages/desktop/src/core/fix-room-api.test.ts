@@ -1,0 +1,135 @@
+import { describe, expect, it, vi } from "vitest";
+import { createFixRoomApi, type FixRoomApiDeps } from "./fix-room-api.js";
+import type { PushRequest } from "./fix-push.js";
+
+const TEAM = "j-0123456789ab";
+const ROOM_ID = "a".repeat(32);
+
+function harness(over: { room?: boolean; endpoint?: boolean } = {}) {
+  const read = vi.fn(async () => ({
+    kind: "ok" as const,
+    value: [{ seq: 1, from: "sara-user", text: "hi", at: 5 }],
+  }));
+  const tasks = vi.fn(async () => ({ kind: "ok" as const, value: [] }));
+  const post = vi.fn(async () => ({ kind: "ok" as const, value: 7 }));
+  const fixEndpoint = vi.fn(async (_team: string, as: "view" | "user") =>
+    over.endpoint === false ? undefined : { url: `http://127.0.0.1:9/${as}`, bearer: `tok-${as}` },
+  );
+  const deps: FixRoomApiDeps = {
+    store: {
+      fixRoom: (team: string) =>
+        over.room === false || team !== TEAM ? undefined : ({ team, roomId: ROOM_ID } as never),
+      contacts: () => [{ login: "sara", displayLogin: "Sara" }] as never,
+    },
+    rooms: {
+      openOptions: vi.fn(),
+      open: vi.fn(),
+      setMembers: vi.fn(),
+      join: vi.fn(),
+      decline: vi.fn(),
+      fixEndpoint,
+    } as never,
+    sessions: { options: vi.fn(), connect: vi.fn(), disconnect: vi.fn() } as never,
+    push: { pending: () => [], decide: vi.fn() },
+    api: { read, tasks, post } as never,
+  };
+  return { api: createFixRoomApi(deps), read, tasks, post, fixEndpoint };
+}
+
+describe("fix room api", () => {
+  it("reads messages with the stored room id through the view endpoint", async () => {
+    const h = harness();
+    const out = await h.api.messages({ team: TEAM, since: 3 });
+    expect(h.fixEndpoint).toHaveBeenCalledWith(TEAM, "view");
+    expect(h.read).toHaveBeenCalledWith("http://127.0.0.1:9/view", "tok-view", ROOM_ID, 3);
+    expect(out).toMatchObject({ stale: false, status: "ready" });
+    expect(out.people).toEqual([{ name: "sara-user", login: "Sara", kind: "user" }]);
+  });
+
+  it("posts as the person through the user endpoint", async () => {
+    const h = harness();
+    expect(await h.api.post({ team: TEAM, text: "go" })).toEqual({ seq: 7 });
+    expect(h.fixEndpoint).toHaveBeenCalledWith(TEAM, "user");
+    expect(h.post).toHaveBeenCalledWith("http://127.0.0.1:9/user", "tok-user", ROOM_ID, "go");
+    await expect(h.api.post({ team: TEAM, text: "  " })).rejects.toThrow();
+  });
+
+  it("an unknown room or an unreachable host reads as stale, never as another room", async () => {
+    await expect(harness({ room: false }).api.messages({ team: TEAM })).rejects.toThrow(
+      "Unknown fix room",
+    );
+    const off = await harness({ endpoint: false }).api.tasks({ team: TEAM });
+    expect(off).toEqual({ tasks: [], people: [], stale: true, status: "host-offline" });
+    await expect(harness({ endpoint: false }).api.post({ team: TEAM, text: "x" })).rejects.toThrow(
+      "offline",
+    );
+  });
+
+  it("the task board comes back with its people", async () => {
+    const h = harness();
+    expect(await h.api.tasks({ team: TEAM })).toMatchObject({ tasks: [], status: "ready" });
+    expect(h.tasks).toHaveBeenCalledWith("http://127.0.0.1:9/view", "tok-view", ROOM_ID);
+  });
+});
+
+// Payload rule: nothing a renderer or a phone receives carries a token, secret, path, URL or
+// command. Seeded with such values in every place a response is built from, with non-empty state.
+describe("payload rule", () => {
+  const SENTINELS = [
+    "tok-view",
+    "tok-user",
+    "SECRET-bearer",
+    "/Users/me/private/worktree",
+    "http://127.0.0.1:9/view",
+    "git push --force origin main",
+  ];
+  it("no sentinel appears in any fixroom response or update", async () => {
+    const request: PushRequest = {
+      id: "req1",
+      team: TEAM,
+      sessionId: "sess",
+      agent: "me-agent",
+      branch: "fix/x",
+      head: "b".repeat(40),
+      commits: 1,
+      tasks: [3],
+      at: 1,
+      text: "Push 1 commit to fix/x",
+    };
+    const api = createFixRoomApi({
+      ...({
+        store: {
+          fixRoom: () => ({ roomId: ROOM_ID }) as never,
+          contacts: () => [],
+        },
+        rooms: { fixEndpoint: async () => ({ url: SENTINELS[4], bearer: SENTINELS[0] }) } as never,
+        sessions: {
+          options: async () => ({
+            sessions: [{ id: "s", label: "one", owner: "jarvis", state: "idle", agoMs: 1 }],
+            accounts: [{ agentId: "a", label: "a", isDefault: true }],
+            defaultWorktree: "fix/x",
+            brief: "work on it",
+          }),
+        } as never,
+        push: { pending: () => [request], decide: async () => ({ ok: true as const }) },
+        api: {
+          read: async () => ({
+            kind: "ok" as const,
+            value: [{ seq: 1, from: "x", text: "hello", at: 1 }],
+          }),
+          tasks: async () => ({ kind: "ok" as const, value: [] }),
+        } as never,
+      } satisfies FixRoomApiDeps),
+    });
+    const all = JSON.stringify([
+      api.pending(),
+      { pending: api.pending() },
+      await api.connectOptions(TEAM),
+      await api.decidePush({ id: "req1", push: true }),
+      await api.messages({ team: TEAM }),
+      await api.tasks({ team: TEAM }),
+    ]);
+    for (const s of SENTINELS) expect(all).not.toContain(s);
+    expect(all).toContain("req1");
+  });
+});

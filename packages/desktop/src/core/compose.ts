@@ -80,6 +80,13 @@ import {
   sweepRoomConfigs,
   type RoomsAgents,
 } from "./rooms-agents.js";
+import { createFixGuard, defaultScriptDir } from "./fix-guard.js";
+import { createFixPush } from "./fix-push.js";
+import { createFixRoomApi, type FixRoomApi } from "./fix-room-api.js";
+import { createFixRoomsService, type FixRoomAlert, type FixRoomsService } from "./fix-rooms.js";
+import { spawnArgs, spawnEnv } from "./fix-spawn.js";
+import { createFixSessions, type FixSessions } from "./fix-sessions.js";
+import { createRoomsApi } from "./rooms-api.js";
 import { createRoomsHost, loadPartylineBundle } from "./rooms-host.js";
 import { createRoomsMember } from "./rooms-member.js";
 import { createRoomsRemote, type RoomsRemote } from "./rooms-remote.js";
@@ -637,9 +644,16 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // was handed a single non-interactive prompt. See createPtySpawner.
   // Set once the rooms host exists (further down); the spawner reads it at spawn time.
   let roomsAgents: RoomsAgents | undefined;
+  // Set once the fix-room services exist (further down); unset, no session gets fix args.
+  let fixSessionsRef: FixSessions | undefined;
+  let fixRoomsRef: FixRoomsService | undefined;
   const sessions = new SessionManager(
     createPtySpawner(() => agentEnv, {
-      extraArgs: (agent, projectPath) => roomsAgents?.cachedArgs(agent, projectPath) ?? [],
+      // A session connected to a fix room also gets its own guard settings and room config;
+      // every other session spawns exactly as before (fix-spawn.ts).
+      extraArgs: (agent, projectPath, sessionId) =>
+        spawnArgs(roomsAgents?.cachedArgs(agent, projectPath) ?? [], fixSessionsRef, sessionId),
+      extraEnv: (_agent, _projectPath, sessionId) => spawnEnv(fixSessionsRef, sessionId),
     }),
     sessionStore,
   );
@@ -2886,12 +2900,6 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     projects: collabProjects,
     log: (line) => console.error(`[collab] ${line}`),
   });
-  if (roomsOff === undefined) {
-    // Rooms survive a restart: bring partyline back when teams are stored.
-    void roomsHost.warm().catch((error: unknown) => {
-      console.error(`[collab] rooms start failed: ${errorMessage(error)}`);
-    });
-  }
   let roomsMemberLink: (mbox: string) => ReturnType<typeof collab.link> = () =>
     Promise.reject(new Error("collab-not-ready"));
   let roomsMemberOnline: (link: Parameters<typeof collab.isOnline>[0]) => boolean = () => false;
@@ -2915,6 +2923,11 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         projectKey: projectKeyOf,
       });
     },
+    // Fix rooms: a per-session bearer is swapped for the real token (or refused) before anything
+    // else; set once the services below exist, and until then no bearer is one of ours.
+    sessionBearer: (hostLogin, bearer) =>
+      fixRoomsRef?.sessionBearer(hostLogin, bearer) ??
+      fixSessionsRef?.sessionBearer(hostLogin, bearer),
     log: (line) => console.error(`[collab] ${line}`),
   });
   const projectKeyOf = async (path: string): Promise<string | undefined> => {
@@ -2925,6 +2938,56 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       return undefined;
     }
   };
+  // PR fix rooms (Task 16). The guard and the per-session access come first: the sweep (every row
+  // and session dir an earlier run left) runs BEFORE the rooms host warms, which restores teams.
+  const fixGuard = createFixGuard({
+    secrets: { lookup: (secret) => fixSessionsRef?.lookupSecret(secret) },
+    log: (line) => console.error(`[collab] ${line}`),
+  });
+  const fixProject = async (
+    projectKey: string,
+  ): Promise<{ name: string; path: string } | undefined> => {
+    for (const [name, path] of Object.entries(config.projects)) {
+      if ((await projectKeyOf(path)) === projectKey) return { name, path };
+    }
+    return undefined;
+  };
+  const fixSessions = createFixSessions({
+    store: collabStore,
+    rooms: roomsHost,
+    member: roomsMember,
+    guard: fixGuard,
+    manager: sessions,
+    // Jarvis's own sessions and the process scan's external ones: the connect picker lists both.
+    rows: () => mergedSessions(),
+    agents: () => registry.list(),
+    project: fixProject,
+    self: () => collabRef?.selfLogin(),
+    // Jarvis's own git with the user's normal credentials, in a worktree outside every repository.
+    checkout: async (projectPath, branch, sha) => {
+      const out = await sessionWorktrees.checkout(projectPath, branch, sha);
+      return out.ok ? { path: out.value.path } : { error: out.error.code };
+    },
+    dir: defaultScriptDir(),
+    platform: platform === "win32" || platform === "darwin" ? platform : "linux",
+    now: () => Date.now(),
+    lang: () => PRIMARY_LANGUAGE,
+    log: (line) => console.error(`[collab] ${line}`),
+  });
+  fixSessionsRef = fixSessions;
+  // Sweep first, then the rooms host warms (teams survive a restart); fix rooms restore after both.
+  const fixStartup: Promise<void> = fixSessions
+    .sweep()
+    .catch((error: unknown) => {
+      console.error(`[collab] fix sessions sweep failed: ${errorMessage(error)}`);
+    })
+    .then(async () => {
+      if (roomsOff !== undefined) return;
+      // Rooms survive a restart: bring partyline back when teams are stored.
+      await roomsHost.warm().catch((error: unknown) => {
+        console.error(`[collab] rooms start failed: ${errorMessage(error)}`);
+      });
+    });
   /** A Jarvis session is running with this resolved config dir (any agent that shares it counts). */
   const isConfigDirLive = (configDir: string, projectPath?: string): boolean =>
     sessions.list().some((x) => {
@@ -3267,11 +3330,27 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       peopleFiles?.attach(link);
       coedit.attach(link);
     },
-    onRoleChanged: (login, projectId) => coedit.roleChanged(login, projectId),
+    onRoleChanged: (login, projectId) => {
+      coedit.roleChanged(login, projectId);
+      // Below agent-chat on the project (or blocked / removed: every project), they leave its
+      // fix rooms. Async: a failure is logged, never thrown into the role change.
+      const keys =
+        projectId !== undefined
+          ? [projectId]
+          : [...new Set(collabStore.fixRooms().map((r) => r.projectKey))];
+      for (const key of keys) {
+        void fixRoomsRef?.onRoleChanged(login, key).catch((error: unknown) => {
+          console.error(`[collab] fix room role change failed: ${errorMessage(error)}`);
+        });
+      }
+    },
     roomsCtl: {
       join: (contact, project) => roomsHost.handleJoin(contact, project),
       list: (contact, project) => roomsHost.roomsFor(contact, project),
       reply: (contact, msg) => roomsRemote?.onReply(contact, msg),
+      // Fix rooms: a contact's join (the host re-decides) and the host's answer to ours.
+      fixJoin: (contact, team) => roomsHost.fixJoin(contact, team),
+      fixReply: (contact, msg) => fixRoomsRef?.onFixReply(contact, msg),
     },
     log: (line) => console.error(`[collab] ${line}`),
     // Presence statuses: what contacts are told, and theirs changing.
@@ -3494,6 +3573,12 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         `Missed call from @${from.displayLogin}`,
       );
     },
+    // Fix-room markers in PR threads (fix-rooms.ts), created below once the PR service exists.
+    fixRooms: {
+      onMessage: (m) => fixRoomsRef?.onMessage(m) ?? { handled: false, quiet: false },
+      isTrusted: (m) => fixRoomsRef?.isTrusted(m) ?? false,
+      viewFor: (conv, root) => fixRoomsRef?.viewFor(conv, root),
+    },
     // PR review threads (collab-prs.ts), created below with the chat service.
     prs: {
       forConv: (conv) => peoplePrs?.forConv(conv) ?? (() => undefined),
@@ -3596,6 +3681,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     gate: ghGate,
     push: (update) => broadcast.send("chat:update", update),
     send: ({ conv, text, thread }) => prsChat.send({ conv, text, thread }),
+    // A merged or closed PR closes its fix room (host only, decided inside the service).
+    onStatus: (conv, root, status) => fixRoomsRef?.onPrStatus(conv, root, status),
     // 2-minute polls while I am around, 10 minutes when away or appearing offline.
     active: () => {
       const s = statusRef?.wire().status;
@@ -3627,6 +3714,90 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     void peoplePrs?.tick().catch(() => undefined);
   }, 30_000);
   prsTimer.unref?.();
+  // PR fix rooms (Task 16): the room's rules (fix-rooms.ts), the author-approved push
+  // (fix-push.ts) and the one API the app and a paired phone use (fix-room-api.ts).
+  const projectKeyOfRepo = async (repo: string): Promise<string | undefined> => {
+    const wanted = `github.com/${repo.toLowerCase()}`;
+    for (const path of Object.values(config.projects)) {
+      const key = await projectKeyOf(path);
+      if (key !== undefined && key.toLowerCase() === wanted) return key;
+    }
+    return undefined;
+  };
+  /** A fix-room milestone: shows like a message and pushes to phones; the body obeys previews. */
+  const notifyFixRoom = (alert: FixRoomAlert): void => {
+    const previews = config.collab?.messagePreviews !== false;
+    const named = remoteAccess.pushSettings().includeProjectNames;
+    notifyAlert(
+      {
+        kind: "fix-room",
+        title: "Jarvis",
+        body: previews ? alert.text : "Fix room update",
+        conv: alert.conv,
+        thread: alert.thread,
+        team: alert.team,
+      },
+      named ? alert.text : "Fix room update",
+      { kind: "pr", title: alert.text, body: "" },
+    );
+  };
+  const fixRoomsApi = createRoomsApi();
+  const fixRooms = createFixRoomsService({
+    store: collabStore,
+    rooms: roomsHost,
+    api: fixRoomsApi,
+    self: () => collab.selfLogin(),
+    now: () => Date.now(),
+    send: ({ conv, text, thread }) => prsChat.send({ conv, text, thread }),
+    projectKeyOf: projectKeyOfRepo,
+    notifyFixDenied: (mbox, team, reason) => collab.notifyFixDenied(mbox, team, reason),
+    // The PR views ride the existing chat:update.
+    push: (update) => broadcast.send("chat:update", update),
+    notify: notifyFixRoom,
+    requestFixJoin: (mbox, team) => collab.requestFixJoin(mbox, team),
+    member: roomsMember,
+    sessions: fixSessions,
+    lang: () => PRIMARY_LANGUAGE,
+    log: (line) => console.error(`[collab] ${line}`),
+  });
+  fixRoomsRef = fixRooms;
+  // The author's push approval: the guard denies every agent push and asks this service instead.
+  const fixPush = createFixPush({
+    store: collabStore,
+    sessions: {
+      worktreeOf: (id) => fixSessions.worktreeOf(id),
+      sendWhenReady: (id, text) => sessions.sendWhenReady(id, text),
+    },
+    rooms: fixRooms,
+    api: fixRoomsApi,
+    send: ({ conv, text, thread }) => prsChat.send({ conv, text, thread }),
+    // Push waiting is for the author only (the service raises it on the author's side).
+    notify: notifyFixRoom,
+    self: () => collab.selfLogin(),
+    now: () => Date.now(),
+    lang: () => PRIMARY_LANGUAGE,
+    log: (line) => console.error(`[collab] ${line}`),
+  });
+  fixGuard.setPushPolicy((call) => fixPush.policy(call));
+  fixGuard.onPushResult((r) => void fixPush.onResult(r));
+  // The phone and the room view learn of waiting requests and of a connect finishing.
+  const pushFixPending = (): void =>
+    broadcast.send("fixroom:update", { pending: fixPush.pending() });
+  fixPush.onChange(pushFixPending);
+  fixSessions.onResult(() => pushFixPending());
+  const fixRoomApi: FixRoomApi = createFixRoomApi({
+    store: collabStore,
+    rooms: fixRooms,
+    sessions: fixSessions,
+    push: fixPush,
+    api: fixRoomsApi,
+  });
+  // Rooms restore their member-side proxies once the sweep and the rooms host warm are done.
+  void fixStartup.then(() =>
+    fixRooms.restore().catch((error: unknown) => {
+      console.error(`[collab] fix rooms restore failed: ${errorMessage(error)}`);
+    }),
+  );
   // Scheduled messages ("Send later"): due ones go out on this tick.
   const scheduledTimer = setInterval(() => {
     void peopleChat?.tick().catch(() => undefined);
@@ -4217,6 +4388,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     discovery,
     collabProjects,
     rooms: roomsRemoteRef,
+    fixRoom: fixRoomApi,
     coedit,
     work,
     calls,
@@ -4848,6 +5020,14 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       clearInterval(discoveryTimer);
       clearInterval(scheduledTimer);
       clearInterval(prsTimer);
+      // Fix rooms wind down in order: pending push requests, the room service, the per-session
+      // access, the guard; the rooms host closes last (below).
+      fixPush.close();
+      fixRooms.close();
+      fixSessions.close();
+      await fixGuard.close().catch((error: unknown) => {
+        console.error(`[collab] fix guard close failed: ${errorMessage(error)}`);
+      });
       await collab.stop();
       roomsAgents?.close();
       roomsRemoteRef.close();

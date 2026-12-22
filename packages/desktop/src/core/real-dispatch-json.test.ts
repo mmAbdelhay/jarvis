@@ -68,8 +68,17 @@ describe("the real dispatch table's results are JSON values", () => {
     ["remote:bindChoices", []],
     ["bookmarks:list", []],
     ["terminal:settings", []],
+    // The fix rooms are composed in the real core: nothing is waiting on a fresh install.
+    ["fixroom:pending", []],
   ] as const)("%s", async (channel, args) => {
     await expect(client.invoke(channel, [...args])).resolves.toBeDefined();
+  });
+
+  it("a fix room that does not exist reads and posts nothing", async () => {
+    await expect(client.invoke("rooms:messages", [{ fix: "j-0123456789ab" }])).rejects.toThrow(
+      "Unknown fix room",
+    );
+    await expect(client.invoke("fixroom:pending", [])).resolves.toEqual([]);
   });
 
   it("terminal:open, then terminal:panes and terminal:snapshot for the live pane", async () => {

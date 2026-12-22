@@ -29,6 +29,14 @@ export const COLLAB_AUDITED_CHANNELS = [
   "coedit:invite",
   "coedit:kick",
   "coedit:join",
+  // PR fix rooms: who is let in, which agent gets the room, and the author's push decision.
+  "fixroom:open",
+  "fixroom:setMembers",
+  "fixroom:join",
+  "fixroom:decline",
+  "fixroom:connect",
+  "fixroom:disconnect",
+  "fixroom:decidePush",
 ] as const satisfies readonly TableChannel[];
 
 type CollabAuditEvent = Extract<AuditEvent, { kind: "collab" }>;
@@ -36,7 +44,7 @@ type CollabAuditEvent = Extract<AuditEvent, { kind: "collab" }>;
 const LOGIN = /^[A-Za-z0-9-]{1,39}$/;
 const ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 /** The bounded id fields an audited channel's input may carry (card, coedit session, transfer, call). */
-const ID_KEYS = ["id", "sid", "xfer", "call"] as const;
+const ID_KEYS = ["id", "sid", "xfer", "call", "team"] as const;
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -48,7 +56,7 @@ function loginsOf(input: unknown, result: unknown): string | undefined {
   if (isRecord(input)) {
     const one = login(input["login"]) ?? login(input["host"]);
     if (one) return one;
-    const many = input["logins"];
+    const many = input["logins"] ?? input["members"];
     if (Array.isArray(many)) {
       const all = many.map(login).filter((l): l is string => l !== undefined);
       if (all.length > 0) return all.join(",");
@@ -71,8 +79,10 @@ function idOf(input: unknown): string | undefined {
 const originOf = (origin: Origin): string =>
   origin.kind === "remote" ? `remote:${origin.deviceId}` : "desktop";
 
-/** A result of `{ ok: false }` is a refusal the handler returned rather than threw. */
-const refused = (result: unknown): boolean => isRecord(result) && result["ok"] === false;
+/** A result of `{ ok: false }` (or `{ error }`, the fix rooms' shape) is a refusal the handler
+ *  returned rather than threw. */
+const refused = (result: unknown): boolean =>
+  isRecord(result) && (result["ok"] === false || typeof result["error"] === "string");
 
 /** Wraps the audited channels of `table` so each call records one line once it settles. */
 export function withCollabAudit(

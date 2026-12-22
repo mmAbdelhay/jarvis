@@ -39,6 +39,10 @@ export type FixPush = {
   policy(call: PushCall): Promise<GateDecision>;
   /** PostToolUse of a push: agent pushes are always denied, so this is an anomaly (logged). */
   onResult(r: { sessionId: string; ok: boolean; cwd: string }): Promise<void>;
+  /** The pending list changed (a request arrived, was decided, or expired). */
+  onChange(listener: () => void): () => void;
+  /** Shutdown: drops the expiry timers and every listener. Pending requests are forgotten. */
+  close(): void;
 };
 
 export type GitResult = { code: number; stdout: string; stderr: string };
@@ -163,6 +167,16 @@ export function createFixPush(deps: FixPushDeps): FixPush {
   /** Sessions with a Jarvis push running: a new request waits like a pending one. */
   const pushing = new Set<string>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const changeListeners = new Set<() => void>();
+  const changed = (): void => {
+    for (const l of changeListeners) {
+      try {
+        l();
+      } catch (e) {
+        log(`change listener: ${e instanceof Error ? e.message : "error"}`);
+      }
+    }
+  };
   /** Per team: tasks already named by a pushed marker (in memory; a restart forgets them). */
   const pushedTasks = new Map<string, Set<number>>();
 
@@ -245,6 +259,7 @@ export function createFixPush(deps: FixPushDeps): FixPush {
     clearTimeout(timers.get(id));
     timers.delete(id);
     sessions.sendWhenReady(e.req.sessionId, "The push request expired; ask again when ready.");
+    changed();
   }
 
   function dropExpired(): void {
@@ -332,6 +347,7 @@ export function createFixPush(deps: FixPushDeps): FixPush {
     const timer = setTimeout(() => expire(id), REQUEST_TTL_MS);
     timer.unref?.();
     timers.set(id, timer);
+    changed();
     await postThread(room, marker);
     try {
       deps.notify?.({ event: "push", conv: room.conv, thread: room.root, team: room.team, text });
@@ -508,6 +524,7 @@ export function createFixPush(deps: FixPushDeps): FixPush {
     entries.delete(input.id);
     clearTimeout(timers.get(input.id));
     timers.delete(input.id);
+    changed();
     const { req } = e;
     const tell = (text: string): void => sessions.sendWhenReady(req.sessionId, text);
     if (e.expiresAt <= deps.now()) {
@@ -565,6 +582,16 @@ export function createFixPush(deps: FixPushDeps): FixPush {
     },
     decide,
     policy,
+    onChange(listener) {
+      changeListeners.add(listener);
+      return () => changeListeners.delete(listener);
+    },
+    close() {
+      for (const t of timers.values()) clearTimeout(t);
+      timers.clear();
+      entries.clear();
+      changeListeners.clear();
+    },
     async onResult(r) {
       // Every agent push is denied by policy, so a finished one means the guard was bypassed.
       log(`guard anomaly: a push by session ${r.sessionId} finished ${r.ok ? "ok" : "failed"}`);

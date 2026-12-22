@@ -18,6 +18,7 @@
 import {
   isCallId,
   anchorComments,
+  FIX_TEAM_RE,
   formatFeedback,
   canPaste,
   isDue,
@@ -61,6 +62,7 @@ import type { StatusService } from "./core/collab-status.js";
 import type { ChatService } from "./core/collab-chat.js";
 import type { ActivityFilter, ActivityService } from "./core/collab-activity.js";
 import type { PrsService } from "./core/collab-prs.js";
+import type { FixRoomApi } from "./core/fix-room-api.js";
 import { type TasksService, TaskShareError } from "./core/collab-tasks.js";
 import { FILE_MAX_BYTES, type FilesService } from "./core/collab-files.js";
 import type { GifSearchResult } from "./core/giphy.js";
@@ -533,6 +535,8 @@ export type DispatchDeps = {
   collabProjects(): Promise<CollabProject[]>;
   // rooms-remote.ts: room status, join/leave and messages (A1 Task 6).
   rooms: RoomsRemote;
+  /** PR fix rooms (fix-room-api.ts). Absent: the fixroom:* channels and `{ fix }` reads refuse. */
+  fixRoom?: FixRoomApi;
   // collab-coedit.ts: live co-editing sessions (B4).
   coedit: Pick<Coedit, "status" | "start" | "invite" | "kick" | "end" | "join" | "leave" | "open">;
   // collab-work.ts: B3 cards, approvals, replies, edits and shares.
@@ -810,6 +814,71 @@ function optionalString(input: unknown, field: string): string | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "string" || value === "") throw new Error(`${field} must be a string`);
   return value;
+}
+
+const FIX_REQUEST_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const FIX_MEMBERS_MAX = 20;
+const FIX_WORKTREE_MAX = 200;
+const FIX_BRIEF_MAX = 8000;
+
+/** A fix team name (`j-` + 12 hex), checked before it reaches any service. */
+function fixTeam(input: unknown): string {
+  const team = collabString(input, "team");
+  if (!FIX_TEAM_RE.test(team)) throw new Error("Invalid fix room");
+  return team;
+}
+
+/** `{ fix: team }` in place of projectKey/host on rooms:messages, :tasks and :post. */
+function roomsFix(input: unknown): string | undefined {
+  const fix = (input as Record<string, unknown> | null | undefined)?.["fix"];
+  if (fix === undefined) return undefined;
+  if (typeof fix !== "string" || !FIX_TEAM_RE.test(fix)) throw new Error("Invalid fix room");
+  return fix;
+}
+
+/** The fix service, for a channel that is the laptop's own: a phone is refused here as well as by the policy. */
+function fixRoomFor(deps: DispatchDeps, origin: Origin): FixRoomApi {
+  if (origin.kind === "remote") throw new Error("This is the laptop's own action");
+  return fixRoomOf(deps);
+}
+
+function fixRoomOf(deps: DispatchDeps): FixRoomApi {
+  if (deps.fixRoom === undefined) throw new Error("PR fix rooms are not available");
+  return deps.fixRoom;
+}
+
+/** The logins a members list names: at most FIX_MEMBERS_MAX non-empty strings. */
+function fixMembers(input: unknown): string[] {
+  const members = (input as Record<string, unknown> | null | undefined)?.["members"];
+  if (
+    !Array.isArray(members) ||
+    members.length > FIX_MEMBERS_MAX ||
+    !members.every((m) => typeof m === "string" && m !== "" && m.length <= 64)
+  ) {
+    throw new Error("members must be a list of logins");
+  }
+  return members as string[];
+}
+
+/** connect's target: an existing session id, or a new one (account, worktree, brief). */
+function fixTarget(input: unknown): Parameters<FixRoomApi["connect"]>[1] {
+  const t = (input as Record<string, unknown> | null | undefined)?.["target"];
+  const o = (typeof t === "object" && t !== null ? t : {}) as Record<string, unknown>;
+  const str = (field: string, max: number): string => {
+    const v = o[field];
+    if (typeof v !== "string" || v === "" || v.length > max) throw new Error(`${field} is invalid`);
+    return v;
+  };
+  if (o["kind"] === "existing") return { kind: "existing", sessionId: str("sessionId", 100) };
+  if (o["kind"] === "new") {
+    return {
+      kind: "new",
+      agentId: str("agentId", 100),
+      worktree: str("worktree", FIX_WORKTREE_MAX),
+      brief: str("brief", FIX_BRIEF_MAX),
+    };
+  }
+  throw new Error("target.kind must be existing or new");
 }
 
 /** An optional rooms `host`: absent, or a non-empty string. */
@@ -2010,6 +2079,11 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       if (since !== undefined && (typeof since !== "number" || !Number.isSafeInteger(since))) {
         throw new Error("since must be an integer");
       }
+      // A fix room reads through the fix join, never through a project room.
+      const fix = roomsFix(input);
+      if (fix !== undefined) {
+        return fixRoomOf(deps).messages({ team: fix, ...(since === undefined ? {} : { since }) });
+      }
       const host = o["host"];
       if (host !== undefined && (typeof host !== "string" || host === "")) {
         throw new Error("host must be a string");
@@ -2625,6 +2699,13 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         title: collabString(input, "title"),
       }),
     "rooms:post": async ([input]) => {
+      const fix = roomsFix(input);
+      if (fix !== undefined) {
+        return fixRoomOf(deps).post({
+          team: fix,
+          text: checkPostText((input as Record<string, unknown> | undefined)?.["text"]),
+        });
+      }
       const host = roomsHost(input);
       return deps.rooms.post({
         projectKey: collabString(input, "projectKey"),
@@ -2634,12 +2715,48 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       });
     },
     "rooms:tasks": async ([input]) => {
+      const fix = roomsFix(input);
+      if (fix !== undefined) return fixRoomOf(deps).tasks({ team: fix });
       const host = roomsHost(input);
       return deps.rooms.tasks({
         projectKey: collabString(input, "projectKey"),
         roomId: roomsRoomId(input),
         ...(host === undefined ? {} : { host }),
       });
+    },
+    // PR fix rooms. Eight are the laptop's own (refused for a phone here as well as by the
+    // policy); pending and decidePush are the two a paired phone may use.
+    "fixroom:openOptions": async ([input], origin) =>
+      fixRoomFor(deps, origin).openOptions({
+        conv: collabString(input, "conv"),
+        root: collabString(input, "root"),
+      }),
+    "fixroom:open": async ([input], origin) =>
+      fixRoomFor(deps, origin).open({
+        conv: collabString(input, "conv"),
+        root: collabString(input, "root"),
+        members: fixMembers(input),
+      }),
+    "fixroom:setMembers": async ([input], origin) =>
+      fixRoomFor(deps, origin).setMembers({ team: fixTeam(input), members: fixMembers(input) }),
+    "fixroom:join": async ([input], origin) =>
+      fixRoomFor(deps, origin).join({ team: fixTeam(input) }),
+    "fixroom:decline": async ([input], origin) => {
+      fixRoomFor(deps, origin).decline({ team: fixTeam(input) });
+    },
+    "fixroom:connectOptions": async ([input], origin) =>
+      fixRoomFor(deps, origin).connectOptions(fixTeam(input)),
+    "fixroom:connect": async ([input], origin) =>
+      fixRoomFor(deps, origin).connect(fixTeam(input), fixTarget(input)),
+    "fixroom:disconnect": async ([input], origin) =>
+      fixRoomFor(deps, origin).disconnect(collabString(input, "sessionId")),
+    "fixroom:pending": async () => fixRoomOf(deps).pending(),
+    "fixroom:decidePush": async ([input]) => {
+      const id = collabString(input, "id");
+      if (!FIX_REQUEST_ID.test(id)) throw new Error("Invalid request");
+      const push = (input as Record<string, unknown>)["push"];
+      if (typeof push !== "boolean") throw new Error("push must be true or false");
+      return fixRoomOf(deps).decidePush({ id, push });
     },
     "remote:status": () => deps.remote.status(),
     "remote:pair": async () => {
