@@ -288,7 +288,8 @@ function parseNewTabItems(value: unknown): NewTabItem[] | undefined {
       item.names = [...(names as string[])];
     }
     if (unread !== undefined) {
-      if (typeof unread !== "number" || !Number.isFinite(unread) || unread < 0) return undefined;
+      if (typeof unread !== "number" || !Number.isSafeInteger(unread) || unread < 0)
+        return undefined;
       item.unread = unread;
     }
     items.push(item);

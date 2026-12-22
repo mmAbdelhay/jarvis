@@ -636,6 +636,7 @@ describe("workspace:newTabMenu", () => {
     ],
     ["a negative unread", ["acme", [{ kind: "room", unread: -1 }], 1, 2]],
     ["a non-finite unread", ["acme", [{ kind: "room", unread: Number.NaN }], 1, 2]],
+    ["a fractional unread", ["acme", [{ kind: "room", unread: 1.5 }], 1, 2]],
     ["a non-finite x", ["acme", items, Number.NaN, 2]],
     ["a non-finite y", ["acme", items, 1, Number.POSITIVE_INFINITY]],
   ])("does nothing for %s", (_name, args) => {

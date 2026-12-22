@@ -5599,6 +5599,8 @@
 .workspace-tree-arrow:hover { color: var(--text); }
 .workspace-tree-arrow::before { content: "\25B8"; }
 [aria-expanded="true"] > .workspace-tree-arrow::before { content: "\25BE"; }
+/* ▸ is not a mirrored character: point it into the text in a right-to-left language. */
+.workspace-tree-row:not([aria-expanded="true"]) > .workspace-tree-arrow:dir(rtl)::before { display: inline-block; transform: scaleX(-1); }
 .workspace-tree-row:not([aria-expanded]) > .workspace-tree-arrow { visibility: hidden; }
 .workspace-tree-color { flex: none; width: calc(8px * var(--tree-scale)); height: calc(8px * var(--tree-scale)); border-radius: calc(3px * var(--tree-scale)); background: var(--tab-color, var(--hairline)); }
 .workspace-tree-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

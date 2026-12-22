@@ -549,6 +549,38 @@ describe("the keyboard", () => {
     expect(actions.toggleProject).not.toHaveBeenCalled();
   });
 
+  describe("in a right-to-left language", () => {
+    beforeEach(() => {
+      document.documentElement.dir = "rtl";
+      document.documentElement.style.direction = "rtl";
+    });
+    afterEach(() => {
+      document.documentElement.removeAttribute("dir");
+      document.documentElement.style.removeProperty("direction");
+    });
+
+    it("folds with Right and unfolds with Left", () => {
+      press("ArrowRight");
+      expect(actions.toggleProject).toHaveBeenCalledExactlyOnceWith("alpha");
+      tree.render(rows(false));
+      press("ArrowRight");
+      expect(actions.toggleProject).toHaveBeenCalledTimes(1);
+      press("ArrowLeft");
+      expect(actions.toggleProject).toHaveBeenCalledTimes(2);
+    });
+
+    it("goes in with Left and out with Right", () => {
+      press("ArrowLeft");
+      press("ArrowLeft");
+      expect(focusedRow()).toBe(2);
+      press("ArrowRight");
+      expect(focusedRow()).toBe(1);
+      press("ArrowRight");
+      expect(focusedRow()).toBe(0);
+      expect(actions.toggleProject).not.toHaveBeenCalled();
+    });
+  });
+
   it("opens with Enter, each kind of row its own way", () => {
     press("Enter");
     expect(actions.selectProject).toHaveBeenCalledExactlyOnceWith("alpha");

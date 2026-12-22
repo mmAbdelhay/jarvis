@@ -143,7 +143,16 @@ export function createWorkspaceTree(
     const rows = visible();
     const at = rows.indexOf(view);
     const next = rows[at + 1];
-    switch (event.key) {
+    // In a right-to-left language the tree's "in" and "out" keys swap, as in
+    // the WAI-ARIA tree pattern and the column's resize handle.
+    const rtl = getComputedStyle(view.element).direction === "rtl";
+    const key =
+      rtl && event.key === "ArrowRight"
+        ? "ArrowLeft"
+        : rtl && event.key === "ArrowLeft"
+          ? "ArrowRight"
+          : event.key;
+    switch (key) {
       case "ArrowDown":
         next?.element.focus();
         break;
