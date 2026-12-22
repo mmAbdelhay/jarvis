@@ -16,6 +16,8 @@ const DEFAULT_WIDTH_PX = 240;
 const MIN_WIDTH_PX = 180;
 const MAX_WIDTH_PX = 480;
 const KEY_STEP_PX = 16;
+/** How far a press on the edge has to go to be a drag, not a shaky click. */
+const DRAG_START_PX = 3;
 /** The column's share of the Workspace at most; its max-width in styles.css. */
 const MAX_SHARE = 0.5;
 
@@ -206,6 +208,11 @@ export function createWorkspaceColumn(
   handle.addEventListener("mousedown", (event) => {
     if (event.button !== 0) return;
     endDrag();
+    // From where it was pressed: the edge is a few pixels thick, and must not
+    // jump to the pointer.
+    const from = event.clientX;
+    const widthBefore = Math.min(wanted(), room());
+    let dragging = false;
     const onMove = (move: MouseEvent): void => {
       // Released where the window could not see it: the edge must not go on
       // following a pointer that holds nothing.
@@ -213,12 +220,13 @@ export function createWorkspaceColumn(
         onUp();
         return;
       }
-      const box = column.getBoundingClientRect();
-      setWidth(isRtl() ? box.right - move.clientX : move.clientX - box.left);
+      const moved = isRtl() ? from - move.clientX : move.clientX - from;
+      if (Math.abs(moved) >= DRAG_START_PX) dragging = true;
+      if (dragging) setWidth(widthBefore + moved);
     };
     const onUp = (): void => {
       endDrag();
-      actions.remember();
+      if (dragging) actions.remember();
     };
     endDrag = () => {
       window.removeEventListener("mousemove", onMove);

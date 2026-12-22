@@ -5546,9 +5546,12 @@
    the drags, measured on screen, in the wrong place. */
 .workspace-column { --tree-scale: 1; position: relative; box-sizing: border-box; flex: 0 0 var(--workspace-column-width, 240px); max-width: 50%; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding-inline-end: calc(6px * var(--tree-scale)); background: var(--surface-dim); }
 .workspace-column[hidden] { display: none; }
-.workspace-column-head { flex: none; display: flex; border-block-end: 1px solid var(--hairline-soft); }
+.workspace-column-head { position: relative; flex: none; display: flex; border-block-end: 1px solid var(--hairline-soft); }
 .workspace-column-head[hidden] { display: none; }
-.workspace-column .workspace-project { flex: 1 1 auto; width: auto; min-width: 0; height: calc(40px * var(--tree-scale)); padding: calc(4px * var(--tree-scale)) calc(8px * var(--tree-scale)); border-inline-end-width: 0; border-inline-start-width: calc(3px * var(--tree-scale)); font-size: calc(12px * var(--tree-scale)); }
+/* The switcher's arrow, the tree's own glyph: the one the browser draws stays
+   small at any scale. A press goes through it to the switcher. */
+.workspace-column-head::after { content: "\25BE"; position: absolute; inset-block: 0; inset-inline-end: calc(10px * var(--tree-scale)); display: grid; place-items: center; color: var(--text-dim); font-size: calc(12px * var(--tree-scale)); pointer-events: none; }
+.workspace-column .workspace-project { flex: 1 1 auto; width: auto; min-width: 0; height: calc(40px * var(--tree-scale)); appearance: none; padding-block: calc(4px * var(--tree-scale)); padding-inline: calc(8px * var(--tree-scale)) calc(26px * var(--tree-scale)); text-overflow: ellipsis; border-inline-end-width: 0; border-inline-start-width: calc(3px * var(--tree-scale)); font-size: calc(12px * var(--tree-scale)); }
 /* The line scrolls rather than the row, so a long error never takes the
    shrink button out of sight. */
 .workspace-column-foot { flex: none; display: flex; max-height: 30%; padding: calc(var(--s1) * var(--tree-scale)); border-block-start: 1px solid var(--hairline-soft); }

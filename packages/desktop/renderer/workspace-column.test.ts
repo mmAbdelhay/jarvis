@@ -344,6 +344,31 @@ describe("createWorkspaceColumn", () => {
       expect(handle().getAttribute("aria-valuemax")).toBe("500");
     });
 
+    it("takes no step under 3px for a drag, and saves nothing for it", () => {
+      mouse(handle(), "mousedown", 337);
+      mouse(window, "mousemove", 339);
+      mouse(window, "mousemove", 335);
+      mouse(window, "mouseup");
+      expect(state.width).toBeUndefined();
+      expect(actions.resized).not.toHaveBeenCalled();
+      expect(actions.remember).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["ltr", 337, 347],
+      ["rtl", 103, 93],
+    ])("moves the edge by as much as the pointer, wherever it was held (%s)", (dir, from, to) => {
+      column().style.direction = dir;
+      mouse(handle(), "mousedown", from);
+      mouse(window, "mousemove", to);
+      expect(state.width).toBe(250);
+      // Once it is a drag, small steps count.
+      mouse(window, "mousemove", to + Math.sign(from - to));
+      expect(state.width).toBe(249);
+      mouse(window, "mouseup");
+      expect(actions.remember).toHaveBeenCalledTimes(1);
+    });
+
     it("counts neither the strip nor a click on the edge as a drag", () => {
       view.toggleStrip();
       view.toggleStrip();

@@ -25,6 +25,12 @@ export type NewTabItem = {
 };
 export type NewTabChoice = { project: string; kind: NewTabKind; name?: string };
 
+/** A native menu takes one "&" for a shortcut's mark and leaves it out; two are
+ *  shown as one, on macOS too (Electron strips them there itself). */
+function menuText(name: string): string {
+  return name.replaceAll("&", "&&");
+}
+
 /** One row per item, in the order given: what a project has is the caller's to know. */
 export function newTabMenuTemplate(
   items: readonly NewTabItem[],
@@ -38,7 +44,7 @@ export function newTabMenuTemplate(
       return {
         label,
         submenu: names.map((name) => ({
-          label: name,
+          label: menuText(name),
           click: () => choose(kind, name),
         })),
       };

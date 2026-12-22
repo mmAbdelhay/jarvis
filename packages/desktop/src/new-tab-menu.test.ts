@@ -39,6 +39,21 @@ describe("newTabMenuTemplate", () => {
     expect(choose).toHaveBeenCalledExactlyOnceWith("cluster", "chaos");
   });
 
+  // A native menu takes a single & for a shortcut's mark and leaves it out.
+  it("shows an & in a name, and passes the name as it is", () => {
+    const choose = vi.fn();
+    const [item] = newTabMenuTemplate(
+      [{ kind: "chat", names: ["R&D && ops", "dev"] }],
+      labels,
+      choose,
+    );
+
+    const submenu = item?.submenu as { label: string }[];
+    expect(submenu[0]?.label).toBe("R&&D &&&& ops");
+    click(submenu[0]);
+    expect(choose).toHaveBeenCalledExactlyOnceWith("chat", "R&D && ops");
+  });
+
   it("makes one name a plain item that passes that name", () => {
     const choose = vi.fn();
     const [item] = newTabMenuTemplate([{ kind: "editor", names: ["web"] }], labels, choose);

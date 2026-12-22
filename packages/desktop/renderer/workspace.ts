@@ -675,8 +675,12 @@ function saveDevToolsLayout(): void {
  *  (a different project's tabs collapsing into a pill does not touch it). */
 async function refreshBookmarks(): Promise<void> {
   const project = selectedProject();
+  // A rejected read is a failed one: what was to come after the switch, such as
+  // the tab picked from the "+" menu, still has to happen.
   const result =
-    project === "" ? { ok: true as const, value: [] } : await window.jarvis.listBookmarks(project);
+    project === ""
+      ? { ok: true as const, value: [] }
+      : await window.jarvis.listBookmarks(project).catch(() => ({ ok: false as const }));
   bookmarks = result.ok ? result.value : [];
   renderBookmarks();
 }

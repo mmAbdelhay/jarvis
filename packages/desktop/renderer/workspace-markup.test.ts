@@ -255,6 +255,13 @@ describe("vertical layout", () => {
     );
   });
 
+  it("draws the switcher's arrow itself, at the column's size and past any name", () => {
+    expect(css).toMatch(/\.workspace-column \.workspace-project \{[^}]*appearance:\s*none/);
+    expect(css).toMatch(
+      /\.workspace-column-head::after \{[^}]*inset-inline-end:[^}]*pointer-events:\s*none/,
+    );
+  });
+
   it("scales every size in the column, and nothing outside it", () => {
     const from = css.indexOf("\n.workspace-column {");
     const to = css.indexOf("@keyframes workspace-tree-spin");

@@ -3839,6 +3839,14 @@ describe("the new-tab menu", () => {
     expect(called(call)).toEqual([{ call, args: ["other"] }]);
   });
 
+  it("opens the tab even when the project's bookmarks cannot be read", async () => {
+    jarvis["listBookmarks"] = vi.fn(() => Promise.reject(new Error("unreadable")));
+
+    await openChosenTab({ project: "other", kind: "terminal" });
+
+    expect(called("openTerminal")).toEqual([{ call: "openTerminal", args: ["other"] }]);
+  });
+
   it("opens the chosen project's database", async () => {
     await openChosenTab({ project: "other", kind: "database" });
     await flush();
@@ -4401,7 +4409,9 @@ describe("the vertical layout", () => {
       const at = (type: string, clientX: number) => new MouseEvent(type, { clientX, buttons: 1 });
       document
         .querySelector(".workspace-column-handle")
-        ?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+        ?.dispatchEvent(
+          new MouseEvent("mousedown", { clientX: 240, bubbles: true, cancelable: true }),
+        );
       window.dispatchEvent(at("mousemove", 300));
       window.dispatchEvent(at("mousemove", 320));
       expect(called("setWorkspaceBounds")).toHaveLength(2);
