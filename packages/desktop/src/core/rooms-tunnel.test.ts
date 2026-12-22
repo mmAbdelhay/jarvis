@@ -411,7 +411,7 @@ describe("rooms tunnel (member proxy and host end)", () => {
       (await upgrade(port, team, room)).destroy();
     });
 
-    it("refuses /t/<fixteam> for a contact with project agent-chat who is not a member: 403, nothing dialled", async () => {
+    it("refuses /t/<fixteam> for a contact with project agent-chat who is not a member: refused (the member proxy shows a host refusal as 503), nothing dialled", async () => {
       const { host, guest } = pair();
       await joinRoom(host);
       const team = fixRoomOn(host, 1, ["sara"]);
@@ -425,7 +425,36 @@ describe("rooms tunnel (member proxy and host end)", () => {
       expect(out).toContain("room host refused");
       expect(
         await raw(port, wsReq(`/t/${team}/rooms/${"0".repeat(32)}/ws`, `127.0.0.1:${port}`)),
-      ).toMatch(/^HTTP\/1.1 (403|503)/);
+      ).toMatch(/^HTTP\/1.1 503[\s\S]*room host refused/);
+      expect(host.dialed.length).toBe(before);
+    });
+
+    it("keeps the project check for a contact in a fix room: a removed project's team token is refused", async () => {
+      let projects = [{ name: "app", key: KEY }];
+      const { host, guest } = pair({ projects: () => projects });
+      const token = await joinRoom(host);
+      const team = fixRoomOn(host, 1, ["gaber"]);
+      const { url } = await guest.member.ensureProxy("host");
+      expect(await initialize(url, token)).toBe(200);
+      const before = host.dialed.length;
+      projects = [{ name: "other", key: KEY2 }];
+      expect(await initialize(url, token)).not.toBe(200);
+      expect(host.dialed.length).toBe(before);
+      expect(team).toMatch(/^j-/);
+    });
+
+    it("refuses a fix team's upgrade and plain requests once its project is gone from this side", async () => {
+      let projects = [{ name: "app", key: KEY }];
+      const { host, guest } = pair({ projects: () => projects });
+      const team = fixRoomOn(host, 1, ["gaber"]);
+      const k = await fixToken(host, team);
+      const { url, port } = await guest.member.ensureProxy("host");
+      const room = await createRoom(url, k);
+      (await upgrade(port, team, room)).destroy();
+      const before = host.dialed.length;
+      projects = [{ name: "other", key: KEY2 }];
+      expect(await initialize(url, k)).not.toBe(200);
+      expect(await get(port, `/t/${team}/rooms/${room}/ws`)).toContain("room host refused");
       expect(host.dialed.length).toBe(before);
     });
 

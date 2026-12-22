@@ -20,7 +20,7 @@ import { createTunnelEnd } from "@jarvis/platform";
 import type { RoomsHost } from "./rooms-host.js";
 
 export type RoomsTunnelHostDeps = {
-  store: Pick<CollabStore, "contacts" | "partylineTeams">;
+  store: Pick<CollabStore, "contacts" | "partylineTeams" | "fixRooms">;
   rooms: Pick<RoomsHost, "port" | "onRevoked" | "onFixRevoked" | "warm">;
   /** Fix teams this login may reach right now (rooms-host fixTeamsFor): chosen, role, room open.
    *  Asked afresh for every stream and upgrade, never cached. */
@@ -112,6 +112,17 @@ export function createRoomsTunnelHost(deps: RoomsTunnelHostDeps): RoomsTunnelHos
     const contact = deps.store.contacts().find((c) => c.mbox === link.remote.mbox);
     if (contact === undefined || contact.state !== "active") return new Set();
     return deps.fixTeams(contact.login);
+  }
+
+  /** Project key of each fix team this link's contact may reach right now. */
+  function allowedFixProjects(link: PeerLink): Map<string, string> {
+    const out = new Map<string, string>();
+    const teams = allowedFixTeams(link);
+    if (teams.size === 0) return out;
+    for (const r of deps.store.fixRooms()) {
+      if (r.hosted && teams.has(r.team)) out.set(r.team, r.projectKey);
+    }
+    return out;
   }
 
   /** Something this contact may reach: a project team (role >= agent-chat) or a fix team they
@@ -213,12 +224,13 @@ export function createRoomsTunnelHost(deps: RoomsTunnelHostDeps): RoomsTunnelHos
       const ours = await ourProjectKeys();
       if (sock.destroyed) return;
       if (closed || !allowed(link) || deps.rooms.port() !== port) return refuse();
-      // A contact who is only in fix rooms has no project of ours to check; partyline's own
-      // token still gates what a plain request may do.
+      // A plain request needs a project of ours behind it: a project team's, or a fix team's the
+      // contact is chosen for. Partyline's token scopes the request to its own team.
       if (
         ours !== undefined &&
-        allowedFixTeams(link).size === 0 &&
-        ![...allowedProjects(link).values()].some((p) => ours.has(p))
+        ![...allowedProjects(link).values(), ...allowedFixProjects(link).values()].some((p) =>
+          ours.has(p),
+        )
       ) {
         return refuse();
       }
@@ -259,7 +271,10 @@ export function createRoomsTunnelHost(deps: RoomsTunnelHostDeps): RoomsTunnelHos
         if (project === undefined && !fix) return refuse();
         const ours = await ourProjectKeys();
         if (socket.destroyed) return;
-        if (project !== undefined && ours !== undefined && !ours.has(project)) return refuse();
+        const fixProject = fix ? allowedFixProjects(link).get(target.team) : undefined;
+        if (fix && fixProject === undefined) return refuse();
+        const gating = project ?? fixProject;
+        if (gating !== undefined && ours !== undefined && !ours.has(gating)) return refuse();
         // Re-check after the await: the role may have gone while the project list was read.
         if (closed || !allowed(link)) return refuse();
         if (
