@@ -16,6 +16,7 @@ import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { setPoppedTabs } from "./popped.js";
 import type { NewTabChoice } from "../src/new-tab-menu.js";
 import { setRoomSummaries } from "./room-summary.js";
+import { showView } from "./views.js";
 import {
   applyWorkspaceLayout,
   focusTerminalPane,
@@ -4389,7 +4390,7 @@ describe("the vertical layout", () => {
     });
 
     it("reports the page's bounds as the edge is dragged", () => {
-      const at = (type: string, clientX: number) => new MouseEvent(type, { clientX });
+      const at = (type: string, clientX: number) => new MouseEvent(type, { clientX, buttons: 1 });
       document
         .querySelector(".workspace-column-handle")
         ?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
@@ -4400,6 +4401,16 @@ describe("the vertical layout", () => {
       expect(stored().width).toBe(320);
       document.querySelector(".workspace-column-handle")?.dispatchEvent(new MouseEvent("dblclick"));
       expect(stored().width).toBe(240);
+    });
+
+    it("measures the room again when the route is shown", () => {
+      const max = () =>
+        document.querySelector(".workspace-column-handle")?.getAttribute("aria-valuemax");
+      // Applied on another route, the view had no size to take half of.
+      expect(max()).toBe("480");
+      $("view-workspace").getBoundingClientRect = () => new DOMRect(0, 0, 600, 500);
+      showView("workspace");
+      expect(max()).toBe("300");
     });
 
     it("keeps the shrink button after the status line", () => {

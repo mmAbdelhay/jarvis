@@ -21,6 +21,7 @@ import {
   saveColumnState,
   type WorkspaceColumn,
 } from "./workspace-column.js";
+import { onViewChange } from "./views.js";
 import { createWorkspaceTree } from "./workspace-tree.js";
 import { buildTree } from "./workspace-tree-model.js";
 import { attachDockerPane, detachDockerPane } from "./workspace-docker.js";
@@ -312,6 +313,7 @@ let layout: WorkspaceLayout = "horizontal";
 let activity: OfficeActivity = { panes: {}, sessions: {} };
 let tree: ReturnType<typeof createWorkspaceTree> | undefined;
 let column: WorkspaceColumn | undefined;
+let stopViewWatch = (): void => {};
 /** What the vertical layout remembers, read once, here. */
 const columnState = loadColumnState();
 /** Projects folded in the tree. The closed ones, so that one never seen
@@ -389,6 +391,10 @@ export function applyWorkspaceLayout(next: WorkspaceLayout): void {
       },
     );
     document.addEventListener("keydown", onColumnChord, true);
+    // Off its route the view measures zero, so half of it was not known.
+    stopViewWatch = onViewChange((view) => {
+      if (view === "workspace") column?.fit();
+    });
     borrow($("workspace-toggle-bookmarks"), (control) => $("workspace-bar").prepend(control));
     tree = createWorkspaceTree($("workspace-tree"), {
       selectProject: selectTreeProject,
@@ -406,6 +412,7 @@ export function applyWorkspaceLayout(next: WorkspaceLayout): void {
     });
   } else {
     document.removeEventListener("keydown", onColumnChord, true);
+    stopViewWatch();
     column?.dispose();
     column = undefined;
     for (const { home, control } of borrowed) home.replaceWith(control);

@@ -78,7 +78,7 @@ export type ColumnActions = {
 export type WorkspaceColumn = {
   render(rows: readonly ProjectRow[]): void;
   toggleStrip(): void;
-  /** Says the width again, for a window that has changed size. */
+  /** Says the width again, for a view that has changed size. */
   fit(): void;
   dispose(): void;
 };
@@ -178,18 +178,31 @@ export function createWorkspaceColumn(
     return true;
   }
 
+  /** Stops following the pointer. Saving is the caller's to decide. */
+  let endDrag = (): void => {};
+
   // Followed on the window rather than the handle, so a fast drag that leaves
   // the thin edge does not stop resizing.
   handle.addEventListener("mousedown", (event) => {
     if (event.button !== 0) return;
+    endDrag();
     const onMove = (move: MouseEvent): void => {
+      // Released where the window could not see it: the edge must not go on
+      // following a pointer that holds nothing.
+      if (move.buttons === 0) {
+        onUp();
+        return;
+      }
       const box = column.getBoundingClientRect();
       setWidth(isRtl() ? box.right - move.clientX : move.clientX - box.left);
     };
     const onUp = (): void => {
+      endDrag();
+      actions.remember();
+    };
+    endDrag = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
-      actions.remember();
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
@@ -220,6 +233,8 @@ export function createWorkspaceColumn(
   }
 
   function toggleStrip(): void {
+    // The edge goes with the contents. The width it reached is saved below.
+    endDrag();
     // The keyboard is about to lose what it is on. One that is elsewhere, in a
     // terminal, stays there.
     const follow = hasKeys();
@@ -317,6 +332,7 @@ export function createWorkspaceColumn(
     toggleStrip,
     fit,
     dispose() {
+      endDrag();
       statusWatch.disconnect();
       for (const element of added) element.remove();
       for (const element of contents) element.hidden = false;

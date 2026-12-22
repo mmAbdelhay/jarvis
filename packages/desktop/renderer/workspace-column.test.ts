@@ -125,8 +125,8 @@ describe("createWorkspaceColumn", () => {
   const badges = () => [...document.querySelectorAll<HTMLElement>(".workspace-column-badge")];
   const width = () => column().style.getPropertyValue("--workspace-column-width");
   const now = () => handle().getAttribute("aria-valuenow");
-  const mouse = (target: EventTarget, type: string, clientX = 0) => {
-    const event = new MouseEvent(type, { clientX, bubbles: true, cancelable: true });
+  const mouse = (target: EventTarget, type: string, clientX = 0, buttons = 1) => {
+    const event = new MouseEvent(type, { clientX, buttons, bubbles: true, cancelable: true });
     target.dispatchEvent(event);
     return event;
   };
@@ -184,6 +184,42 @@ describe("createWorkspaceColumn", () => {
       expect(actions.remember).toHaveBeenCalledTimes(1);
       mouse(window, "mousemove", 420);
       expect(state.width).toBe(480);
+    });
+
+    it("ends a drag whose release was lost, keeping the last width reached", () => {
+      mouse(handle(), "mousedown", 340);
+      mouse(window, "mousemove", 420);
+      mouse(window, "mousemove", 500, 0);
+      expect(state.width).toBe(320);
+      expect(actions.remember).toHaveBeenCalledTimes(1);
+      mouse(window, "mousemove", 500);
+      mouse(window, "mouseup");
+      expect(state.width).toBe(320);
+      expect(actions.remember).toHaveBeenCalledTimes(1);
+    });
+
+    it("ends a drag when the strip takes over, keeping the last width reached", () => {
+      mouse(handle(), "mousedown", 340);
+      mouse(window, "mousemove", 420);
+      view.toggleStrip();
+      expect(actions.remember).toHaveBeenCalledTimes(1);
+      mouse(window, "mousemove", 500);
+      mouse(window, "mouseup");
+      expect(state.width).toBe(320);
+      expect(actions.remember).toHaveBeenCalledTimes(1);
+    });
+
+    it("drops a drag with the column, writing and saving nothing more", () => {
+      mouse(handle(), "mousedown", 340);
+      mouse(window, "mousemove", 420);
+      view.dispose();
+      actions.resized.mockClear();
+      mouse(window, "mousemove", 500);
+      mouse(window, "mouseup");
+      expect(width()).toBe("");
+      expect(state.width).toBe(320);
+      expect(actions.resized).not.toHaveBeenCalled();
+      expect(actions.remember).not.toHaveBeenCalled();
     });
 
     it("measures from the other side in right-to-left", () => {
