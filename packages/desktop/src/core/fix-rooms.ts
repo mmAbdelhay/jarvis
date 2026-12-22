@@ -15,6 +15,7 @@ import {
   type RoomMarker,
   roleFor,
 } from "@jarvis/core";
+import { randomBytes } from "node:crypto";
 import type { CollabStore, FixRoomRow, FixSessionRow } from "@jarvis/platform";
 import { ROOM_TITLE_MAX, type RoomsApi } from "./rooms-api.js";
 import type { FixReply } from "./collab-peer.js";
@@ -51,8 +52,15 @@ export type FixJoinOutcome =
   | { ok: true }
   | { ok: false; reason: "no-answer" | "not-member" | "no-role" | "closed" | "host-offline" };
 
-/** What the member side needs from the per-session access service (Task 10). */
-export type FixSessionsRevoker = { disconnectAll(team: string): Promise<void> | void };
+/** What fix-rooms needs from the per-session access service (fix-sessions.ts). */
+export type FixSessionsRevoker = {
+  disconnectAll(team: string): Promise<void> | void;
+  /** A per-session bearer (member side): swapped, refused, or not ours (undefined). */
+  sessionBearer?(
+    hostLogin: string,
+    bearer: string | undefined,
+  ): { token: string } | { refuse: true } | undefined;
+};
 
 export type FixRoomsService = {
   openOptions(input: {
@@ -88,6 +96,20 @@ export type FixRoomsService = {
   onFixReply(contact: Contact, msg: FixReply): void;
   /** At startup: reopens the proxy of every room we joined. */
   restore(): Promise<void>;
+  /**
+   * The one way Jarvis itself reaches a fix room (room view, phone, posts). Host: the local
+   * partyline URL with the viewer / own-person token. Member: the host's proxy URL with an
+   * in-memory internal bearer (random per run) that `sessionBearer` swaps for the real token.
+   */
+  fixEndpoint(
+    team: string,
+    as: "view" | "user",
+  ): Promise<{ url: string; bearer: string } | undefined>;
+  /** rooms-member's `sessionBearer`: Jarvis's own internal bearers first, then the per-session ones. */
+  sessionBearer(
+    hostLogin: string,
+    bearer: string | undefined,
+  ): { token: string } | { refuse: true } | undefined;
   /** Stops listening to the rooms host. */
   close(): void;
 };
@@ -102,6 +124,7 @@ export type FixRoomsDeps = {
     | "closeFixRoom"
     | "dropFixTeam"
     | "onFixRevoked"
+    | "fixViewer"
     | "port"
   >;
   api: Pick<RoomsApi, "createRoom">;
@@ -130,7 +153,7 @@ export type FixRoomsDeps = {
 const MEMBERS_MAX = 20;
 const JOIN_WAIT_MS = 15_000;
 const ZERO_ROOM = "0".repeat(32);
-const titleOf = (ref: PrRef): string => {
+export const titleOf = (ref: PrRef): string => {
   const t = `Fix · ${prRefKey(ref)}`;
   return t.length <= ROOM_TITLE_MAX ? t : `${t.slice(0, ROOM_TITLE_MAX - 1)}…`;
 };
@@ -177,6 +200,14 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
     }
   >();
   const needsUpdate = new Set<string>();
+  /** Jarvis's own bearers for member-side rooms (random per run, never stored or sent out). */
+  const internal = new Map<string, { team: string; as: "view" | "user" }>();
+  const internalFor = (team: string, as: "view" | "user"): string => {
+    for (const [bearer, v] of internal) if (v.team === team && v.as === as) return bearer;
+    const bearer = randomBytes(32).toString("hex");
+    internal.set(bearer, { team, as });
+    return bearer;
+  };
 
   /** Their room, as the member side: never a room we host. */
   const memberRoom = (team: string): FixRoomRow | undefined => {
@@ -651,6 +682,53 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
           log(`fix rooms: restore: ${e instanceof Error ? e.message : "error"}`);
         }
       }
+    },
+
+    async fixEndpoint(team, as) {
+      const room = store.fixRoom(team);
+      if (room === undefined) return undefined;
+      if (room.hosted) {
+        const port = rooms.port();
+        if (port === undefined || room.state === "closed") return undefined;
+        const bearer = as === "view" ? await rooms.fixViewer(team) : await rooms.fixUser(team);
+        return { url: `http://127.0.0.1:${port}/mcp`, bearer };
+      }
+      const join = store.fixRoomJoin(team);
+      if (room.state !== "joined" || join === undefined || deps.member === undefined) {
+        return undefined;
+      }
+      if ((as === "view" ? join.agentToken : join.userToken) === "") return undefined;
+      const proxy = await deps.member.ensureProxy(room.hostLogin);
+      return { url: proxy.url, bearer: internalFor(team, as) };
+    },
+
+    sessionBearer(hostLogin, bearer) {
+      if (bearer === undefined) return undefined;
+      const own = internal.get(bearer);
+      if (own === undefined) {
+        // A real fix token sent straight to the proxy is never accepted.
+        for (const r of store.fixRooms()) {
+          const j = r.hosted ? undefined : store.fixRoomJoin(r.team);
+          if (j !== undefined && (j.agentToken === bearer || j.userToken === bearer)) {
+            return { refuse: true };
+          }
+        }
+        return deps.sessions?.sessionBearer?.(hostLogin, bearer);
+      }
+      const room = store.fixRoom(own.team);
+      const join = store.fixRoomJoin(own.team);
+      const token = own.as === "view" ? join?.agentToken : join?.userToken;
+      if (
+        room === undefined ||
+        room.hosted ||
+        room.state !== "joined" ||
+        normalizeLogin(room.hostLogin) !== normalizeLogin(hostLogin) ||
+        token === undefined ||
+        token === ""
+      ) {
+        return { refuse: true };
+      }
+      return { token };
     },
 
     close() {

@@ -104,6 +104,9 @@ function harness() {
     async fixUser() {
       return "tok";
     },
+    async fixViewer() {
+      return "view-tok";
+    },
     port: () => 4321,
     async dropFixTeam(team: string) {
       dropped.push(team);
@@ -430,6 +433,25 @@ describe("fix rooms, host side", () => {
   });
 });
 
+describe("fix rooms, fixEndpoint on the host", () => {
+  it("is the local partyline URL with the viewer or own-person token, none for a closed or unknown room", async () => {
+    const h = harness();
+    const r = await h.svc.open({ conv: CONV, root: ROOT, members: ["gaber"] });
+    const team = "team" in r ? r.team : "";
+    expect(await h.svc.fixEndpoint(team, "view")).toEqual({
+      url: "http://127.0.0.1:4321/mcp",
+      bearer: "view-tok",
+    });
+    expect(await h.svc.fixEndpoint(team, "user")).toEqual({
+      url: "http://127.0.0.1:4321/mcp",
+      bearer: "tok",
+    });
+    expect(await h.svc.fixEndpoint("nope", "view")).toBeUndefined();
+    h.svc.onPrStatus(CONV, ROOT, "merged");
+    expect(await h.svc.fixEndpoint(team, "view")).toBeUndefined();
+  });
+});
+
 describe("fix rooms, member side", () => {
   const HOST = "gaber";
   const TEAM = fixTeamName(KEY, { repo: "acme/api", number: 7 });
@@ -716,6 +738,31 @@ describe("fix rooms, member side", () => {
     m2.svc.onFixReply(m2.reply(), denied);
     await vi.advanceTimersByTimeAsync(0);
     expect(m2.closedProxies).toEqual([]);
+  });
+
+  it("fixEndpoint's internal bearer is swapped and accepted, the raw token is refused", async () => {
+    const m = member();
+    await m.offer();
+    const p = m.svc.join(join);
+    m.svc.onFixReply(m.reply(), m.joined);
+    await p;
+    const view = await m.svc.fixEndpoint(TEAM, "view");
+    const user = await m.svc.fixEndpoint(TEAM, "user");
+    expect(view?.url).toBe("http://127.0.0.1:1/mcp");
+    expect(view?.bearer).not.toBe(TOKEN);
+    expect(user?.bearer).not.toBe(view?.bearer);
+    expect(m.svc.sessionBearer(HOST, view?.bearer)).toEqual({ token: TOKEN });
+    expect(m.svc.sessionBearer(HOST, user?.bearer)).toEqual({ token: USER_TOKEN });
+    expect(m.svc.sessionBearer(HOST, TOKEN)).toEqual({ refuse: true });
+    expect(m.svc.sessionBearer(HOST, USER_TOKEN)).toEqual({ refuse: true });
+    // Same bearer for the same room within the run; another host never gets the swap.
+    expect((await m.svc.fixEndpoint(TEAM, "view"))?.bearer).toBe(view?.bearer);
+    expect(m.svc.sessionBearer("someone", view?.bearer)).toEqual({ refuse: true });
+    expect(m.svc.sessionBearer(HOST, "unrelated")).toBeUndefined();
+    // Once the join is gone the internal bearer is refused too.
+    m.store.deleteFixRoomJoin(TEAM);
+    expect(m.svc.sessionBearer(HOST, view?.bearer)).toEqual({ refuse: true });
+    expect(await m.svc.fixEndpoint(TEAM, "view")).toBeUndefined();
   });
 
   it("close settles pending joins", async () => {

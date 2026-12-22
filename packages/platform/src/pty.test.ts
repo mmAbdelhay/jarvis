@@ -122,6 +122,22 @@ describe.runIf(!isWindows)("createPtySpawner", () => {
     ).toContain("[]");
   });
 
+  it("extraEnv sets and removes variables for that child only", async () => {
+    const env = { ...process.env, KEEP_ME: "1", DROP_ME: "x" };
+    const probe = {
+      command: "/bin/sh",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax, not a template
+      args: ["-c", 'printf "[%s|%s|%s]" "$KEEP_ME" "${DROP_ME-unset}" "$ADD_ME"'],
+    };
+    const spawn = createPtySpawner(env, {
+      extraEnv: (_a, _p, id) => (id === "fx" ? { DROP_ME: undefined, ADD_ME: "y" } : {}),
+    });
+    expect((await collect(spawn(agent(probe), process.cwd(), "fx"))).output).toContain(
+      "[1|unset|y]",
+    );
+    expect((await collect(spawn(agent(probe), process.cwd(), "other"))).output).toContain("[1|x|]");
+  });
+
   it("runs the child in the project directory", async () => {
     const spawn = createPtySpawner();
     const handle = spawn(agent({ command: "/bin/pwd" }), "/tmp");

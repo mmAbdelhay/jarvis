@@ -763,6 +763,34 @@ describe("rooms host", () => {
       ).toEqual(["fx:a1", "fx:p1"]);
     });
 
+    it("after a restart no fix-session token is live once sweep dropped every row", async () => {
+      const team = fixRoom();
+      const host = make();
+      const m = await host.fixSessionMember(team, "a1");
+      store.putFixSession({
+        sessionId: "a1",
+        team,
+        side: "host",
+        memberName: m.name,
+        bearer: m.token,
+        guardSecret: "g",
+        dir: "/x",
+        state: "active",
+        createdAt: 1,
+      });
+      await host.activateFixSession(team, "a1");
+      await host.close();
+      // FixSessions.sweep: every row goes through dropFixSession before the host warms.
+      const sweeper = make();
+      for (const r of store.fixSessions()) await sweeper.dropFixSession(r.team, r.sessionId);
+      await sweeper.close();
+      const again = make();
+      await again.warm();
+      await again.ensureFixTeam({ projectKey: KEY, ref: REF });
+      expect(await initialize(again.port() as number, m.token)).toBe(401);
+      expect(store.partylineMembers().filter((x) => x.agentId?.startsWith("fx:"))).toEqual([]);
+    });
+
     it("dropFixSession removes the member and its row", async () => {
       const team = fixRoom();
       const host = make();

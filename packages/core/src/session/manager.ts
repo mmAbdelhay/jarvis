@@ -72,6 +72,9 @@ export class SessionManager {
   readonly #store: SessionStore | undefined;
   readonly #sessions = new Map<string, Session>();
   readonly #processes = new Map<string, ProcessHandle>();
+  // Settles when the current process of a session has really exited (kill() marks the session dead
+  // at once, the process is gone a moment later).
+  readonly #exits = new Map<string, Promise<void>>();
   readonly #listeners = new Set<(sessions: Session[]) => void>();
   // Retained output per session, oldest chunk first, trimmed from the front
   // once the session's total passes MAX_LOG_CHARS. Kept after a session ends
@@ -159,6 +162,7 @@ export class SessionManager {
     this.#processes.set(id, handle);
     handle.onOutput((chunk) => this.#onOutput(id, chunk));
     handle.onExit((code) => this.#onExit(id, code));
+    this.#exits.set(id, new Promise<void>((resolve) => handle.onExit(() => resolve())));
 
     this.#persist(session);
     this.#emit();
@@ -251,6 +255,12 @@ export class SessionManager {
     if (handle === undefined) throw new Error(`No session ${id}`);
     handle.kill();
     this.#update(id, { state: "dead" });
+  }
+
+  /** Resolves once the session's process has exited (at once for an unknown id). A restart under
+   *  the same id waits for this: the old process's exit must not land on the new session. */
+  exited(id: string): Promise<void> {
+    return this.#exits.get(id) ?? Promise.resolve();
   }
 
   list(): Session[] {

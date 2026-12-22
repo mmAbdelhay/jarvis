@@ -284,6 +284,22 @@ describe("SessionManager", () => {
     expect(manager.ownedPids()).toEqual(new Set());
   });
 
+  it("exited() settles only when the process has really exited, not when kill() marks it dead", async () => {
+    const manager = new SessionManager(spawner);
+    const s = manager.start({ project: "a", projectPath: "/a", agent });
+    manager.kill(s.id);
+    let done = false;
+    void manager.exited(s.id).then(() => {
+      done = true;
+    });
+    await Promise.resolve();
+    expect(done).toBe(false);
+    fake.emitExit(0);
+    await manager.exited(s.id);
+    expect(done).toBe(true);
+    await expect(manager.exited("unknown")).resolves.toBeUndefined();
+  });
+
   it("gives each session a distinct id", () => {
     const manager = new SessionManager(spawner);
     const a = manager.start({ project: "a", projectPath: "/a", agent });

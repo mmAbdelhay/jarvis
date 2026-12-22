@@ -32,6 +32,16 @@ export type RoomsMemberDeps = {
    * not be marked must not read a room.
    */
   onToolCall?(hostLogin: string, token: string | undefined): Promise<void> | void;
+  /**
+   * Fix-room bearers, decided before anything else on every request (GET watch included):
+   * `{ token }` swaps the agent's per-session bearer for the real token in the forwarded head,
+   * `{ refuse }` answers 401 without dialling (a revoked or not yet active session, or a real fix
+   * token sent directly), `undefined` is not a fix bearer and passes as before.
+   */
+  sessionBearer?(
+    hostLogin: string,
+    bearer: string | undefined,
+  ): { token: string } | { refuse: true } | undefined;
   log?(line: string): void;
 };
 
@@ -49,6 +59,7 @@ const reply = (status: string, json: string): string =>
   `Content-Length: ${Buffer.byteLength(body(json))}\r\nConnection: close\r\n\r\n${json}`;
 const OFFLINE = reply("503 Service Unavailable", JSON.stringify({ error: "room host offline" }));
 const REFUSED = reply("503 Service Unavailable", JSON.stringify({ error: "room host refused" }));
+const REVOKED = reply("401 Unauthorized", JSON.stringify({ error: "fix room access revoked" }));
 const BAD_REQUEST = reply("400 Bad Request", JSON.stringify({ error: "bad request" }));
 const BAD_HOST = reply("403 Forbidden", JSON.stringify({ error: "bad host header" }));
 const LENGTH_REQUIRED = reply("411 Length Required", JSON.stringify({ error: "length required" }));
@@ -93,6 +104,21 @@ export function badRoom(call: { name: unknown; args: Obj }): string | undefined 
   return typeof room === "string" && ROOM_ID.test(room)
     ? undefined
     : "room must be a 32-character lowercase hex room ID";
+}
+
+/** The request head with its Authorization header replaced by `Bearer <token>` (any further
+ *  Authorization header is dropped). */
+function withBearer(head: string, token: string): string {
+  const [first, ...lines] = head.split("\r\n");
+  let done = false;
+  const out: string[] = [];
+  for (const line of lines) {
+    if (/^authorization:/i.test(line)) {
+      if (!done) out.push(`Authorization: Bearer ${token}`);
+      done = true;
+    } else out.push(line);
+  }
+  return [first, ...out].join("\r\n");
 }
 
 const MAX_HEAD = 16 * 1024;
@@ -268,7 +294,18 @@ export function createRoomsMember(deps: RoomsMemberDeps): RoomsMember {
       return finish(socket, BAD_HOST);
 
     let all: Buffer = Buffer.concat(chunks);
-    const end = all.indexOf("\r\n\r\n");
+    let end = all.indexOf("\r\n\r\n");
+    let bearer = /^Bearer\s+(\S+)$/i.exec(header(head, "authorization") ?? "")?.[1];
+    if (deps.sessionBearer !== undefined) {
+      const swap = deps.sessionBearer(login, bearer);
+      if (swap !== undefined && "refuse" in swap) return finish(socket, REVOKED);
+      if (swap !== undefined) {
+        bearer = swap.token;
+        const swapped = withBearer(all.subarray(0, end).toString("latin1"), swap.token);
+        all = Buffer.concat([Buffer.from(swapped, "latin1"), all.subarray(end)]);
+        end = swapped.length;
+      }
+    }
     if (/^POST /.test(head)) {
       // The whole body first: a tool call is checked (and reported) before it leaves.
       if (header(head, "transfer-encoding") !== undefined) return finish(socket, LENGTH_REQUIRED);
@@ -285,7 +322,6 @@ export function createRoomsMember(deps: RoomsMemberDeps): RoomsMember {
         if (why !== undefined) return finish(socket, refusal(c.id, why));
       }
       if (calls.length > 0 && deps.onToolCall !== undefined) {
-        const bearer = /^Bearer\s+(\S+)$/i.exec(header(head, "authorization") ?? "")?.[1];
         try {
           await deps.onToolCall(login, bearer);
         } catch (error) {

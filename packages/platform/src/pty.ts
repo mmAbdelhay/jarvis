@@ -315,6 +315,15 @@ export function createPtySpawner(
       projectPath: string,
       sessionId: string | undefined,
     ) => string[];
+    /**
+     * Environment changes for one child, read at spawn time: a value sets the variable, `undefined`
+     * removes it. Fix-room sessions use it to spawn without any push credentials.
+     */
+    extraEnv?: (
+      agent: AgentConfig,
+      projectPath: string,
+      sessionId: string | undefined,
+    ) => Record<string, string | undefined>;
   } = {},
 ): Spawner {
   ensureSpawnHelperExecutable();
@@ -337,6 +346,12 @@ export function createPtySpawner(
         ? { CLAUDE_CONFIG_DIR: expandHome(agent.configDir) }
         : {}),
     };
+    for (const [name, value] of Object.entries(
+      options.extraEnv?.(agent, projectPath, sessionId) ?? {},
+    )) {
+      if (value === undefined) delete childEnv[name];
+      else childEnv[name] = value;
+    }
 
     // Resolved on Windows so a bare `claude` finds claude.exe, or an npm
     // shim's claude.cmd: ConPTY resolves nothing itself and reports the miss
