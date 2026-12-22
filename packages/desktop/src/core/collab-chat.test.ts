@@ -1612,6 +1612,36 @@ describe("collab-chat: shared task lines", () => {
     expect(b.notified).toHaveLength(0);
   });
 
+  it("a PR marker cannot be edited into or out of, locally or on arrival", async () => {
+    const { a, b } = await pair();
+    const TRACK = prTrackLine({ repo: "acme/api", number: 7 });
+    const root = await a.chat.send({ to: "bob", text: "plain" });
+    const line = await a.chat.send({ conv: root.conv, text: TRACK, thread: root.id });
+    const reply = await a.chat.send({ conv: root.conv, text: "hi", thread: root.id });
+    await expect(a.chat.edit({ conv: root.conv, id: line.id, text: "x" })).rejects.toThrow(
+      /cannot be edited/,
+    );
+    await expect(a.chat.edit({ conv: root.conv, id: reply.id, text: TRACK })).rejects.toThrow(
+      /cannot be edited/,
+    );
+    await flush(a, [b]);
+    clock.t += 1_000;
+    const full = {
+      id: `op${String(++seq).padStart(20, "0")}`,
+      from: a.login,
+      at: clock.t,
+      conv: root.conv,
+      op: "edit",
+      target: reply.id,
+      value: TRACK,
+    };
+    const sig = a.key.sign(chatOpSigData(full as unknown as Parameters<typeof chatOpSigData>[0]));
+    b.links.get("alice")?.deliver("chat", JSON.stringify({ t: "op", ...full, sig }));
+    await settle();
+    expect(b.store.chatMessage(root.conv, reply.id)?.text).toBe("hi");
+    expect(b.store.chatMessage(root.conv, reply.id)?.editedAt).toBeUndefined();
+  });
+
   it("an edit op on a task-marker message is refused", async () => {
     const { a, b } = await pair();
     const root = await a.chat.send({ to: "bob", text: "plain" });

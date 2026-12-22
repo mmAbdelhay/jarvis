@@ -493,7 +493,8 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
     if (typeof author === "string" && author !== "" && normalizeLogin(author) === l) return true;
     // Whoever started tracking: the sender of the thread's earliest track marker (by store order).
     for (const r of store.chatThread(conv, root)) {
-      if (r.thread === undefined || r.deleted === true) continue;
+      // An edited row is never a tracker: an edit keeps its place in the thread.
+      if (r.thread === undefined || r.deleted === true || r.editedAt !== undefined) continue;
       const t = parsePrMarker(r.text);
       if (t?.kind !== "track") continue;
       return normalizeLogin(r.sender) === l && prRefKey(t.ref).toLowerCase() === pr.toLowerCase();
@@ -504,7 +505,7 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
   /** The first valid `open` for a team in a PR thread: its sender is the payload's host. */
   function openIn(conv: string, root: string, team: string): Judged["open"] {
     for (const r of store.chatThread(conv, root)) {
-      if (r.thread === undefined || r.deleted === true) continue;
+      if (r.thread === undefined || r.deleted === true || r.editedAt !== undefined) continue;
       const o = isRoomMarkerText(r.text) ? parseRoomMarker(r.text) : undefined;
       if (o?.kind !== "open" || o.team !== team) continue;
       if (

@@ -708,7 +708,9 @@ export function createChatService(deps: ChatDeps): ChatService {
           isTaskText(o.value) ||
           isTaskText(store.chatMessage(o.conv, o.target)?.text ?? "") ||
           isRoomMarkerText(o.value) ||
-          isRoomMarkerText(store.chatMessage(o.conv, o.target)?.text ?? "")
+          isRoomMarkerText(store.chatMessage(o.conv, o.target)?.text ?? "") ||
+          parsePrMarker(o.value) !== undefined ||
+          parsePrMarker(store.chatMessage(o.conv, o.target)?.text ?? "") !== undefined
         ) {
           return false;
         }
@@ -1010,6 +1012,12 @@ export function createChatService(deps: ChatDeps): ChatService {
     }
     if (op === "edit" && (isRoomMarkerText(m.text) || isRoomMarkerText(value ?? ""))) {
       throw new Error("A fix room's message cannot be edited");
+    }
+    if (
+      op === "edit" &&
+      (parsePrMarker(m.text) !== undefined || parsePrMarker(value ?? "") !== undefined)
+    ) {
+      throw new Error("A PR marker cannot be edited");
     }
     if ((op === "edit" || op === "delete") && m.sender !== self) {
       throw new Error("Only the author can do that");

@@ -1395,6 +1395,50 @@ describe("fix rooms, receiving markers", () => {
     expect(r.store.fixRoom(TEAM)).toMatchObject({ hostLogin: "gaber" });
   });
 
+  it("a reply edited into a track line is never a tracker, and an edited open is plain text", async () => {
+    const r = receiver({ mode: "none" });
+    r.track("gaber");
+    // sara's earlier reply became a track line by an edit (the store keeps its place).
+    r.store.putChatMessage({
+      conv: CONV,
+      id: "edited".padEnd(22, "x"),
+      sender: "sara",
+      at: 1,
+      text: "hi",
+      sig: "s",
+      receivedAt: 1,
+      thread: ROOT,
+    });
+    r.store.editChatMessage(
+      CONV,
+      "edited".padEnd(22, "x"),
+      prTrackLine({ repo: "acme/api", number: 7 }),
+      9,
+    );
+    expect(r.svc.onMessage(r.msg("sara", r.open({ host: "sara" }))).handled).toBe(false);
+    // Even as the only track line: an edited row never makes a host.
+    const only = receiver({ mode: "none" });
+    only.store.putChatMessage({
+      conv: CONV,
+      id: "edited".padEnd(22, "x"),
+      sender: "sara",
+      at: 1,
+      text: "hi",
+      sig: "s",
+      receivedAt: 1,
+      thread: ROOT,
+    });
+    only.store.editChatMessage(
+      CONV,
+      "edited".padEnd(22, "x"),
+      prTrackLine({ repo: "acme/api", number: 7 }),
+      9,
+    );
+    expect(only.svc.onMessage(only.msg("sara", only.open({ host: "sara" }))).handled).toBe(false);
+    await only.flush();
+    expect(only.store.fixRoom(TEAM)).toBeUndefined();
+  });
+
   it("without a gh snapshot the row's root-poster author is not a host, and no tracker means none", async () => {
     const r = receiver({ mode: "tracking", noSnapshot: true });
     expect(r.svc.onMessage(r.msg("gaber", r.open())).handled).toBe(false);
