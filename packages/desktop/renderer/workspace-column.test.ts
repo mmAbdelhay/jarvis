@@ -12,7 +12,7 @@ import {
 } from "./workspace-column.js";
 
 const KEY = "jarvis.workspaceColumn";
-const DEFAULTS: ColumnState = { width: 240, strip: false, collapsed: [], bookmarks: false };
+const DEFAULTS: ColumnState = { width: undefined, strip: false, collapsed: [], bookmarks: false };
 
 beforeEach(() => window.localStorage.clear());
 afterEach(() => vi.restoreAllMocks());
@@ -26,6 +26,16 @@ describe("clampColumnWidth", () => {
     [900, 480],
   ])("makes %i into %i", (width, expected) => {
     expect(clampColumnWidth(width)).toBe(expected);
+  });
+
+  it.each([
+    [900, 150, 720],
+    [100, 150, 180],
+    [900, 80, 384],
+    [100, 80, 180],
+    [900, 200, 900],
+  ])("makes %i into %i at a scale of %i", (width, scale, expected) => {
+    expect(clampColumnWidth(width, scale)).toBe(expected);
   });
 });
 
@@ -48,16 +58,24 @@ describe("the remembered state", () => {
     const stored = { width: null, strip: true, collapsed: ["acme", 7], bookmarks: true };
     window.localStorage.setItem(KEY, JSON.stringify(stored));
     expect(loadColumnState()).toEqual({
-      width: 240,
+      width: undefined,
       strip: true,
       collapsed: ["acme"],
       bookmarks: true,
     });
   });
 
-  it("clamps a stored width", () => {
+  it("clamps a stored width to what the largest scale allows", () => {
     window.localStorage.setItem(KEY, JSON.stringify({ width: 9000 }));
-    expect(loadColumnState().width).toBe(480);
+    expect(loadColumnState().width).toBe(960);
+    window.localStorage.setItem(KEY, JSON.stringify({ width: 20 }));
+    expect(loadColumnState().width).toBe(180);
+  });
+
+  it("saves no width for a column never dragged", () => {
+    saveColumnState({ ...DEFAULTS, strip: true });
+    expect(JSON.parse(window.localStorage.getItem(KEY) ?? "")).not.toHaveProperty("width");
+    expect(loadColumnState()).toEqual({ ...DEFAULTS, strip: true });
   });
 
   it("gives back what was saved", () => {
@@ -133,7 +151,7 @@ describe("createWorkspaceColumn", () => {
   const press = (key: string) =>
     handle().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
 
-  function mount(over: Partial<ColumnState> = {}): void {
+  function mount(over: Partial<ColumnState> = {}, scale?: number): void {
     document.body.innerHTML = `
       <div id="view"><div id="column">
         <div id="head"><select id="switcher"></select></div>
@@ -147,6 +165,7 @@ describe("createWorkspaceColumn", () => {
       { column: column(), foot: get("#foot"), status: get("#status") },
       state,
       actions,
+      scale,
     );
   }
 
@@ -244,11 +263,11 @@ describe("createWorkspaceColumn", () => {
       expect(actions.remember).toHaveBeenCalledTimes(4);
     });
 
-    it("goes back to 240px on a double-click", () => {
+    it("forgets the dragged width on a double-click", () => {
       mount({ width: 400 });
       mouse(handle(), "dblclick");
       expect(width()).toBe("240px");
-      expect(state.width).toBe(240);
+      expect(state.width).toBeUndefined();
       expect(actions.remember).toHaveBeenCalledTimes(1);
       expect(actions.resized).toHaveBeenCalledTimes(1);
     });
@@ -266,6 +285,72 @@ describe("createWorkspaceColumn", () => {
       expect(state.width).toBe(400);
       press("ArrowLeft");
       expect(state.width).toBe(284);
+    });
+
+    it.each([
+      [100, "240px"],
+      [150, "360px"],
+      [80, "192px"],
+    ])("starts a column never dragged, at a scale of %i, at %s", (scale, expected) => {
+      mount({}, scale);
+      expect(width()).toBe(expected);
+      expect(`${now()}px`).toBe(expected);
+      expect(state.width).toBeUndefined();
+    });
+
+    it("keeps a dragged width at any scale", () => {
+      mount({ width: 300 });
+      for (const scale of [80, 150, 200]) {
+        view.setScale(scale);
+        expect(width()).toBe("300px");
+      }
+    });
+
+    it("follows the scale until it is dragged, in what it says too", () => {
+      const said = () => ["min", "now", "max"].map((n) => handle().getAttribute(`aria-value${n}`));
+      view.setScale(150);
+      expect(width()).toBe("360px");
+      expect(said()).toEqual(["180", "360", "720"]);
+      press("ArrowRight");
+      expect(state.width).toBe(376);
+      view.setScale(100);
+      expect(said()).toEqual(["180", "376", "480"]);
+      mouse(handle(), "dblclick");
+      expect(width()).toBe("240px");
+      view.setScale(150);
+      expect(width()).toBe("360px");
+    });
+
+    it("limits a width too wide for the scale on screen only", () => {
+      mount({ width: 700 }, 150);
+      view.setScale(100);
+      expect(width()).toBe("480px");
+      expect(now()).toBe("480");
+      press("ArrowRight");
+      expect(state.width).toBe(700);
+      view.setScale(150);
+      expect(width()).toBe("700px");
+    });
+
+    it("lets a drag reach the scaled maximum, and half a narrow view at most", () => {
+      mount({}, 150);
+      mouse(handle(), "mousedown", 340);
+      mouse(window, "mousemove", 5000);
+      mouse(window, "mouseup");
+      expect(state.width).toBe(720);
+      viewWidth = 1000;
+      view.fit();
+      expect(now()).toBe("500");
+      expect(handle().getAttribute("aria-valuemax")).toBe("500");
+    });
+
+    it("counts neither the strip nor a click on the edge as a drag", () => {
+      view.toggleStrip();
+      view.toggleStrip();
+      mouse(handle(), "mousedown", 340);
+      mouse(window, "mouseup");
+      expect(actions.remember).toHaveBeenCalled();
+      expect(state.width).toBeUndefined();
     });
 
     it("leaves the keyboard where it was when dragged, taking it off a row", () => {

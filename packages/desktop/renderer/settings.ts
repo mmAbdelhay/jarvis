@@ -10,7 +10,7 @@ import type {
   DockerEntry,
   EditorRoot,
 } from "@jarvis/platform";
-import type { AwakeConfig, JarvisConfig, WorkspaceLayout } from "../src/config.js";
+import type { AwakeConfig, JarvisConfig, WorkspaceConfig, WorkspaceLayout } from "../src/config.js";
 import type { AwakeStatus } from "../src/keep-awake.js";
 import { latestAwakeStatus, onAwakeStatusChange } from "./keep-awake.js";
 import type { ReviewStatus } from "../src/review-service.js";
@@ -33,6 +33,7 @@ import {
 } from "./settings-tracker.js";
 import { setTerminalFontBase } from "./terminal-font.js";
 import { isTerminalFontSize } from "../src/terminal-font-size.js";
+import { TREE_SCALE_MAX, TREE_SCALE_MIN, TREE_SCALE_STEP } from "../src/tree-scale.js";
 
 // Settings' own route. One in-memory draft, edited in place and re-rendered
 // wholesale on every mutation — every field commits on "change" (blur or
@@ -347,6 +348,30 @@ function renderBrowser(): void {
 function renderWorkspaceLayout(): void {
   if (draft === undefined) return;
   ($("settings-workspace-layout") as HTMLSelectElement).value = draft.workspace.layout;
+  renderTreeScale(draft.workspace);
+}
+
+function renderTreeScale({ layout, treeScale }: WorkspaceConfig): void {
+  $("settings-tree-scale-row").hidden = layout !== "vertical";
+  const offered = new Set<number>();
+  for (let scale = TREE_SCALE_MIN; scale <= TREE_SCALE_MAX; scale += TREE_SCALE_STEP) {
+    offered.add(scale);
+  }
+  // jarvis.yaml may hold a size between two steps; without an option of its
+  // own the field would show empty.
+  offered.add(treeScale);
+  const select = $("settings-tree-scale") as HTMLSelectElement;
+  select.replaceChildren(
+    ...[...offered]
+      .sort((a, b) => a - b)
+      .map((scale) => {
+        const option = document.createElement("option");
+        option.value = String(scale);
+        option.textContent = MESSAGES.settingsTreeScaleOption(scale, PRIMARY_LANGUAGE);
+        return option;
+      }),
+  );
+  select.value = String(treeScale);
 }
 
 // ---------------------------------------------------------- Keep awake
@@ -3843,6 +3868,14 @@ function wireStaticFields(): void {
   layout.addEventListener("change", () => {
     if (draft === undefined) return;
     draft.workspace.layout = layout.value as WorkspaceLayout;
+    renderTreeScale(draft.workspace);
+    clearSaveStatus();
+  });
+  $("settings-tree-scale-label").textContent = MESSAGES.settingsTreeScale(PRIMARY_LANGUAGE);
+  $("settings-tree-scale-note").textContent = MESSAGES.settingsTreeScaleNote(PRIMARY_LANGUAGE);
+  $("settings-tree-scale").addEventListener("change", () => {
+    if (draft === undefined) return;
+    draft.workspace.treeScale = Number(($("settings-tree-scale") as HTMLSelectElement).value);
     clearSaveStatus();
   });
   $("settings-speak-greeting").addEventListener("change", () => {

@@ -33,6 +33,7 @@ import {
   TERMINAL_FONT_SIZE_MAX,
   TERMINAL_FONT_SIZE_MIN,
 } from "./terminal-font-size.js";
+import { isTreeScale, TREE_SCALE_DEFAULT, TREE_SCALE_MAX, TREE_SCALE_MIN } from "./tree-scale.js";
 
 export function providerAgentListsEqual(
   left: readonly AgentConfig[],
@@ -173,6 +174,8 @@ export type WorkspaceLayout = "horizontal" | "vertical";
 /** The `workspace:` section — one value for the whole app, not per project. */
 export type WorkspaceConfig = {
   layout: WorkspaceLayout;
+  /** The vertical layout's column, as a percentage of its normal size. */
+  treeScale: number;
 };
 
 export type PrayerConfig = {
@@ -1028,6 +1031,7 @@ export const DEFAULT_REMOTE: RemoteConfig = {
 /** The `workspace:` section as it stands with nothing in jarvis.yaml. */
 export const DEFAULT_WORKSPACE: WorkspaceConfig = {
   layout: "horizontal",
+  treeScale: TREE_SCALE_DEFAULT,
 };
 
 function parseWorkspace(rawWorkspace: unknown): WorkspaceConfig {
@@ -1035,11 +1039,21 @@ function parseWorkspace(rawWorkspace: unknown): WorkspaceConfig {
   if (typeof rawWorkspace !== "object" || Array.isArray(rawWorkspace)) {
     throw new Error("Config `workspace` must be an object");
   }
-  const layout = (rawWorkspace as Record<string, unknown>)["layout"];
+  const section = rawWorkspace as Record<string, unknown>;
+  const layout = section["layout"];
   if (layout !== undefined && layout !== "horizontal" && layout !== "vertical") {
     throw new Error('Config `workspace.layout` must be "horizontal" or "vertical"');
   }
-  return { layout: layout ?? DEFAULT_WORKSPACE.layout };
+  const treeScale = section["treeScale"];
+  if (treeScale !== undefined && !isTreeScale(treeScale)) {
+    throw new Error(
+      `Config \`workspace.treeScale\` must be a whole number from ${TREE_SCALE_MIN} to ${TREE_SCALE_MAX}`,
+    );
+  }
+  return {
+    layout: layout ?? DEFAULT_WORKSPACE.layout,
+    treeScale: treeScale ?? DEFAULT_WORKSPACE.treeScale,
+  };
 }
 
 /** The port the browser listener binds: `remote.web.port`, or the bridge

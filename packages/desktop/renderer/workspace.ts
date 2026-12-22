@@ -3,6 +3,7 @@ import type { BrowserConfig, WorkspaceLayout } from "../src/config.js";
 import type { DevToolsDock } from "../src/browser-host.js";
 import type { OfficeActivity } from "../src/office-activity.js";
 import type { NewTabChoice, NewTabItem } from "../src/new-tab-menu.js";
+import { TREE_SCALE_DEFAULT } from "../src/tree-scale.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { PERSONAL_PROJECT, isPersonalProject } from "../src/personal.js";
 import { detectLanguage } from "./format.js";
@@ -313,6 +314,7 @@ let layout: WorkspaceLayout = "horizontal";
 let activity: OfficeActivity = { panes: {}, sessions: {} };
 let tree: ReturnType<typeof createWorkspaceTree> | undefined;
 let column: WorkspaceColumn | undefined;
+let treeScale = TREE_SCALE_DEFAULT;
 let stopViewWatch = (): void => {};
 /** What the vertical layout remembers, read once, here. */
 const columnState = loadColumnState();
@@ -364,6 +366,18 @@ function borrow(control: HTMLElement, place: (control: HTMLElement) => void): vo
   borrowed.push({ home, control });
 }
 
+/** How large the column is drawn, in percent (`workspace.treeScale`). Kept for
+ *  later while the layout is horizontal. */
+export function setTreeScale(percent: number): void {
+  if (percent === treeScale) return;
+  treeScale = percent;
+  // What the column's own rules in styles.css multiply their sizes by.
+  $("workspace-column").style.setProperty("--tree-scale", String(percent / 100));
+  if (column === undefined) return;
+  column.setScale(percent);
+  reportStage();
+}
+
 /** The tab strip and tool row, or the first column with the project tree. No
  *  terminal, page or agent is restarted: only the chrome moves. */
 export function applyWorkspaceLayout(next: WorkspaceLayout): void {
@@ -389,6 +403,7 @@ export function applyWorkspaceLayout(next: WorkspaceLayout): void {
         resized: reportStage,
         remember: rememberColumn,
       },
+      treeScale,
     );
     document.addEventListener("keydown", onColumnChord, true);
     // Off its route the view measures zero, so half of it was not known.

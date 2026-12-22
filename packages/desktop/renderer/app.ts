@@ -35,6 +35,7 @@ import {
   reportWorkspaceBounds,
   restoreWorkspaceViews,
   setBrowserSnapshot,
+  setTreeScale,
   setWorkspaceActivity,
 } from "./workspace.js";
 import { setTerminalLinksInternal } from "./terminal-links.js";
@@ -827,6 +828,8 @@ function wireNav(): void {
         setPrayerSnapshot(settings.prayer);
         renderPrayer();
         setBrowserSnapshot(settings.browser);
+        // First, so that the column never appears at another size.
+        setTreeScale(settings.workspace.treeScale);
         applyWorkspaceLayout(settings.workspace.layout);
         setTerminalLinksInternal(settings.browser.openTerminalLinksInternally);
         setKnownAgents(Object.keys(settings.registry.agents));
@@ -845,6 +848,8 @@ function wireNav(): void {
           setPrayerSnapshot(settings.prayer);
           renderPrayer();
           setBrowserSnapshot(settings.browser);
+          // First, so that the column never appears at another size.
+          setTreeScale(settings.workspace.treeScale);
           applyWorkspaceLayout(settings.workspace.layout);
           setTerminalLinksInternal(settings.browser.openTerminalLinksInternally);
           setKnownAgents(Object.keys(settings.registry.agents));

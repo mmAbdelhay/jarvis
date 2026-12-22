@@ -786,6 +786,26 @@ describe("voice", () => {
     );
   });
 
+  it("draws the project tree at 100% unless jarvis.yaml says otherwise", () => {
+    expect(parseConfig(base).workspace.treeScale).toBe(100);
+    expect(parseConfig({ ...base, workspace: { layout: "vertical" } }).workspace).toEqual({
+      layout: "vertical",
+      treeScale: 100,
+    });
+    for (const treeScale of [80, 150, 200]) {
+      expect(parseConfig({ ...base, workspace: { treeScale } }).workspace).toEqual({
+        layout: "horizontal",
+        treeScale,
+      });
+    }
+  });
+
+  it.each([70, 210, 105.5, "150", null])("refuses a tree scale of %j", (treeScale) => {
+    expect(() => parseConfig({ ...base, workspace: { treeScale } })).toThrow(
+      "Config `workspace.treeScale` must be a whole number from 80 to 200",
+    );
+  });
+
   it("takes the configured voices and greetings", () => {
     const config = parseConfig({
       ...base,

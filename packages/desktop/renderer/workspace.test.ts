@@ -27,6 +27,7 @@ import {
   reportWorkspaceBounds,
   restoreWorkspaceViews,
   setBrowserSnapshot,
+  setTreeScale,
   setWorkspaceActivity,
 } from "./workspace.js";
 
@@ -4400,7 +4401,52 @@ describe("the vertical layout", () => {
       window.dispatchEvent(at("mouseup", 320));
       expect(stored().width).toBe(320);
       document.querySelector(".workspace-column-handle")?.dispatchEvent(new MouseEvent("dblclick"));
-      expect(stored().width).toBe(240);
+      expect(stored()).not.toHaveProperty("width");
+    });
+
+    it("stores no width before the edge is dragged", () => {
+      chord();
+      chord();
+      all(".workspace-tree-arrow")[1]?.click();
+      all(".workspace-tree-arrow")[1]?.click();
+      expect(stored().collapsed).toEqual([]);
+      expect(stored()).not.toHaveProperty("width");
+    });
+
+    describe("the tree size", () => {
+      const scale = (element: HTMLElement) => element.style.getPropertyValue("--tree-scale");
+      const width = () => $("workspace-column").style.getPropertyValue("--workspace-column-width");
+      afterEach(() => setTreeScale(100));
+
+      it("is set on the column only, and the page's bounds reported once", () => {
+        setTreeScale(150);
+        expect(scale($("workspace-column"))).toBe("1.5");
+        expect(all("*").filter((element) => scale(element) !== "")).toEqual([
+          $("workspace-column"),
+        ]);
+        expect(width()).toBe("360px");
+        expect(called("setWorkspaceBounds")).toHaveLength(1);
+        setTreeScale(150);
+        expect(called("setWorkspaceBounds")).toHaveLength(1);
+      });
+
+      it("reaches the strip as well", () => {
+        chord();
+        calls.length = 0;
+        setTreeScale(200);
+        expect(scale($("workspace-column"))).toBe("2");
+        expect(called("setWorkspaceBounds")).toHaveLength(1);
+      });
+
+      it("waits for the column in the horizontal layout", () => {
+        applyWorkspaceLayout("horizontal");
+        calls.length = 0;
+        setTreeScale(150);
+        expect(calls).toEqual([]);
+        applyWorkspaceLayout("vertical");
+        expect(width()).toBe("360px");
+        expect(called("setWorkspaceBounds")).toHaveLength(1);
+      });
     });
 
     it("measures the room again when the route is shown", () => {

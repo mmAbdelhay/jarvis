@@ -110,7 +110,7 @@ function sample(): JarvisConfig {
       terminalScrollback: 5000,
     },
     browser: { allowPopups: true, openTerminalLinksInternally: true },
-    workspace: { layout: "horizontal" },
+    workspace: { layout: "horizontal", treeScale: 100 },
     sessions: { importWindowDays: 30 },
     remote: {
       enabled: false,
@@ -177,6 +177,11 @@ function harness(config: JarvisConfig = sample()): { calls: Recorded[]; config: 
     <input id="settings-browser-homepage" />
     <label id="settings-workspace-layout-label"></label>
     <select id="settings-workspace-layout"></select>
+    <div id="settings-tree-scale-row" hidden>
+      <label id="settings-tree-scale-label"></label>
+      <select id="settings-tree-scale"></select>
+      <div id="settings-tree-scale-note"></div>
+    </div>
     <input id="settings-whisper-binary" />
     <input id="settings-whisper-model" />
     <div id="settings-remote-title"></div>
@@ -4812,7 +4817,7 @@ describe("Settings, General: the Workspace layout", () => {
   });
 
   it("shows the saved layout", async () => {
-    await open({ ...sample(), workspace: { layout: "vertical" } });
+    await open({ ...sample(), workspace: { layout: "vertical", treeScale: 100 } });
 
     expect(select().value).toBe("vertical");
   });
@@ -4828,5 +4833,85 @@ describe("Settings, General: the Workspace layout", () => {
     const saved = savedConfig(calls.findLast((entry) => entry.call === "saveSettings"));
     expect(saved.workspace.layout).toBe("vertical");
     expect((document.getElementById("settings-restart") as HTMLElement).hidden).toBe(true);
+  });
+
+  describe("the tree size", () => {
+    const row = () => document.getElementById("settings-tree-scale-row") as HTMLElement;
+    const size = () => document.getElementById("settings-tree-scale") as HTMLSelectElement;
+    const offered = () => [...size().options].map((option) => Number(option.value));
+    const steps = [80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200];
+    const vertical = (treeScale: number): JarvisConfig => ({
+      ...sample(),
+      workspace: { layout: "vertical", treeScale },
+    });
+
+    it("offers 80% to 200% in steps of 10, with a name and a hint", async () => {
+      await open(vertical(150));
+
+      expect(offered()).toEqual(steps);
+      expect(size().value).toBe("150");
+      expect(size().selectedOptions[0]?.textContent).toBe(
+        MESSAGES.settingsTreeScaleOption(150, PRIMARY_LANGUAGE),
+      );
+      expect(document.getElementById("settings-tree-scale-label")?.textContent).toBe(
+        MESSAGES.settingsTreeScale(PRIMARY_LANGUAGE),
+      );
+      expect(document.getElementById("settings-tree-scale-note")?.textContent).toBe(
+        MESSAGES.settingsTreeScaleNote(PRIMARY_LANGUAGE),
+      );
+    });
+
+    it("has its words in both languages", () => {
+      expect(MESSAGES.settingsTreeScale("ar")).not.toBe(MESSAGES.settingsTreeScale("en"));
+      expect(MESSAGES.settingsTreeScaleNote("ar")).not.toBe(MESSAGES.settingsTreeScaleNote("en"));
+      expect(MESSAGES.settingsTreeScaleOption(90, "ar")).toContain("90");
+      expect(MESSAGES.settingsTreeScaleOption(90, "en")).toBe("90%");
+    });
+
+    it("is there only while the draft's layout is Vertical", async () => {
+      await open(sample());
+      expect(row().hidden).toBe(true);
+      select().value = "vertical";
+      change(select());
+      expect(row().hidden).toBe(false);
+      select().value = "horizontal";
+      change(select());
+      expect(row().hidden).toBe(true);
+    });
+
+    it("saves the chosen size without asking for a restart", async () => {
+      const calls = await open(vertical(100));
+
+      size().value = "160";
+      change(size());
+      await flush();
+
+      const saved = savedConfig(calls.findLast((entry) => entry.call === "saveSettings"));
+      expect(saved.workspace).toEqual({ layout: "vertical", treeScale: 160 });
+      expect((document.getElementById("settings-restart") as HTMLElement).hidden).toBe(true);
+    });
+
+    it("keeps the size when the layout goes back to Horizontal", async () => {
+      const calls = await open(vertical(150));
+
+      select().value = "horizontal";
+      change(select());
+      await flush();
+
+      const saved = savedConfig(calls.findLast((entry) => entry.call === "saveSettings"));
+      expect(saved.workspace).toEqual({ layout: "horizontal", treeScale: 150 });
+    });
+
+    it("shows a hand-written size in its place, and keeps it until changed", async () => {
+      const calls = await open(vertical(125));
+      expect(offered()).toEqual([...steps, 125].sort((a, b) => a - b));
+      expect(size().value).toBe("125");
+
+      select().value = "horizontal";
+      change(select());
+      await flush();
+      const saved = savedConfig(calls.findLast((entry) => entry.call === "saveSettings"));
+      expect(saved.workspace.treeScale).toBe(125);
+    });
   });
 });

@@ -6,10 +6,12 @@
 // attributes only.
 
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { TREE_SCALE_DEFAULT, TREE_SCALE_MAX } from "../src/tree-scale.js";
 import { hostPlatform, keyLabel } from "./keys.js";
 import { colorFor, projectLabel } from "./project-look.js";
 import type { ProjectRow } from "./workspace-tree-model.js";
 
+// The default and the maximum grow with the tree size; the minimum does not.
 const DEFAULT_WIDTH_PX = 240;
 const MIN_WIDTH_PX = 180;
 const MAX_WIDTH_PX = 480;
@@ -24,15 +26,21 @@ const MAX_COLLAPSED = 200;
 const KEY = "jarvis.workspaceColumn";
 
 export type ColumnState = {
-  width: number;
+  /** Undefined until the owner drags the edge: the default for the scale. */
+  width: number | undefined;
   strip: boolean;
   /** Projects folded in the tree, the one folded last at the end. */
   collapsed: string[];
   bookmarks: boolean;
 };
 
-export function clampColumnWidth(width: number): number {
-  return Math.min(MAX_WIDTH_PX, Math.max(MIN_WIDTH_PX, Math.round(width)));
+function scaled(px: number, scale: number): number {
+  return Math.round((px * scale) / 100);
+}
+
+/** `scale` is the tree size, in percent. */
+export function clampColumnWidth(width: number, scale = TREE_SCALE_DEFAULT): number {
+  return Math.min(scaled(MAX_WIDTH_PX, scale), Math.max(MIN_WIDTH_PX, Math.round(width)));
 }
 
 /** Field by field, so that one bad value costs only itself. */
@@ -45,7 +53,8 @@ export function loadColumnState(): ColumnState {
   }
   const { width, collapsed } = saved;
   return {
-    width: typeof width === "number" ? clampColumnWidth(width) : DEFAULT_WIDTH_PX,
+    // The scale is not known yet, and a width it has no room for is still kept.
+    width: typeof width === "number" ? clampColumnWidth(width, TREE_SCALE_MAX) : undefined,
     strip: saved.strip === true,
     collapsed: Array.isArray(collapsed)
       ? collapsed.filter((name) => typeof name === "string").slice(-MAX_COLLAPSED)
@@ -80,6 +89,8 @@ export type WorkspaceColumn = {
   toggleStrip(): void;
   /** Says the width again, for a view that has changed size. */
   fit(): void;
+  /** Takes the tree size, in percent. */
+  setScale(percent: number): void;
   dispose(): void;
 };
 
@@ -101,11 +112,13 @@ function initialOf(label: string): string {
 }
 
 /** Adds the edge, the shrink button and the strip to `column`, and keeps
- *  `state`'s width and strip. `dispose` takes them out again. */
+ *  `state`'s width and strip. `scale` is the tree size, in percent. `dispose`
+ *  takes them out again. */
 export function createWorkspaceColumn(
   parts: { column: HTMLElement; foot: HTMLElement; status: HTMLElement },
   state: ColumnState,
   actions: ColumnActions,
+  scale = TREE_SCALE_DEFAULT,
 ): WorkspaceColumn {
   const { column, foot, status } = parts;
   /** What the strip stands in for. */
@@ -149,29 +162,36 @@ export function createWorkspaceColumn(
 
   // ---- the width ----
 
+  /** The owner's width, or the default, as far as the scale allows. The one
+   *  remembered is left as it is, for a scale that has room for it. */
+  function wanted(): number {
+    return clampColumnWidth(state.width ?? scaled(DEFAULT_WIDTH_PX, scale), scale);
+  }
+
   /** The widest the window has room for. A view not laid out measures zero. */
   function room(): number {
+    const widest = scaled(MAX_WIDTH_PX, scale);
     const available = column.parentElement?.getBoundingClientRect().width ?? 0;
-    if (available === 0) return MAX_WIDTH_PX;
-    return Math.min(MAX_WIDTH_PX, Math.floor(available * MAX_SHARE));
+    if (available === 0) return widest;
+    return Math.min(widest, Math.floor(available * MAX_SHARE));
   }
 
   function fit(): void {
     // The whole width: styles.css holds it to the room there is, so a wider
     // window gives back what a narrow one took.
-    column.style.setProperty("--workspace-column-width", `${state.width}px`);
+    column.style.setProperty("--workspace-column-width", `${wanted()}px`);
     const max = room();
     handle.setAttribute("aria-valuemin", String(Math.min(MIN_WIDTH_PX, max)));
     handle.setAttribute("aria-valuemax", String(max));
-    handle.setAttribute("aria-valuenow", String(Math.min(state.width, max)));
+    handle.setAttribute("aria-valuenow", String(Math.min(wanted(), max)));
   }
 
   /** False when the column would look the same: pushing at the limit of a
-   *  narrow window does not lose the width remembered for a wide one. */
+   *  narrow window, or of the scale, does not lose the width remembered. */
   function setWidth(width: number): boolean {
     const max = room();
-    const next = clampColumnWidth(Math.min(width, max));
-    if (Math.min(next, max) === Math.min(state.width, max)) return false;
+    const next = clampColumnWidth(Math.min(width, max), scale);
+    if (Math.min(next, max) === Math.min(wanted(), max)) return false;
     state.width = next;
     fit();
     actions.resized();
@@ -212,13 +232,14 @@ export function createWorkspaceColumn(
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
     const wider = (event.key === "ArrowRight") !== isRtl();
-    const shown = Math.min(state.width, room());
+    const shown = Math.min(wanted(), room());
     if (setWidth(shown + (wider ? KEY_STEP_PX : -KEY_STEP_PX))) actions.remember();
   });
   handle.addEventListener("dblclick", () => {
     // Not through setWidth: in a narrow window the default can look the same
-    // and still be what was asked for.
-    state.width = DEFAULT_WIDTH_PX;
+    // and still be what was asked for. Forgotten rather than set, so that it
+    // goes on following the scale.
+    state.width = undefined;
     fit();
     actions.resized();
     actions.remember();
@@ -331,6 +352,10 @@ export function createWorkspaceColumn(
     render,
     toggleStrip,
     fit,
+    setScale(percent) {
+      scale = percent;
+      fit();
+    },
     dispose() {
       endDrag();
       statusWatch.disconnect();

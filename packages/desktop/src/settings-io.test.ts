@@ -49,7 +49,7 @@ const draft: JarvisConfig = {
     terminalScrollback: 5000,
   },
   browser: { allowPopups: true, openTerminalLinksInternally: true },
-  workspace: { layout: "horizontal" },
+  workspace: { layout: "horizontal", treeScale: 100 },
   sessions: { importWindowDays: 30 },
   remote: {
     enabled: false,
@@ -93,7 +93,7 @@ const fullDraft: JarvisConfig = {
     terminalScrollback: 20000,
   },
   browser: { allowPopups: false, openTerminalLinksInternally: false },
-  workspace: { layout: "vertical" },
+  workspace: { layout: "vertical", treeScale: 150 },
   sessions: { importWindowDays: 90 },
   remote: {
     enabled: true,
@@ -167,6 +167,15 @@ const FILE_KEYS: Record<keyof JarvisConfig, readonly string[] | null> = {
 describe("the workspace section", () => {
   it("is not written at its default", () => {
     expect(toRawConfig(draft)).not.toHaveProperty("workspace");
+  });
+
+  it.each([
+    { layout: "horizontal", treeScale: 150 },
+    { layout: "vertical", treeScale: 100 },
+  ] as const)("keeps both values when only one differs: %j", (workspace) => {
+    const raw = toRawConfig({ ...draft, workspace });
+    expect(raw).toMatchObject({ workspace });
+    expect(parseConfig(raw).workspace).toEqual(workspace);
   });
 });
 

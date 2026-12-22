@@ -250,7 +250,28 @@ describe("vertical layout", () => {
     );
     // However narrow the window, half of it stays with the tab.
     expect(css).toMatch(/\.workspace-column \{[^}]*max-width:\s*50%/);
-    expect(css).toMatch(/\.workspace-column--strip \{[^}]*flex-basis:\s*44px/);
+    expect(css).toMatch(
+      /\.workspace-column--strip \{[^}]*flex-basis:\s*calc\(44px \* var\(--tree-scale\)\)/,
+    );
+  });
+
+  it("scales every size in the column, and nothing outside it", () => {
+    const from = css.indexOf("\n.workspace-column {");
+    const to = css.indexOf("@keyframes workspace-tree-spin");
+    expect(from).toBeGreaterThan(-1);
+    expect(to).toBeGreaterThan(from);
+    const unscaled = css
+      .slice(from, to)
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/calc\((-?\d+px|var\(--s\d\)) \* var\(--tree-scale\)\)/g, "")
+      // What stays as it is: focus outlines, hairlines, the least a thick line
+      // may be, and the width, which workspace-column.ts works out.
+      .replace(/outline(-offset)?: [^;]*;/g, "")
+      .replace(/max\(2px, /g, "")
+      .replace("var(--workspace-column-width, 240px)", "")
+      .replace(/\b1px solid/g, "");
+    expect(unscaled.match(/[^;{]*(\d+px|var\(--s\d\))[^;}]*/g) ?? []).toEqual([]);
+    expect(css.slice(0, from) + css.slice(to)).not.toContain("--tree-scale");
   });
 
   // Both set `display`, which beats the UA's own [hidden] rule.

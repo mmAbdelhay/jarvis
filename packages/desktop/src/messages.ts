@@ -1877,6 +1877,14 @@ export const MESSAGES = {
     } as const;
     return names[layout][language];
   },
+  settingsTreeScale: (language: "ar" | "en"): string =>
+    language === "ar" ? "حجم الشجرة" : "Tree size",
+  settingsTreeScaleOption: (percent: number, language: "ar" | "en"): string =>
+    language === "ar" ? `${percent}٪` : `${percent}%`,
+  settingsTreeScaleNote: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "للشاشات الكبيرة: يكبّر أو يصغّر كل ما في عمود الشجرة."
+      : "For large screens: makes everything in the tree's column larger or smaller.",
   // The few config keys that would read as code if shown as they are. Any
   // other key is shown unchanged, so this answers undefined for it.
   settingsFieldCaption: (field: string, language: "ar" | "en"): string | undefined => {

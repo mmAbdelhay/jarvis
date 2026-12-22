@@ -1022,6 +1022,15 @@
           <label id="settings-workspace-layout-label" for="settings-workspace-layout"></label>
           <select id="settings-workspace-layout"></select>
         </div>
+        <!-- Shown by settings.ts only while the layout is the vertical one. -->
+        <div id="settings-tree-scale-row" hidden>
+          <div class="settings-field">
+            <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by settings.ts, not baked into markup -->
+            <label id="settings-tree-scale-label" for="settings-tree-scale"></label>
+            <select id="settings-tree-scale" aria-describedby="settings-tree-scale-note"></select>
+          </div>
+          <div id="settings-tree-scale-note" class="settings-note"></div>
+        </div>
         <!-- updates -->
         <!-- Updates (update-settings.ts sets every string and toggles every
              part from the updater's state). -->

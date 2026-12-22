@@ -1602,7 +1602,7 @@ describe("the Workspace's layout and marks", () => {
       prayer: { enabled: false },
       browser: { openTerminalLinksInternally: true, allowPopups: true },
       registry: { agents: {} },
-      workspace: { layout },
+      workspace: { layout, treeScale: 150 },
     };
     const hooks: { officeChanged?: () => void } = {};
     const officeActivity = vi.fn(async () => ({ panes: {}, sessions: {} }));
@@ -1654,6 +1654,53 @@ describe("the Workspace's layout and marks", () => {
     window.dispatchEvent(new Event("jarvis:settings-saved"));
     await settle();
     expect(vertical()).toBe(true);
+  });
+
+  describe("the tree size", () => {
+    const styleOf = (name: string) =>
+      document.getElementById("workspace-column")?.style.getPropertyValue(name);
+    /** The scale each time the column's width is written: the first is what it
+     *  appears with. */
+    const watchWidths = () => {
+      const scales: string[] = [];
+      const write = CSSStyleDeclaration.prototype.setProperty;
+      vi.spyOn(CSSStyleDeclaration.prototype, "setProperty").mockImplementation(function (
+        this: CSSStyleDeclaration,
+        name: string,
+        value: string | null,
+        priority?: string,
+      ) {
+        // An app loaded by an earlier test still listens, with its own column.
+        const own = this === document.getElementById("workspace-column")?.style;
+        if (own && name === "--workspace-column-width") {
+          scales.push(`${this.getPropertyValue("--tree-scale")} ${value}`);
+        }
+        write.call(this, name, value, priority);
+      });
+      return scales;
+    };
+    afterEach(() => vi.restoreAllMocks());
+
+    it("is there before the column is, at start", async () => {
+      const widths = watchWidths();
+      await load("vertical");
+      expect(widths[0]).toBe("1.5 360px");
+      expect(styleOf("--tree-scale")).toBe("1.5");
+    });
+
+    it("is there before the column is, after a save", async () => {
+      const { settings } = await load("horizontal");
+      const widths = watchWidths();
+      settings.workspace = { layout: "vertical", treeScale: 120 };
+      window.dispatchEvent(new Event("jarvis:settings-saved"));
+      await settle();
+      expect(widths[0]).toBe("1.2 288px");
+      settings.workspace.treeScale = 200;
+      window.dispatchEvent(new Event("jarvis:settings-saved"));
+      await settle();
+      expect(styleOf("--tree-scale")).toBe("2");
+      expect(styleOf("--workspace-column-width")).toBe("480px");
+    });
   });
 
   describe("the tabs restored at launch", () => {
