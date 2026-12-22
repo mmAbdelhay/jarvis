@@ -33,6 +33,7 @@ import {
   TERMINAL_FONT_SIZE_MAX,
   TERMINAL_FONT_SIZE_MIN,
 } from "./terminal-font-size.js";
+import { isTreeScale, TREE_SCALE_DEFAULT, TREE_SCALE_MAX, TREE_SCALE_MIN } from "./tree-scale.js";
 
 export function providerAgentListsEqual(
   left: readonly AgentConfig[],
@@ -166,6 +167,17 @@ export type BrowserConfig = {
   homePage?: string;
 };
 
+/** How the Workspace lays out its tabs: a strip across the top, or a tree of
+ *  projects down the side. */
+export type WorkspaceLayout = "horizontal" | "vertical";
+
+/** The `workspace:` section — one value for the whole app, not per project. */
+export type WorkspaceConfig = {
+  layout: WorkspaceLayout;
+  /** The vertical layout's column, as a percentage of its normal size. */
+  treeScale: number;
+};
+
 export type PrayerConfig = {
   enabled: boolean;
   location?: { latitude: number; longitude: number; name: string };
@@ -272,6 +284,7 @@ export type JarvisConfig = {
   terminal: TerminalConfig;
   performance: PerformanceConfig;
   browser: BrowserConfig;
+  workspace: WorkspaceConfig;
   prayer: PrayerConfig;
   brain: BrainConfig;
   voice: VoiceConfig;
@@ -434,6 +447,7 @@ export function parseConfig(raw: unknown): JarvisConfig {
   const terminal = parseTerminal(root["terminal"]);
   const performance = parsePerformance(root["performance"]);
   const browser = parseBrowser(root["browser"]);
+  const workspace = parseWorkspace(root["workspace"]);
   const prayer = parsePrayer(root["prayer"]);
   const whisper = parseWhisper(root["whisper"]);
   const sessions = parseSessions(root["sessions"]);
@@ -481,6 +495,7 @@ export function parseConfig(raw: unknown): JarvisConfig {
     terminal,
     performance,
     browser,
+    workspace,
     prayer,
     brain: {
       systemPrompt:
@@ -1012,6 +1027,34 @@ export const DEFAULT_REMOTE: RemoteConfig = {
   tailnet: { enabled: false, relay: false },
   idleDisableMinutes: 0,
 };
+
+/** The `workspace:` section as it stands with nothing in jarvis.yaml. */
+export const DEFAULT_WORKSPACE: WorkspaceConfig = {
+  layout: "horizontal",
+  treeScale: TREE_SCALE_DEFAULT,
+};
+
+function parseWorkspace(rawWorkspace: unknown): WorkspaceConfig {
+  if (rawWorkspace === undefined || rawWorkspace === null) return { ...DEFAULT_WORKSPACE };
+  if (typeof rawWorkspace !== "object" || Array.isArray(rawWorkspace)) {
+    throw new Error("Config `workspace` must be an object");
+  }
+  const section = rawWorkspace as Record<string, unknown>;
+  const layout = section["layout"];
+  if (layout !== undefined && layout !== "horizontal" && layout !== "vertical") {
+    throw new Error('Config `workspace.layout` must be "horizontal" or "vertical"');
+  }
+  const treeScale = section["treeScale"];
+  if (treeScale !== undefined && !isTreeScale(treeScale)) {
+    throw new Error(
+      `Config \`workspace.treeScale\` must be a whole number from ${TREE_SCALE_MIN} to ${TREE_SCALE_MAX}`,
+    );
+  }
+  return {
+    layout: layout ?? DEFAULT_WORKSPACE.layout,
+    treeScale: treeScale ?? DEFAULT_WORKSPACE.treeScale,
+  };
+}
 
 /** The port the browser listener binds: `remote.web.port`, or the bridge
  *  port + 1 when that is absent. parseRemoteWeb has already checked it is

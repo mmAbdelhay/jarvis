@@ -82,6 +82,9 @@ export type TerminalExplorer = {
    *  is gone. Empties it; the next root brings it back. */
   clear(): void;
   toggle(): void;
+  /** Says whether the sidebar is wanted, even before there is a directory:
+   *  one that should start closed must not open when the shell's arrives. */
+  setOpen(open: boolean): void;
   isOpen(): boolean;
   dispose(): void;
 };
@@ -128,8 +131,8 @@ export function createTerminalExplorer(
   /** Whether the user has closed it. Separate from `hidden`, which is also
    *  true when there is simply nothing to show: a sidebar hidden for want
    *  of a directory comes back with the next one, and one the user closed
-   *  does not. Only ever moved by a toggle that had something to toggle —
-   *  see `toggle`. */
+   *  does not. Moved by a toggle that had something to toggle — see
+   *  `toggle` — and by `setOpen`. */
   let dismissed = false;
   let disposed = false;
 
@@ -405,6 +408,12 @@ export function createTerminalExplorer(
       // A toggle with no visible effect must have no later effect either.
       if (rooted === undefined) return;
       dismissed = !dismissed;
+      applyVisibility();
+    },
+
+    setOpen(open) {
+      if (disposed) return;
+      dismissed = !open;
       applyVisibility();
     },
 

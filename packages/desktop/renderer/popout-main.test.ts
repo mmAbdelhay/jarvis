@@ -96,6 +96,18 @@ describe("what this window says it is viewing", () => {
     expect(viewingKeys({ view: "workspace", activeTabId: undefined, popped })).toEqual([]);
   });
 
+  it("adds the focused pane of that tab, and only where the tab itself is viewed", () => {
+    const focusedPane = "t1:p2";
+    expect(
+      viewingKeys({ view: "workspace", activeTabId: "t1", focusedPane, popped: () => false }),
+    ).toEqual(["t1", "pane:t1:p2"]);
+    expect(viewingKeys({ view: "workspace", activeTabId: "t1", focusedPane, popped })).toEqual([]);
+    expect(
+      viewingKeys({ view: "office", activeTabId: "t1", focusedPane, popped: () => false }),
+    ).toEqual([]);
+    expect(viewingKeys({ view: "session", sessionId: "s1", focusedPane, popped })).toEqual(["s1"]);
+  });
+
   it("is the open session on the Session view, and nothing elsewhere", () => {
     expect(viewingKeys({ view: "session", sessionId: "s1", popped })).toEqual(["s1"]);
     expect(viewingKeys({ view: "session", sessionId: undefined, popped })).toEqual([]);

@@ -17,6 +17,7 @@ const DESKTOP_ONLY = new Set([
   "workspace:devtoolsClosed",
   "workspace:hostKey",
   "workspace:tabRename",
+  "workspace:newTabChosen",
   "workspace:tabPlans",
   "remote:update",
   "collab:relay",

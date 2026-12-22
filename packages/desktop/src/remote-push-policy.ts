@@ -95,6 +95,8 @@ export const REMOTE_PUSH_POLICY: {
   "workspace:devtoolsClosed": "desktop-only",
   // A phone has no chip of its own on the laptop's tab strip to rename.
   "workspace:tabRename": "desktop-only",
+  // Nor a "+" menu on the laptop whose choice it could be sent.
+  "workspace:newTabChosen": "desktop-only",
   "workspace:hostKey": "desktop-only",
   // Task 8: nor a laptop-side plan panel of its own to toggle — a phone
   // reads and edits plans through its own plans-store.ts (mobile) instead.

@@ -563,6 +563,27 @@ describe("socket CoreClient: the desktop host", () => {
     await until(() => daemon.binding.daemonHost.attachedCount === 0, "the detach");
   });
 
+  // The core asks for the focus as it takes the keys, and the poll that
+  // reports it may be a moment away.
+  it("reports the focus before what the focused window shows", async () => {
+    const run = await runDirectory();
+    const fake = fakeCore();
+    const daemon = await startDaemon(run, fake.core);
+    const client = await connect(run, { hostPollMs: 60_000 });
+    const { host, state } = recordingHost();
+    const detach = client.attachHost(host);
+    await until(() => daemon.binding.daemonHost.attachedCount === 1, "the attach");
+
+    let focused: boolean | undefined;
+    fake.answers.set("office:viewing", () => {
+      focused = fake.link.host.isFocused();
+    });
+    state.focused = true;
+    await client.invoke("office:viewing", [["pane:t1"]]);
+    expect(focused).toBe(true);
+    detach();
+  });
+
   it("shows a notice live, and a notice with no app attached is dropped, not replayed", async () => {
     const run = await runDirectory();
     const fake = fakeCore();

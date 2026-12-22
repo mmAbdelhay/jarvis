@@ -256,6 +256,7 @@ export type ElectronBoundChannel =
   | "workspace:devtoolsBounds"
   | "workspace:devtoolsDockMenu"
   | "workspace:tabMenu"
+  | "workspace:newTabMenu"
   | "workspace:back"
   | "workspace:forward"
   | "workspace:reload"
@@ -1384,9 +1385,14 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     },
     "workspace:ui": ([id, ui]) => {
       if (typeof id !== "string" || typeof ui !== "object" || ui === null) return;
-      const { explorerOpen, planOpen } = ui as { explorerOpen?: unknown; planOpen?: unknown };
+      const { explorerOpen, explorerOpenVertical, planOpen } = ui as {
+        explorerOpen?: unknown;
+        explorerOpenVertical?: unknown;
+        planOpen?: unknown;
+      };
       workspace.patchTerminal(id, {
         ...(typeof explorerOpen === "boolean" ? { explorerOpen } : {}),
+        ...(typeof explorerOpenVertical === "boolean" ? { explorerOpenVertical } : {}),
         ...(typeof planOpen === "boolean" ? { planOpen } : {}),
       });
     },

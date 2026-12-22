@@ -532,13 +532,17 @@ function createDesktopHost(client: CoreClient) {
   });
   views.onPopoutCloseRequested((id) => void popouts.returnTab(id));
   /** A pop-out shows exactly its own tab; the host says so itself (the page
-   *  has no renderer that reports, and a closed window is forgotten here). */
+   *  has no renderer that reports, and a closed window is forgotten here).
+   *  A terminal's focused pane is the one its window last reported. */
   function syncPopoutViewing(): void {
     viewing.setPopouts(
       new Map(
         popouts.contentsIds().flatMap((id) => {
           const tabId = popouts.tabOf(id);
-          return tabId === undefined ? [] : [[id, [tabId]] as [number, string[]]];
+          if (tabId === undefined) return [];
+          const pane = popouts.focusedPane(tabId);
+          const keys = pane === undefined ? [tabId] : [tabId, `pane:${pane}`];
+          return [[id, keys] as [number, string[]]];
         }),
       ),
     );
@@ -550,6 +554,9 @@ function createDesktopHost(client: CoreClient) {
   }
   window.on("focus", refocus);
   window.on("blur", refocus);
+  // A window already focused has no event to wait for, and until one is known
+  // to be focused no pane counts as looked at.
+  refocus();
   // Picture-in-picture follows the app losing the keyboard (not a hosted page taking it).
   const appFocus = createAppFocusWatch({
     anyFocused: () => window.isFocused() || popouts.anyFocused() || callWindows.anyFocused(),
@@ -1171,6 +1178,7 @@ app.whenReady().then(async () => {
           );
       },
       startTabRename: (tabId) => local("workspace:tabRename", tabId),
+      chooseNewTab: (choice) => local("workspace:newTabChosen", choice),
       // Task 8: the tab menu's own Plans item — the renderer owns every
       // tab's plan panel, so main only names which tab to toggle.
       startTabPlans: (tabId) => local("workspace:tabPlans", tabId),

@@ -267,7 +267,12 @@ export class TabHost {
    *  shell started and whether its sidebar and plan panel are open. */
   patchTerminal(
     id: TabId,
-    patch: { cwd?: string; explorerOpen?: boolean; planOpen?: boolean },
+    patch: {
+      cwd?: string;
+      explorerOpen?: boolean;
+      explorerOpenVertical?: boolean;
+      planOpen?: boolean;
+    },
   ): void {
     const tab = this.#store.get(id);
     if (tab?.kind !== "terminal") return;

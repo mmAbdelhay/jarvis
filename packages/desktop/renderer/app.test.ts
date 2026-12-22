@@ -42,6 +42,7 @@ async function loadApp(
   }),
   getSessionLog: (sessionId: string) => Promise<string> = async () => "",
   extraHtml = "",
+  extraApi: Record<string, unknown> = {},
 ): Promise<Callbacks> {
   vi.resetModules();
   FakeTerminal.last = undefined;
@@ -213,6 +214,7 @@ async function loadApp(
     decideRemotePairing: vi.fn(async () => true),
     revokeRemoteDevice: vi.fn(async () => ({ ok: true, value: undefined })),
     onRemoteStatus: vi.fn(),
+    ...extraApi,
   };
 
   await import("./app.js");
@@ -1583,5 +1585,255 @@ describe("People call button", () => {
     await peopleOpts?.startCall(["bob"], "video");
     expect(start).toHaveBeenCalledWith(["bob"], "video");
     expect((jarvisApi() as unknown as { callStart?: unknown }).callStart).toBeUndefined();
+  });
+});
+
+describe("the Workspace's layout and marks", () => {
+  /** One route of the real page, which app.ts wires only when it is all there. */
+  const route = (id: string): string => {
+    const page = new DOMParser().parseFromString(
+      readFileSync("packages/desktop/renderer/index.html", "utf8"),
+      "text/html",
+    );
+    return page.getElementById(id)?.outerHTML ?? "";
+  };
+  const load = async (layout: string, api: Record<string, unknown> = {}) => {
+    const settings = {
+      prayer: { enabled: false },
+      browser: { openTerminalLinksInternally: true, allowPopups: true },
+      registry: { agents: {} },
+      workspace: { layout, treeScale: 150 },
+    };
+    const hooks: { officeChanged?: () => void } = {};
+    const officeActivity = vi.fn(async () => ({ panes: {}, sessions: {} }));
+    const getSettings = vi.fn(async () => settings);
+    await loadApp(
+      undefined,
+      undefined,
+      undefined,
+      `${route("view-settings")}${route("view-workspace")}<button id="nav-workspace"></button>`,
+      {
+        getSettings,
+        officeActivity,
+        dockerNames: vi.fn(async () => ({ ok: true, value: [] })),
+        clusterNames: vi.fn(async () => []),
+        chatNames: vi.fn(async () => []),
+        listBookmarks: vi.fn(async () => ({ ok: true, value: [] })),
+        // What initWorkspace subscribes to or calls, so that it runs to its end.
+        onTerminalData: vi.fn(),
+        onTerminalExit: vi.fn(),
+        onTerminalLayout: vi.fn(),
+        onTabPlans: vi.fn(),
+        onPlansChanged: vi.fn(),
+        onTabRename: vi.fn(),
+        onNewTabChosen: vi.fn(),
+        onDevToolsDockChosen: vi.fn(),
+        onDevToolsClosed: vi.fn(),
+        onDockerLog: vi.fn(),
+        setDevToolsDock: vi.fn(async () => {}),
+        onOfficeChanged: (cb: () => void) => {
+          hooks.officeChanged = cb;
+        },
+        ...api,
+      },
+    );
+    await settle();
+    return { settings, hooks, officeActivity, getSettings };
+  };
+  const vertical = () => document.getElementById("workspace-column")?.hidden === false;
+
+  it("applies the saved layout at start", async () => {
+    await load("vertical");
+    expect(vertical()).toBe(true);
+  });
+
+  it("applies it again after a save", async () => {
+    const { settings } = await load("horizontal");
+    expect(vertical()).toBe(false);
+    settings.workspace.layout = "vertical";
+    window.dispatchEvent(new Event("jarvis:settings-saved"));
+    await settle();
+    expect(vertical()).toBe(true);
+  });
+
+  describe("the tree size", () => {
+    const styleOf = (name: string) =>
+      document.getElementById("workspace-column")?.style.getPropertyValue(name);
+    /** The scale each time the column's width is written: the first is what it
+     *  appears with. */
+    const watchWidths = () => {
+      const scales: string[] = [];
+      const write = CSSStyleDeclaration.prototype.setProperty;
+      vi.spyOn(CSSStyleDeclaration.prototype, "setProperty").mockImplementation(function (
+        this: CSSStyleDeclaration,
+        name: string,
+        value: string | null,
+        priority?: string,
+      ) {
+        // An app loaded by an earlier test still listens, with its own column.
+        const own = this === document.getElementById("workspace-column")?.style;
+        if (own && name === "--workspace-column-width") {
+          scales.push(`${this.getPropertyValue("--tree-scale")} ${value}`);
+        }
+        write.call(this, name, value, priority);
+      });
+      return scales;
+    };
+    afterEach(() => vi.restoreAllMocks());
+
+    it("is there before the column is, at start", async () => {
+      const widths = watchWidths();
+      await load("vertical");
+      expect(widths[0]).toBe("1.5 360px");
+      expect(styleOf("--tree-scale")).toBe("1.5");
+    });
+
+    it("is there before the column is, after a save", async () => {
+      const { settings } = await load("horizontal");
+      const widths = watchWidths();
+      settings.workspace = { layout: "vertical", treeScale: 120 };
+      window.dispatchEvent(new Event("jarvis:settings-saved"));
+      await settle();
+      expect(widths[0]).toBe("1.2 288px");
+      settings.workspace.treeScale = 200;
+      window.dispatchEvent(new Event("jarvis:settings-saved"));
+      await settle();
+      expect(styleOf("--tree-scale")).toBe("2");
+      expect(styleOf("--workspace-column-width")).toBe("480px");
+    });
+  });
+
+  describe("the tabs restored at launch", () => {
+    const web = (id: string, project: string) => ({
+      id,
+      project,
+      url: "https://example.com",
+      kind: "web",
+      title: id,
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+      hasPlayingVideo: false,
+      pageFullscreen: false,
+      suspended: false,
+    });
+    const restored = {
+      tabs: [web("tab-1", "acme"), web("tab-2", "storefront")],
+      activeTabId: "tab-2",
+    };
+    const chips = () =>
+      [...document.querySelectorAll<HTMLElement>(".workspace-tab")].map((c) => c.dataset["tabId"]);
+    const project = () =>
+      (document.getElementById("workspace-project") as HTMLSelectElement | null)?.value;
+    const later = <T>() => {
+      let resolve: (value: T) => void = () => {};
+      let reject: (error: Error) => void = () => {};
+      const promise = new Promise<T>((yes, no) => {
+        resolve = yes;
+        reject = no;
+      });
+      return { promise, resolve, reject };
+    };
+    /** Longer than settle(): two promises are waited on, one after the other. */
+    const settleAll = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    it.each([
+      ["horizontal", ["tab-2"]],
+      ["vertical", ["tab-1", "tab-2"]],
+    ])("shows them in the %s layout with no push", async (layout, expected) => {
+      await load(layout, { workspaceSnapshot: async () => restored });
+      await settleAll();
+      expect(chips()).toEqual(expected);
+      expect(project()).toBe("storefront");
+    });
+
+    it("says which of them is being looked at, as a push does", async () => {
+      const tabs = later<typeof restored>();
+      const officeViewing = vi.fn(async () => {});
+      await load("vertical", { workspaceSnapshot: () => tabs.promise, officeViewing });
+      document.getElementById("nav-workspace")?.click();
+      tabs.resolve(restored);
+      await settleAll();
+      expect(officeViewing).toHaveBeenLastCalledWith(expect.arrayContaining(["tab-2"]));
+    });
+
+    it.each(["the projects", "the tabs"])("shows them when %s come last", async (last) => {
+      const projects = later<string[]>();
+      const tabs = later<typeof restored>();
+      await load("vertical", {
+        getProjects: () => projects.promise,
+        workspaceSnapshot: () => tabs.promise,
+      });
+      const steps = [() => projects.resolve(["acme", "storefront"]), () => tabs.resolve(restored)];
+      if (last === "the projects") steps.reverse();
+      for (const step of steps) {
+        step();
+        await settleAll();
+      }
+      expect(chips()).toEqual(["tab-1", "tab-2"]);
+      expect(project()).toBe("storefront");
+    });
+
+    it("keeps to a push that came before the answer", async () => {
+      const tabs = later<typeof restored>();
+      let push: (state: unknown) => void = () => {};
+      await load("vertical", {
+        workspaceSnapshot: () => tabs.promise,
+        onWorkspace: (cb: typeof push) => {
+          push = cb;
+        },
+      });
+      push({ tabs: [web("tab-3", "acme")], activeTabId: "tab-3" });
+      tabs.resolve(restored);
+      await settleAll();
+      expect(chips()).toEqual(["tab-3"]);
+      expect(project()).toBe("acme");
+    });
+
+    it("follows a push that came before the projects", async () => {
+      const projects = later<string[]>();
+      let push: (state: unknown) => void = () => {};
+      await load("horizontal", {
+        getProjects: () => projects.promise,
+        workspaceSnapshot: async () => ({ tabs: [], activeTabId: undefined }),
+        onWorkspace: (cb: typeof push) => {
+          push = cb;
+        },
+      });
+      push(restored);
+      projects.resolve(["acme", "storefront"]);
+      await settleAll();
+      expect(chips()).toEqual(["tab-2"]);
+      expect(project()).toBe("storefront");
+    });
+
+    it("is unharmed by an answer that fails", async () => {
+      const unhandled = vi.fn();
+      process.on("unhandledRejection", unhandled);
+      let push: (state: unknown) => void = () => {};
+      await load("vertical", {
+        workspaceSnapshot: async () => {
+          throw new Error("no");
+        },
+        onWorkspace: (cb: typeof push) => {
+          push = cb;
+        },
+      });
+      await settleAll();
+      expect(chips()).toEqual([]);
+      push(restored);
+      expect(chips()).toEqual(["tab-1", "tab-2"]);
+      await settleAll();
+      process.off("unhandledRejection", unhandled);
+      expect(unhandled).not.toHaveBeenCalled();
+    });
+  });
+
+  it("reads what the agents are doing at start and on every change", async () => {
+    const { hooks, officeActivity } = await load("horizontal");
+    expect(officeActivity).toHaveBeenCalledTimes(1);
+    hooks.officeChanged?.();
+    await settle();
+    expect(officeActivity).toHaveBeenCalledTimes(2);
   });
 });

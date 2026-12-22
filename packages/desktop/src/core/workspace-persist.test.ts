@@ -335,6 +335,12 @@ describe("restoreWorkspace", () => {
     expect(t.host.state().tabs[0]).toMatchObject({ explorerOpen: false, planOpen: true });
   });
 
+  it("puts the vertical layout's sidebar choice back", async () => {
+    const t = setup(file([term({ cwd: "/work", explorerOpenVertical: true })]), {});
+    await restoreWorkspace(t.deps);
+    expect(t.host.state().tabs[0]).toMatchObject({ explorerOpenVertical: true });
+  });
+
   it("restores a plain shell when the session's agent no longer exists", async () => {
     const t = setup(
       file([

@@ -42,8 +42,13 @@ describe("design tokens", () => {
     // uses carry a 380px fallback).
     // todos-view.ts writes --todos-detail-w on the Todos page (the detail
     // panel's width; its use carries a 420px fallback).
+    // workspace-column.ts writes --workspace-column-width on the vertical
+    // layout's column (its use carries a 240px fallback).
+    // workspace.ts writes --tree-scale there too (the column's rule starts it at 1).
     const setAtRuntime = new Set([
       "--todos-detail-w",
+      "--workspace-column-width",
+      "--tree-scale",
       "--ac-mk",
       "--ac-term-top",
       "--chat-side-w",

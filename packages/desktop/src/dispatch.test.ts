@@ -838,6 +838,17 @@ describe("dispatch table: workspace and docker", () => {
     expect(deps.terminal.split).not.toHaveBeenCalled();
   });
 
+  it("workspace:ui forwards the vertical sidebar choice and drops a non-boolean", async () => {
+    const deps = fakeDeps();
+    const table = createDispatchTable(deps);
+    await call(table, "workspace:ui", "tab-1", { explorerOpenVertical: true });
+    await call(table, "workspace:ui", "tab-1", { explorerOpenVertical: "yes" });
+    expect(deps.workspace.patchTerminal).toHaveBeenNthCalledWith(1, "tab-1", {
+      explorerOpenVertical: true,
+    });
+    expect(deps.workspace.patchTerminal).toHaveBeenNthCalledWith(2, "tab-1", {});
+  });
+
   it("workspace:rename forwards typed arguments and drops a non-string title", async () => {
     const deps = fakeDeps();
     const table = createDispatchTable(deps);

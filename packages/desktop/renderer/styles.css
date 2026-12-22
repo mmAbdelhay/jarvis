@@ -5535,6 +5535,112 @@
 .session-terminal { background: var(--terminal-ground); }
 .block-more-item[data-action="delete"] { color: var(--bad); }
 
+/* The vertical layout: the project tree in a first column, in place of the
+   tool row and the strip. */
+.workspace-head[hidden] { display: none; }
+.main--workspace--vertical { flex-direction: row; }
+/* workspace-column.ts sets the width; however narrow the window, half of it
+   stays with the tab. workspace.ts sets the scale, the owner's tree size: every
+   size below is multiplied by it, up to the marks, and only hairlines and focus
+   outlines are not. Not `zoom` or `transform`, which would put the menus and
+   the drags, measured on screen, in the wrong place. */
+.workspace-column { --tree-scale: 1; position: relative; box-sizing: border-box; flex: 0 0 var(--workspace-column-width, 240px); max-width: 50%; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding-inline-end: calc(6px * var(--tree-scale)); background: var(--surface-dim); }
+.workspace-column[hidden] { display: none; }
+.workspace-column-head { position: relative; flex: none; display: flex; border-block-end: 1px solid var(--hairline-soft); }
+.workspace-column-head[hidden] { display: none; }
+/* The switcher's arrow, the tree's own glyph: the one the browser draws stays
+   small at any scale. A press goes through it to the switcher. */
+.workspace-column-head::after { content: "\25BE"; position: absolute; inset-block: 0; inset-inline-end: calc(10px * var(--tree-scale)); display: grid; place-items: center; color: var(--text-dim); font-size: calc(12px * var(--tree-scale)); pointer-events: none; }
+.workspace-column .workspace-project { flex: 1 1 auto; width: auto; min-width: 0; height: calc(40px * var(--tree-scale)); appearance: none; padding-block: calc(4px * var(--tree-scale)); padding-inline: calc(8px * var(--tree-scale)) calc(26px * var(--tree-scale)); text-overflow: ellipsis; border-inline-end-width: 0; border-inline-start-width: calc(3px * var(--tree-scale)); font-size: calc(12px * var(--tree-scale)); }
+/* The line scrolls rather than the row, so a long error never takes the
+   shrink button out of sight. */
+.workspace-column-foot { flex: none; display: flex; max-height: 30%; padding: calc(var(--s1) * var(--tree-scale)); border-block-start: 1px solid var(--hairline-soft); }
+.workspace-column-foot[hidden] { display: none; }
+.workspace-column-foot > #workspace-tool-status { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-y: auto; padding: calc(var(--s1) * var(--tree-scale)) calc(var(--s2) * var(--tree-scale)); overflow-wrap: anywhere; font-size: calc(11px * var(--tree-scale)); }
+.workspace-column-button { flex: none; width: calc(28px * var(--tree-scale)); height: calc(28px * var(--tree-scale)); padding: 0; border: 0; border-radius: calc(6px * var(--tree-scale)); background: transparent; color: var(--text-dim); font: 400 calc(16px * var(--tree-scale))/1 var(--font-ui); cursor: pointer; }
+.workspace-column-button:hover { background: var(--selected); color: var(--text); }
+.workspace-column-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.workspace-column-shrink { align-self: flex-end; margin-inline-start: auto; }
+/* In room of its own beside the contents: over them, it would cover the
+   tree's scrollbar, and past them, a hosted page would cover it. */
+.workspace-column-handle { position: absolute; inset-block: 0; inset-inline-end: 0; width: calc(6px * var(--tree-scale)); background: var(--hairline-soft); cursor: col-resize; }
+.workspace-column-handle:hover, .workspace-column-handle:focus-visible { outline: none; background: var(--accent); }
+.workspace-column--strip { flex-basis: calc(44px * var(--tree-scale)); padding-inline-end: 0; border-inline-end: 1px solid var(--hairline-soft); }
+.workspace-column-strip { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: calc(var(--s1) * var(--tree-scale)); padding-block: calc(6px * var(--tree-scale)); }
+.workspace-column-strip[hidden] { display: none; }
+/* A shape as well as a colour, like the status marks. */
+.workspace-column-expand--error, .workspace-column-expand--error:hover { position: relative; background: var(--bad-quiet); color: var(--bad); }
+.workspace-column-expand--error::after { content: "!"; position: absolute; inset-block-start: calc(-3px * var(--tree-scale)); inset-inline-end: calc(-3px * var(--tree-scale)); display: grid; place-items: center; width: calc(14px * var(--tree-scale)); height: calc(14px * var(--tree-scale)); border-radius: calc(4px * var(--tree-scale)); background: var(--bad); color: var(--ground); font: 800 calc(11px * var(--tree-scale))/1 var(--font-ui); }
+.workspace-column-badges { flex: 1 1 auto; align-self: stretch; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; align-items: center; gap: calc(var(--s2) * var(--tree-scale)); padding-block: calc(var(--s1) * var(--tree-scale)); }
+.workspace-column-badge { position: relative; flex: none; width: calc(28px * var(--tree-scale)); height: calc(28px * var(--tree-scale)); padding: 0; border: 0; border-radius: calc(8px * var(--tree-scale)); background: var(--tab-color, var(--hairline)); color: var(--ground); font: 700 calc(13px * var(--tree-scale))/1 var(--font-ui); cursor: pointer; }
+.workspace-column-badge:hover { filter: brightness(1.12); }
+.workspace-column-badge:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.workspace-column-badge[aria-current="true"]::before { content: ""; position: absolute; inset-block: calc(3px * var(--tree-scale)); inset-inline-start: calc(-7px * var(--tree-scale)); width: calc(3px * var(--tree-scale)); border-radius: calc(2px * var(--tree-scale)); background: var(--accent); }
+.workspace-column-initial { text-transform: uppercase; }
+/* On a ground of its own, not the project's colour. Before the marks' own
+   rules, whose backgrounds win. */
+.workspace-column-badge .workspace-tree-mark { position: absolute; inset-block-end: calc(-4px * var(--tree-scale)); inset-inline-end: calc(-4px * var(--tree-scale)); border-radius: 50%; background: var(--surface-dim); }
+.workspace-tree { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: calc(var(--s1) * var(--tree-scale)); }
+.workspace-tree-row { position: relative; box-sizing: border-box; display: flex; align-items: center; gap: calc(6px * var(--tree-scale)); height: calc(28px * var(--tree-scale)); padding-inline-end: calc(4px * var(--tree-scale));
+  border-inline-start: max(2px, calc(2px * var(--tree-scale))) solid transparent; border-radius: calc(6px * var(--tree-scale)); color: var(--text-secondary); font-size: calc(12px * var(--tree-scale)); cursor: pointer; }
+.workspace-tree-row[hidden] { display: none; }
+.workspace-tree-row:hover { background: var(--surface-alt); color: var(--text); }
+.workspace-tree-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.workspace-tree-row--on, .workspace-tree-row--on:hover { background: var(--selected); border-inline-start-color: var(--accent); color: var(--text); }
+.workspace-tree-row[aria-level="1"] { font-weight: 600; }
+/* The bar as well as the colour: a waiting or done row is this bright too. */
+.workspace-tree-row--project-on { border-inline-start-color: var(--accent); color: var(--text); }
+.workspace-tree-row[aria-level="1"]:not(:first-child) { margin-block-start: calc(var(--s1) * var(--tree-scale)); }
+.workspace-tree-row[aria-level="3"] { padding-inline: calc(40px * var(--tree-scale)) calc(8px * var(--tree-scale)); }
+.workspace-tree-row[data-status="waiting"], .workspace-tree-row[data-status="done"] { color: var(--text); font-weight: 700; }
+/* Tinted where the question is, not on every row above it as well. */
+.workspace-tree-row[data-status="waiting"]:not([aria-expanded="true"]) { background: var(--warn-quiet); }
+.workspace-tree-arrow { flex: none; display: grid; place-items: center; width: calc(18px * var(--tree-scale)); height: 100%; color: var(--text-dim); }
+.workspace-tree-arrow:hover { color: var(--text); }
+.workspace-tree-arrow::before { content: "\25B8"; }
+[aria-expanded="true"] > .workspace-tree-arrow::before { content: "\25BE"; }
+/* ▸ is not a mirrored character: point it into the text in a right-to-left language. */
+.workspace-tree-row:not([aria-expanded="true"]) > .workspace-tree-arrow:dir(rtl)::before { display: inline-block; transform: scaleX(-1); }
+.workspace-tree-row:not([aria-expanded]) > .workspace-tree-arrow { visibility: hidden; }
+.workspace-tree-color { flex: none; width: calc(8px * var(--tree-scale)); height: calc(8px * var(--tree-scale)); border-radius: calc(3px * var(--tree-scale)); background: var(--tab-color, var(--hairline)); }
+.workspace-tree-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-tree-trail { flex: none; display: flex; align-items: center; gap: calc(6px * var(--tree-scale)); }
+.workspace-tree-count { color: var(--text-dim); font-weight: 400; }
+.workspace-tree-unread { min-width: calc(16px * var(--tree-scale)); box-sizing: border-box; padding: 0 calc(4px * var(--tree-scale)); border-radius: calc(8px * var(--tree-scale)); background: var(--warn); color: var(--ground); font-size: calc(10px * var(--tree-scale)); font-weight: 800; line-height: calc(16px * var(--tree-scale)); text-align: center; }
+.workspace-tree-add { flex: none; width: calc(22px * var(--tree-scale)); height: calc(22px * var(--tree-scale)); padding: 0; border: 0; border-radius: calc(6px * var(--tree-scale)); background: transparent; color: var(--text-dim); font: 400 calc(16px * var(--tree-scale))/1 var(--font-ui); cursor: pointer; }
+.workspace-tree-add:hover { background: var(--selected); color: var(--text); }
+.workspace-tree-add:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* The strip's own chip, laid over the whole row so that a click, a drag, a
+   drop and the menu work anywhere on it; the marks are drawn above its end. */
+.workspace-tree .workspace-tab { box-sizing: border-box; flex: 1 1 auto; gap: calc(6px * var(--tree-scale)); min-width: 0; max-width: none; height: 100%; padding-block: 0; padding-inline: calc(26px * var(--tree-scale)) calc(8px * var(--tree-scale));
+  border: 0; border-radius: 0; background: transparent; color: inherit; font-size: inherit; animation: none; }
+.workspace-tree-row[aria-level="2"] { padding-inline-end: 0; }
+.workspace-tree-row[aria-level="2"] > .workspace-tree-trail { position: absolute; inset-block: 0; inset-inline-end: calc(8px * var(--tree-scale)); pointer-events: none; }
+.workspace-tree-row[data-status] > .workspace-tab { padding-inline-end: calc(28px * var(--tree-scale)); }
+.workspace-tree-row:has(.workspace-tree-unread) > .workspace-tab { padding-inline-end: calc(42px * var(--tree-scale)); }
+/* A hint only a hover can show has to be reachable by one. */
+.workspace-tree-mark[title]:not([title=""]) { pointer-events: auto; }
+.workspace-tree .workspace-tab-title { flex: 1 1 auto; min-width: 0; }
+/* The strip pulses a loading tab's name; a terminal's counts as loading for
+   good, and a column of them would never be still. */
+.workspace-tree .workspace-tab--loading .workspace-tab-title { animation: none; opacity: 1; }
+.workspace-tree .workspace-tab-rename { flex: 1 1 auto; width: 0; }
+.workspace-tree .workspace-tab-close { flex: none; }
+.workspace-tree .workspace-tab-window { font-size: calc(12px * var(--tree-scale)); }
+.workspace-tree .workspace-tab-pr { padding: 0 calc(6px * var(--tree-scale)); border-radius: calc(5px * var(--tree-scale)); font-size: calc(10px * var(--tree-scale)); }
+/* Status marks differ by shape as well as by colour. */
+.workspace-tree-mark { flex: none; box-sizing: border-box; display: grid; place-items: center; width: calc(14px * var(--tree-scale)); height: calc(14px * var(--tree-scale)); font: 800 calc(11px * var(--tree-scale))/1 var(--font-ui); }
+[data-status="waiting"] .workspace-tree-mark { border-radius: calc(4px * var(--tree-scale)); background: var(--warn); color: var(--ground); }
+[data-status="waiting"] .workspace-tree-mark::before { content: "?"; }
+[data-status="done"] .workspace-tree-mark { color: var(--good); font-size: calc(13px * var(--tree-scale)); }
+[data-status="done"] .workspace-tree-mark::before { content: "\2713"; }
+[data-status="working"] .workspace-tree-mark { border: max(2px, calc(2px * var(--tree-scale))) solid var(--accent-dim); border-block-start-color: var(--accent); border-radius: 50%; }
+[data-status="idle"] .workspace-tree-mark::before { content: ""; width: calc(6px * var(--tree-scale)); height: calc(6px * var(--tree-scale)); border-radius: 50%; background: var(--text-faint); }
+@keyframes workspace-tree-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: no-preference) {
+  [data-status="working"] .workspace-tree-mark { animation: workspace-tree-spin 1s linear infinite; }
+}
+
 .workspace-head { height: 44px; padding: 0; border-color: var(--hairline-soft); }
 /* The active project's own colour (workspace.ts's colorFor, the same
    palette a tab chip's top band uses) on the switcher's own leading edge —

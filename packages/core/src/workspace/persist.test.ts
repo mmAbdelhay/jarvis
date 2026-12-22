@@ -130,6 +130,45 @@ describe("serializeWorkspace / parseWorkspace", () => {
     expect(JSON.stringify(workspace)).not.toContain("/start");
   });
 
+  it("round-trips the sidebar choice of the vertical layout, apart from the horizontal one", () => {
+    const { workspace } = serializeWorkspace(
+      {
+        tabs: [
+          tab({
+            id: "a",
+            kind: "terminal",
+            url: "",
+            explorerOpen: false,
+            explorerOpenVertical: true,
+          }),
+        ],
+        activeTabId: "a",
+      },
+      options,
+    );
+    const parsed = parseWorkspace(JSON.stringify(workspace));
+    expect(parsed.ok && parsed.workspace.tabs[0]?.terminal).toMatchObject({
+      explorerOpen: false,
+      explorerOpenVertical: true,
+    });
+  });
+
+  it("ignores a vertical sidebar choice that is not a boolean", () => {
+    const { workspace } = serializeWorkspace(
+      {
+        tabs: [tab({ id: "a", kind: "terminal", url: "", explorerOpenVertical: true })],
+        activeTabId: "a",
+      },
+      options,
+    );
+    const json = JSON.stringify(workspace).replace(
+      '"explorerOpenVertical":true',
+      '"explorerOpenVertical":"yes"',
+    );
+    const parsed = parseWorkspace(json);
+    expect(parsed.ok && parsed.workspace.tabs[0]?.terminal?.explorerOpenVertical).toBeUndefined();
+  });
+
   it("refuses corrupt JSON and unknown versions without throwing", () => {
     expect(parseWorkspace("{nope").ok).toBe(false);
     expect(parseWorkspace('{"version":99,"tabs":[]}').ok).toBe(false);
