@@ -123,6 +123,7 @@ export const REMOTE_PUSH_POLICY: {
   // Beta 5: this laptop's own alerts, and main's answers to its notifications.
   "collab:alert": "desktop-only",
   "chat:openTarget": "desktop-only",
+  "tray:open": "desktop-only",
   "call:notificationAction": "desktop-only",
   "call:captionModel": "desktop-only",
   "window:appFocus": "desktop-only",

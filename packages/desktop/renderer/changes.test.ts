@@ -446,6 +446,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     collabTestNotification: vi.fn(async () => ({ supported: true })),
     onCollabAlert: vi.fn(),
     onChatOpen: vi.fn(),
+    onTrayOpen: vi.fn(),
     onCallNotificationAction: vi.fn(),
     onAppFocus: vi.fn(),
     onSystemClock: vi.fn(),

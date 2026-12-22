@@ -8,10 +8,20 @@ version and the downloads. This file is the index.
 
 ## Unreleased
 
+## [0.4.3] — 2026-12-22
+
 - Agent chat: a width button in the chat's header steps the messages and the box through Normal, Wide and
-  Full, so a large screen is no longer mostly margin. One choice for every agent chat on the computer.
+  Full, so a large screen is no longer mostly margin. One choice for every agent chat on the computer. By
+  Mohamed Gaber.
 - Fixed: the terminal's font zoom keys (⌘+, ⌘-, ⌘0; Ctrl+Shift with =, - and 0 elsewhere) now also scale
   the agent's Chat view, where they changed only the terminal hidden under it.
+
+## [0.4.2] — 2026-12-22
+
+- Tray icon, by Mohamed Gaber: a red dot when a chat message, missed call, pull request waiting on you or
+  contact request is unread, and a menu with Open Jarvis, the unread count, how many agents are working or
+  waiting for you, Set status, Do not disturb, Settings… and Quit. It is there while Jarvis is open, also
+  minimised; closing the window still quits.
 
 ## [0.4.1] — 2026-12-22
 

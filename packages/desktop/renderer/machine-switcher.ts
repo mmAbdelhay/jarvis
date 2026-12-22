@@ -70,6 +70,14 @@ const en = PRIMARY_LANGUAGE;
 
 const key = (name: string): string => name.toLowerCase();
 
+/** Leaves the machine on show; set by the switcher, absent without its markup. */
+let leaveMachine: (() => Promise<void>) | undefined;
+
+/** Back to this machine's own pages, from outside the switcher (a tray menu item). */
+export function showThisMachine(): void {
+  void leaveMachine?.();
+}
+
 export async function initMachineSwitcher(
   api: MachineSwitcherApi,
   doc: Document = document,
@@ -320,6 +328,8 @@ export async function initMachineSwitcher(
     }
     api.restoreWorkspace();
   };
+
+  leaveMachine = goLocal;
 
   const closeOne = async (m: TailnetMachine): Promise<void> => {
     opened.delete(key(m.name));

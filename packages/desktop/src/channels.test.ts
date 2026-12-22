@@ -84,6 +84,7 @@ describe("the channel table", () => {
       "tracker:alert",
       "tracker:changed",
       "tracker:openApproval",
+      "tray:open",
       "turn:new",
       "update:state",
       "voice:hotkeys",
