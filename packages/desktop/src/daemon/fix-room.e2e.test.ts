@@ -150,6 +150,31 @@ function markerTexts(home: string): string[] {
       .filter((t) => t.split("\n").some((l) => MARKER_LINE_RE.test(l))),
   );
 }
+/** Every message with a marker line (seq, at, sender, text) and the Activity log, for a failure. */
+function dump(home: string): string {
+  const rows = withDb(
+    home,
+    (db) =>
+      db.prepare("SELECT seq, at, sender, text FROM messages ORDER BY seq").all() as {
+        seq: number;
+        at: number;
+        sender: string;
+        text: string;
+      }[],
+  );
+  return rows
+    .filter((r) => r.text.split("\n").some((l) => MARKER_LINE_RE.test(l)))
+    .map((r) => `#${r.seq} at=${r.at} from=${r.sender} ${JSON.stringify(r.text.split("\n")[0])}`)
+    .join("\n");
+}
+/** `expect(n).toBe(want)` that says what was counted and shows both sides' markers. */
+function expectCount(label: string, n: number, want: number, homes: Record<string, string>): void {
+  if (n === want) return;
+  const all = Object.entries(homes)
+    .map(([login, h]) => `--- ${login} markers\n${dump(h)}`)
+    .join("\n");
+  throw new Error(`${label}: expected ${want}, got ${n}\n${all}`);
+}
 const markersOf = (home: string, kind: string): number =>
   markerTexts(home).filter((t) => t.includes(`\njarvis-room-${kind}:`)).length;
 
@@ -438,28 +463,27 @@ describe.skipIf(WINDOWS)("PR fix room, three daemons over a real rendezvous and 
     }
     // Within 10 s of the last post the thread has exactly one `filed` marker on each side.
     for (const login of ["alice", "bob"]) {
-      expect(
-        await until(
-          async () => markersOf(home(login), "filed"),
-          (n) => n >= 1,
-          10_000,
-        ),
-      ).toBe(1);
+      const n = await until(
+        async () => markersOf(home(login), "filed"),
+        (v) => v >= 1,
+        10_000,
+      );
+      expectCount(`${login} filed markers (first sight)`, n, 1, homes);
     }
     await new Promise((resolve) => setTimeout(resolve, 5_000));
-    expect(markersOf(home("alice"), "filed")).toBe(1);
-    expect(markersOf(home("bob"), "filed")).toBe(1);
+    expectCount("alice filed markers (settled)", markersOf(home("alice"), "filed"), 1, homes);
+    expectCount("bob filed markers (settled)", markersOf(home("bob"), "filed"), 1, homes);
     // `filed` notifies both people, once each, whoever the actor was.
-    expect(
-      await until(
-        async () => [
-          await alerts("alice", "filed 3 findings"),
-          await alerts("bob", "filed 3 findings"),
-        ],
-        (n) => n[0] === 1 && n[1] === 1,
-        10_000,
-      ),
-    ).toEqual([1, 1]);
+    const notified = await until(
+      async () => [
+        await alerts("alice", "filed 3 findings"),
+        await alerts("bob", "filed 3 findings"),
+      ],
+      (n) => n[0] === 1 && n[1] === 1,
+      10_000,
+    );
+    expectCount("alice filed notifications", notified[0] as number, 1, homes);
+    expectCount("bob filed notifications", notified[1] as number, 1, homes);
     // Bob's chat shows it as a marker.
     expect((await messagesOf("bob")).filter((m) => m.roomMarker?.kind === "filed")).toHaveLength(1);
 
@@ -472,13 +496,12 @@ describe.skipIf(WINDOWS)("PR fix room, three daemons over a real rendezvous and 
       await tool(proxyUrl, sessionToken, "update_task", { room: roomId, task, action: "claim" });
     }
     for (const login of ["alice", "bob"]) {
-      expect(
-        await until(
-          async () => markersOf(home(login), "task"),
-          (n) => n >= 1,
-          30_000,
-        ),
-      ).toBe(1);
+      const n = await until(
+        async () => markersOf(home(login), "task"),
+        (v) => v >= 1,
+        30_000,
+      );
+      expectCount(`${login} task markers`, n, 1, homes);
     }
     // The one marker covers both changes (a split would put the second after the 15 s window).
     for (const login of ["alice", "bob"]) {
@@ -490,8 +513,15 @@ describe.skipIf(WINDOWS)("PR fix room, three daemons over a real rendezvous and 
         [2, "claimed"],
       ]);
     }
-    expect((await activity("alice")).length).toBe(before.alice);
-    expect((await activity("bob")).length).toBe(before.bob);
+    for (const login of ["alice", "bob"] as const) {
+      const now = await activity(login);
+      expectCount(
+        `${login} activity entries after quiet task: ${JSON.stringify(now.slice(before[login]))}`,
+        now.length,
+        before[login],
+        homes,
+      );
+    }
     for (const login of ["alice", "bob"]) {
       const quiet = (await messagesOf(login)).find((m) => m.roomMarker?.kind === "task");
       expect(quiet?.roomMarker?.quiet).toBe(true);
