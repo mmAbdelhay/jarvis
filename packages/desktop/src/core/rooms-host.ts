@@ -19,6 +19,10 @@ export type PartylineLike = {
   members(team: string): string[];
   /** Optional so an older bundle still loads: then no rooms are listed. */
   listRooms?(team: string): Promise<HostedRoom[]>;
+  /** Optional so an older bundle still loads: then no post events fire (a poll covers it). */
+  onPost?(listener: (team: string, roomId: string, seq: number) => void): () => void;
+  /** Optional so an older bundle still loads: then a room cannot be closed from here. */
+  closeRoom?(team: string, roomId: string): Promise<{ alreadyClosed: boolean }>;
   close(): Promise<void>;
 };
 

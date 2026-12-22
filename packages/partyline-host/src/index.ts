@@ -46,6 +46,11 @@ export type Partyline = {
   ): Promise<
     { id: string; opened: string; closed: string | null; lastActivity: string; lastSeq: number }[]
   >;
+  /** Optional so an older bundle still loads. Fires for every message pushed to a room (posts and
+   *  task changes alike) with its seq only, never the text. Returns an unsubscribe function. */
+  onPost?(listener: (team: string, roomId: string, seq: number) => void): () => void;
+  /** Optional so an older bundle still loads. Closes a room: watch streams end, later posts are refused. */
+  closeRoom?(team: string, roomId: string): Promise<{ alreadyClosed: boolean }>;
   close(): Promise<void>;
 };
 
@@ -110,7 +115,16 @@ export async function createPartyline(opts: PartylineOptions): Promise<Partyline
     listeners.delete(key);
   }
 
+  const postListeners = new Set<(team: string, roomId: string, seq: number) => void>();
+
   function push(team: string, roomId: string, message: Message): void {
+    for (const listener of postListeners) {
+      try {
+        listener(team, roomId, message.seq);
+      } catch {
+        // A throwing listener must never break the post.
+      }
+    }
     const pushed = formatPush(roomId, message);
     for (const socket of listeners.get(roomKey(team, roomId)) ?? []) {
       socket.send(pushed);
@@ -326,8 +340,21 @@ export async function createPartyline(opts: PartylineOptions): Promise<Partyline
         lastSeq: Number(r.lastSeq),
       }));
     },
+    onPost(listener) {
+      postListeners.add(listener);
+
+      return () => {
+        postListeners.delete(listener);
+      };
+    },
+    async closeRoom(team, roomId) {
+      const { alreadyClosed } = await rooms.close(team, roomId);
+
+      return { alreadyClosed };
+    },
     async close() {
       clearInterval(sweeper);
+      postListeners.clear();
       const clients = [...sockets.clients];
       for (const client of clients) {
         client.close(1001);
