@@ -22,6 +22,8 @@ type Api = Pick<
   | "onCollab"
   | "onWork"
   | "onCoedit"
+  | "fixroomPending"
+  | "onFixroom"
 >;
 
 const MAX_AVATARS = 3;
@@ -37,6 +39,7 @@ export function mountCollabTopbar(api: Api, opts: { onInbox: () => void }): void
   let requests: readonly unknown[] = [];
   let cards: readonly { state: string }[] = [];
   let invitations: readonly { expiresAt?: number }[] = [];
+  let pushes: readonly unknown[] = [];
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
   const lang = PRIMARY_LANGUAGE;
 
@@ -72,7 +75,7 @@ export function mountCollabTopbar(api: Api, opts: { onInbox: () => void }): void
   };
 
   const renderInbox = (): void => {
-    const n = inboxCount({ requests, cards, invitations });
+    const n = inboxCount({ requests, cards, invitations, pushes });
     // An invitation lapses with no push; count again when the next one does.
     clearTimeout(expiryTimer);
     const next = nextInvitationExpiry(invitations);
@@ -105,9 +108,20 @@ export function mountCollabTopbar(api: Api, opts: { onInbox: () => void }): void
     invitations = s.invitations;
     renderInbox();
   });
+  api.onFixroom?.((u) => {
+    pushes = u.pending;
+    renderInbox();
+  });
   renderStack();
   renderInbox();
 
+  api
+    .fixroomPending?.()
+    .then((list) => {
+      pushes = list;
+      renderInbox();
+    })
+    .catch(() => undefined);
   api
     .collabContacts()
     .then((list) => {

@@ -1,4 +1,5 @@
 import type { Contact } from "@jarvis/core";
+import type { FixRoomView } from "../src/core/fix-rooms.js";
 import type { RoomMessage, RoomTask } from "../src/core/rooms-api.js";
 import type { RoomPerson, RoomStatus, RoomsListEntry } from "../src/core/rooms-remote.js";
 import type { RendererApi } from "../src/ipc.js";
@@ -182,6 +183,128 @@ function writeSeen(seen: Map<string, number>): void {
   } catch {
     // Storage can be unavailable; unread then restarts from now on next launch.
   }
+}
+
+const TF = () => MESSAGES.fixRoomUi(PRIMARY_LANGUAGE);
+
+export type FixHeaderActions = {
+  /** Host only: the members after the change. */
+  setMembers(members: string[]): void;
+  /** Drops one session's room access (asked first by the header). */
+  disconnect(sessionId: string): void;
+  connectAgent(): void;
+  /** Contacts that could still be added (host only). */
+  candidates: readonly string[];
+};
+
+/**
+ * A fix room's header (design/collab/beta2/fix-room.html, screen 6): who is in it (the host adds
+ * and removes) and which agents are connected (each can be disconnected, after asking). Draws
+ * only what the view carries: logins, labels and counts, never a path, URL or command.
+ */
+export function fixRoomHeader(view: FixRoomView, actions: FixHeaderActions): HTMLElement {
+  const t = TF();
+  const box = el("div", "fixroom-head");
+  const title = el("div", "fixroom-head-r1");
+  const name = bdi(cleanText(view.title, TITLE_MAX));
+  name.className = "room-title";
+  const others = view.members.filter((m) => m !== view.host);
+  const sub = el("span", "fixroom-chip", t.privateLine(others.length + 1, view.hosted));
+  title.append(name, sub);
+  const pct = view.total === 0 ? 0 : Math.round((view.confirmed / view.total) * 100);
+  const prog = el("span", "fixroom-prog");
+  const bar = el("i");
+  const fill = el("b");
+  fill.style.width = `${pct}%`;
+  bar.append(fill);
+  prog.append(bar, t.confirmedOf(view.confirmed, view.total));
+  title.append(el("span", "pr-sp"), prog);
+  box.append(title);
+  const notes: string[] = [];
+  if (view.needsUpdate === true) notes.push(t.needsUpdate);
+  if (view.noCheckout === true) notes.push(t.noCheckout);
+  if (view.state === "closed") notes.push(t.closedLine);
+  for (const n of notes) box.append(el("div", "fixroom-note", n));
+  const open = view.state !== "closed";
+
+  const cols = el("div", "fixroom-cols");
+  const memberCol = el("div", "fixroom-col");
+  memberCol.append(el("div", "room-lbl", t.members));
+  const who = (login: string): HTMLElement => {
+    const row = el("div", "fixroom-row");
+    const label = el("span", "fixroom-row-name");
+    label.append(bdi(`@${cleanText(login, NAME_MAX)}`));
+    row.append(label);
+    return row;
+  };
+  const hostRow = who(view.host);
+  hostRow.firstElementChild?.append(" ", el("span", "fixroom-chip", t.hostChip));
+  memberCol.append(hostRow);
+  for (const login of others) {
+    const row = who(login);
+    if (view.hosted && open) {
+      const x = el("button", "fixroom-x", "×");
+      x.type = "button";
+      x.setAttribute("aria-label", t.removeMember(`@${cleanText(login, NAME_MAX)}`));
+      x.addEventListener("click", () => {
+        if (!window.confirm(t.confirmRemove(`@${cleanText(login, NAME_MAX)}`))) return;
+        actions.setMembers(others.filter((m) => m !== login));
+      });
+      row.append(x);
+    }
+    memberCol.append(row);
+  }
+  if (view.hosted && open && actions.candidates.length > 0) {
+    const add = el("div", "fixroom-row");
+    const pick = el("select", "fixroom-add-select");
+    pick.setAttribute("aria-label", t.addMember);
+    for (const c of actions.candidates) {
+      const o = el("option", undefined, `@${cleanText(c, NAME_MAX)}`);
+      o.value = c;
+      pick.append(o);
+    }
+    const go = el("button", "people-btn", t.addMemberDo);
+    go.type = "button";
+    go.addEventListener("click", () => {
+      if (pick.value !== "") actions.setMembers([...others, pick.value]);
+    });
+    add.append(pick, go);
+    memberCol.append(add);
+  }
+
+  const agentCol = el("div", "fixroom-col");
+  agentCol.append(el("div", "room-lbl", t.agents));
+  const live = view.agents.filter((a) => a.state !== "revoked");
+  for (const a of live) {
+    const row = el("div", "fixroom-row fixroom-agent");
+    const label = el("span", "fixroom-row-name");
+    label.append(bdi(cleanText(a.label, 60)));
+    if (a.state === "pending-guard") label.append(" ", el("span", "fixroom-chip", t.waiting));
+    const stop = el(
+      "button",
+      "people-btn fixroom-disconnect",
+      a.state === "pending-guard" ? t.cancel : t.disconnect,
+    );
+    stop.type = "button";
+    stop.addEventListener("click", () => {
+      if (a.state === "active" && !window.confirm(t.confirmDisconnect(cleanText(a.label, 60)))) {
+        return;
+      }
+      actions.disconnect(a.sessionId);
+    });
+    row.append(label, stop);
+    agentCol.append(row);
+  }
+  if (live.length === 0) agentCol.append(el("div", "fixroom-note", t.noAgents));
+  if (open && view.noCheckout !== true && live.length === 0) {
+    const c = el("button", "people-btn", t.connectAgent);
+    c.type = "button";
+    c.addEventListener("click", actions.connectAgent);
+    agentCol.append(c);
+  }
+  cols.append(memberCol, agentCol);
+  box.append(cols);
+  return box;
 }
 
 export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {

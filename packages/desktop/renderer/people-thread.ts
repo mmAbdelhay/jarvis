@@ -34,7 +34,17 @@ import {
   renderMarkup,
 } from "./chat-markup.js";
 import { REASONS, cleanText, formatSize } from "./collab-text.js";
-import { type PrActions, isTracked, prHeader, prMarkerChip, prOffer, prPill } from "./people-pr.js";
+import {
+  type PrActions,
+  isTracked,
+  prHeader,
+  prMarkerChip,
+  prOffer,
+  prPill,
+  prRoomOffer,
+  roomMarkerRow,
+} from "./people-pr.js";
+import { openConnectPicker, openFixRoomDialog, openFixRoomPanel } from "./fix-room-dialogs.js";
 import { type TaskActions, taskCard, taskHeader, taskLineRow } from "./people-task.js";
 import { refusalOf } from "./task-refusal.js";
 import { icon } from "./collab-icons.js";
@@ -1012,6 +1022,57 @@ export function createThread(ctx: Ctx): PeopleThread {
       );
     },
     open: openLink,
+    fixRoom: {
+      open: () => {
+        const conv = convId();
+        const pr = m.pr;
+        if (conv === undefined || pr === undefined) return;
+        openFixRoomDialog(ctx.api, {
+          conv,
+          root: m.id,
+          repo: pr.repo,
+          number: pr.number,
+          fail: ctx.fail,
+          onOpened: (team) => {
+            void refresh();
+            openConnectPicker(ctx.api, {
+              team,
+              title: MESSAGES.fixRoomUi(PRIMARY_LANGUAGE).roomName(`${pr.repo}#${pr.number}`),
+              fail: ctx.fail,
+              onConnected: () => void refresh(),
+            });
+          },
+        });
+      },
+      openRoom: (room) =>
+        openFixRoomPanel(ctx.api, {
+          team: room.team,
+          view: () => s.messages.find((x) => x.id === m.id)?.pr?.fixRoom,
+          me: selfLogin(),
+          fail: ctx.fail,
+          changed: () => void refresh(),
+        }),
+      join: (room) => {
+        const t = MESSAGES.fixRoomUi(PRIMARY_LANGUAGE);
+        ctx.api.fixroomJoin({ team: room.team }).then(
+          (out) => {
+            void refresh();
+            if (!out.ok) {
+              ctx.fail(t.joinError(out.reason));
+              return;
+            }
+            openConnectPicker(ctx.api, {
+              team: room.team,
+              title: room.title,
+              fail: ctx.fail,
+              onConnected: () => void refresh(),
+            });
+          },
+          () => ctx.fail(t.joinError("")),
+        );
+      },
+      decline: (room) => act(ctx.api.fixroomDecline({ team: room.team })),
+    },
   });
 
   const react = (m: ChatMessageView, emoji: string, on: boolean): void => {
@@ -1243,7 +1304,13 @@ export function createThread(ctx: Ctx): PeopleThread {
     };
     b(T().react, "☺", (me) => reactPicker(m, me));
     if (!inThread) b(T().replyThread, ICONS.thread(), () => openThreadPanel(m.id));
-    if (m.mine && m.prMarker === undefined && m.task === undefined && m.taskLine === undefined)
+    if (
+      m.mine &&
+      m.prMarker === undefined &&
+      m.task === undefined &&
+      m.taskLine === undefined &&
+      m.roomMarker === undefined
+    )
       b(T().edit, ICONS.edit(), () => startEdit(m, inThread));
     b(m.pinned ? T().unpin : T().pin, ICONS.pin(), () => {
       const conv = convId();
@@ -1697,6 +1764,27 @@ export function createThread(ctx: Ctx): PeopleThread {
       if (flash === m.id) line.classList.add("is-flash");
       return line;
     }
+    // A fix-room line: routine ones are one muted line, milestones a coloured bar.
+    if (m.roomMarker !== undefined && !m.deleted) {
+      const root = m.thread === undefined ? undefined : s.messages.find((x) => x.id === m.thread);
+      const line = roomMarkerRow({
+        kind: m.roomMarker.kind,
+        quiet: m.roomMarker.quiet,
+        text: cleanText(hideMarkerLines(m.text), 300),
+        at: m.at,
+        ...(m.roomMarker.pushId === undefined ? {} : { pushId: m.roomMarker.pushId }),
+        room: root?.pr?.fixRoom,
+        api: ctx.api,
+        fail: ctx.fail,
+        changed: () => void refresh(),
+        ...(root === undefined
+          ? {}
+          : { markFixed: () => prActions(root).setState("fixed", false) }),
+      });
+      line.dataset["id"] = m.id;
+      if (flash === m.id) line.classList.add("is-flash");
+      return line;
+    }
     const { row, col } = rowShell(m.mine, m.from, o);
     row.dataset["id"] = m.id;
     if (flash === m.id) row.classList.add("is-flash");
@@ -1722,6 +1810,8 @@ export function createThread(ctx: Ctx): PeopleThread {
         const offer = prOffer(m.pr, m.mine, prActions(m));
         if (offer !== undefined) col.append(offer);
       }
+      const roomOffer = prRoomOffer(m.pr, prActions(m));
+      if (roomOffer !== undefined) col.append(roomOffer);
     }
     const chip = agentChip(m);
     if (chip) col.append(chip);
@@ -2364,7 +2454,13 @@ export function createThread(ctx: Ctx): PeopleThread {
       m.thread !== undefined && ids.has(m.thread);
     // The unread line: where this conversation's unread messages began when it was opened.
     if (marker.key !== key && s.messages.length > 0) {
-      marker = { key, id: s.messages.find((m) => m.unread && !m.mine && !isReplyShown(m))?.id };
+      marker = {
+        key,
+        // A routine room line never anchors the unread line.
+        id: s.messages.find(
+          (m) => m.unread && !m.mine && !isReplyShown(m) && m.roomMarker?.quiet !== true,
+        )?.id,
+      };
     }
     const visibleMsgs = s.messages.filter((m) => {
       // Replies live in their thread panel, unless their first message is not loaded.

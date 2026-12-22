@@ -2967,6 +2967,138 @@ describe("people view: PR review threads", () => {
     await flush();
     expect(api.chatPrTrack).toHaveBeenLastCalledWith({ conv: "d1", root: "m1", on: false });
   });
+  describe("fix rooms", () => {
+    const room = (over: Record<string, unknown> = {}) => ({
+      team: "j-0123456789ab",
+      title: "Fix · acme/api#412",
+      host: "me",
+      hosted: true,
+      state: "open",
+      confirmed: 3,
+      total: 7,
+      members: ["me", "bob"],
+      agents: [],
+      ...over,
+    });
+    const fixApi = () => ({
+      fixroomOpenOptions: vi.fn(async () => ({ members: [] })),
+      fixroomJoin: vi.fn(async () => ({ ok: false, reason: "host-offline" })),
+      fixroomDecline: vi.fn(async () => undefined),
+      fixroomDecidePush: vi.fn(async () => ({ ok: true })),
+    });
+    const withThread = async (
+      pr: Record<string, unknown>,
+      replies: Record<string, unknown>[] = [],
+    ) => {
+      const fx = fixApi();
+      const built = await open(
+        [
+          msg("m1", {
+            text: link,
+            pr,
+            replies: replies.length,
+            lastReplyAt: NOW,
+            repliers: ["bob"],
+          }),
+          ...replies,
+        ],
+        fx,
+      );
+      built.root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+      await flush();
+      return { ...built, fx };
+    };
+    const reply = (id: string, over: Record<string, unknown> = {}) =>
+      msg(id, { thread: "m1", at: NOW + 1, ...over });
+    const head = (root: HTMLElement) => root.querySelector(".chat-side .pr-head") as HTMLElement;
+
+    it("Open fix room shows only on a tracked PR with no room", async () => {
+      const a = await withThread(tracked(), [reply("r1")]);
+      expect(head(a.root).textContent).toContain("Open fix room");
+      byLabel(head(a.root), "Open fix room").click();
+      await flush();
+      expect(a.fx.fixroomOpenOptions).toHaveBeenCalledWith({ conv: "d1", root: "m1" });
+      for (const n of document.body.querySelectorAll(".fixroom-scrim")) n.remove();
+
+      document.body.innerHTML = '<div id="view-people"><div id="people-root"></div></div>';
+      const b = await withThread(tracked({ fixRoom: room() }), [reply("r1")]);
+      expect(head(b.root).textContent).not.toContain("Open fix room");
+      expect(head(b.root).textContent).toContain("Room · 3/7 confirmed");
+
+      document.body.innerHTML = '<div id="view-people"><div id="people-root"></div></div>';
+      const c = await withThread(tracked({ status: "merged", turn: "none" }), [reply("r1")]);
+      expect(head(c.root).textContent).not.toContain("Open fix room");
+    });
+
+    it("offers Join fix room and Decline when a host named me", async () => {
+      const { root, fx } = await withThread(
+        tracked({ fixRoom: room({ state: "offered", hosted: false, host: "bob" }) }),
+        [reply("r1")],
+      );
+      expect(head(root).textContent).toContain("Join fix room");
+      byLabel(head(root), "Decline").click();
+      await flush();
+      expect(fx.fixroomDecline).toHaveBeenCalledWith({ team: "j-0123456789ab" });
+    });
+
+    it("push buttons only when the pending id is ours", async () => {
+      const { root, fx } = await withThread(
+        tracked({ fixRoom: room({ pendingPush: { id: "pushreq1", text: "x" } }) }),
+        [
+          reply("r1", {
+            text: "you-agent wants to push 3 commits to fix/a (fixes #3)",
+            roomMarker: { kind: "push", quiet: false, pushId: "pushreq1" },
+          }),
+          reply("r2", {
+            text: "old-agent wants to push 1 commits to fix/a",
+            roomMarker: { kind: "push", quiet: false, pushId: "pushold1" },
+          }),
+          reply("r3", { text: "no id", roomMarker: { kind: "push", quiet: false } }),
+        ],
+      );
+      const cards = root.querySelectorAll<HTMLElement>(".chat-side .fixroom-push");
+      expect(cards).toHaveLength(1);
+      expect(cards[0]?.dataset["push"]).toBe("pushreq1");
+      (cards[0] as HTMLElement).querySelector<HTMLButtonElement>(".fixroom-push-go")?.click();
+      await flush();
+      expect(fx.fixroomDecidePush).toHaveBeenCalledWith({ id: "pushreq1", push: true });
+    });
+
+    it("quiet room lines have no unread dot", async () => {
+      const { root } = await withThread(tracked({ fixRoom: room() }), [
+        reply("r1", {
+          text: "#1 #2 done",
+          unread: true,
+          roomMarker: { kind: "task", quiet: true },
+        }),
+        reply("r2", {
+          text: "gaber-agent filed 7 findings",
+          unread: true,
+          roomMarker: { kind: "filed", quiet: false },
+        }),
+      ]);
+      const quiet = root.querySelector('.chat-side [data-id="r1"]') as HTMLElement;
+      expect(quiet.classList.contains("task-line")).toBe(true);
+      expect(quiet.classList.contains("is-loud")).toBe(false);
+      expect(quiet.querySelector(".chat-thread-udot, .unread-dot, .people-unread")).toBeNull();
+      const loud = root.querySelector('.chat-side [data-id="r2"]') as HTMLElement;
+      expect(loud.classList.contains("room-mark")).toBe(true);
+    });
+
+    it("the done line offers Fixed · re-review, and only pressing it sets the state", async () => {
+      const { root, api } = await withThread(tracked({ fixRoom: room() }), [
+        reply("r1", {
+          text: "All 7 findings confirmed",
+          roomMarker: { kind: "done", quiet: false },
+        }),
+      ]);
+      expect(api.chatPrSetState).not.toHaveBeenCalled();
+      const line = root.querySelector('.chat-side [data-id="r1"]') as HTMLElement;
+      byLabel(line, "Fixed · re-review").click();
+      await flush();
+      expect(api.chatPrSetState).toHaveBeenCalledWith({ conv: "d1", root: "m1", state: "fixed" });
+    });
+  });
 });
 
 describe("people view: PR reviews in the Threads view", () => {

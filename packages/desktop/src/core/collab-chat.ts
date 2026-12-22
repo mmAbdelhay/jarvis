@@ -123,7 +123,7 @@ export type ChatMessageView = {
   task?: TaskView;
   /** A reply that is a fix-room marker its sender may post (`text` is its readable line). Quiet
    *  ones are the routine syncs a client may fold away. */
-  roomMarker?: { kind: RoomMarker["kind"]; quiet: boolean };
+  roomMarker?: { kind: RoomMarker["kind"]; quiet: boolean; pushId?: string };
   /** A reply that is a shared-task marker (`text` is its readable line). Quiet ones are the
    *  routine syncs a client may fold away. */
   taskLine?: { quiet: boolean };
@@ -1337,12 +1337,13 @@ export function createChatService(deps: ChatDeps): ChatService {
         const fixRoom = prBase === undefined ? undefined : deps.fixRooms?.viewFor(conv, r.id);
         const pr = fixRoom === undefined || prBase === undefined ? prBase : { ...prBase, fixRoom };
         // A room marker shows as one only when its sender may post it; anything else is text.
-        const roomKind =
+        const roomParsed =
           r.thread === undefined || r.deleted || !isRoomMarkerText(r.text)
             ? undefined
             : deps.fixRooms?.isTrusted({ conv, sender: r.sender, text: r.text, thread: r.thread })
-              ? parseRoomMarker(r.text)?.kind
+              ? parseRoomMarker(r.text)
               : undefined;
+        const roomKind = roomParsed?.kind;
         const marker = r.thread === undefined || r.deleted ? undefined : parsePrMarker(r.text);
         // Only a message that really parses is a task line; prose that looks like one stays whole.
         const isTask = r.deleted !== true && parseTaskMessage(r.text) !== undefined;
@@ -1361,7 +1362,14 @@ export function createChatService(deps: ChatDeps): ChatService {
           ...(isTask && r.thread !== undefined ? { taskLine: { quiet: r.quiet === true } } : {}),
           ...(roomKind === undefined
             ? {}
-            : { roomMarker: { kind: roomKind, quiet: r.quiet === true } }),
+            : {
+                roomMarker: {
+                  kind: roomKind,
+                  quiet: r.quiet === true,
+                  // The push request this line is about: the thread's buttons match it.
+                  ...(roomParsed?.kind === "push" ? { pushId: roomParsed.id } : {}),
+                },
+              }),
           ...(pr === undefined ? {} : { pr }),
           ...(marker === undefined
             ? {}

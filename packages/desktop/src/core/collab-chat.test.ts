@@ -1713,6 +1713,37 @@ describe("collab-chat: fix-room markers", () => {
     expect(view.find((m) => m.id === loud.id)?.roomMarker).toEqual({ kind: "done", quiet: false });
   });
 
+  it("a push marker carries the request id its buttons match against", async () => {
+    const { a, b } = await pair();
+    b.fixRooms = {
+      onMessage: () => ({ handled: true, quiet: false }),
+      isTrusted: () => true,
+      viewFor: () => undefined,
+    };
+    const PUSH = formatRoomMarker(
+      {
+        kind: "push",
+        team: "j-0123456789ab",
+        id: "pushreq1pushreq1pushrr",
+        agent: "you-agent",
+        branch: "fix/a",
+        commits: 2,
+        tasks: [1],
+      },
+      "en",
+    );
+    const root = await a.chat.send({ to: "bob", text: "plain" });
+    await flush(a, [b]);
+    clock.t += 11_000;
+    const line = await a.chat.send({ conv: root.conv, text: PUSH, thread: root.id });
+    await flush(a, [b]);
+    expect(b.chat.messages({ conv: root.conv }).find((m) => m.id === line.id)?.roomMarker).toEqual({
+      kind: "push",
+      quiet: false,
+      pushId: "pushreq1pushreq1pushrr",
+    });
+  });
+
   it("a marker the service does not trust is plain text and notifies like any message", async () => {
     const { a, b } = await pair();
     const root = await a.chat.send({ to: "bob", text: "plain" });
