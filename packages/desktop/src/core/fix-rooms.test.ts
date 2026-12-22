@@ -1135,7 +1135,12 @@ describe("fix rooms, receiving markers", () => {
   let n = 0;
 
   function receiver(
-    opts: { me?: string; mode?: "tracking" | "offered" | "stopped" | "none"; sent?: boolean } = {},
+    opts: {
+      me?: string;
+      mode?: "tracking" | "offered" | "stopped" | "none";
+      noSnapshot?: boolean;
+      noProject?: boolean;
+    } = {},
   ) {
     const me = opts.me ?? "me";
     const store: CollabStore = createSqliteCollabStore(":memory:");
@@ -1167,7 +1172,7 @@ describe("fix rooms, receiving markers", () => {
         title: "T",
         mode: opts.mode,
         offeredBy: "",
-        gh: "{}",
+        gh: opts.noSnapshot ? "" : JSON.stringify({ author: "gaber" }),
         ghState: "ok",
         checkedAt: 1,
         status: "waiting-review",
@@ -1190,7 +1195,7 @@ describe("fix rooms, receiving markers", () => {
       self: () => me,
       now: () => 50,
       send: async () => undefined,
-      projectKeyOf: async () => KEY,
+      projectKeyOf: async () => (opts.noProject ? undefined : KEY),
       notifyFixDenied: () => undefined,
       push: ({ conv }) => pushes.push(conv),
       notify: (a) => alerts.push(a),
@@ -1374,10 +1379,39 @@ describe("fix rooms, receiving markers", () => {
   it("an open from a login who is not in the conversation is ignored, even as PR author", async () => {
     const r = receiver({ mode: "tracking" });
     const row = r.store.prThread(CONV, ROOT);
-    if (row) r.store.putPrThread({ ...row, author: "zed" });
+    if (row) r.store.putPrThread({ ...row, gh: JSON.stringify({ author: "zed" }) });
     expect(r.svc.onMessage(r.msg("zed", r.open({ host: "zed" }))).handled).toBe(false);
     await r.flush();
     expect(r.store.fixRoom(TEAM)).toBeUndefined();
+  });
+
+  it("a later track line by a third party never makes them a host; only the earliest tracker counts", async () => {
+    const r = receiver({ mode: "none" });
+    r.track("gaber");
+    r.track("sara");
+    expect(r.svc.onMessage(r.msg("sara", r.open({ host: "sara" }))).handled).toBe(false);
+    r.svc.onMessage(r.msg("gaber", r.open()));
+    await r.flush();
+    expect(r.store.fixRoom(TEAM)).toMatchObject({ hostLogin: "gaber" });
+  });
+
+  it("without a gh snapshot the row's root-poster author is not a host, and no tracker means none", async () => {
+    const r = receiver({ mode: "tracking", noSnapshot: true });
+    expect(r.svc.onMessage(r.msg("gaber", r.open())).handled).toBe(false);
+    await r.flush();
+    expect(r.store.fixRoom(TEAM)).toBeUndefined();
+    const none = receiver({ mode: "none" });
+    expect(none.svc.onMessage(none.msg("gaber", none.open())).handled).toBe(false);
+  });
+
+  it("with no local checkout the team must still be the PR's own", async () => {
+    const r = receiver({ mode: "tracking", noProject: true });
+    r.svc.onMessage(r.msg("gaber", r.open({ team: "j-0123456789ab" })));
+    await r.flush();
+    expect(r.store.fixRoom("j-0123456789ab")).toBeUndefined();
+    r.svc.onMessage(r.msg("gaber", r.open()));
+    await r.flush();
+    expect(r.store.fixRoom(TEAM)).toMatchObject({ state: "offered", projectKey: "" });
   });
 
   it("an open carrying another PR's team is not an offer", async () => {

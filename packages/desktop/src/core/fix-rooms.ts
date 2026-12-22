@@ -487,17 +487,18 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
     if (!(store.conversation(conv)?.members ?? []).some((x) => normalizeLogin(x) === l)) {
       return false;
     }
+    // The PR's author as our own gh read says (never the row's root-poster fallback).
     const row = store.prThread(conv, root);
-    const author =
-      row === undefined ? "" : row.author !== "" ? row.author : snapshotOf(row.gh)?.author;
-    if (author !== undefined && author !== "" && normalizeLogin(author) === l) return true;
-    return store.chatThread(conv, root).some((r) => {
-      if (r.thread === undefined || r.deleted === true || normalizeLogin(r.sender) !== l) {
-        return false;
-      }
+    const author = row === undefined ? undefined : snapshotOf(row.gh)?.author;
+    if (typeof author === "string" && author !== "" && normalizeLogin(author) === l) return true;
+    // Whoever started tracking: the sender of the thread's earliest track marker (by store order).
+    for (const r of store.chatThread(conv, root)) {
+      if (r.thread === undefined || r.deleted === true) continue;
       const t = parsePrMarker(r.text);
-      return t?.kind === "track" && prRefKey(t.ref).toLowerCase() === pr.toLowerCase();
-    });
+      if (t?.kind !== "track") continue;
+      return normalizeLogin(r.sender) === l && prRefKey(t.ref).toLowerCase() === pr.toLowerCase();
+    }
+    return false;
   }
 
   /** The first valid `open` for a team in a PR thread: its sender is the payload's host. */
@@ -1163,19 +1164,11 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       const repo = pr[1] as string;
       const projectKey = (await deps.projectKeyOf(repo)) ?? "";
       // The team name belongs to the PR: a marker carrying another PR's team is not an offer.
-      if (
-        projectKey !== "" &&
-        m.team !== fixTeamName(projectKey, { repo, number: Number(pr[2]) })
-      ) {
-        return;
-      }
+      // Without a local checkout the key is the one every GitHub PR gets from its remote.
+      const teamKey = projectKey !== "" ? projectKey : `github.com/${repo.toLowerCase()}`;
+      if (m.team !== fixTeamName(teamKey, { repo, number: Number(pr[2]) })) return;
       const thread = store.prThread(conv, root);
-      const prAuthor =
-        thread === undefined
-          ? ""
-          : thread.author !== ""
-            ? thread.author
-            : (snapshotOf(thread.gh)?.author ?? "");
+      const prAuthor = thread === undefined ? "" : (snapshotOf(thread.gh)?.author ?? "");
       // Everything above awaited: the same marker may have been offered twice.
       if (store.fixRoom(m.team) !== undefined || store.fixRoomFor(conv, root) !== undefined) return;
       store.putFixRoom({
