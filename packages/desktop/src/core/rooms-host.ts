@@ -160,6 +160,9 @@ export type RoomsHost = {
   onFixRevoked(listener: (login: string, team: string) => void): () => void;
   /** Fired for each post on a hosted fix team (from partyline's onPost). */
   onFixPost(listener: (team: string, roomId: string) => void): () => void;
+  /** True once the running partyline bundle reports posts (it has `onPost`). False before it
+   *  starts and for an older bundle: then a poll is the only way to see a change. */
+  hasPostEvents(): boolean;
   /** Closes a room of a fix team on the server. */
   closeFixRoom(team: string, roomId: string): Promise<void>;
   /** Takes a fix team back entirely (a failed open): closes `roomId` (or the stored row's) on the
@@ -856,6 +859,10 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
     onFixPost(listener) {
       fixPostListeners.add(listener);
       return () => fixPostListeners.delete(listener);
+    },
+
+    hasPostEvents() {
+      return unsubscribePost !== undefined;
     },
 
     async closeFixRoom(team, roomId) {

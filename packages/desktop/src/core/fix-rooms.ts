@@ -132,7 +132,7 @@ export type FixRoomsDeps = {
     | "port"
   > &
     // Without it (an older host) every open room is polled instead.
-    Partial<Pick<RoomsHost, "onFixPost">>;
+    Partial<Pick<RoomsHost, "onFixPost" | "hasPostEvents">>;
   api: Pick<RoomsApi, "createRoom" | "tasks">;
   /** Our own login. */
   self(): string | undefined;
@@ -166,6 +166,9 @@ const POLL_MS = 30_000;
 const TASK_WINDOW_MS = 15_000;
 /** One `task` marker holds at most this many changes. */
 const CHANGES_MAX = 20;
+/** A failed send retries after this long, doubling up to the cap. */
+const RETRY_MS = 15_000;
+const RETRY_MAX_MS = 120_000;
 const ZERO_ROOM = "0".repeat(32);
 /** Length-checked constant-time string comparison (bearers, secrets). */
 export function constantTimeEqual(a: string, b: string): boolean {
@@ -188,14 +191,20 @@ type PumpStep = {
   marker: RoomMarker;
   /** A per-task `task` marker (the rest are milestones). */
   quiet: boolean;
-  apply(snap: Map<number, TaskSnap>): void;
+  apply(snap: Map<number, TaskSnap>, meta: PumpMeta): void;
 };
+
+/** What the row remembers besides the snapshot: tasks that already raised a `human` (once per
+ *  task per room lifetime) and whether `done` was announced (once per room). */
+type PumpMeta = { humans: Set<number>; doneSent: boolean };
 
 export type DiffContext = {
   team: string;
   hostLogin: string;
   /** The room already announced that everything is confirmed (default: `prev` says so). */
-  wasDone?: boolean;
+  doneSent?: boolean;
+  /** Tasks that already raised a `human` marker. */
+  humans?: ReadonlySet<number>;
 };
 
 /** A room member's name as the thread shows it: our own agents (`host.fx-*`) are the host's
@@ -279,23 +288,26 @@ function planTasks(
   }
 
   for (const t of sorted) {
-    if (!t.blocked || base(t).blocked) continue;
+    if (!t.blocked || base(t).blocked || ctx.humans?.has(t.number) === true) continue;
     steps.push({
       marker: { kind: "human", team, task: t.number, by: name(t.holder), reason: "blocked" },
       quiet: false,
-      apply: (snap) => {
+      apply: (snap, meta) => {
+        meta.humans.add(t.number);
         const cur = snap.get(t.number);
         snap.set(t.number, { n: t.number, status: cur?.status ?? "open", blocked: true });
       },
     });
   }
 
-  const wasDone = ctx.wasDone ?? (prev.length > 0 && prev.every((t) => t.status === "confirmed"));
+  const wasDone = ctx.doneSent ?? (prev.length > 0 && prev.every((t) => t.status === "confirmed"));
   if (total > 0 && confirmed === total && !wasDone) {
     steps.push({
       marker: { kind: "done", team, confirmed, total },
       quiet: false,
-      apply: () => undefined,
+      apply: (_snap, meta) => {
+        meta.doneSent = true;
+      },
     });
   }
   return steps;
@@ -312,20 +324,30 @@ export function diffTasks(
   return planTasks(prev, next, ctx).map((s) => s.marker);
 }
 
-function parseSnaps(json: string): TaskSnap[] {
+type StoredBoard = { t: TaskSnap[]; humans: number[]; done: boolean };
+
+/** `FixRoomRow.tasks`: `{ t: snapshot, humans: [task numbers], done }` (a bare snapshot array is
+ *  read too). */
+function parseBoard(json: string): StoredBoard {
+  const empty: StoredBoard = { t: [], humans: [], done: false };
   try {
     const v = JSON.parse(json) as unknown;
-    if (!Array.isArray(v)) return [];
-    return v.filter(
-      (t): t is TaskSnap =>
-        typeof t === "object" &&
-        t !== null &&
-        Number.isSafeInteger((t as TaskSnap).n) &&
-        typeof (t as TaskSnap).blocked === "boolean" &&
-        ["open", "claimed", "done", "confirmed"].includes((t as TaskSnap).status),
+    const list = Array.isArray(v) ? v : (v as { t?: unknown } | null)?.t;
+    if (!Array.isArray(list)) return empty;
+    const t = list.filter(
+      (x): x is TaskSnap =>
+        typeof x === "object" &&
+        x !== null &&
+        Number.isSafeInteger((x as TaskSnap).n) &&
+        typeof (x as TaskSnap).blocked === "boolean" &&
+        ["open", "claimed", "done", "confirmed"].includes((x as TaskSnap).status),
     );
+    if (Array.isArray(v)) return { ...empty, t };
+    const o = v as { humans?: unknown; done?: unknown };
+    const humans = Array.isArray(o.humans) ? o.humans.filter(Number.isSafeInteger) : [];
+    return { t, humans: humans as number[], done: o.done === true };
   } catch {
-    return [];
+    return empty;
   }
 }
 
@@ -479,7 +501,6 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
     }
   }
 
-  // The role path: a downgrade, a block or a removed contact reached the rooms host's revoke.
   async function fixEndpoint(
     team: string,
     as: "view" | "user",
@@ -509,6 +530,8 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
   /** Teams inside their 15 s `task` window, and whether changes are waiting for it to end. */
   const windows = new Map<string, { timer: ReturnType<typeof setTimeout>; waiting: boolean }>();
   const oversized = new Set<string>();
+  /** Failed sends per team, for the retry backoff. */
+  const retries = new Map<string, number>();
 
   function schedulePump(team: string, ms: number): void {
     if (pumpTimers.has(team)) return;
@@ -540,7 +563,8 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
     if (read.kind !== "ok") return;
     const fresh = hostedRoom(team);
     if (fresh === undefined || fresh.state !== "open") return;
-    const prev = parseSnaps(fresh.tasks);
+    const board = parseBoard(fresh.tasks);
+    const prev = board.t;
     const merged = new Set([...prev.map((t) => t.n), ...read.value.map((t) => t.number)]);
     if (merged.size > 100) {
       if (!oversized.has(team)) log(`fix rooms: ${team} has ${merged.size} tasks: no markers`);
@@ -549,20 +573,22 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
     }
     oversized.delete(team);
     const hostLogin = normalizeLogin(deps.self() ?? fresh.hostLogin);
+    const meta: PumpMeta = { humans: new Set(board.humans), doneSent: board.done };
     const steps = planTasks(prev, read.value, {
       team,
       hostLogin,
-      wasDone: fresh.total > 0 && fresh.confirmed === fresh.total,
+      doneSent: board.done,
+      humans: meta.humans,
     });
     const snap = new Map(prev.map((t) => [t.n, t]));
-    let complete = true;
+    let failed = false;
     for (const step of steps) {
+      // Only the quiet per-task lines wait for the window; milestones go out at once.
       if (step.quiet) {
         const w = windows.get(team);
         if (w !== undefined) {
           w.waiting = true;
-          complete = false;
-          break;
+          continue;
         }
       }
       let text: string | undefined;
@@ -577,17 +603,31 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
           await post(fresh.conv, fresh.root, text);
         } catch (e) {
           log(`fix rooms: progress post: ${e instanceof Error ? e.message : "error"}`);
-          complete = false;
+          failed = true;
           break;
         }
       }
-      step.apply(snap);
+      step.apply(snap, meta);
       if (step.quiet) openWindow(team);
     }
-    // Tasks that are not (or no longer) blocked, and ones the board cannot show: bookkeeping only.
+    // Bookkeeping without a marker: a task that is no longer blocked, and a re-block of a task
+    // that already raised its one `human`.
     for (const t of read.value) {
       const cur = snap.get(t.number);
-      if (cur?.blocked && !t.blocked) snap.set(t.number, { ...cur, blocked: false });
+      if (
+        cur !== undefined &&
+        cur.blocked !== t.blocked &&
+        (!t.blocked || meta.humans.has(t.number))
+      ) {
+        snap.set(t.number, { ...cur, blocked: t.blocked });
+      }
+    }
+    if (failed) {
+      const k = retries.get(team) ?? 0;
+      retries.set(team, k + 1);
+      schedulePump(team, Math.min(RETRY_MS * 2 ** k, RETRY_MAX_MS));
+    } else {
+      retries.delete(team);
     }
     const list = [...snap.values()].sort((a, b) => a.n - b.n);
     const total = merged.size;
@@ -596,13 +636,14 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       return (t?.status ?? prev.find((x) => x.n === n)?.status) === "confirmed";
     }).length;
     const row = hostedRoom(team) ?? fresh;
-    // The counts move only once a finished `done` could not be lost by it.
-    const hold = !complete && confirmed === total && total > 0;
-    store.putFixRoom({
-      ...row,
-      tasks: JSON.stringify(list),
-      ...(hold ? {} : { confirmed, total }),
+    const tasks = JSON.stringify({
+      t: list,
+      humans: [...meta.humans].sort((a, b) => a - b),
+      done: meta.doneSent,
     });
+    // Nothing changed (most polls): no write and no push.
+    if (tasks === row.tasks && confirmed === row.confirmed && total === row.total) return;
+    store.putFixRoom({ ...row, tasks, confirmed, total });
     deps.push?.({ conv: row.conv });
   }
 
@@ -627,16 +668,19 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
   }
 
   const unsubscribePosts = rooms.onFixPost?.((team) => schedulePump(team, PUMP_DELAY_MS));
-  const poller =
-    rooms.onFixPost === undefined
-      ? setInterval(() => {
-          for (const r of store.fixRooms()) {
-            if (r.hosted && r.state === "open") void pump(r.team);
-          }
-        }, POLL_MS)
-      : undefined;
-  poller?.unref?.();
+  // A safety poll always runs: every 30 s without post events, every 60 s with them.
+  let tick = 0;
+  const poller = setInterval(() => {
+    tick += 1;
+    const events = rooms.onFixPost !== undefined && rooms.hasPostEvents?.() === true;
+    if (events && tick % 2 === 1) return;
+    for (const r of store.fixRooms()) {
+      if (r.hosted && r.state === "open") void pump(r.team);
+    }
+  }, POLL_MS);
+  poller.unref?.();
 
+  // The role path: a downgrade, a block or a removed contact reached the rooms host's revoke.
   const unsubscribe = rooms.onFixRevoked((login, team) => {
     if (!quiet.has(`${team}\0${normalizeLogin(login)}`)) void afterRemoved(team, [login]);
   });
@@ -1052,7 +1096,7 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
     close() {
       unsubscribe();
       unsubscribePosts?.();
-      if (poller !== undefined) clearInterval(poller);
+      clearInterval(poller);
       for (const t of pumpTimers.values()) clearTimeout(t);
       pumpTimers.clear();
       for (const w of windows.values()) clearTimeout(w.timer);

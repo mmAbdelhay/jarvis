@@ -21,7 +21,7 @@ const contact = (login: string, role?: Role, over: Partial<Contact> = {}): Conta
   ...over,
 });
 
-function harness(opts: { postEvents?: boolean } = {}) {
+function harness(opts: { postEvents?: boolean; hasPostEvents?: boolean } = {}) {
   const store: CollabStore = createSqliteCollabStore(":memory:");
   const sent: { text: string; thread: string }[] = [];
   const denied: string[] = [];
@@ -34,6 +34,7 @@ function harness(opts: { postEvents?: boolean } = {}) {
   let boardFails = false;
   const postListeners = new Set<(team: string, roomId: string) => void>();
   const tasksCalls: unknown[][] = [];
+  const pushes: string[] = [];
   let membersFail = false;
   const dropped: string[] = [];
   store.putConversation({
@@ -134,6 +135,7 @@ function harness(opts: { postEvents?: boolean } = {}) {
     ...(opts.postEvents === false
       ? {}
       : {
+          hasPostEvents: () => opts.hasPostEvents ?? true,
           onFixPost(l: (team: string, roomId: string) => void) {
             postListeners.add(l);
             return () => postListeners.delete(l);
@@ -157,6 +159,7 @@ function harness(opts: { postEvents?: boolean } = {}) {
       sent.push({ text, thread });
     },
     projectKeyOf: async (repo) => (repo === "acme/api" ? KEY : undefined),
+    push: ({ conv }) => pushes.push(conv),
     notifyFixDenied: (mbox, team, reason) => denied.push(`${mbox.slice(0, 5)}:${team}:${reason}`),
   });
   return {
@@ -187,6 +190,7 @@ function harness(opts: { postEvents?: boolean } = {}) {
       for (const l of [...postListeners]) l(team, ROOM_ID);
     },
     tasksCalls,
+    pushes,
   };
 }
 
@@ -823,7 +827,7 @@ describe("fix rooms, progress lines", () => {
     ...over,
   });
 
-  async function opened(opts: { postEvents?: boolean } = {}) {
+  async function opened(opts: { postEvents?: boolean; hasPostEvents?: boolean } = {}) {
     const h = harness(opts);
     const r = await h.svc.open({ conv: CONV, root: ROOT, members: ["gaber"] });
     const team = "team" in r ? r.team : "";
@@ -859,7 +863,19 @@ describe("fix rooms, progress lines", () => {
     expect(markers()).toHaveLength(1);
   });
 
-  it("three status changes within 15 s give one task marker", async () => {
+  it("three status changes read together give one task marker", async () => {
+    const { h, team, markers } = await opened();
+    h.setBoard([1, 2, 3].map((n) => task(n)));
+    await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
+    h.sent.length = 0;
+    h.setBoard([1, 2, 3].map((n) => task(n, { status: "claimed", holder: "gaber-agent" })));
+    await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(markers()).toMatchObject([{ kind: "task", changes: [{ n: 1 }, { n: 2 }, { n: 3 }] }]);
+  });
+
+  it("a second change inside the 15 s window waits for the window to end", async () => {
     const { h, team, markers } = await opened();
     h.setBoard([1, 2, 3].map((n) => task(n)));
     await h.svc.pump(team);
@@ -951,7 +967,7 @@ describe("fix rooms, progress lines", () => {
     h.setBoard([task(1)]);
     h.setSendFails(true);
     await h.svc.pump(team);
-    expect(h.store.fixRoom(team)?.tasks).toBe("[]");
+    expect(JSON.parse(h.store.fixRoom(team)?.tasks ?? "").t).toEqual([]);
     h.setSendFails(false);
     await h.svc.pump(team);
     expect(markers()).toHaveLength(1);
@@ -1023,5 +1039,80 @@ describe("fix rooms, progress lines", () => {
       { kind: "filed", by: "me", tasks: [1] },
       { kind: "filed", by: "me-agent", tasks: [2] },
     ]);
+  });
+
+  it("a task that flaps blocked raises one human marker only", async () => {
+    const { h, team, markers } = await opened();
+    h.setBoard([task(1)]);
+    await h.svc.pump(team);
+    h.sent.length = 0;
+    for (let i = 0; i < 3; i++) {
+      h.setBoard([task(1, { blocked: true })]);
+      await h.svc.pump(team);
+      h.setBoard([task(1)]);
+      await h.svc.pump(team);
+    }
+    expect(markers().filter((m) => m.kind === "human")).toHaveLength(1);
+  });
+
+  it("reopen and re-confirm gives done only the first time", async () => {
+    const { h, team, markers } = await opened();
+    h.setBoard([task(1, { status: "confirmed" })]);
+    await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
+    h.setBoard([task(1)]);
+    await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
+    h.setBoard([task(1, { status: "confirmed" })]);
+    await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(markers().filter((m) => m.kind === "done")).toHaveLength(1);
+  });
+
+  it("an open window does not hold back human or done", async () => {
+    const { h, team, markers } = await opened();
+    h.setBoard([task(1), task(2)]);
+    await h.svc.pump(team);
+    h.sent.length = 0;
+    h.setBoard([task(1, { status: "claimed", holder: "gaber-agent" }), task(2)]);
+    await h.svc.pump(team);
+    h.setBoard([task(1, { status: "confirmed" }), task(2, { status: "confirmed", blocked: true })]);
+    await h.svc.pump(team);
+    expect(markers().map((m) => m.kind)).toEqual(["task", "human", "done"]);
+  });
+
+  it("a failed send is retried without another post", async () => {
+    const { h, team, markers } = await opened();
+    h.setBoard([task(1)]);
+    h.setSendFails(true);
+    await h.svc.pump(team);
+    h.setSendFails(false);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(markers()).toHaveLength(1);
+  });
+
+  it("a poll that finds nothing new neither writes nor pushes", async () => {
+    const { h, team } = await opened();
+    h.setBoard([task(1)]);
+    await h.svc.pump(team);
+    const n = h.pushes.length;
+    await h.svc.pump(team);
+    await h.svc.pump(team);
+    expect(h.pushes.length).toBe(n);
+  });
+
+  it("with post events the safety poll runs every 60 s, without them every 30 s", async () => {
+    const a = await opened({ hasPostEvents: true });
+    a.h.setBoard([task(1)]);
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(a.markers()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(a.markers()).toHaveLength(1);
+    a.h.svc.close();
+    const b = await opened({ hasPostEvents: false });
+    b.h.setBoard([task(1)]);
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(b.markers()).toHaveLength(1);
+    b.h.svc.close();
   });
 });
