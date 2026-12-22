@@ -2717,6 +2717,29 @@ export const MESSAGES = {
   // Settings → Collaboration (design/collab/beta2/collab-settings.html). A string array is a
   // sentence with bold parts: every odd item is drawn bold (collab-settings.ts rich()).
   /** Native collaboration alerts (desktop-alerts.ts). */
+  // The tray icon's menu and tooltip (tray.ts). The statuses' own names are statusUi's.
+  tray: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    const unread = (n: number): string => {
+      const count = n > 99 ? "99+" : String(n);
+      return ar ? `${count} غير مقروء` : `${count} unread`;
+    };
+    return {
+      open: ar ? "فتح Jarvis" : "Open Jarvis",
+      unread,
+      /** A part that is zero is left out. */
+      agents: (working: number, waiting: number): string =>
+        [
+          ...(working > 0 ? [ar ? `${working} قيد العمل` : `${working} working`] : []),
+          ...(waiting > 0 ? [ar ? `${waiting} بانتظارك` : `${waiting} waiting for you`] : []),
+        ].join(ar ? "، " : ", "),
+      setStatus: ar ? "تعيين الحالة" : "Set status",
+      outOfOffice: ar ? "خارج المكتب…" : "Out of office…",
+      settings: ar ? "الإعدادات…" : "Settings…",
+      quit: ar ? "إنهاء Jarvis" : "Quit Jarvis",
+      tooltip: (n: number): string => (n > 0 ? `Jarvis: ${unread(n)}` : "Jarvis"),
+    };
+  },
   collabAlerts: (language: "ar" | "en") => {
     const ar = language === "ar";
     return {
