@@ -8,6 +8,10 @@ version and the downloads. This file is the index.
 
 ## Unreleased
 
+## [0.4.4] — 2026-12-23
+
+By Mohamed Gaber:
+
 - Todos: an **Aa** button and the font zoom keys scale the page from 90% to 150%, and sub-tasks are drawn larger.
 - Coming back to the Workspace or People gives the keys back to the terminal, the agent chat or the message box
   you were typing in.
