@@ -338,10 +338,15 @@ export function createOfficeActivity(deps: OfficeActivityDeps): OfficeWatcher {
     return unseen ? { ...rest, unseen: true } : rest;
   }
 
+  /** Keys outlive the window that reported them, when the app is closed and the
+   *  core goes on: with no window focused, nobody is looking. */
+  function lookedAt(paneKey: string): boolean {
+    return deps.focused() && deps.viewing().has(paneViewingKey(paneKey));
+  }
+
   /** Marks the panes whose turn ended out of sight. Read after the whole
    *  scan, so a pane looked at while it ran counts as seen. */
   function markUnseen(next: OfficeActivity): OfficeActivity {
-    const viewing = deps.viewing();
     const panes: Record<string, OfficeEntry> = {};
     for (const [paneKey, entry] of Object.entries(next.panes)) {
       const before = latest?.panes[paneKey];
@@ -349,9 +354,7 @@ export function createOfficeActivity(deps: OfficeActivityDeps): OfficeWatcher {
       const ended = before?.state === "busy" || before?.state === "question";
       panes[paneKey] = marked(
         entry,
-        entry.state === "idle" &&
-          (ended || before?.unseen === true) &&
-          !viewing.has(paneViewingKey(paneKey)),
+        entry.state === "idle" && (ended || before?.unseen === true) && !lookedAt(paneKey),
       );
     }
     return { panes, sessions: next.sessions };
@@ -394,10 +397,9 @@ export function createOfficeActivity(deps: OfficeActivityDeps): OfficeWatcher {
     },
     viewingChanged() {
       if (latest === undefined) return;
-      const viewing = deps.viewing();
       const panes: Record<string, OfficeEntry> = {};
       for (const [paneKey, entry] of Object.entries(latest.panes)) {
-        panes[paneKey] = viewing.has(paneViewingKey(paneKey)) ? marked(entry, false) : entry;
+        panes[paneKey] = lookedAt(paneKey) ? marked(entry, false) : entry;
       }
       publish({ panes, sessions: latest.sessions });
     },

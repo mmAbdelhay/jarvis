@@ -460,8 +460,22 @@ describe("office activity watcher", () => {
 
     it("is not marked when that pane is being looked at", async () => {
       const { w, turn } = await watched(BUSY);
+      w.state.focused = true;
       w.viewing.add("pane:t1");
       expect((await turn(IDLE))["t1"]).not.toHaveProperty("unseen");
+    });
+
+    // The app is closed while the background core goes on: the last keys it
+    // reported stay, and nobody is behind them.
+    it("is marked, and stays so, when a pane key is left over with no window focused", async () => {
+      const { w, watcher, turn } = await watched(BUSY);
+      w.viewing.add("pane:t1");
+      expect((await turn(IDLE))["t1"]?.unseen).toBe(true);
+      watcher.viewingChanged();
+      expect((await watcher.read()).panes["t1"]?.unseen).toBe(true);
+      w.state.focused = true;
+      watcher.viewingChanged();
+      expect((await watcher.read()).panes["t1"]).not.toHaveProperty("unseen");
     });
 
     it("is marked when only the tab, not the pane, is on screen", async () => {
@@ -510,6 +524,7 @@ describe("office activity watcher", () => {
 
     it("counts a pane looked at while its scan was still reading", async () => {
       const { w, watcher, turn } = await watched(BUSY);
+      w.state.focused = true;
       let answer: (view: AgentView) => void = () => {};
       vi.mocked(w.deps.agentView).mockImplementationOnce(
         () => new Promise((resolve) => (answer = resolve)),
@@ -528,6 +543,7 @@ describe("office activity watcher", () => {
 
     it("clears only the pane now looked at, and says so once", async () => {
       const { w, watcher, turn } = await watched(BUSY, ["t1", "t1:p2"]);
+      w.state.focused = true;
       await turn(IDLE);
       vi.mocked(w.deps.emitChanged).mockClear();
       w.viewing.add("pane:t1");

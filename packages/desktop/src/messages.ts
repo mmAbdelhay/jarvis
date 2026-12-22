@@ -1776,6 +1776,12 @@ export const MESSAGES = {
     language === "ar"
       ? "المتصفح الشخصي بلا مجلد على القرص — لا محرر ولا قاعدة بيانات ولا طرفية ولا واجهة برمجة."
       : "The personal browser has no folder on disk — no editor, database, terminal or API.",
+  // Why the same buttons are dead for a project removed or renamed in Settings
+  // that still has tabs open.
+  projectNotInSettings: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لم يعد هذا المشروع في الإعدادات. تبويباته المفتوحة تبقى حتى تغلقها."
+      : "This project is no longer in Settings. Its open tabs stay until you close them.",
   // The Picture-in-Picture button, shown only while the page actually has a
   // video playing.
   pictureInPicture: (language: "ar" | "en"): string =>

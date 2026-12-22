@@ -13,6 +13,8 @@ version and the downloads. This file is the index.
   a resizable column that shrinks to a thin strip (⌘B, or Ctrl+Shift+B) and a Tree size setting from 80% to
   200% for large screens. Horizontal tabs stay the default.
 - Fixed: tabs restored at launch could stay invisible until something changed, in both layouts.
+- Fixed: a file sidebar you closed now stays closed when the folder arrives late, in both layouts.
+- Fixed: the open tabs of a project removed or renamed in Settings can still be shown, in both layouts.
 
 ## [0.4.0] — 2026-12-21
 

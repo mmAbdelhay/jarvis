@@ -139,6 +139,49 @@ function selectedProject(): string {
   return ($("workspace-project") as HTMLSelectElement).value;
 }
 
+/** The projects in Settings, as last heard; undefined until they are known. */
+let configuredProjects: readonly string[] | undefined;
+
+/** Removed or renamed in Settings, with tabs still open: they can be used and
+ *  closed, but main has no directory to open anything new in. */
+function isRemovedProject(project: string): boolean {
+  return (
+    configuredProjects !== undefined &&
+    project !== "" &&
+    !isPersonalProject(project) &&
+    !configuredProjects.includes(project)
+  );
+}
+
+function projectOption(project: string): HTMLOptionElement {
+  colorFor(project);
+  const option = document.createElement("option");
+  option.value = project;
+  option.textContent = projectLabel(project);
+  return option;
+}
+
+/** Offers the projects in Settings and, while they have a tab, those no longer
+ *  there: only the selected project's tabs are shown, so one that cannot be
+ *  selected could not show its own. True when the selected project went. */
+function renderProjectOptions(): boolean {
+  if (configuredProjects === undefined) return false;
+  const removed = new Set(latest.tabs.map((tab) => tab.project).filter(isRemovedProject));
+  const wanted = [...configuredProjects, ...removed, PERSONAL_PROJECT];
+  const select = $("workspace-project") as HTMLSelectElement;
+  const offered = new Map([...select.options].map((option) => [option.value, option]));
+  // Left alone when nothing changed: its list may be open.
+  if (JSON.stringify([...offered.keys()]) === JSON.stringify(wanted)) return false;
+
+  const previous = select.value;
+  select.replaceChildren(
+    ...wanted.map((project) => offered.get(project) ?? projectOption(project)),
+  );
+  if (!wanted.includes(previous)) return previous !== "";
+  select.value = previous;
+  return false;
+}
+
 /** The buttons that open something rooted in the project's directory.
  *  Their own tooltips, captured before the personal browser overwrites
  *  them with its reason, so returning to a project restores each one's. */
@@ -173,23 +216,30 @@ let chatButtonTitle = "";
  * four (each handler resolves the project through `config.projects`, which
  * never contains this key), but a button that silently does nothing is a
  * bug as far as the user is concerned. So they are visibly disabled, and
- * the reason goes where the failure text would have gone.
+ * the reason goes where the failure text would have gone. A project no longer
+ * in Settings has no directory either, as far as main knows.
  */
 function renderProjectTools(): void {
-  const personal = isPersonalProject(selectedProject());
-  const reason = MESSAGES.personalHasNoDirectory(PRIMARY_LANGUAGE);
+  const project = selectedProject();
+  const noDirectory = MESSAGES.personalHasNoDirectory(PRIMARY_LANGUAGE);
+  const notInSettings = MESSAGES.projectNotInSettings(PRIMARY_LANGUAGE);
+  const reason = isPersonalProject(project)
+    ? noDirectory
+    : isRemovedProject(project)
+      ? notInSettings
+      : undefined;
 
   for (const id of PROJECT_TOOL_BUTTONS) {
     const button = $(id) as HTMLButtonElement;
-    button.disabled = personal;
-    button.title = personal ? reason : (toolTitles.get(id) ?? "");
+    button.disabled = reason !== undefined;
+    button.title = reason ?? toolTitles.get(id) ?? "";
   }
 
   const status = $("workspace-tool-status");
-  if (personal) {
+  if (reason !== undefined) {
     status.textContent = reason;
     status.classList.remove("workspace-tool-status--error");
-  } else if (status.textContent === reason) {
+  } else if (status.textContent === noDirectory || status.textContent === notInSettings) {
     // Only our own text is cleared — the status line is shared with other
     // tool feedback (starting/error text for the editor, database, etc.).
     status.textContent = "";
@@ -343,6 +393,12 @@ function releaseColumnKeys(): void {
  *  being edited make the text bold. */
 const BOLD_FIELDS = ".chat-input, [contenteditable]";
 
+/** Escape in the switcher is "never mind", and typing then would pick another
+ *  project. On the release, because an open list keeps the press to itself. */
+function onSwitcherKeyUp(event: KeyboardEvent): void {
+  if (event.key === "Escape") releaseColumnKeys();
+}
+
 /** ⌘B (Ctrl+Shift+B), listened for in the vertical layout only. Capture phase,
  *  so a focused terminal never sees the keystroke. */
 function onColumnChord(event: KeyboardEvent): void {
@@ -406,6 +462,7 @@ export function applyWorkspaceLayout(next: WorkspaceLayout): void {
       treeScale,
     );
     document.addEventListener("keydown", onColumnChord, true);
+    $("workspace-project").addEventListener("keyup", onSwitcherKeyUp);
     // Off its route the view measures zero, so half of it was not known.
     stopViewWatch = onViewChange((view) => {
       if (view === "workspace") column?.fit();
@@ -427,6 +484,7 @@ export function applyWorkspaceLayout(next: WorkspaceLayout): void {
     });
   } else {
     document.removeEventListener("keydown", onColumnChord, true);
+    $("workspace-project").removeEventListener("keyup", onSwitcherKeyUp);
     stopViewWatch();
     column?.dispose();
     column = undefined;
@@ -573,7 +631,13 @@ async function switchToProject(project: string): Promise<void> {
  *  out to belong to another project, so the switcher follows the tab
  *  instead of still naming the project it showed a moment ago. */
 async function selectProjectChrome(project: string): Promise<void> {
-  ($("workspace-project") as HTMLSelectElement).value = project;
+  const select = $("workspace-project") as HTMLSelectElement;
+  // Gone from Settings with no tab open, since it was asked for: selecting it
+  // would leave the switcher on nothing.
+  if (isRemovedProject(project) && ![...select.options].some(({ value }) => value === project)) {
+    return;
+  }
+  select.value = project;
   // The menu lists one project's roots; leaving it up over another project
   // would open a root the selector no longer shows.
   closeEditorMenu();
@@ -1332,18 +1396,13 @@ export function initWorkspace(projects: string[]): void {
   // "already asked" answers from before are no longer true.
   preWarmed.clear();
   const select = $("workspace-project") as HTMLSelectElement;
-  select.replaceChildren();
+  configuredProjects = projects;
   // The personal browser sits last, after the projects the user configured
   // — it belongs to the same selector because it is the same kind of
   // choice ("whose tabs am I looking at"), but it is not one of their
-  // projects and must not be the one selected by default.
-  for (const project of [...projects, PERSONAL_PROJECT]) {
-    colorFor(project);
-    const option = document.createElement("option");
-    option.value = project;
-    option.textContent = projectLabel(project);
-    select.append(option);
-  }
+  // projects and must not be the one selected by default. Projects only an
+  // open tab still names join them on the next render.
+  select.replaceChildren(...[...projects, PERSONAL_PROJECT].map(projectOption));
   select.addEventListener("change", () => void switchToProject(select.value));
 
   for (const id of PROJECT_TOOL_BUTTONS) toolTitles.set(id, ($(id) as HTMLButtonElement).title);
@@ -1524,7 +1583,7 @@ function openWebTab(project: string): void {
 /** What the "+" menu offers for `project`, in menu order. A lookup that fails
  *  costs its own item only. */
 export async function newTabItems(project: string): Promise<NewTabItem[]> {
-  if (isPersonalProject(project)) return [{ kind: "web" }];
+  if (isPersonalProject(project) || isRemovedProject(project)) return [{ kind: "web" }];
   const [roots, clusters, containers, chats] = await Promise.all([
     window.jarvis.editorRoots(project).catch(() => undefined),
     window.jarvis.clusterNames(project).catch(() => []),
@@ -1603,18 +1662,12 @@ async function openChoice({ project, kind, name }: NewTabChoice): Promise<void> 
 /** Refreshes the project choices after Settings saves, without wiring the
  * Workspace's one-time event listeners a second time. */
 export function refreshWorkspaceProjects(projects: string[]): void {
-  const select = $("workspace-project") as HTMLSelectElement;
-  const previous = select.value;
-  select.replaceChildren();
-  for (const project of [...projects, PERSONAL_PROJECT]) {
-    colorFor(project);
-    const option = document.createElement("option");
-    option.value = project;
-    option.textContent = projectLabel(project);
-    select.append(option);
-  }
-  if ([...select.options].some((option) => option.value === previous)) select.value = previous;
+  configuredProjects = projects;
   renderWorkspace(latest);
+  // The selected project may have left Settings, or come back to it.
+  renderProjectTools();
+  void renderClusterButton();
+  void renderChatButton();
 }
 
 /** The Editor button. A project that configures no `editors:` roots opens
@@ -1912,7 +1965,7 @@ const preWarmed = new Set<string>();
  */
 function preWarm(kind: "editor" | "database" | "cluster"): void {
   const project = selectedProject();
-  if (project === "") return;
+  if (project === "" || isRemovedProject(project)) return;
   const key = `${kind}:${project}`;
   if (preWarmed.has(key)) return;
   // Already open means already running: there is nothing to warm.
@@ -2213,6 +2266,7 @@ function renderStrip(): void {
 
 export function renderWorkspace(state: WorkspaceState): void {
   latest = state;
+  const selectionGone = renderProjectOptions();
 
   const activeTabForState = state.tabs.find((tab) => tab.id === state.activeTabId);
   if (activeTabForState !== undefined) {
@@ -2225,10 +2279,18 @@ export function renderWorkspace(state: WorkspaceState): void {
     // there would snap the switcher straight back.
     if (
       state.activeTabId !== followedActiveTabId &&
-      selectedProject() !== activeTabForState.project
+      (selectionGone || selectedProject() !== activeTabForState.project)
     ) {
       void selectProjectChrome(activeTabForState.project);
     }
+  }
+  // Its last tab closed, or it left Settings with none open, and no other tab
+  // was opened in its place: another project is chosen, as from the switcher.
+  if (
+    selectionGone &&
+    (activeTabForState === undefined || state.activeTabId === followedActiveTabId)
+  ) {
+    void switchToProject(activeTabForState?.project ?? selectedProject());
   }
   // Before the projects are known the switcher has nothing to follow with, so
   // the tab is still new to it on the render after.

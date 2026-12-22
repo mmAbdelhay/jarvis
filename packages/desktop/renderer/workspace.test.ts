@@ -23,6 +23,7 @@ import {
   initWorkspace,
   newTabItems,
   openChosenTab,
+  refreshWorkspaceProjects,
   renderWorkspace,
   reportWorkspaceBounds,
   restoreWorkspaceViews,
@@ -3995,6 +3996,135 @@ describe("the new-tab menu", () => {
   });
 });
 
+describe("a project no longer in Settings", () => {
+  let calls: Recorded[];
+  const called = (name: string) => calls.filter((entry) => entry.call === name);
+  const select = () => $("workspace-project") as HTMLSelectElement;
+  const offered = () => [...select().options].map((option) => option.textContent);
+  const gone = tab({ id: "tab-9", project: "gone", kind: "terminal", title: "gone — Terminal" });
+  const onlyGone = { tabs: [gone], activeTabId: "tab-9" };
+  const both = { tabs: [tab(), gone], activeTabId: "tab-1" };
+
+  beforeEach(() => {
+    calls = harness();
+    setPoppedTabs([]);
+    initWorkspace(["acme", "gone"]);
+    // The module outlives a test: the tab the last one followed is forgotten.
+    renderWorkspace({ tabs: [], activeTabId: undefined });
+  });
+  afterEach(() => applyWorkspaceLayout("horizontal"));
+
+  it.each(["horizontal", "vertical"] as const)(
+    "keeps its tabs on screen and selected in the %s layout",
+    (layout) => {
+      applyWorkspaceLayout(layout);
+      renderWorkspace(onlyGone);
+      refreshWorkspaceProjects(["acme"]);
+
+      expect(offered()).toEqual(["acme", "gone", "Personal"]);
+      expect(select().value).toBe("gone");
+      expect($("workspace-terminal").hidden).toBe(false);
+      expect(
+        document
+          .querySelector('.workspace-tab[data-tab-id="tab-9"]')
+          ?.classList.contains("workspace-tab--on"),
+      ).toBe(true);
+    },
+  );
+
+  it("shows each kind of its tabs when clicked from another project", () => {
+    applyWorkspaceLayout("vertical");
+    refreshWorkspaceProjects(["acme"]);
+    for (const [kind, pane] of [
+      ["terminal", "workspace-terminal"],
+      ["api", "workspace-api"],
+      ["docker", "workspace-docker"],
+      ["room", "workspace-room"],
+    ] as const) {
+      const tabs = [tab(), { ...gone, kind }];
+      renderWorkspace({ tabs, activeTabId: "tab-1" });
+      expect(select().value).toBe("acme");
+      document.querySelector<HTMLElement>('[data-tab-id="tab-9"]')?.click();
+      renderWorkspace({ tabs, activeTabId: "tab-9" });
+      expect(select().value).toBe("gone");
+      expect($(pane).hidden).toBe(false);
+      expect(document.querySelectorAll(".workspace-tree-row--on")).toHaveLength(1);
+    }
+  });
+
+  it("leaves the switcher with its last tab, and follows the tab shown instead", () => {
+    refreshWorkspaceProjects(["acme"]);
+    renderWorkspace({ ...both, activeTabId: "tab-9" });
+    expect(select().value).toBe("gone");
+    renderWorkspace({ tabs: [tab()], activeTabId: "tab-1" });
+    expect(offered()).toEqual(["acme", "Personal"]);
+    expect(select().value).toBe("acme");
+    expect(($("workspace-open-terminal") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("goes to the first project, as if chosen, when no tab is left", () => {
+    refreshWorkspaceProjects(["acme"]);
+    renderWorkspace(onlyGone);
+    calls.length = 0;
+    renderWorkspace({ tabs: [], activeTabId: undefined });
+    expect(select().value).toBe("acme");
+    expect(called("hideAllTabs")).toHaveLength(1);
+    expect(($("workspace-open-terminal") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("does not move the selection when it comes or goes unselected", () => {
+    refreshWorkspaceProjects(["acme", "storefront"]);
+    renderWorkspace({ tabs: [tab({ project: "storefront" }), gone], activeTabId: "tab-1" });
+    expect(offered()).toEqual(["acme", "storefront", "gone", "Personal"]);
+    expect(select().value).toBe("storefront");
+    calls.length = 0;
+    renderWorkspace({ tabs: [tab({ project: "storefront" })], activeTabId: "tab-1" });
+    expect(offered()).toEqual(["acme", "storefront", "Personal"]);
+    expect(select().value).toBe("storefront");
+    expect(called("hideAllTabs")).toEqual([]);
+    expect(called("activateTab")).toEqual([]);
+  });
+
+  it("is an ordinary project again once it is back in Settings", () => {
+    renderWorkspace(onlyGone);
+    refreshWorkspaceProjects(["acme"]);
+    const terminal = $("workspace-open-terminal") as HTMLButtonElement;
+    expect(terminal.disabled).toBe(true);
+    refreshWorkspaceProjects(["gone", "acme"]);
+    expect(offered()).toEqual(["gone", "acme", "Personal"]);
+    expect(select().value).toBe("gone");
+    expect(terminal.disabled).toBe(false);
+    expect($("workspace-tool-status").textContent).toBe("");
+  });
+
+  it("offers nothing that needs its folder, and says why", async () => {
+    renderWorkspace(onlyGone);
+    refreshWorkspaceProjects(["acme"]);
+    const openEditor = vi.fn();
+    (window as unknown as { jarvis: Record<string, unknown> }).jarvis["openEditor"] = openEditor;
+    for (const tool of ["editor", "database", "terminal", "api", "room"]) {
+      const button = $(`workspace-open-${tool}`) as HTMLButtonElement;
+      expect(button.disabled).toBe(true);
+      expect(button.title).toBe(MESSAGES.projectNotInSettings(PRIMARY_LANGUAGE));
+    }
+    expect($("workspace-tool-status").textContent).toBe(
+      MESSAGES.projectNotInSettings(PRIMARY_LANGUAGE),
+    );
+    expect(MESSAGES.projectNotInSettings("ar")).not.toBe(MESSAGES.projectNotInSettings("en"));
+    $("workspace-open-editor").dispatchEvent(new Event("pointerenter"));
+    await flush();
+    expect(openEditor).not.toHaveBeenCalled();
+    expect(await newTabItems("gone")).toEqual([{ kind: "web" }]);
+  });
+
+  it("does not empty the switcher for a choice whose project went meanwhile", async () => {
+    renderWorkspace({ tabs: [tab()], activeTabId: "tab-1" });
+    refreshWorkspaceProjects(["acme"]);
+    await openChosenTab({ project: "gone", kind: "terminal" });
+    expect(select().value).toBe("acme");
+  });
+});
+
 describe("the vertical layout", () => {
   let calls: Recorded[];
   let jarvis: Record<string, unknown>;
@@ -4062,6 +4192,24 @@ describe("the vertical layout", () => {
     expect($("workspace-tree").hasAttribute("data-pressed")).toBe(true);
     applyWorkspaceLayout("horizontal");
     expect($("workspace-tree").hasAttribute("data-pressed")).toBe(false);
+  });
+
+  // While its list is open the switcher hears only the release of a key: the
+  // press goes to the list.
+  it("gives the keys back on Escape in the switcher, and keeps them for its other keys", () => {
+    const switcher = $("workspace-project");
+    const release = (key: string) =>
+      switcher.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true }));
+    switcher.focus();
+    for (const key of ["Tab", "ArrowDown", "ArrowUp", "a"]) release(key);
+    expect(document.activeElement).toBe(switcher);
+    release("Escape");
+    expect(document.activeElement).not.toBe(switcher);
+
+    applyWorkspaceLayout("horizontal");
+    switcher.focus();
+    release("Escape");
+    expect(document.activeElement).toBe(switcher);
   });
 
   it("moves the chips between the layouts rather than rebuilding them", () => {
