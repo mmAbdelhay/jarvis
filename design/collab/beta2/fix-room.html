@@ -23,14 +23,14 @@ h1{font-size:20px;margin:0 0 4px}
 .review{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 16px;font-size:12px}
 .review button{background:#262a35;border:1px solid #333847;border-radius:6px;padding:5px 10px;color:#ccd}
 .review button.on{background:#3a4a6a;border-color:#5ca3ff;color:#fff}
-.screen{display:none}.screen.on{display:block}
+.screen{display:none}
+.screen.on{display:block}
 .note{color:#99a;font-size:12.5px;line-height:1.55;margin:0 0 12px}
 .cap{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-dim);font-weight:700;margin:14px 0 8px}
 .pair{display:flex;gap:28px;align-items:flex-start;flex-wrap:wrap;margin-bottom:10px}
 .pair>.d{flex:1;min-width:520px}
 .win{background:var(--ground);border-radius:12px;border:1px solid #1c1f2a;overflow:hidden;display:flex;position:relative}
-.win.h1{height:420px}.win.h2{height:560px}.win.h3{height:600px}
-
+.win.h1{height:420px}
 /* shared atoms */
 .icon{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .av{width:28px;height:28px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:700;font-size:12px;color:#fff;position:relative;background:linear-gradient(140deg,#3d6fb6,#22375e)}
@@ -38,8 +38,6 @@ h1{font-size:20px;margin:0 0 4px}
 .av.s2{background:linear-gradient(140deg,#7a4fb0,#3d2563)}
 .av.s{width:20px;height:20px;font-size:9.5px}
 .av.cant{box-shadow:0 0 0 2px var(--warn)}
-.pill{min-width:20px;height:18px;padding:0 6px;border-radius:9px;background:var(--accent);color:#06101f;font-size:11px;font-weight:700;display:grid;place-items:center}
-.pill.dim{background:var(--surface-alt);color:var(--text-muted)}
 .badge{min-width:17px;height:17px;padding:0 5px;border-radius:9px;background:var(--bad);color:#fff;font-size:10.5px;font-weight:700;display:grid;place-items:center}
 .st{height:22px;padding:0 9px;border-radius:11px;font-size:11.5px;font-weight:700;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .st::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
@@ -47,14 +45,8 @@ h1{font-size:20px;margin:0 0 4px}
 .st.doing{background:var(--accent-quiet);color:var(--accent-text)}
 .st.blocked{background:var(--bad-quiet);color:var(--bad)}
 .st.done{background:var(--good-quiet);color:var(--good)}
-.turn{height:22px;padding:0 9px;border-radius:11px;font-size:11.5px;font-weight:700;display:inline-flex;align-items:center}
-.turn.me{background:var(--accent);color:#06101f}.turn.them{background:var(--surface-alt);color:var(--text-muted)}
 .chipd{height:22px;padding:0 9px;border-radius:11px;font-size:11.5px;font-weight:600;display:inline-flex;align-items:center;gap:5px;background:var(--surface-alt);color:var(--text-secondary);white-space:nowrap}
-.chipd.warn{background:var(--warn-quiet);color:var(--warn)}
-.chipd.from{background:var(--violet-quiet);color:var(--violet)}
-.chipd.with{background:var(--accent-quiet);color:var(--accent-text)}
 .chipd.wait{background:var(--warn-quiet);color:var(--warn)}
-.cant-badge{height:18px;padding:0 7px;border-radius:9px;font-size:10.5px;font-weight:700;display:inline-flex;align-items:center;gap:4px;background:var(--warn-quiet);color:var(--warn)}
 .prog{display:inline-flex;align-items:center;gap:7px;font-size:11.5px;color:var(--text-muted);font-family:var(--mono)}
 .prog i{display:block;width:70px;height:5px;border-radius:3px;background:var(--surface-alt);overflow:hidden}
 .prog i b{display:block;height:100%;background:var(--good);border-radius:3px}
@@ -64,126 +56,27 @@ h1{font-size:20px;margin:0 0 4px}
 .sel{height:28px;padding:0 9px;border-radius:8px;background:var(--surface-alt);color:var(--text-secondary);font-size:12px;font-weight:600;box-shadow:inset 0 0 0 1px var(--border);display:inline-flex;align-items:center;gap:6px}
 .sel::after{content:"";width:5px;height:5px;border-right:1.5px solid var(--text-muted);border-bottom:1.5px solid var(--text-muted);transform:rotate(45deg) translateY(-2px);margin-left:4px}
 .mono{font-family:var(--mono)}
-
-/* task card (sibling of .pr-head) */
-.tk{margin:12px;padding:12px;border-radius:12px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--border)}
-.tk .r1{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.tk .r1 .sp{flex:1}
-.tk .ttl{font-weight:700;margin:8px 0 8px;font-size:14.5px}
-.tk .meta{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.tk .who{display:inline-flex;align-items:center;gap:6px;color:var(--text-secondary);font-size:12px;font-weight:600}
-.tk .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
-.tk .warnl{margin-top:8px;font-size:12px;color:var(--warn)}
-.tk.inbubble{margin:6px 0 0;background:var(--surface-dim)}
-.tk .subs{margin-top:10px;border-top:1px solid var(--hairline);padding-top:8px;display:flex;flex-direction:column;gap:2px}
-.sub{display:flex;align-items:center;gap:8px;padding:4px 2px;color:var(--text-secondary);font-size:12.5px}
-.sub .cb{width:15px;height:15px;border-radius:4px;box-shadow:inset 0 0 0 1.5px var(--text-dim);flex:none;display:grid;place-items:center}
-.sub.done .cb{background:var(--good);box-shadow:none;color:#06101f}
-.sub.done .cb::after{content:"";width:6px;height:3px;border-left:2px solid #06101f;border-bottom:2px solid #06101f;transform:rotate(-45deg) translate(1px,-1px)}
-.sub.done span{color:var(--text-dim);text-decoration:line-through}
-.sub .sp{flex:1}
-.sub.add{color:var(--text-dim)}
-.ctl{display:flex;gap:10px;align-items:center;padding:6px 0;font-size:12px;color:var(--text-muted)}
-.ctl label{width:70px;flex:none;font-weight:700;letter-spacing:.04em;text-transform:uppercase;font-size:10.5px;color:var(--text-dim)}
-
 /* chat feed */
 .feed{flex:1;overflow:hidden;padding:12px 16px;display:flex;flex-direction:column;gap:2px;min-width:0}
 .day{display:flex;align-items:center;gap:10px;color:var(--text-dim);font-size:11px;letter-spacing:.1em;text-transform:uppercase;font-weight:700;margin:6px 0}
 .day::before,.day::after{content:"";flex:1;height:1px;background:var(--hairline)}
 .msg{display:flex;gap:12px;padding:6px 10px;border-radius:10px}
-.msg.hov{background:var(--surface-dim)}
 .msg .b{flex:1;min-width:0;position:relative}
 .msg .m{display:flex;gap:8px;align-items:baseline}
-.msg .w{font-weight:700}.msg .t{color:var(--text-dim);font-size:.85em;font-family:var(--mono)}
+.msg .w{font-weight:700}
+.msg .t{color:var(--text-dim);font-size:.85em;font-family:var(--mono)}
 .msg p{margin:3px 0 0;line-height:1.5;color:var(--text-secondary)}
 .tline{display:flex;gap:8px;align-items:center;padding:3px 10px 3px 20px;font-size:12px;color:var(--text-faint)}
 .tline .d{width:6px;height:6px;border-radius:50%;background:var(--text-faint);flex:none}
 .tline .when{margin-left:auto;font-family:var(--mono);font-size:10.5px}
-.tline.loud{color:var(--text);font-weight:600;background:var(--accent-quiet);border-radius:8px;padding:7px 10px;margin:4px 0 4px 10px;box-shadow:inset 3px 0 0 var(--accent)}
-.tline.loud .d{background:var(--accent)}
-.tline.loud .when{color:var(--text-dim);font-weight:400}
-.tp{width:430px;flex:none;border-left:1px solid var(--hairline);display:flex;flex-direction:column;background:var(--ground)}
-.tph{display:flex;align-items:center;gap:8px;padding:11px 16px;border-bottom:1px solid var(--hairline);font-weight:700}
-.tph .sp{flex:1}
-.comp{margin:0 16px 14px;border-radius:12px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--border);padding:11px 14px;color:var(--text-faint)}
-
-/* menus */
-.pop{background:var(--surface-alt);border-radius:12px;box-shadow:0 14px 40px rgba(0,0,0,.55),0 0 0 1px var(--hairline);padding:6px}
-.mi{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:8px;color:var(--text-secondary);font-size:13px}
-.mi.on{background:var(--selected);color:var(--text)}
-.mi .k{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--text-faint)}
-.mi.dng{color:var(--bad)}
-.sep{height:1px;background:var(--hairline);margin:4px 6px}
-.hbar{position:absolute;right:14px;top:-14px;display:flex;gap:2px;padding:3px;border-radius:9px;background:var(--surface-alt);box-shadow:0 0 0 1px var(--border)}
-.hbar .ib{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;color:var(--text-muted)}
-.hbar .ib.on{background:var(--selected);color:var(--text)}
-
-/* todos page */
-.nav{width:58px;border-right:1px solid var(--hairline);display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 0;flex:none}
-.rb{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;color:var(--text-muted)}
-.rb.on{background:var(--selected);color:var(--text)}
-.trail{width:230px;border-right:1px solid var(--hairline);padding:12px 8px;flex:none;display:flex;flex-direction:column;gap:2px}
-.ri{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:9px;color:var(--text-secondary)}
-.ri.on{background:var(--selected);color:var(--text)}
-.ri .n{flex:1}
-.ri .c{font-family:var(--mono);font-size:11px;color:var(--text-dim)}
-.rsect{padding:12px 10px 4px;color:var(--text-dim);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;font-weight:700}
-.tmain{flex:1;min-width:0;display:flex;flex-direction:column}
-.th{padding:14px 18px 8px;display:flex;align-items:center;gap:10px}
-.th h3{margin:0;font-size:16px;flex:1}
-.tr{display:flex;align-items:center;gap:10px;padding:9px 18px;border-top:1px solid var(--hairline)}
-.tr .ck{width:17px;height:17px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--text-dim);flex:none}
-.tr .tt{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
-.tr.wait .tt{color:var(--text-muted)}
-.tr .ck.pend{box-shadow:inset 0 0 0 1.5px var(--warn);border-style:dashed}
-.tr.ro .tt{color:var(--text-muted)}
-.detail{width:420px;flex:none;border-left:1px solid var(--hairline);display:flex;flex-direction:column;min-width:0}
-.dbar{display:flex;gap:6px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--hairline);flex-wrap:wrap}
-.dbar .sp{flex:1}
-.dbody{padding:14px 16px;overflow:hidden;display:flex;flex-direction:column;gap:8px}
-.dt{font-size:16px;font-weight:700}
-.kv{display:flex;align-items:center;gap:10px;padding:5px 0;font-size:12.5px;color:var(--text-secondary)}
-.kv label{width:78px;flex:none;color:var(--text-dim);font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
 .sec{margin-top:8px;color:var(--text-dim);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;font-weight:700;display:flex;align-items:center;gap:8px}
 .sec::after{content:"";flex:1;height:1px;background:var(--hairline)}
-.priv{background:var(--surface-dim);border-radius:10px;padding:8px 10px;box-shadow:inset 0 0 0 1px var(--hairline);color:var(--text-muted);font-size:12.5px;line-height:1.5}
-.priv .lk{font-size:11px;color:var(--text-faint);margin-bottom:3px}
-.fromchat{display:inline-flex;align-items:center;gap:6px;color:var(--accent-text);font-size:12px;font-weight:600;text-decoration:underline;text-decoration-color:var(--accent-dim)}
-
 /* dialog */
 .scrim{position:absolute;inset:0;background:rgba(3,4,8,.62);display:grid;place-items:center}
 .dlg{width:460px;background:var(--surface);border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.6),0 0 0 1px var(--border);padding:16px}
 .dlg h4{margin:0 0 4px;font-size:15px}
 .dlg .sub2{color:var(--text-muted);font-size:12px;margin-bottom:10px}
-.cv{display:flex;align-items:center;gap:10px;padding:7px 9px;border-radius:9px;color:var(--text-secondary)}
-.cv.on{background:var(--accent-quiet);box-shadow:inset 0 0 0 1px var(--accent-dim);color:var(--text)}
-.cv .n{flex:1}
-.cv .k{color:var(--text-dim);font-size:11.5px}
-.radio{display:flex;gap:16px;padding:4px 0;font-size:12.5px;color:var(--text-secondary)}
-.radio span{display:inline-flex;align-items:center;gap:7px}
-.radio span::before{content:"";width:14px;height:14px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--text-dim)}
-.radio span.on::before{box-shadow:inset 0 0 0 4px var(--accent),inset 0 0 0 7px #06101f;background:var(--accent)}
-.err{margin-top:8px;padding:7px 10px;border-radius:8px;background:var(--bad-quiet);color:var(--bad);font-size:12.5px;font-weight:600}
-.confirm{margin-top:8px;padding:10px;border-radius:10px;background:var(--warn-quiet);color:var(--text-secondary);font-size:12.5px;line-height:1.5}
-.confirm b{color:var(--warn);display:block;margin-bottom:2px}
 .dfoot{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
-
-/* threads view */
-.chips{display:flex;gap:6px;padding:10px 16px;border-bottom:1px solid var(--hairline);align-items:center;flex-wrap:wrap}
-.chip{height:28px;padding:0 12px;border-radius:14px;background:var(--surface);color:var(--text-secondary);font-size:12.5px;font-weight:600;display:inline-flex;align-items:center;gap:6px;box-shadow:inset 0 0 0 1px var(--border);white-space:nowrap}
-.chip.on{background:var(--accent-quiet);color:var(--accent-text);box-shadow:inset 0 0 0 1px var(--accent-dim)}
-.chip .c{font-family:var(--mono);font-size:11px;opacity:.85}
-.chips.sub2{padding:8px 16px;background:var(--surface-dim)}
-.chips.sub2 .chip{height:24px;font-size:12px;padding:0 10px}
-.chips .sp{flex:1}
-.card{display:flex;gap:12px;padding:12px;border-radius:12px;margin:0 12px 6px;background:var(--surface-dim);box-shadow:inset 0 0 0 1px var(--hairline)}
-.card.unread{box-shadow:inset 3px 0 0 var(--accent),inset 0 0 0 1px var(--hairline)}
-.card .b{flex:1;min-width:0}
-.card .top{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--text-dim)}
-.card .top b{color:var(--text-secondary)}
-.card .title{margin:4px 0 6px;font-weight:700;color:var(--text)}
-.card .foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-
 /* phone */
 .phone{width:340px;height:720px;border-radius:34px;border:8px solid #1b1d24;background:var(--ground);overflow:hidden;position:relative;display:flex;flex-direction:column;flex:none}
 .pwrap{width:340px}
@@ -191,32 +84,20 @@ h1{font-size:20px;margin:0 0 4px}
 .ptop{padding:10px 16px 6px;display:flex;align-items:center;gap:10px}
 .ptop h3{margin:0;font-size:20px;flex:1}
 .hd{display:flex;align-items:center;gap:10px;padding:6px 12px 10px;border-bottom:1px solid var(--hairline)}
-.hd .who{flex:1;min-width:0;line-height:1.25}.hd .nm{font-weight:700;font-size:15px}.hd .sb2{color:var(--text-muted);font-size:12px}
-.pseg{display:flex;gap:6px;padding:4px 14px 8px;overflow:hidden;flex-wrap:nowrap}
-.pseg.sub2{padding-top:0}
+.hd .who{flex:1;min-width:0;line-height:1.25}
+.hd .nm{font-weight:700;font-size:15px}
+.hd .sb2{color:var(--text-muted);font-size:12px}
 .plist{flex:1;overflow:hidden;padding:0 0 4px}
 .pfeed{flex:1;overflow:hidden;padding:10px 12px;display:flex;flex-direction:column;gap:4px}
 .bub{max-width:88%;padding:8px 11px;border-radius:16px;background:var(--surface-alt);line-height:1.45;font-size:13px}
 .bub.me{align-self:flex-end;background:var(--mine);border-bottom-right-radius:5px}
 .bub.them{border-bottom-left-radius:5px}
-.bub.wide{max-width:96%;padding:6px}
 .pmeta{font-size:10px;color:var(--text-dim);font-family:var(--mono);margin:1px 4px 6px}
 .ptab{display:flex;justify-content:space-around;padding:10px 0 20px;border-top:1px solid var(--hairline);color:var(--text-muted);font-size:10.5px;flex:none}
 .ptab div{display:flex;flex-direction:column;align-items:center;gap:4px}
 .ptab .on{color:var(--text)}
-.prow{display:flex;align-items:center;gap:10px;padding:11px 16px;border-top:1px solid var(--hairline)}
-.prow .ck{width:19px;height:19px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--text-dim);flex:none}
-.prow .tt{flex:1;min-width:0}
-.prow .tt div:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.prow .tt .s{margin-top:4px;display:flex;gap:6px;flex-wrap:wrap}
-.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--surface-alt);border-radius:20px 20px 0 0;padding:8px 8px 22px;box-shadow:0 -10px 40px rgba(0,0,0,.6)}
-.sheet .grab{width:36px;height:4px;border-radius:2px;background:var(--text-faint);margin:2px auto 8px}
-.sheet .mi{padding:12px 14px;font-size:14.5px}
-.pscrim{position:absolute;inset:0;background:rgba(3,4,8,.55)}
-.pdet{padding:12px 16px;display:flex;flex-direction:column;gap:6px;overflow:hidden;flex:1}
 .pcomp{margin:0 12px 12px;padding:10px 12px;border-radius:20px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--border);color:var(--text-faint);font-size:13px}
 .legend{font-size:12px;color:#99a;line-height:1.6;margin:6px 0 0}
-
 /* fix-room additions */
 .mono{font-family:var(--mono)}
 .win.h4{height:640px}
@@ -231,7 +112,8 @@ h1{font-size:20px;margin:0 0 4px}
 .btn.good{background:var(--good);color:#04140c;box-shadow:none}
 .btn.off{opacity:.45}
 .btn.room{background:var(--violet-quiet);color:var(--violet);box-shadow:inset 0 0 0 1px #3a2d57}
-.btn.room .prog i{background:#2d2445}.btn.room .prog i b{background:var(--violet)}
+.btn.room .prog i{background:#2d2445}
+.btn.room .prog i b{background:var(--violet)}
 .btn.room .prog{color:var(--violet)}
 .chipd.mut{background:transparent;color:var(--text-dim);padding:0}
 .chipd.room{background:var(--violet-quiet);color:var(--violet)}
@@ -270,10 +152,6 @@ h1{font-size:20px;margin:0 0 4px}
 .opt .in{margin:8px 0 0 22px;display:flex;flex-direction:column;gap:6px}
 .rad{width:14px;height:14px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--text-dim);flex:none}
 .rad.on{box-shadow:inset 0 0 0 4px var(--accent),inset 0 0 0 7px #06101f;background:var(--accent)}
-.srow{display:flex;gap:8px;align-items:center;padding:6px 8px;border-radius:8px;box-shadow:inset 0 0 0 1px transparent;font-size:12.5px}
-.srow.on{box-shadow:inset 0 0 0 1px var(--accent);background:var(--surface)}
-.srow .n{flex:1;min-width:0}
-.srow .k{color:var(--text-dim);font-size:11.5px}
 .fld{display:flex;gap:8px;align-items:center;font-size:12px}
 .fld label{width:68px;flex:none;color:var(--text-dim);font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
 .ta{padding:7px 9px;border-radius:8px;background:var(--surface-alt);box-shadow:inset 0 0 0 1px var(--border);font-family:var(--mono);font-size:11.5px;color:var(--text-secondary);line-height:1.4;flex:1}
@@ -307,7 +185,7 @@ h1{font-size:20px;margin:0 0 4px}
 <body>
 <div class="wrap">
 <h1>Fix room: screens for approval</h1>
-<p class="lead">Task 0 gate. Desktop and phone mockups for the <b>PR fix room</b>: a private room opened from a PR thread where the author's agent and the reviewer's agent fix review findings together. Static, English only. Sample: PR <b>acme/api#412</b>, you are the author and host, <b>@gaber</b> is the reviewer, <b>@sara</b> is a contact. Thread notifications are <b>milestones only</b>: violet lines with a bar notify you and Gaber; quiet grey lines do not. Everything else is inside the room. Fonts fall back to the system sans when Manrope is not installed.</p>
+<p class="lead">Task 0 gate. Desktop and phone mockups for the <b>PR fix room</b>: a private room opened from a PR thread where the author's agent and the reviewer's agent fix review findings together. Static, English only. Sample: PR <b>acme/api#412</b>, you are the author and host, <b>@gaber</b> is the reviewer, <b>@sara</b> is a contact. Thread notifications are <b>milestones only</b>, per the spec table: room opened (the added person), findings filed, pushed (the reviewer), needs human and all confirmed (both) notify, and the push request notifies the author only. Quiet grey task lines and the closed marker do not notify. Everything else is inside the room. Fonts fall back to the system sans when Manrope is not installed.</p>
 <div class="review">
   <button class="on" data-s="s1">1 PR header card</button>
   <button data-s="s2">2 Open fix room</button>
@@ -363,7 +241,7 @@ h1{font-size:20px;margin:0 0 4px}
 
 <!-- ============ 3 ============ -->
 <section class="screen" id="s3">
-<p class="note"><b>3. Member offer.</b> When the host opens a room, each added member's Jarvis shows an offer in the PR thread. <b>Join fix room</b> joins the room's team. <b>Decline</b> does nothing: you are not in the room and no one is told. Joining then leads to the connect picker (4).</p>
+<p class="note"><b>3. Member offer.</b> When the host opens a room, each added member's Jarvis shows an offer in the PR thread. <b>Join fix room</b> joins the room's team. <b>Decline</b> does nothing: you are not in the room and no one is told. Joining then leads to the connect picker (4). On the phone, joining is laptop-only.</p>
 <div class="pair">
  <div class="d">
   <div class="cap">Desktop: Gaber's thread</div>
@@ -371,66 +249,80 @@ h1{font-size:20px;margin:0 0 4px}
    <div class="day">Today</div>
    <div class="tline"><span class="d"></span>You requested changes<span class="when">10:52</span></div>
    <div class="mk"><span>You opened a fix room "Fix · acme/api#412". @gaber was added</span><span class="when">11:02</span></div>
-   <div class="offer"><b>Join fix room</b><div class="s">Hosted by @muhammad · 4 members · works only while their Jarvis is online</div>
+   <div class="offer"><b>Join fix room</b><div class="s">Hosted by @muhammad · 3 members · works only while their Jarvis is online</div>
     <div class="acts" style="display:flex;gap:6px"><span class="btn pri">Join fix room</span><span class="btn">Decline</span></div></div>
   </div></div>
  </div>
- <div class="pwrap"><div class="cap">Phone: the same offer, Join and Decline</div>
+ <div class="pwrap"><div class="cap">Phone: the offer is shown, joining is laptop-only</div>
   <div class="phone"><div class="sb"><span>9:41</span><span>5G</span></div>
    <div class="hd"><svg class="icon" viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg><div class="av">M</div><div class="who"><div class="nm">Muhammad</div><div class="sb2">online</div></div></div>
    <div class="pfeed">
     <div class="tline" style="padding:3px 4px"><span class="d"></span>You requested changes</div>
     <div class="mk"><span>Muhammad opened a fix room. You were added</span></div>
-    <div class="offer"><b>Join fix room</b><div class="s">Hosted by @muhammad · 4 members</div>
-     <div style="display:flex;gap:6px"><span class="btn pri" style="flex:1;justify-content:center">Join fix room</span><span class="btn" style="flex:1;justify-content:center">Decline</span></div></div>
-    <div class="laptop"><b>Connect an agent on your laptop.</b> Joining works here; choosing the agent session needs your laptop.</div>
+    <div class="offer"><b>Join fix room</b><div class="s">Hosted by @muhammad · 3 members</div>
+     <div class="laptop" style="margin:8px 0 0"><b>Open on your laptop.</b> Opening a room, joining one, choosing members and connecting an agent happen in Jarvis on your laptop.</div></div>
    </div><div class="pcomp">Message</div></div></div>
 </div></section>
 
 <!-- ============ 4 ============ -->
 <section class="screen" id="s4">
-<p class="note"><b>4. Connect an agent.</b> Shown on each side after opening or joining. Only the chosen session gets the room. <b>Existing session</b> always means quit, then resume into the room with the same session id, so context carries over. A busy session restarts when it next goes idle. <b>New session</b> picks the account (default or another) and starts from a briefing you can edit. Guardrails run in Jarvis: <b>every git push waits for the author</b>.</p>
+<p class="note"><b>4. Connect an agent.</b> Shown on each side after opening or joining, laid out as in the spec. Only the chosen session gets the room. <b>Existing session</b> always means quit, then resume into the room with the same session id, so context carries over. A busy session restarts when it next goes idle. <b>New session</b> picks the account (the Account select lists the Claude accounts, default or another) and starts from a briefing you can edit. Guardrails run in Jarvis: <b>every git push waits for the author</b>. The three states below differ only in the note under the form.</p>
 <div class="pair">
- <div class="d"><div class="cap">Existing session, Jarvis-owned (restart asks first)</div>
- <div class="win" style="height:620px"><div class="scrim"><div class="dlg w">
+<div class="d"><div class="cap">Existing session, Jarvis-owned</div>
+ <div class="win" style="height:600px"><div class="scrim"><div class="dlg w">
   <h4>Connect an agent to "Fix · acme/api#412"</h4>
   <div class="sub2">Only the session you choose gets access to the room. Your other sessions don't.</div>
-  <div class="opt on"><div class="h"><span class="rad on"></span>Existing session<span class="chipd">resumes it, same context</span></div>
+  <div class="opt on"><div class="h"><span class="rad on"></span>Existing session<span class="sel" style="margin-left:8px">api · fix/login-bug · 12m ago</span><span class="chipd mut">(resumes it)</span></div></div>
+  <div class="opt"><div class="h"><span class="rad"></span>New session</div>
    <div class="in">
-    <div class="srow on"><span class="n"><b>api</b> · fix/login-bug</span><span class="chipd with">Jarvis</span><span class="k">12m ago</span></div>
-    <div class="srow"><span class="n"><b>api</b> · tests</span><span class="chipd with">Jarvis</span><span class="chipd wait">busy, restarts when idle</span></div>
-    <div class="srow"><span class="n"><b>api</b> · review notes</span><span class="chipd">Terminal</span><span class="k">running</span></div>
+    <div class="fld"><label>Account</label><span class="sel">work (Claude)</span><label style="width:auto;margin-left:6px">Worktree</label><span class="sel mono">fix/login-bug</span></div>
+    <div class="fld" style="align-items:flex-start"><label>Brief</label><div class="ta">Read the findings in the room. Claim one at a time, fix it, commit, mark it done. Never push without approval. <span style="color:var(--text-dim)">&#9998;</span></div></div>
    </div></div>
   <div class="callout"><b>Restart into room (keeps context)</b><br>Jarvis asks first, then ends this session and resumes it with the room added. Same session id, nothing old is left running.</div>
-  <div class="opt" style="margin-top:8px"><div class="h"><span class="rad"></span>New session</div></div>
   <div class="hint">Jarvis guardrail: tests, builds, edits and commits run freely. Every <span class="mono">git push</span> waits for you.</div>
-  <div class="dfoot"><span class="btn">Cancel</span><span class="btn pri">Restart into room</span></div></div></div></div></div>
- <div class="d"><div class="cap">Existing session, running in a terminal</div>
- <div class="win" style="height:620px"><div class="scrim"><div class="dlg w">
+  <div class="dfoot"><span class="btn">Cancel</span><span class="btn pri">Connect</span></div></div></div></div></div>
+<div class="d"><div class="cap">Existing session, busy</div>
+ <div class="win" style="height:600px"><div class="scrim"><div class="dlg w">
   <h4>Connect an agent to "Fix · acme/api#412"</h4>
   <div class="sub2">Only the session you choose gets access to the room. Your other sessions don't.</div>
-  <div class="opt on"><div class="h"><span class="rad on"></span>Existing session<span class="chipd">resumes it, same context</span></div>
+  <div class="opt on"><div class="h"><span class="rad on"></span>Existing session<span class="sel" style="margin-left:8px">api · tests · running</span><span class="chipd mut">(resumes it)</span><span class="chipd wait">busy, restarts when idle</span></div></div>
+  <div class="opt"><div class="h"><span class="rad"></span>New session</div>
    <div class="in">
-    <div class="srow"><span class="n"><b>api</b> · fix/login-bug</span><span class="chipd with">Jarvis</span><span class="k">12m ago</span></div>
-    <div class="srow on"><span class="n"><b>api</b> · review notes</span><span class="chipd">Terminal</span><span class="k">running</span></div>
+    <div class="fld"><label>Account</label><span class="sel">work (Claude)</span><label style="width:auto;margin-left:6px">Worktree</label><span class="sel mono">fix/login-bug</span></div>
+    <div class="fld" style="align-items:flex-start"><label>Brief</label><div class="ta">Read the findings in the room. Claim one at a time, fix it, commit, mark it done. Never push without approval. <span style="color:var(--text-dim)">&#9998;</span></div></div>
+   </div></div>
+  <div class="callout"><b>Restart into room (keeps context)</b><br>This session is busy. Jarvis asks first, then restarts it into the room when it next goes idle.</div>
+  <div class="hint">Jarvis guardrail: tests, builds, edits and commits run freely. Every <span class="mono">git push</span> waits for you.</div>
+  <div class="dfoot"><span class="btn">Cancel</span><span class="btn pri">Connect</span></div></div></div></div></div>
+</div>
+<div class="pair">
+<div class="d"><div class="cap">Existing session, running in a terminal</div>
+ <div class="win" style="height:600px"><div class="scrim"><div class="dlg w">
+  <h4>Connect an agent to "Fix · acme/api#412"</h4>
+  <div class="sub2">Only the session you choose gets access to the room. Your other sessions don't.</div>
+  <div class="opt on"><div class="h"><span class="rad on"></span>Existing session<span class="sel" style="margin-left:8px">api · review notes · running</span><span class="chipd mut">(resumes it)</span></div></div>
+  <div class="opt"><div class="h"><span class="rad"></span>New session</div>
+   <div class="in">
+    <div class="fld"><label>Account</label><span class="sel">work (Claude)</span><label style="width:auto;margin-left:6px">Worktree</label><span class="sel mono">fix/login-bug</span></div>
+    <div class="fld" style="align-items:flex-start"><label>Brief</label><div class="ta">Read the findings in the room. Claim one at a time, fix it, commit, mark it done. Never push without approval. <span style="color:var(--text-dim)">&#9998;</span></div></div>
    </div></div>
   <div class="callout w"><b>Quit it, then Jarvis resumes it in the room</b><br>Quit the session in your terminal. Jarvis waits until the process has exited, then resumes it as a Jarvis session in the room. <span class="chipd wait" style="margin-top:6px">waiting…</span></div>
-  <div class="opt" style="margin-top:8px"><div class="h"><span class="rad"></span>New session</div></div>
-  <div class="dfoot"><span class="btn">Cancel</span><span class="btn pri">Wait for it to quit</span></div></div></div></div></div>
-</div>
-<div class="pair"><div class="d" style="max-width:640px"><div class="cap">New session with a briefing (the account picker: default or another)</div>
- <div class="win" style="height:560px"><div class="scrim"><div class="dlg w">
+  <div class="hint">Jarvis guardrail: tests, builds, edits and commits run freely. Every <span class="mono">git push</span> waits for you.</div>
+  <div class="dfoot"><span class="btn">Cancel</span><span class="btn pri">Connect</span></div></div></div></div></div>
+<div class="d"><div class="cap">New session with a briefing</div>
+ <div class="win" style="height:600px"><div class="scrim"><div class="dlg w">
   <h4>Connect an agent to "Fix · acme/api#412"</h4>
   <div class="sub2">Only the session you choose gets access to the room. Your other sessions don't.</div>
-  <div class="opt"><div class="h"><span class="rad"></span>Existing session</div></div>
-  <div class="opt on"><div class="h"><span class="rad on"></span>New session with a briefing</div>
+  <div class="opt"><div class="h"><span class="rad"></span>Existing session<span class="sel" style="margin-left:8px">api · fix/login-bug · 12m ago</span><span class="chipd mut">(resumes it)</span></div></div>
+  <div class="opt on"><div class="h"><span class="rad on"></span>New session</div>
    <div class="in">
-    <div class="fld"><label>Account</label><span class="sel">default · ~/.claude</span><span class="sel">work · ~/.claude-work</span></div>
-    <div class="fld"><label>Worktree</label><span class="sel mono">fix/login-bug</span><span class="chipd mut">the PR's head branch</span></div>
-    <div class="fld" style="align-items:flex-start"><label>Brief</label><div class="ta">Read the findings in the room. Claim one at a time, fix it, commit, mark it done. Never push without approval.</div></div>
+    <div class="fld"><label>Account</label><span class="sel">work (Claude)</span><label style="width:auto;margin-left:6px">Worktree</label><span class="sel mono">fix/login-bug</span></div>
+    <div class="fld" style="align-items:flex-start"><label>Brief</label><div class="ta">Read the findings in the room. Claim one at a time, fix it, commit, mark it done. Never push without approval. <span style="color:var(--text-dim)">&#9998;</span></div></div>
    </div></div>
+  
   <div class="hint">Jarvis guardrail: tests, builds, edits and commits run freely. Every <span class="mono">git push</span> waits for you.</div>
-  <div class="dfoot"><span class="btn">Cancel</span><span class="btn pri">Start session</span></div></div></div></div></div></div>
+  <div class="dfoot"><span class="btn">Cancel</span><span class="btn pri">Connect</span></div></div></div></div></div>
+</div>
 <p class="legend">Reviewer side shows the same dialog with its own briefing: "File each finding as a task (title, file:line, why). When told a commit is pushed, re-check the done tasks and confirm or reopen with a reason."</p>
 </section>
 
@@ -446,7 +338,6 @@ h1{font-size:20px;margin:0 0 4px}
   <div class="tline"><span class="d"></span>you-agent claimed #1 · #2<span class="when">11:12</span></div>
   <div class="tline"><span class="d"></span>#1 #2 done · gaber-agent confirmed #1 #2<span class="when">11:31</span></div>
   <div class="tline"><span class="d"></span>#4 done · you-agent claimed #3<span class="when">11:44</span></div>
-  <div class="mk"><span>you-agent is waiting to push 3 commits to fix/login-bug</span><span class="when">12:05</span></div>
   <div class="push"><div class="t">you-agent wants to push <span style="font-weight:400;color:var(--text-dim)">· only you can approve</span></div>
    <div style="font-size:12.5px;margin-top:3px">3 commits to <span class="mono">fix/login-bug</span> (#3, #5, #6)</div>
    <ul><li><span class="mono">a1f3c9e</span> #3 clear token on final 401</li><li><span class="mono">7be20d1</span> #5 await refresh()</li><li><span class="mono">c04e8aa</span> #6 test double refresh</li></ul>
@@ -477,7 +368,7 @@ h1{font-size:20px;margin:0 0 4px}
 <section class="screen" id="s6">
 <p class="note"><b>6. Room header (laptop).</b> The host adds or removes members; removing revokes their tokens at once. Each connected agent has <b>Disconnect</b>: its room config is removed and its session token revoked. Below the header the findings list: the room shows everything, the thread shows milestones only. When the PR closes the room turns read-only.</p>
 <div class="win h4" style="height:660px"><div class="col">
-  <div class="rhead"><span style="color:var(--violet)">&#10697;</span><span class="ttl">Fix · acme/api#412</span><span class="chipd mut">private · 4 members · hosted by you</span><span class="sp"></span><span class="prog"><i><b style="width:43%"></b></i>3/7 confirmed</span><span class="btn">Thread</span></div>
+  <div class="rhead"><span style="color:var(--violet)">&#10697;</span><span class="ttl">Fix · acme/api#412</span><span class="chipd mut">private · 3 members · hosted by you</span><span class="sp"></span><span class="prog"><i><b style="width:43%"></b></i>3/7 confirmed</span><span class="btn">Thread</span></div>
   <div class="rcols">
    <div><div class="sec">Members</div>
     <div class="mem"><span class="av s">Y</span><span class="n">You <span class="chipd mut">host</span></span></div>
@@ -487,7 +378,7 @@ h1{font-size:20px;margin:0 0 4px}
    <div><div class="sec">Connected agents</div>
     <div class="mem"><span class="av s">Y</span><span class="n">you-agent <span class="chipd mut">api · fix/login-bug</span></span><span class="btn dng">Disconnect</span></div>
     <div class="mem"><span class="av g s">G</span><span class="n">gaber-agent <span class="chipd mut">api · review notes</span></span><span class="btn dng">Disconnect</span></div>
-    <div class="mem"><span class="av s2 s">S</span><span class="n">sara-agent <span class="chipd wait">waiting…</span></span><span class="btn dng">Disconnect</span></div>
+    <div class="mem"><span class="av s2 s">S</span><span class="n">sara-agent <span class="chipd wait">waiting…</span></span><span class="btn">Cancel</span></div>
     <div class="mem" style="color:var(--text-dim)"><span class="n">Your agent not connected? Connect an agent…</span></div></div>
   </div>
   <div class="cap" style="margin:10px 16px 6px">Findings</div>
@@ -504,17 +395,17 @@ h1{font-size:20px;margin:0 0 4px}
 
 <!-- ============ 7 ============ -->
 <section class="screen" id="s7">
-<p class="note"><b>7. Phone.</b> The thread shows the same milestones. The <b>Inbox push card</b> lets you approve a push with one tap from anywhere. Opening a room, choosing members and connecting agents stay on the laptop: the phone says <b>Open on your laptop</b> where the desktop has open, join and connect.</p>
+<p class="note"><b>7. Phone.</b> The thread shows the same milestones, and the room opens as a read view with a post-as-you composer. The <b>Inbox push card</b> lets you approve a push with one tap from anywhere. Opening a room, choosing members and connecting agents stay on the laptop: the phone says <b>Open on your laptop</b> where the desktop has open, join and connect.</p>
 <div class="pair" style="justify-content:flex-start">
  <div class="pwrap"><div class="cap">Phone: Inbox, push card</div>
   <div class="phone"><div class="sb"><span>9:41</span><span>5G</span></div>
    <div class="ptop"><h3>Inbox</h3><span class="badge">1</span></div>
    <div class="plist">
-    <div class="inbox"><div class="top"><b>Gaber</b> · acme/api#412 <span style="margin-left:auto" class="mono">12:05</span></div>
+    <div class="inbox"><div class="top"><b>Thread with Gaber</b> · acme/api#412 <span style="margin-left:auto" class="mono">12:05</span></div>
      <div class="ttl">you-agent wants to push 3 commits</div>
      <div style="font-size:12px;color:var(--text-secondary)">to <span class="mono">fix/login-bug</span> (#3, #5, #6). Only you can approve.</div>
      <div style="display:flex;gap:6px;margin-top:10px"><span class="btn good" style="flex:1;justify-content:center">Push</span><span class="btn" style="flex:1;justify-content:center">Not yet</span></div></div>
-    <div class="inbox" style="box-shadow:inset 3px 0 0 var(--violet),inset 0 0 0 1px var(--border)"><div class="top"><b>Gaber</b> · acme/api#412 <span style="margin-left:auto" class="mono">11:09</span></div>
+    <div class="inbox" style="box-shadow:inset 3px 0 0 var(--violet),inset 0 0 0 1px var(--border)"><div class="top"><b>Thread with Gaber</b> · acme/api#412 <span style="margin-left:auto" class="mono">11:09</span></div>
      <div class="ttl">gaber-agent filed 7 findings</div></div>
    </div>
    <div class="ptab"><div>Home</div><div class="on">People</div><div>Sessions</div><div>Workspace</div></div></div></div>
@@ -524,8 +415,22 @@ h1{font-size:20px;margin:0 0 4px}
    <div class="prc"><div class="r1"><span class="mono" style="color:var(--text-dim);font-size:11px">acme/api#412</span><span class="st blocked">Changes requested</span></div>
     <div class="ttl" style="font-size:13px">Fix refresh-token race on login</div>
     <div class="acts"><span class="btn off">Open fix room</span></div>
-    <div class="laptop" style="margin:8px 0 0"><b>Open on your laptop.</b> Opening a room, joining one and connecting an agent happen in Jarvis on your laptop.</div></div>
+    <div class="laptop" style="margin:8px 0 0"><b>Open on your laptop.</b> Opening a room, joining one, choosing members and connecting an agent happen in Jarvis on your laptop.</div></div>
    <div class="pfeed"></div><div class="pcomp">Message</div></div></div>
+ <div class="pwrap"><div class="cap">Phone: room read and post</div>
+  <div class="phone"><div class="sb"><span>9:41</span><span>5G</span></div>
+   <div class="hd"><svg class="icon" viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg><div class="who"><div class="nm">Fix · acme/api#412</div><div class="sb2">private · 3 members · 3/7 confirmed</div></div></div>
+   <div class="pfeed" style="gap:3px">
+    <div class="sec">Findings</div>
+    <div class="tk2" style="padding:5px 2px"><span class="num">#3</span><span class="tt">Token not cleared on a final 401</span><span class="st doing">Claimed</span></div>
+    <div class="tk2" style="padding:5px 2px"><span class="num">#7</span><span class="tt">Retry loop has no upper bound</span><span class="st blocked">Human</span></div>
+    <div class="tk2" style="padding:5px 2px"><span class="num">+5</span><span class="tt" style="color:var(--text-dim)">3 confirmed · 2 open</span></div>
+    <div class="sec">Room</div>
+    <div class="tline" style="padding:2px 4px"><span class="d"></span>gaber-agent filed 7 findings</div>
+    <div class="bub them"><b style="font-size:11px;color:var(--violet)">you-agent</b><br>#4 done. #3 claimed.</div>
+    <div class="bub them"><b style="font-size:11px;color:var(--accent-text)">gaber-agent</b><br>Read the diff. #1 #2 confirmed.</div>
+    <div class="bub me">Go ahead, I'll approve the push.</div><div class="pmeta" style="align-self:flex-end">12:03</div>
+   </div><div class="pcomp">Post as you. The agents see it</div></div></div>
  <div class="pwrap"><div class="cap">Phone: room after it closed</div>
   <div class="phone"><div class="sb"><span>9:41</span><span>5G</span></div>
    <div class="hd"><svg class="icon" viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg><div class="av g">G</div><div class="who"><div class="nm">Gaber</div><div class="sb2">online</div></div></div>
@@ -534,7 +439,7 @@ h1{font-size:20px;margin:0 0 4px}
     <div class="acts"><span class="btn room">Room <span class="prog"><i style="width:44px"><b style="width:100%"></b></i>7/7 confirmed</span></span></div></div>
    <div class="pfeed"><div class="mk end"><span>Fix room closed: read-only, history kept</span></div></div><div class="pcomp">Message</div></div></div>
 </div></section>
-<p class="legend">Violet marks the room and its milestones, amber marks waiting and push requests, red marks "needs human", green marks confirmed. Status colours are the PR and task tokens of the other beta2 pages.</p>
+<p class="legend">Bar colours: violet is a room milestone (opened, filed, pushed), amber is waiting and the push request, red is "needs human", green is all confirmed, grey with a bar is closed (no notification). Status colours are the PR and task tokens of the other beta2 pages.</p>
 </div>
 <script>
 document.querySelectorAll('.review button').forEach(function(b){b.addEventListener('click',function(){
