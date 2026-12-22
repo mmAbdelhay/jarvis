@@ -125,7 +125,7 @@ describe("thread read state (schema v16)", () => {
     expect(s.unreadCount(CONV, "alice")).toBe(0);
     s.close();
     const again = new DatabaseSync(path);
-    expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 19 });
+    expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 20 });
     again.close();
     // Opening it again must not mark anything read.
     const third = createSqliteCollabStore(path);
@@ -178,12 +178,12 @@ describe("thread read state (schema v16)", () => {
     first.putChatMessage(msg());
     first.close();
     const raw = new DatabaseSync(path);
-    raw.exec("DROP TABLE thread_reads; PRAGMA user_version = 20;");
+    raw.exec("DROP TABLE thread_reads; PRAGMA user_version = 21;");
     raw.close();
     const s = createSqliteCollabStore(path);
     s.close();
     const check = new DatabaseSync(path);
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 20 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 21 });
     expect(
       check.prepare("SELECT name FROM sqlite_master WHERE name = 'thread_reads'").get(),
     ).toBeUndefined();

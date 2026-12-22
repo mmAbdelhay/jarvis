@@ -69,7 +69,7 @@ describe("quiet chat messages (schema v19)", () => {
     expect(got?.quiet).toBeUndefined();
     expect(s.unreadCount(CONV, "alice")).toBe(1);
     const check = new DatabaseSync(path);
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 19 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 20 });
     expect(
       (check.prepare("SELECT quiet FROM messages WHERE id = ?").get(ROOT) as { quiet: number })
         .quiet,
