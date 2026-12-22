@@ -22,7 +22,12 @@ describe("serializeScan / parseScan round trip", () => {
   it("parses back exactly the external rows it serialized", () => {
     const rows = [
       externalSession({ id: "ext-1" }),
-      externalSession({ id: "ext-2", transcriptPath: "/home/u/.claude/t.jsonl", pid: undefined }),
+      externalSession({
+        id: "ext-2",
+        transcriptPath: "/home/u/.claude/t.jsonl",
+        transcriptBy: "pid",
+        pid: undefined,
+      }),
     ];
 
     expect(parseScan(serializeScan(rows))).toEqual(rows.map((r) => ({ ...r })));

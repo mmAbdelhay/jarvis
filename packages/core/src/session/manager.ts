@@ -54,15 +54,18 @@ const defaultSchedule: Schedule = (fn, ms) => {
   return () => clearTimeout(timer);
 };
 
-/** A resumed session that exits within this long without ever drawing its
- *  input box failed to resume — the CLI said why and left. */
+/** A resumed session that exits non-zero, or prints the CLI's "no
+ *  conversation found", within this long failed to resume. */
 const RESUME_WINDOW_MS = 10_000;
 
 /** Enough of a resumed session's output to quote its first line. */
 const RESUME_CAPTURE_CHARS = 4096;
 
-/** Claude Code's input box: a bordered line holding the `>` prompt. */
-const INPUT_BOX = /[│┃]\s*[>❯]/;
+/** What the CLI prints when the id names no conversation. */
+const NO_CONVERSATION = /no conversation found/i;
+
+/** Carried between chunks so a message split across two is still seen. */
+const RESUME_CARRY_CHARS = 80;
 
 export class SessionManager {
   readonly #spawn: Spawner;
@@ -92,23 +95,33 @@ export class SessionManager {
   // session that dies during startup never has its task typed into nothing.
   readonly #pendingTasks = new Map<string, { text: string; cancel: () => void }>();
   readonly #schedule: Schedule;
-  // Sessions started with `resume`, until they have drawn their input box or
-  // outlived RESUME_WINDOW_MS — what #onExit needs to tell "could not resume"
-  // from an ordinary exit. `text` is this run's output only.
-  readonly #resuming = new Map<string, { startedAt: number; text: string; sawBox: boolean }>();
+  // Sessions started with `resume`: what #onExit needs to tell "could not
+  // resume" from an ordinary exit. `head` is the start of this run's output
+  // (to quote), `carry` the tail of the last chunk, `notFoundLine` the line
+  // that said no conversation was found.
+  readonly #resuming = new Map<
+    string,
+    { startedAt: number; head: string; carry: string; notFoundLine?: string }
+  >();
+  readonly #now: () => number;
 
   // `store` is optional so every existing `new SessionManager(spawner)`
   // call site (production and test) keeps working unchanged; passing one
   // wires session history persistence with no polling — every state
   // transition already flows through #persist below.
-  constructor(spawn: Spawner, store?: SessionStore, options?: { schedule?: Schedule }) {
+  constructor(
+    spawn: Spawner,
+    store?: SessionStore,
+    options?: { schedule?: Schedule; now?: () => number },
+  ) {
     this.#spawn = spawn;
     this.#store = store;
     this.#schedule = options?.schedule ?? defaultSchedule;
+    this.#now = options?.now ?? Date.now;
   }
 
   start(input: StartInput): Session {
-    const now = Date.now();
+    const now = this.#now();
     const id = input.session?.id ?? randomUUID();
     const resume = input.session?.resume === true;
     const previous = this.#sessions.get(id);
@@ -142,7 +155,7 @@ export class SessionManager {
       else this.#sessions.set(id, previous);
       throw error;
     }
-    if (resume) this.#resuming.set(id, { startedAt: now, text: "", sawBox: false });
+    if (resume) this.#resuming.set(id, { startedAt: now, head: "", carry: "" });
     this.#processes.set(id, handle);
     handle.onOutput((chunk) => this.#onOutput(id, chunk));
     handle.onExit((code) => this.#onExit(id, code));
@@ -357,7 +370,7 @@ export class SessionManager {
       pending.cancel();
       this.#pendingTasks.delete(id);
     }
-    const failure = this.#resumeFailure(id);
+    const failure = this.#resumeFailure(id, code);
     if (failure !== undefined) {
       // Never restarted fresh: the old conversation stays untouched on disk
       // and the user is told why it did not come back.
@@ -371,22 +384,36 @@ export class SessionManager {
 
   #watchResume(id: string, chunk: string): void {
     const resuming = this.#resuming.get(id);
-    if (resuming === undefined || resuming.sawBox) return;
-    if (resuming.text.length < RESUME_CAPTURE_CHARS) resuming.text += chunk;
-    if (INPUT_BOX.test(resuming.text.replace(ANSI_PATTERN, ""))) resuming.sawBox = true;
+    if (resuming === undefined) return;
+    if (resuming.head.length < RESUME_CAPTURE_CHARS) resuming.head += chunk;
+    const text = (resuming.carry + chunk).replace(ANSI_PATTERN, "");
+    resuming.carry = text.slice(-RESUME_CARRY_CHARS);
+    if (resuming.notFoundLine !== undefined) return;
+    const hit = NO_CONVERSATION.exec(text);
+    if (hit === null) return;
+    const lineStart = Math.max(
+      text.lastIndexOf("\n", hit.index),
+      text.lastIndexOf("\r", hit.index),
+    );
+    const rest = text.slice(lineStart + 1);
+    resuming.notFoundLine = rest.split(/\r\n|\r|\n/)[0]?.trim() ?? hit[0];
   }
 
-  /** "Could not resume: …" when a resumed session exited early without ever
-   *  drawing its input box; undefined for any ordinary exit. */
-  #resumeFailure(id: string): string | undefined {
+  /** "Could not resume: …" when a resumed session exited early with a
+   *  non-zero code or after the CLI said no conversation was found;
+   *  undefined for any other exit. */
+  #resumeFailure(id: string, code: number): string | undefined {
     const resuming = this.#resuming.get(id);
-    if (resuming === undefined || resuming.sawBox) return undefined;
-    if (Date.now() - resuming.startedAt > RESUME_WINDOW_MS) return undefined;
-    const first = resuming.text
-      .replace(ANSI_PATTERN, "")
-      .split(/\r\n|\r|\n/)
-      .map((line) => line.trim())
-      .find((line) => line !== "" && !isDecorationOnly(line));
+    if (resuming === undefined) return undefined;
+    if (this.#now() - resuming.startedAt > RESUME_WINDOW_MS) return undefined;
+    if (code === 0 && resuming.notFoundLine === undefined) return undefined;
+    const first =
+      resuming.notFoundLine ??
+      resuming.head
+        .replace(ANSI_PATTERN, "")
+        .split(/\r\n|\r|\n/)
+        .map((line) => line.trim())
+        .find((line) => line !== "" && !isDecorationOnly(line));
     return `Could not resume: ${first ?? "the session exited without output"}`;
   }
 
