@@ -8,13 +8,24 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep, win32 } from "node:path";
+import { isPushTool, type PlainPush, parsePlainPush, pushKind } from "@jarvis/core";
 import { quoteShellArg } from "@jarvis/platform";
 import { FIX_GUARD_HOOK_SCRIPT } from "./fix-guard-hook.js";
 import { GUARD_TAG, ROOM_ID } from "./rooms-api.js";
 
 export type GateDecision = { allow: true } | { allow: false; reason: string } | { pass: true };
 
-export type PushCall = { sessionId: string; command: string; tool: string; cwd: string };
+/** `plain` is set for a Bash command Jarvis can perform itself (a plain branch push). */
+export type PushCall = {
+  sessionId: string;
+  command: string;
+  tool: string;
+  cwd: string;
+  plain?: PlainPush;
+};
+
+const PLAIN_ONLY_REASON =
+  "Jarvis only pushes plain branch pushes (git push, git push <remote> <branch>). Use that form, or ask the user to publish this another way.";
 
 export type FixGuard = {
   port(): number | undefined;
@@ -43,23 +54,19 @@ const ENV_ASSIGNMENT = /^[A-Z_]+=/;
 // out) Claude Code proceeds, so push forms also need a permission rule. Spike (claude 2.1.355):
 // neither a deny nor an ask rule is overridden by a hook "allow", and with a dead hook an ask rule
 // blocks the call in -p mode (a human is prompted interactively). "ask" keeps a push approvable.
+// Spike (claude 2.1.355, allow rules): `git * push:*` does NOT match `git -C d push …` / `git -c k=v
+// push …` / `git --no-pager push …`; `git * push *` does. Both are listed; the hook (pushKind) is
+// the real check for global-option forms.
 export const PUSH_BACKSTOP_RULES = [
   "Bash(git push:*)",
   "Bash(git * push:*)",
+  "Bash(git * push *)",
   "Bash(gh pr create:*)",
   "Bash(gh pr merge:*)",
   "Bash(gh repo sync:*)",
 ];
 const EDIT_TOOLS = /^(Write|Edit|MultiEdit|NotebookEdit)$/;
 const ROOM_READ = /^mcp__fixroom-.+__(read_messages|list_tasks)$/;
-
-// Task 14 swaps these two for the real pushKind / isPushTool.
-function pushKind(command: string): "push" | undefined {
-  return /push/i.test(command) ? "push" : undefined;
-}
-function isPushTool(tool: string): boolean {
-  return /(push|merge|create_or_update_file|delete_file)/i.test(tool);
-}
 
 /** The node command the hook runs under: the same one rooms-agents uses. */
 export function defaultNodeCommand(): string[] {
@@ -113,9 +120,9 @@ export function hookSettings(
     hooks: {
       SessionStart: [{ hooks: hook }],
       PreToolUse: [{ matcher: "^(Bash|mcp__.*|Write|Edit|MultiEdit|NotebookEdit)$", hooks: hook }],
-      PostToolUse: [{ matcher: "^Bash$", hooks: hook }],
+      PostToolUse: [{ matcher: "^(Bash|mcp__.*)$", hooks: hook }],
       // A failed command (non-zero exit) reaches the hook as PostToolUseFailure, not PostToolUse.
-      PostToolUseFailure: [{ matcher: "^Bash$", hooks: hook }],
+      PostToolUseFailure: [{ matcher: "^(Bash|mcp__.*)$", hooks: hook }],
     },
   };
 }
@@ -255,11 +262,15 @@ export function createFixGuard(deps: {
       return { decision: "pass", updatedInput: { ...input, guard: GUARD_TAG } };
     }
     const command = typeof input.command === "string" ? input.command : "";
-    const isPush = tool === "Bash" ? pushKind(command) === "push" : isPushTool(tool);
-    if (!isPush) return PASS;
+    const isBash = tool === "Bash";
+    if (isBash ? pushKind(command) === "none" : !isPushTool(tool)) return PASS;
+    // Jarvis performs approved pushes itself, and only plain branch pushes: anything else that
+    // could publish (other git forms, gh, wrappers) is denied without asking the policy.
+    const plain = isBash ? parsePlainPush(command, cwd) : null;
+    if (isBash && !plain) return { decision: "deny", reason: PLAIN_ONLY_REASON };
     let d: GateDecision;
     try {
-      d = await policy({ sessionId, command, tool, cwd });
+      d = await policy({ sessionId, command, tool, cwd, ...(plain ? { plain } : {}) });
     } catch (e) {
       log(`fix-guard push policy failed: ${(e as Error).message}`);
       return { decision: "deny", reason: "Jarvis could not decide on this push" };

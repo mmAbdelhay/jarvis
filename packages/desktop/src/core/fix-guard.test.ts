@@ -134,6 +134,37 @@ describe("gate", () => {
     expect((await (await post(pre("Bash", { command: "git push" }))).json()).decision).toBe("deny");
   });
 
+  it("only plain pushes reach the policy; every other push form is denied outright", async () => {
+    const calls: unknown[] = [];
+    guard.setPushPolicy(async (c) => {
+      calls.push(c);
+      return { allow: true };
+    });
+    const dec = async (command: string) =>
+      (await (await post(pre("Bash", { command }, { cwd: "/w" }))).json()).decision;
+    expect(await dec("git push origin x")).toBe("allow");
+    expect(await dec("git -C sub push origin x")).toBe("allow");
+    expect(calls).toMatchObject([
+      { plain: { remote: "origin", branch: "x" } },
+      { plain: { remote: "origin", branch: "x", dir: "/w/sub" } },
+    ]);
+    for (const c of [
+      "git push --force origin x",
+      "git push origin x:y",
+      "bash -c 'git push'",
+      "env git push",
+      "gh pr merge 3",
+      "gh api -X PUT repos/o/r/pulls/3/merge",
+      "git status && git push",
+    ])
+      expect(await dec(c)).toBe("deny");
+    expect(calls).toHaveLength(2);
+    const r = (await (await post(pre("Bash", { command: "gh pr merge 3" }))).json()) as {
+      reason?: string;
+    };
+    expect(r.reason).toMatch(/plain branch pushes/);
+  });
+
   it("MCP push-like tools go to the policy; others pass", async () => {
     expect((await (await post(pre("mcp__github__merge_pull_request", {}))).json()).decision).toBe(
       "deny",
@@ -340,6 +371,7 @@ describe("prepare and settings", () => {
       expect.arrayContaining([
         "Bash(git push:*)",
         "Bash(git * push:*)",
+        "Bash(git * push *)",
         "Bash(gh pr create:*)",
         "Bash(gh repo sync:*)",
       ]),
@@ -388,7 +420,8 @@ describe("prepare and settings", () => {
     expect(s.hooks.PreToolUse?.[0]?.matcher).toBe(
       "^(Bash|mcp__.*|Write|Edit|MultiEdit|NotebookEdit)$",
     );
-    expect(s.hooks.PostToolUse?.[0]?.matcher).toBe("^Bash$");
+    expect(s.hooks.PostToolUse?.[0]?.matcher).toBe("^(Bash|mcp__.*)$");
+    expect(s.hooks.PostToolUseFailure?.[0]?.matcher).toBe("^(Bash|mcp__.*)$");
     const h = s.hooks.PreToolUse?.[0]?.hooks[0];
     expect(h?.timeout).toBe(30);
     expect(h?.command).toBe(
