@@ -710,6 +710,7 @@ function createDesktopHost(client: CoreClient) {
     labels: MESSAGES.collabAlerts(PRIMARY_LANGUAGE),
   });
   // The tray icon (tray.ts, tray-state.ts): a dot when something is unread, and a menu.
+  const statusImages = new Map<string, Electron.NativeImage>();
   const tray = createTray({
     platform: process.platform,
     language: PRIMARY_LANGUAGE,
@@ -724,7 +725,15 @@ function createDesktopHost(client: CoreClient) {
       };
     },
     isDark: () => nativeTheme.shouldUseDarkColors,
-    statusIcon: (status) => nativeImage.createFromPath(iconPath(`tray/status-${status}.png`)),
+    // Read once: the menu is rebuilt on every state change.
+    statusIcon: (status) => {
+      let image = statusImages.get(status);
+      if (image === undefined) {
+        image = nativeImage.createFromPath(iconPath(`tray/status-${status}.png`));
+        statusImages.set(status, image);
+      }
+      return image;
+    },
     actions: {
       focus: focusWindow,
       open: (target) => {
@@ -1066,8 +1075,12 @@ app.whenReady().then(async () => {
       refreshUnread,
     } = createDesktopHost(client);
     // jarvisd restarted, or its connection dropped: nothing from before is sent again.
+    // One link at a time: a switch back to the in-app core, then to jarvisd again,
+    // leaves nothing listening on the link it replaced.
+    let unfollow: (() => void) | undefined;
     followConnection = (link) => {
-      link.onConnectionChange((state) => {
+      unfollow?.();
+      unfollow = link.onConnectionChange((state) => {
         if (state.kind === "connected") refreshUnread();
       });
     };

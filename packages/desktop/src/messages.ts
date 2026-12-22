@@ -2792,7 +2792,6 @@ export const MESSAGES = {
   // Settings → Collaboration (collab-settings.ts): identity, network, Do Not Disturb, blocked.
   // Settings → Collaboration (design/collab/beta2/collab-settings.html). A string array is a
   // sentence with bold parts: every odd item is drawn bold (collab-settings.ts rich()).
-  /** Native collaboration alerts (desktop-alerts.ts). */
   // The tray icon's menu and tooltip (tray.ts). The statuses' own names are statusUi's.
   tray: (language: "ar" | "en") => {
     const ar = language === "ar";
@@ -2816,6 +2815,7 @@ export const MESSAGES = {
       tooltip: (n: number): string => (n > 0 ? `Jarvis: ${unread(n)}` : "Jarvis"),
     };
   },
+  /** Native collaboration alerts (desktop-alerts.ts). */
   collabAlerts: (language: "ar" | "en") => {
     const ar = language === "ar";
     return {
