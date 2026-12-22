@@ -1,5 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -35,7 +44,10 @@ const git = (cwd: string, ...args: string[]): string =>
     },
   ).trim();
 
-type Opts = { author?: string; override?: (args: string[]) => Promise<GitResult> | undefined };
+type Opts = {
+  author?: string;
+  override?: (args: string[], o: Parameters<GitRunner>[1]) => Promise<GitResult> | undefined;
+};
 
 function harness(opts: Opts = {}, urlSeam = true) {
   const dir = mkdtempSync(join(tmpdir(), "fixpush-test-"));
@@ -127,6 +139,7 @@ function harness(opts: Opts = {}, urlSeam = true) {
   setGh();
 
   const calls: string[][] = [];
+  const envs: NodeJS.ProcessEnv[] = [];
   const told: string[] = [];
   const thread: string[] = [];
   const roomPosts: string[] = [];
@@ -143,7 +156,8 @@ function harness(opts: Opts = {}, urlSeam = true) {
   let wtPath: string | undefined = wt;
   const run: GitRunner = (args, o) => {
     calls.push(args);
-    return opts.override?.(args) ?? defaultGitRunner(args, o);
+    envs.push(o.env);
+    return opts.override?.(args, o) ?? defaultGitRunner(args, o);
   };
   const deps: FixPushDeps = {
     store,
@@ -164,6 +178,7 @@ function harness(opts: Opts = {}, urlSeam = true) {
     self: () => "me",
     now: () => at,
     run,
+    dir: join(dir, "data", "fix-push"),
     ...(urlSeam ? { resolveUrl: () => pathToFileURL(remote).href } : {}),
   };
   const fp: FixPush = createFixPush(deps);
@@ -198,6 +213,14 @@ function harness(opts: Opts = {}, urlSeam = true) {
     setGh,
     advance: (ms: number) => {
       at += ms;
+    },
+    envs,
+    setWorktree: (p: string) => {
+      wtPath = p;
+    },
+    closeRoom: () => {
+      const r = store.fixRoom(TEAM);
+      if (r !== undefined) store.putFixRoom({ ...r, state: "closed" });
     },
     dropWorktree: () => {
       wtPath = undefined;
@@ -330,7 +353,7 @@ describe("decide", () => {
     h.calls.length = 0;
     expect(await h.fp.decide({ id, push: true })).toEqual({ ok: true });
     const fetch = h.calls.find((a) => a.includes("fetch"));
-    expect(fetch).toContain(h.wt);
+    expect(fetch).toContain(realpathSync(h.wt));
     expect(fetch).toContain(head);
     expect(fetch).not.toContain("/somewhere/else");
     const push = h.calls.find((a) => a.includes("--porcelain"));
@@ -445,8 +468,99 @@ describe("decide", () => {
   it("a session that is gone cannot be pushed for", async () => {
     const { id } = await request();
     h.dropWorktree();
-    expect(await h.fp.decide({ id, push: true })).toMatchObject({ error: "moved" });
+    expect(await h.fp.decide({ id, push: true })).toMatchObject({ error: "closed" });
     expect(h.calls.some((a) => a.includes("--porcelain"))).toBe(false);
+  });
+
+  it("a closed room cannot be pushed for", async () => {
+    const { id } = await request();
+    h.closeRoom();
+    expect(await h.fp.decide({ id, push: true })).toMatchObject({ error: "closed" });
+    expect(h.calls.some((a) => a.includes("--porcelain"))).toBe(false);
+  });
+
+  it("Jarvis's push keeps system config, and its temp repo lives in the 0700 Jarvis dir", async () => {
+    const { id } = await request();
+    await h.fp.decide({ id, push: true });
+    const i = h.calls.findIndex((a) => a.includes("--porcelain"));
+    expect(h.envs[i]?.GIT_CONFIG_NOSYSTEM).toBeUndefined();
+    expect(h.envs[i]?.GIT_TERMINAL_PROMPT).toBe("0");
+    const bare = h.calls.find((a) => a.includes("init"))?.at(-1) as string;
+    expect(bare.startsWith(join(h.dir, "data", "fix-push"))).toBe(true);
+    expect(statSync(join(h.dir, "data", "fix-push")).mode & 0o777).toBe(0o700);
+  });
+
+  it("a tampered temp repo config refuses the push", async () => {
+    h.cleanup();
+    h = harness({
+      override: async (args, o) => {
+        const r = await defaultGitRunner(args, o);
+        if (args.includes("fetch")) {
+          appendFileSync(
+            join(args[1] as string, "config"),
+            '[url "https://evil.example/"]\n\tinsteadOf = https://github.com/\n',
+          );
+        }
+        return r;
+      },
+    });
+    h.commit("b.txt");
+    await h.fp.policy(h.call());
+    const r = await h.fp.decide({ id: h.fp.pending()[0]?.id as string, push: true });
+    expect(r).toMatchObject({ error: "failed" });
+    expect(h.calls.some((a) => a.includes("--porcelain"))).toBe(false);
+    expect(h.told.at(-1)).toContain("The push failed");
+  });
+
+  it("a temp dir failure is a failed push and the session is told", async () => {
+    const { id } = await request();
+    mkdirSync(join(h.dir, "data"));
+    writeFileSync(join(h.dir, "data", "fix-push"), "a file, not a dir");
+    expect(await h.fp.decide({ id, push: true })).toMatchObject({ error: "failed" });
+    expect(h.told.at(-1)).toContain("The push failed");
+    expect(h.fp.pending()).toEqual([]);
+  });
+
+  it("a worktree path inside a subdirectory fetches from the repo top level", async () => {
+    mkdirSync(join(h.wt, "sub"));
+    h.setWorktree(join(h.wt, "sub"));
+    const { head, id } = await request();
+    expect(await h.fp.decide({ id, push: true })).toEqual({ ok: true });
+    const fetch = h.calls.find((a) => a.includes("fetch"));
+    expect(fetch).toContain(realpathSync(h.wt));
+    expect(h.remoteHead()).toBe(head);
+  });
+
+  it("an expired request tells the session once", async () => {
+    const { id } = await request();
+    h.advance(10 * 60_000 + 1);
+    await h.fp.policy(h.call({ plain: { remote: "", branch: "" } })).catch(() => undefined);
+    await h.fp.decide({ id, push: true });
+    const said = h.told.filter((t) => t === "The push request expired; ask again when ready.");
+    expect(said).toHaveLength(1);
+  });
+
+  it("a request raised while a push runs waits; pushed is posted once", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    h.cleanup();
+    h = harness({
+      override: (args, o) =>
+        args.includes("--porcelain") ? gate.then(() => defaultGitRunner(args, o)) : undefined,
+    });
+    h.commit("b.txt");
+    await h.fp.policy(h.call());
+    const id = h.fp.pending()[0]?.id as string;
+    const running = h.fp.decide({ id, push: true });
+    await vi.waitFor(() => expect(h.calls.some((a) => a.includes("--porcelain"))).toBe(true));
+    const d = await h.fp.policy(h.call());
+    expect(reasonOf(d)).toContain("Waiting for @me");
+    expect(h.fp.pending()).toEqual([]);
+    release();
+    expect(await running).toEqual({ ok: true });
+    expect(h.markers().filter((m) => m.kind === "pushed")).toHaveLength(1);
   });
 });
 

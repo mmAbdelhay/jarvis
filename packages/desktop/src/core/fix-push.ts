@@ -5,8 +5,8 @@
 // user's normal credentials, no system config, no hooks, no force.
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { formatRoomMarker, normalizeLogin, type RoomMarker } from "@jarvis/core";
 import type { CollabStore, FixRoomRow } from "@jarvis/platform";
@@ -28,7 +28,7 @@ export type PushRequest = {
   text: string;
 };
 
-export type PushError = "unknown" | "expired" | "moved" | "rejected" | "failed";
+export type PushError = "unknown" | "expired" | "moved" | "rejected" | "failed" | "closed";
 export type PushDecision = { ok: true } | { error: PushError; reason?: string };
 
 export type FixPush = {
@@ -68,6 +68,8 @@ export type FixPushDeps = {
   run?: GitRunner;
   /** Test-only seam: the push URL. Production builds it from the gh snapshot. */
   resolveUrl?(owner: string, repo: string): string;
+  /** Jarvis-owned parent of the temp repos (default ~/.config/jarvis/fix-push), made 0700. */
+  dir?: string;
 };
 
 const REQUEST_TTL_MS = 10 * 60_000;
@@ -91,12 +93,11 @@ const GIT_VARS_DROPPED = [
   "GIT_CONFIG_COUNT",
 ];
 
-/** Jarvis's own git environment: the user's normal one (credential helper, global config) minus
- *  system config, never prompting, and without variables that would aim git elsewhere. */
+/** Jarvis's own git environment: the user's normal one (credential helper, system and global
+ *  config: root-owned, not agent-writable), never prompting, and without variables that would aim git elsewhere. */
 export function jarvisGitEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base };
   for (const k of GIT_VARS_DROPPED) delete env[k];
-  env.GIT_CONFIG_NOSYSTEM = "1";
   env.GIT_TERMINAL_PROMPT = "0";
   return env;
 }
@@ -159,6 +160,9 @@ export function createFixPush(deps: FixPushDeps): FixPush {
   const entries = new Map<string, Entry>();
   /** Sessions whose request is being built (a second push meanwhile waits like a pending one). */
   const building = new Set<string>();
+  /** Sessions with a Jarvis push running: a new request waits like a pending one. */
+  const pushing = new Set<string>();
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Per team: tasks already named by a pushed marker (in memory; a restart forgets them). */
   const pushedTasks = new Map<string, Set<number>>();
 
@@ -233,9 +237,19 @@ export function createFixPush(deps: FixPushDeps): FixPush {
       .sort((a, b) => a - b);
   }
 
+  /** Removes a request and says so to its session, once (the entry is the only trigger). */
+  function expire(id: string): void {
+    const e = entries.get(id);
+    if (e === undefined) return;
+    entries.delete(id);
+    clearTimeout(timers.get(id));
+    timers.delete(id);
+    sessions.sendWhenReady(e.req.sessionId, "The push request expired; ask again when ready.");
+  }
+
   function dropExpired(): void {
     const now = deps.now();
-    for (const [id, e] of entries) if (e.expiresAt <= now) entries.delete(id);
+    for (const [id, e] of entries) if (e.expiresAt <= now) expire(id);
   }
 
   async function build(call: PushCall, ctx: { cancelled: boolean }): Promise<GateDecision> {
@@ -315,6 +329,9 @@ export function createFixPush(deps: FixPushDeps): FixPush {
       expiresAt: at + REQUEST_TTL_MS,
       room: { conv: room.conv, root: room.root },
     });
+    const timer = setTimeout(() => expire(id), REQUEST_TTL_MS);
+    timer.unref?.();
+    timers.set(id, timer);
     await postThread(room, marker);
     try {
       deps.notify?.({ event: "push", conv: room.conv, thread: room.root, team: room.team, text });
@@ -335,7 +352,7 @@ export function createFixPush(deps: FixPushDeps): FixPush {
       `Waiting for @${author}'s OK in Jarvis. Don't retry; Jarvis will push and tell you.`,
     );
     for (const e of entries.values()) if (e.req.sessionId === call.sessionId) return waiting;
-    if (building.has(call.sessionId)) return waiting;
+    if (building.has(call.sessionId) || pushing.has(call.sessionId)) return waiting;
     building.add(call.sessionId);
     const ctx = { cancelled: false };
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -357,11 +374,36 @@ export function createFixPush(deps: FixPushDeps): FixPush {
   }
 
   /** fetch the approved commit into a Jarvis-owned bare repo and push it from there. */
+  /** The config `git init --bare` writes; anything else in the temp repo is refused. */
+  const INIT_KEYS = new Set([
+    "core.repositoryformatversion",
+    "core.filemode",
+    "core.bare",
+    "core.logallrefupdates",
+    "core.ignorecase",
+    "core.precomposeunicode",
+    "core.symlinks",
+  ]);
+
   async function performPush(path: string, head: Head, sha: string): Promise<PushDecision> {
     const url =
       deps.resolveUrl?.(head.owner, head.repo) ??
       `https://github.com/${head.owner}/${head.repo}.git`;
-    const base = await mkdtemp(join(tmpdir(), "jarvis-push-"));
+    const fail = (reason: string): PushDecision => ({ error: "failed", reason });
+    const top = await read(path, ["rev-parse", "--show-toplevel"]);
+    const source = top.stdout.trim();
+    if (top.code !== 0 || !isAbsolute(source)) return fail("could not find the repository");
+    let base: string;
+    try {
+      const parent = deps.dir ?? join(homedir(), ".config", "jarvis", "fix-push");
+      await mkdir(parent, { recursive: true, mode: 0o700 });
+      await chmod(parent, 0o700);
+      base = await mkdtemp(join(parent, "push-"));
+      await chmod(base, 0o700);
+    } catch (e) {
+      log(`temp dir: ${e instanceof Error ? e.message : "error"}`);
+      return fail("could not create a temp dir");
+    }
     try {
       const bare = join(base, "repo.git");
       const noHooks = join(base, "no-hooks");
@@ -372,7 +414,7 @@ export function createFixPush(deps: FixPushDeps): FixPush {
         env: e,
         timeoutMs: READ_TIMEOUT_MS,
       });
-      if (init.code !== 0) return { error: "failed", reason: "git init failed" };
+      if (init.code !== 0) return fail("git init failed");
       const fetched = await run(
         [
           "-C",
@@ -384,7 +426,7 @@ export function createFixPush(deps: FixPushDeps): FixPush {
           "fetch",
           "--no-tags",
           "--no-write-fetch-head",
-          path,
+          source,
           sha,
         ],
         { env: e, timeoutMs: FETCH_TIMEOUT_MS },
@@ -393,8 +435,19 @@ export function createFixPush(deps: FixPushDeps): FixPush {
         env: e,
         timeoutMs: READ_TIMEOUT_MS,
       });
-      if (fetched.code !== 0 || has.code !== 0) {
-        return { error: "failed", reason: "could not read the commit" };
+      if (fetched.code !== 0 || has.code !== 0) return fail("could not read the commit");
+      // Nothing may have added credentials, URLs, includes or hooks to the temp repo's config.
+      const cfg = await run(["-C", bare, "config", "--local", "--list", "-z"], {
+        env: e,
+        timeoutMs: READ_TIMEOUT_MS,
+      });
+      const keys = cfg.stdout
+        .split("\0")
+        .filter((x) => x !== "")
+        .map((x) => x.split("\n")[0]?.toLowerCase() ?? "");
+      if (cfg.code !== 0 || keys.some((k) => !INIT_KEYS.has(k))) {
+        log("temp repo config was not the init default");
+        return fail("the temp repository was altered");
       }
       // No force: a non-fast-forward is a rejection and is never retried.
       const pushed = await run(
@@ -415,6 +468,9 @@ export function createFixPush(deps: FixPushDeps): FixPush {
       const s = shortReason(pushed);
       log(`push failed: ${s.reason}`);
       return { error: s.rejected ? "rejected" : "failed", reason: s.reason };
+    } catch (e) {
+      log(`push: ${e instanceof Error ? e.message : "error"}`);
+      return fail("git push failed");
     } finally {
       await rm(base, { recursive: true, force: true }).catch(() => undefined);
     }
@@ -450,42 +506,54 @@ export function createFixPush(deps: FixPushDeps): FixPush {
     if (e === undefined) return { error: "unknown" };
     // Single flight: a double tap finds nothing.
     entries.delete(input.id);
+    clearTimeout(timers.get(input.id));
+    timers.delete(input.id);
     const { req } = e;
+    const tell = (text: string): void => sessions.sendWhenReady(req.sessionId, text);
     if (e.expiresAt <= deps.now()) {
-      sessions.sendWhenReady(req.sessionId, "That push request expired — ask again when ready.");
+      tell("The push request expired; ask again when ready.");
       return { error: "expired" };
     }
     if (!input.push) {
       await postThread(e.room, { kind: "push-held", team: req.team, id: req.id });
-      sessions.sendWhenReady(req.sessionId, "Not yet — keep working, don't push.");
+      tell("Not yet — keep working, don't push.");
       return { ok: true };
     }
-    const tell = (text: string): void => sessions.sendWhenReady(req.sessionId, text);
     const row = sessionRow(req.sessionId);
     const room = row === undefined ? undefined : store.fixRoom(row.team);
     const path = sessions.worktreeOf(req.sessionId);
-    const head = room === undefined ? undefined : headOf(room);
-    if (room === undefined || path === undefined || head === undefined) {
-      return { error: "moved", reason: "the session or the PR changed" };
-    }
-    const cur = await read(path, ["rev-parse", "HEAD"]);
-    const branch = await read(path, ["symbolic-ref", "--short", "-q", "HEAD"]);
     if (
-      cur.stdout.trim() !== req.head ||
-      branch.stdout.trim() !== req.branch ||
-      head.branch !== req.branch
+      room === undefined ||
+      path === undefined ||
+      (room.state !== "open" && room.state !== "joined")
     ) {
-      tell("Your branch moved after you asked — ask to push again.");
-      return { error: "moved" };
+      return { error: "closed", reason: "the room or the session is gone" };
     }
-    const result = await performPush(path, head, req.head);
-    if ("ok" in result) {
-      await announce(room, req);
-      tell(`Jarvis pushed ${req.head.slice(0, 7)}. Wait for the reviewer's re-check.`);
+    const head = headOf(room);
+    if (head === undefined) return { error: "moved", reason: "the PR changed" };
+    pushing.add(req.sessionId);
+    try {
+      const cur = await read(path, ["rev-parse", "HEAD"]);
+      const branch = await read(path, ["symbolic-ref", "--short", "-q", "HEAD"]);
+      if (
+        cur.stdout.trim() !== req.head ||
+        branch.stdout.trim() !== req.branch ||
+        head.branch !== req.branch
+      ) {
+        tell("Your branch moved after you asked — ask to push again.");
+        return { error: "moved" };
+      }
+      const result = await performPush(path, head, req.head);
+      if ("ok" in result) {
+        await announce(room, req);
+        tell(`Jarvis pushed ${req.head.slice(0, 7)}. Wait for the reviewer's re-check.`);
+        return result;
+      }
+      tell(`The push failed: ${result.reason ?? "unknown"}. Fix it or ask again.`);
       return result;
+    } finally {
+      pushing.delete(req.sessionId);
     }
-    tell(`The push failed: ${result.reason ?? "unknown"}. Fix it or ask again.`);
-    return result;
   }
 
   return {
