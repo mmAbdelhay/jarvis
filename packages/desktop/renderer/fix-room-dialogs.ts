@@ -5,15 +5,12 @@
 // Nothing here draws a token, a path, a URL or a command: services answer with codes and plain
 // fields, every code maps to a line in MESSAGES.fixRoomUi, and anything unmapped says a generic
 // "something went wrong". Names and texts from other people are textContent only.
-import type { FixRoomView } from "../src/core/fix-rooms.js";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { cleanText } from "./collab-text.js";
 import { createModal } from "./collab-modal.js";
 import { bdi } from "./collab-ui.js";
 import { el } from "./people-shared.js";
-import { clock } from "./people-shared.js";
-import { fixRoomHeader, groupTasks, whoIs } from "./room-view.js";
 
 export type FixApi = Pick<
   RendererApi,
@@ -38,7 +35,6 @@ const T = () => MESSAGES.fixRoomUi(PRIMARY_LANGUAGE);
 const NAME_MAX = 40;
 const BRIEF_MAX = 8000;
 const WORKTREE_MAX = 200;
-const PANEL_POLL_MS = 5_000;
 
 type Sheet = { body: HTMLElement; foot: HTMLElement; close(): void };
 
@@ -90,6 +86,8 @@ export type OpenDialogOpts = {
   number: number;
   fail(text: string): void;
   onOpened(team: string): void;
+  /** "+ Add a contact": the Add person dialog (it replaces this one). */
+  addContact?(): void;
 };
 
 /** "Open fix room for owner/repo#n": choose who is in the room, then create it. */
@@ -102,7 +100,12 @@ export function openFixRoomDialog(api: FixApi, o: OpenDialogOpts): void {
   const status = el("div", "fixroom-status");
   status.setAttribute("role", "status");
   const hint = el("div", "fixroom-hint", t.onlineHint);
-  sheet.body.append(list, status, hint);
+  const addRow = el("div", "fixroom-member fixroom-member--add");
+  if (o.addContact !== undefined) {
+    const add = o.addContact;
+    addRow.append(button(t.addContact, add, "people-link"));
+  }
+  sheet.body.append(list, addRow, status, hint);
   const create = button(t.create, () => submit(), "people-btn people-btn--pri");
   sheet.foot.append(button(t.cancel, sheet.close), create);
   create.disabled = true;
@@ -136,7 +139,7 @@ export function openFixRoomDialog(api: FixApi, o: OpenDialogOpts): void {
     lock.disabled = true;
     lock.setAttribute("aria-label", t.you);
     const name = el("div", "fixroom-member-name");
-    name.append(t.you, " ", el("span", "fixroom-why", `· ${t.reason("author")} · host`));
+    name.append(t.you, " ", el("span", "fixroom-why", `· ${t.reason("author")} · ${t.hostChip}`));
     you.append(lock, name);
     list.append(you);
     for (const m of res.members) {
@@ -325,6 +328,8 @@ export function openConnectPicker(api: FixApi, o: PickerOpts): void {
 
   const draw = (res: Opts): void => {
     opts = res;
+    // With no session to resume, the only target there is is a new one.
+    if (res.sessions.length === 0) mode = "new";
     for (const s of res.sessions) {
       const o2 = el("option");
       o2.value = s.id;
@@ -570,181 +575,4 @@ export function pushRequestCard(
     req.tasks,
   );
   return pushDecisionCard(api, { id: req.id, line, head: req.head }, o);
-}
-
-// ---- the room panel ----------------------------------------------------------------------------
-
-export type PanelOpts = {
-  team: string;
-  /** The PR thread's conversation and first message: who could still be added is asked there. */
-  conv: string;
-  root: string;
-  /** The room as the People view last drew it (undefined: it went away). */
-  view(): FixRoomView | undefined;
-  /** My login, to tell my posts from the others. */
-  me: string | undefined;
-  fail(text: string): void;
-  /** After a members change or a disconnect: the People view should read again. */
-  changed(): void;
-};
-
-/** The room itself: its header (members, agents), the findings and the room's stream, with a box
- *  to post as you. Reads through `{ fix: team }`; the host's room id never reaches the renderer. */
-export function openFixRoomPanel(api: FixApi, o: PanelOpts): void {
-  const t = T();
-  const first = o.view();
-  const sheet = makeSheet(cleanText(first?.title ?? "", 80), "fixroom-panel");
-  const head = el("div", "fixroom-panel-head");
-  const findings = el("div", "fixroom-findings");
-  const stream = el("div", "room-stream fixroom-stream");
-  stream.setAttribute("role", "log");
-  const input = el("textarea", "room-input");
-  input.rows = 1;
-  input.dir = "auto";
-  input.placeholder = t.postAsYou;
-  const post = button(t.post, () => send(), "people-btn people-btn--pri");
-  const err = el("div", "room-post-error");
-  const composer = el("div", "room-composer");
-  composer.append(input, post, err);
-  sheet.body.append(head, findings, stream, composer);
-  sheet.foot.append(button(t.close, sheet.close));
-
-  /** People the host could still add (a member of the chat with agent-chat on the project). */
-  let candidates: string[] = [];
-  let messages: Awaited<ReturnType<FixApi["roomsMessages"]>>["messages"] = [];
-  let tasks: Awaited<ReturnType<FixApi["roomsTasks"]>>["tasks"] = [];
-  let people: Awaited<ReturnType<FixApi["roomsMessages"]>>["people"] = [];
-
-  const run = (p: Promise<unknown>): void => {
-    p.then(
-      () => {
-        o.changed();
-        paint();
-      },
-      () => o.fail(t.changeFailed),
-    );
-  };
-
-  const paint = (): void => {
-    const view = o.view();
-    if (view === undefined) {
-      head.replaceChildren(el("div", "fixroom-note", t.closedLine));
-      composer.hidden = true;
-      return;
-    }
-    head.replaceChildren(
-      fixRoomHeader(view, {
-        candidates: candidates.filter((c) => c !== view.host && !view.members.includes(c)),
-        setMembers: (members) =>
-          run(api.fixroomSetMembers({ team: o.team, members }).then(readCandidates)),
-        disconnect: (sessionId) => run(api.fixroomDisconnect({ sessionId })),
-        connectAgent: () =>
-          openConnectPicker(api, {
-            team: o.team,
-            title: view.title,
-            fail: o.fail,
-            onConnected: o.changed,
-          }),
-      }),
-    );
-    composer.hidden = view.state === "closed";
-    findings.replaceChildren(el("div", "room-lbl", t.findings));
-    const g = groupTasks(tasks);
-    for (const task of [...g.doing, ...g.todo, ...g.done].sort((a, b) => a.number - b.number)) {
-      const row = el("div", "fixroom-finding");
-      const title = el(
-        "span",
-        "fixroom-finding-title",
-        `#${task.number} ${cleanText(task.title, 120)}`,
-      );
-      title.dir = "auto";
-      row.append(title, el("span", "fixroom-chip", t.taskStatus(task.status, task.blocked)));
-      findings.append(row);
-    }
-    const near = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 60;
-    stream.replaceChildren(
-      ...(messages.length === 0
-        ? [el("div", "room-note", t.noMessages)]
-        : messages.map((m) => {
-            const who = whoIs(m.from, view.host, undefined, people, o.me);
-            const row = el("div", "room-msg");
-            const body = el("div", "room-msg-body");
-            const h = el("div", "room-msg-head");
-            h.append(bdi(who.label), el("span", "room-time mono", clock(m.at)));
-            const text = el("div", "room-msg-text", cleanText(m.text, 8000));
-            text.dir = "auto";
-            body.append(h, text);
-            row.append(body);
-            return row;
-          })),
-    );
-    if (near) stream.scrollTop = stream.scrollHeight;
-  };
-
-  const read = async (): Promise<void> => {
-    const [m, tk] = await Promise.all([
-      api.roomsMessages({ fix: o.team }),
-      api.roomsTasks({ fix: o.team }),
-    ]);
-    messages = m.messages;
-    tasks = tk.tasks;
-    const known = new Map(people.map((p) => [p.name, p]));
-    for (const p of [...m.people, ...tk.people]) known.set(p.name, p);
-    people = [...known.values()];
-    paint();
-  };
-
-  let sending = false;
-  const send = (): void => {
-    const text = input.value;
-    if (sending || text.trim() === "") return;
-    sending = true;
-    post.disabled = true;
-    err.textContent = "";
-    api
-      .roomsPost({ fix: o.team, text })
-      .then(
-        () => {
-          input.value = "";
-          return read();
-        },
-        () => {
-          err.textContent = t.postFailed;
-        },
-      )
-      .finally(() => {
-        sending = false;
-        post.disabled = false;
-      });
-  };
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-      e.preventDefault();
-      send();
-    }
-  });
-
-  paint();
-  const readCandidates = (): void => {
-    if (first?.hosted !== true) return;
-    api.fixroomOpenOptions({ conv: o.conv, root: o.root }).then(
-      (res) => {
-        if ("error" in res) return;
-        candidates = res.members.filter((m) => m.role === "ok").map((m) => m.login);
-        paint();
-      },
-      () => undefined,
-    );
-  };
-  readCandidates();
-  read().catch(() => {
-    err.textContent = t.readFailed;
-  });
-  const timer = setInterval(() => {
-    if (!sheet.body.isConnected) {
-      clearInterval(timer);
-      return;
-    }
-    read().catch(() => undefined);
-  }, PANEL_POLL_MS);
 }

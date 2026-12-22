@@ -3043,7 +3043,18 @@ describe("people view: PR review threads", () => {
 
     it("push buttons only when the pending id is ours", async () => {
       const { root, fx } = await withThread(
-        tracked({ fixRoom: room({ pendingPush: { id: "pushreq1", text: "x" } }) }),
+        tracked({
+          fixRoom: room({
+            pendingPush: {
+              id: "pushreq1",
+              head: "c04e8aa1234567890",
+              agent: "you-agent",
+              branch: "fix/a",
+              commits: 3,
+              tasks: [3],
+            },
+          }),
+        }),
         [
           reply("r1", {
             text: "you-agent wants to push 3 commits to fix/a (fixes #3)",
@@ -3058,10 +3069,55 @@ describe("people view: PR review threads", () => {
       );
       const cards = root.querySelectorAll<HTMLElement>(".chat-side .fixroom-push");
       expect(cards).toHaveLength(1);
+      // The same wording as the Inbox, from the request's own fields.
+      expect(cards[0]?.textContent).toContain(
+        "you-agent wants to push 3 commits to fix/a (fixes #3)",
+      );
       expect(cards[0]?.dataset["push"]).toBe("pushreq1");
       (cards[0] as HTMLElement).querySelector<HTMLButtonElement>(".fixroom-push-go")?.click();
       await flush();
       expect(fx.fixroomDecidePush).toHaveBeenCalledWith({ id: "pushreq1", push: true });
+      expect(root.querySelector(".chat-side .fixroom-push")?.textContent).toContain(
+        "Pushed c04e8aa · re-check asked",
+      );
+    });
+
+    it("Room swaps the pane to the room view and Thread brings the thread back", async () => {
+      const fx = fixApi();
+      const extra = {
+        ...fx,
+        roomsMessages: vi.fn(async () => ({
+          messages: [],
+          people: [],
+          stale: false,
+          status: "ready",
+        })),
+        roomsTasks: vi.fn(async () => ({ tasks: [], people: [], stale: false, status: "ready" })),
+      };
+      const built = await open(
+        [
+          msg("m1", {
+            text: link,
+            pr: tracked({ fixRoom: room() }),
+            replies: 1,
+            lastReplyAt: NOW,
+            repliers: ["bob"],
+          }),
+          reply("r1"),
+        ],
+        extra,
+      );
+      const root = built.root;
+      root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+      await flush();
+      byLabel(head(root), "Room · 3/7 confirmed").click();
+      await flush();
+      expect(root.querySelector(".fixroom-pane")).not.toBeNull();
+      expect(document.querySelector(".fixroom-scrim")).toBeNull();
+      byLabel(root.querySelector(".fixroom-pane") as HTMLElement, "Thread").click();
+      await flush();
+      expect(root.querySelector(".fixroom-pane")).toBeNull();
+      expect(head(root).textContent).toContain("Room · 3/7 confirmed");
     });
 
     it("quiet room lines have no unread dot", async () => {

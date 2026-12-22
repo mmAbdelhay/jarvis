@@ -7,7 +7,6 @@ import {
   noteFixConnect,
   openConnectPicker,
   openFixRoomDialog,
-  openFixRoomPanel,
   pushOutcomeText,
   pushRequestCard,
 } from "./fix-room-dialogs.js";
@@ -197,6 +196,8 @@ describe("connect picker", () => {
       fixroomConnectOptions: vi.fn(async () => options({ sessions: [] })),
     });
     await start(api);
+    // With nothing to resume the picker starts on "new"; choosing "existing" leaves no target.
+    (document.querySelector("input[value=existing]") as HTMLInputElement).click();
     button("Connect").click();
     await flush();
     expect(api.fixroomConnect).not.toHaveBeenCalled();
@@ -460,79 +461,39 @@ describe("connect result reaches the waiting picker", () => {
   });
 });
 
-describe("room panel", () => {
-  const view = {
-    team: "j-0123456789ab",
-    title: "Fix · acme/api#412",
-    host: "me",
-    hosted: true,
-    state: "open",
-    confirmed: 1,
-    total: 2,
-    members: ["me", "gaber"],
-    agents: [{ sessionId: "s1", label: "api · fix/a", state: "active" }],
-  };
-
-  it("reads and posts through { fix: team }, and Disconnect asks then disconnects", async () => {
-    const api = build({
-      roomsMessages: vi.fn(async () => ({
-        messages: [{ seq: 1, from: "host.user", text: "hello", at: 1 }],
-        people: [],
-        stale: false,
-        status: "ready",
-      })),
-      roomsTasks: vi.fn(async () => ({
-        tasks: [
-          { number: 3, status: "claimed", blocked: false, title: "Token race", createdBy: "x" },
-        ],
-        people: [],
-        stale: false,
-        status: "ready",
-      })),
-      roomsPost: vi.fn(async () => ({ seq: 2 })),
-      fixroomDisconnect: vi.fn(async () => undefined),
-      fixroomSetMembers: vi.fn(async () => undefined),
-      fixroomOpenOptions: vi.fn(async () => ({
-        members: [
-          { login: "gaber", reason: "added", role: "ok", checked: true },
-          { login: "lina", reason: "added", role: "ok", checked: false },
-          { login: "noor", reason: "added", role: "needs-agent-chat", checked: false },
-        ],
-      })),
-    });
-    const changed = vi.fn();
-    openFixRoomPanel(api, {
+describe("picker and dialog details", () => {
+  it("defaults to a new session when there is none to resume", async () => {
+    const api = build({ fixroomConnectOptions: vi.fn(async () => options({ sessions: [] })) });
+    openConnectPicker(api, { team: "j-0123456789ab", title: "Fix", fail: vi.fn() });
+    await flush();
+    expect((document.querySelector("input[value=new]") as HTMLInputElement).checked).toBe(true);
+    button("Connect").click();
+    await flush();
+    expect(api.fixroomConnect).toHaveBeenCalledWith({
       team: "j-0123456789ab",
+      target: {
+        kind: "new",
+        agentId: "a1",
+        worktree: "fix/login-bug",
+        brief: "Read the findings in the room.",
+      },
+    });
+  });
+
+  it("localises the host chip and offers + Add a contact", async () => {
+    const addContact = vi.fn();
+    openFixRoomDialog(build(), {
       conv: "d1",
       root: "m1",
-      view: () => view as never,
-      me: "me",
+      repo: "acme/api",
+      number: 412,
       fail: vi.fn(),
-      changed,
+      onOpened: vi.fn(),
+      addContact,
     });
     await flush();
-    expect(api.roomsMessages).toHaveBeenCalledWith({ fix: "j-0123456789ab" });
-    expect(api.roomsTasks).toHaveBeenCalledWith({ fix: "j-0123456789ab" });
-    expect(text()).toContain("hello");
-    expect(text()).toContain("#3 Token race");
-    // Only people who could actually be added are offered: role ok, not already in.
-    const offered = [...document.querySelectorAll(".fixroom-add-select option")].map(
-      (o) => o.textContent,
-    );
-    expect(offered).toEqual(["@lina"]);
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    button("Disconnect").click();
-    await flush();
-    expect(api.fixroomDisconnect).not.toHaveBeenCalled();
-    confirm.mockReturnValue(true);
-    button("Disconnect").click();
-    await flush();
-    expect(api.fixroomDisconnect).toHaveBeenCalledWith({ sessionId: "s1" });
-    expect(changed).toHaveBeenCalled();
-    const input = document.querySelector(".room-input") as HTMLTextAreaElement;
-    input.value = "go ahead";
-    button("Post").click();
-    await flush();
-    expect(api.roomsPost).toHaveBeenCalledWith({ fix: "j-0123456789ab", text: "go ahead" });
+    expect(text()).toContain(`· ${T.reason("author")} · ${T.hostChip}`);
+    button("+ Add a contact").click();
+    expect(addContact).toHaveBeenCalled();
   });
 });

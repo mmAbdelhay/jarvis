@@ -81,7 +81,7 @@ import {
   type RoomsAgents,
 } from "./rooms-agents.js";
 import { createFixGuard, defaultScriptDir } from "./fix-guard.js";
-import { createFixPush } from "./fix-push.js";
+import { createFixPush, type FixPush } from "./fix-push.js";
 import { createFixRoomApi, type FixRoomApi } from "./fix-room-api.js";
 import { createFixRoomsService, type FixRoomAlert, type FixRoomsService } from "./fix-rooms.js";
 import { fixRoomAlertParts, fixRoomUpdate } from "./fix-notify.js";
@@ -648,6 +648,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // Set once the fix-room services exist (further down); unset, no session gets fix args.
   let fixSessionsRef: FixSessions | undefined;
   let fixRoomsRef: FixRoomsService | undefined;
+  let fixPushRef: FixPush | undefined;
   const sessions = new SessionManager(
     createPtySpawner(() => agentEnv, {
       // A session connected to a fix room also gets its own guard settings and room config;
@@ -3579,7 +3580,27 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     fixRooms: {
       onMessage: (m) => fixRoomsRef?.onMessage(m) ?? { handled: false, quiet: false },
       isTrusted: (m) => fixRoomsRef?.isTrusted(m) ?? false,
-      viewFor: (conv, root) => fixRoomsRef?.viewFor(conv, root),
+      viewFor: (conv, root) => {
+        const view = fixRoomsRef?.viewFor(conv, root);
+        // The author's waiting push request rides on the room's view (own side only; no path).
+        const waiting =
+          view?.hosted === true
+            ? fixPushRef?.pending().find((p) => p.team === view.team)
+            : undefined;
+        return view === undefined || waiting === undefined
+          ? view
+          : {
+              ...view,
+              pendingPush: {
+                id: waiting.id,
+                head: waiting.head,
+                agent: waiting.agent,
+                branch: waiting.branch,
+                commits: waiting.commits,
+                tasks: waiting.tasks,
+              },
+            };
+      },
     },
     // PR review threads (collab-prs.ts), created below with the chat service.
     prs: {
@@ -3771,6 +3792,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     lang: () => PRIMARY_LANGUAGE,
     log: (line) => console.error(`[collab] ${line}`),
   });
+  fixPushRef = fixPush;
   fixGuard.setPushPolicy((call) => fixPush.policy(call));
   fixGuard.onPushResult((r) => void fixPush.onResult(r));
   // The phone and the room view learn of waiting requests and of a connect finishing.

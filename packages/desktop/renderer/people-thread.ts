@@ -44,7 +44,8 @@ import {
   prRoomOffer,
   roomMarkerRow,
 } from "./people-pr.js";
-import { openConnectPicker, openFixRoomDialog, openFixRoomPanel } from "./fix-room-dialogs.js";
+import { openConnectPicker, openFixRoomDialog } from "./fix-room-dialogs.js";
+import { type FixPane, mountFixRoomPane } from "./fix-room-pane.js";
 import { type TaskActions, taskCard, taskHeader, taskLineRow } from "./people-task.js";
 import { refusalOf } from "./task-refusal.js";
 import { icon } from "./collab-icons.js";
@@ -1004,6 +1005,14 @@ export function createThread(ctx: Ctx): PeopleThread {
     );
   };
 
+  /** The fix room, while it is the pane's view instead of the thread. */
+  let roomPane: { conv: string; pane: FixPane } | undefined;
+  const closeRoomPane = (): void => {
+    roomPane?.pane.dispose();
+    roomPane = undefined;
+    root.classList.remove("has-fixroom");
+  };
+
   /** What the PR buttons do for the thread whose first message is `m`. */
   const prActions = (m: ChatMessageView): PrActions => ({
     track: (on) => {
@@ -1033,6 +1042,7 @@ export function createThread(ctx: Ctx): PeopleThread {
           repo: pr.repo,
           number: pr.number,
           fail: ctx.fail,
+          addContact: () => ctx.opts.onAddPerson("create"),
           onOpened: (team) => {
             void refresh();
             openConnectPicker(ctx.api, {
@@ -1044,16 +1054,24 @@ export function createThread(ctx: Ctx): PeopleThread {
           },
         });
       },
-      openRoom: (room) =>
-        openFixRoomPanel(ctx.api, {
+      openRoom: (room) => {
+        const conv = convId();
+        if (conv === undefined) return;
+        closeRoomPane();
+        const pane = mountFixRoomPane(ctx.api, {
           team: room.team,
-          conv: convId() ?? "",
+          conv,
           root: m.id,
           view: () => s.messages.find((x) => x.id === m.id)?.pr?.fixRoom,
           me: selfLogin(),
           fail: ctx.fail,
           changed: () => void refresh(),
-        }),
+          onThread: closeRoomPane,
+        });
+        root.append(pane.el);
+        root.classList.add("has-fixroom");
+        roomPane = { conv, pane };
+      },
       join: (room) => {
         const t = MESSAGES.fixRoomUi(PRIMARY_LANGUAGE);
         ctx.api.fixroomJoin({ team: room.team }).then(
@@ -2788,6 +2806,9 @@ export function createThread(ctx: Ctx): PeopleThread {
   applyZoom();
 
   const render = (): void => {
+    // Another conversation: the room goes; the same one: it reads the thread's fresh view.
+    if (roomPane !== undefined && roomPane.conv !== convId()) closeRoomPane();
+    else roomPane?.pane.refresh();
     const sel = s.selection;
     const c = sel?.kind === "direct" ? contactOf(s, sel.login) : undefined;
     const g = sel?.kind === "group" ? selectedConv(s) : undefined;

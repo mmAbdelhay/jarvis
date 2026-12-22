@@ -8,7 +8,7 @@ import type { FixRoomView } from "../src/core/fix-rooms.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { cleanText } from "./collab-text.js";
 import { bdi } from "./collab-ui.js";
-import { type FixApi, pushDecisionCard, pushOutcomeText } from "./fix-room-dialogs.js";
+import { type FixApi, pushOutcomeText, pushRequestCard } from "./fix-room-dialogs.js";
 import { T, at, clock, el } from "./people-shared.js";
 import { taskLineRow } from "./people-task.js";
 
@@ -304,13 +304,7 @@ export function roomMarkerRow(o: RoomMarkerOpts): HTMLElement {
     pending.id === o.pushId
   ) {
     row.classList.add("room-mark--stack");
-    row.append(
-      pushDecisionCard(
-        o.api,
-        { id: pending.id, line: pending.text },
-        { fail: o.fail, onDecided: o.changed },
-      ),
-    );
+    row.append(pushRequestCard(o.api, pending, { fail: o.fail, onDecided: o.changed }));
   }
   return row;
 }

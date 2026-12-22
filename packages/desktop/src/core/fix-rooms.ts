@@ -48,7 +48,14 @@ export type FixRoomView = {
   /** Own side only. */
   agents: { sessionId: string; label: string; state: FixSessionRow["state"] }[];
   /** Own side only. */
-  pendingPush?: { id: string; text: string };
+  pendingPush?: {
+    id: string;
+    head: string;
+    agent: string;
+    branch: string;
+    commits: number;
+    tasks: number[];
+  };
   /** The join timed out: the host needs a newer Jarvis. */
   needsUpdate?: true;
   /** Member side: no local project has this repository, so no agent can connect here. */

@@ -10117,7 +10117,6 @@ button.todos-tw:hover { color: var(--text); }
 .fixroom-scrim[hidden] { display: none; }
 .fixroom-dialog { inline-size: min(560px, 92vw); max-block-size: 88vh; overflow: auto; padding: 18px; border-radius: 14px; background: var(--surface); color: var(--text); box-shadow: var(--shadow-modal), 0 0 0 1px var(--border); display: flex; flex-direction: column; gap: 10px; }
 .fixroom-dialog:focus { outline: none; }
-.fixroom-panel { inline-size: min(900px, 94vw); block-size: 86vh; }
 .fixroom-title { margin: 0; font-size: 15px; }
 .fixroom-body { display: flex; flex-direction: column; gap: 10px; min-block-size: 0; flex: 1; }
 .fixroom-foot { display: flex; gap: 8px; justify-content: flex-end; }
@@ -10175,3 +10174,15 @@ button.todos-tw:hover { color: var(--text); }
 .fixroom-finding-title { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
 .fixroom-stream { flex: 1; min-block-size: 80px; overflow: auto; }
 .pr-room-btn { background: var(--violet-quiet); }
+.chat-main.has-fixroom { position: relative; }
+.fixroom-pane { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; gap: 10px; padding: 14px 18px; overflow: auto; background: var(--ground); }
+.fixroom-pane .fixroom-stream { flex: 1; }
+.fixroom-finding-num { color: var(--text-dim); }
+.fixroom-finding-loc { font-size: 11.5px; color: var(--text-dim); direction: ltr; }
+.fixroom-st { display: inline-flex; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+.fixroom-st--open { background: var(--surface-alt); color: var(--text-muted); }
+.fixroom-st--claimed { background: var(--accent-quiet); color: var(--accent-text, var(--accent)); }
+.fixroom-st--done { background: var(--warn-quiet); color: var(--warn); }
+.fixroom-st--confirmed { background: var(--good-quiet); color: var(--good); }
+.fixroom-st--blocked { background: var(--bad-quiet, var(--warn-quiet)); color: var(--bad); }
+.fixroom-member--add { background: transparent; }

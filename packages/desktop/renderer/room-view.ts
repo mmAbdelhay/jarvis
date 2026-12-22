@@ -193,6 +193,8 @@ export type FixHeaderActions = {
   /** Drops one session's room access (asked first by the header). */
   disconnect(sessionId: string): void;
   connectAgent(): void;
+  /** The Thread button: the PR thread takes the pane back. */
+  onThread?(): void;
   /** Contacts that could still be added (host only). */
   candidates: readonly string[];
 };
@@ -219,6 +221,12 @@ export function fixRoomHeader(view: FixRoomView, actions: FixHeaderActions): HTM
   bar.append(fill);
   prog.append(bar, t.confirmedOf(view.confirmed, view.total));
   title.append(el("span", "pr-sp"), prog);
+  if (actions.onThread !== undefined) {
+    const back = el("button", "people-btn", t.thread);
+    back.type = "button";
+    back.addEventListener("click", actions.onThread);
+    title.append(back);
+  }
   box.append(title);
   const notes: string[] = [];
   if (view.needsUpdate === true) notes.push(t.needsUpdate);
