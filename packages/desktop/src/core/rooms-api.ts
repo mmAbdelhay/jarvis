@@ -63,7 +63,13 @@ export type RoomsApi = {
     roomId: string,
     since: number,
   ): Promise<ApiResult<RoomMessage[]>>;
-  tasks(url: string, token: string, roomId: string): Promise<ApiResult<RoomTask[]>>;
+  /** The task board. Confirmed tasks are hidden unless `includeConfirmed` is set. */
+  tasks(
+    url: string,
+    token: string,
+    roomId: string,
+    opts?: { includeConfirmed?: true },
+  ): Promise<ApiResult<RoomTask[]>>;
   addTask(url: string, token: string, roomId: string, title: string): Promise<ApiResult<number>>;
 };
 
@@ -295,9 +301,13 @@ export function createRoomsApi(opts: { fetch?: typeof fetch; timeoutMs?: number 
       });
       return map(r, (text) => parseMessages(text, since));
     },
-    async tasks(url, token, roomId) {
+    async tasks(url, token, roomId, opts) {
       checkRoom(roomId);
-      const r = await call(url, token, "list_tasks", { room: roomId, guard: GUARD_TAG });
+      const r = await call(url, token, "list_tasks", {
+        room: roomId,
+        guard: GUARD_TAG,
+        ...(opts?.includeConfirmed === true ? { include_confirmed: true } : {}),
+      });
       return map(r, (text) => parseTasks(text));
     },
     async addTask(url, token, roomId, title) {

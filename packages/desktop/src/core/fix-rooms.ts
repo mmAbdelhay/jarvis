@@ -11,13 +11,14 @@ import {
   type PrGhSnapshot,
   type PrRef,
   type PrStatus,
+  PARTYLINE_MEMBER_RE,
   prRefKey,
   type RoomMarker,
   roleFor,
 } from "@jarvis/core";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { CollabStore, FixRoomRow, FixSessionRow } from "@jarvis/platform";
-import { ROOM_TITLE_MAX, type RoomsApi } from "./rooms-api.js";
+import { ROOM_TITLE_MAX, type RoomsApi, type RoomTask } from "./rooms-api.js";
 import type { FixReply } from "./collab-peer.js";
 import { memberName, type RoomsHost } from "./rooms-host.js";
 import type { RoomsMember } from "./rooms-member.js";
@@ -110,6 +111,9 @@ export type FixRoomsService = {
     hostLogin: string,
     bearer: string | undefined,
   ): { token: string } | { refuse: true } | undefined;
+  /** Host: reads the room's tasks and posts what changed since the last pump (a failed read
+   *  posts nothing). Never rejects. */
+  pump(team: string): Promise<void>;
   /** Stops listening to the rooms host. */
   close(): void;
 };
@@ -126,8 +130,10 @@ export type FixRoomsDeps = {
     | "onFixRevoked"
     | "fixViewer"
     | "port"
-  >;
-  api: Pick<RoomsApi, "createRoom">;
+  > &
+    // Without it (an older host) every open room is polled instead.
+    Partial<Pick<RoomsHost, "onFixPost">>;
+  api: Pick<RoomsApi, "createRoom" | "tasks">;
   /** Our own login. */
   self(): string | undefined;
   now(): number;
@@ -152,6 +158,14 @@ export type FixRoomsDeps = {
 /** The most members a room names (the marker's cap). */
 const MEMBERS_MAX = 20;
 const JOIN_WAIT_MS = 15_000;
+/** A post settles this long before the room's tasks are read. */
+const PUMP_DELAY_MS = 3_000;
+/** Without post events every open room is read this often. */
+const POLL_MS = 30_000;
+/** At most one `task` marker per room in this window. */
+const TASK_WINDOW_MS = 15_000;
+/** One `task` marker holds at most this many changes. */
+const CHANGES_MAX = 20;
 const ZERO_ROOM = "0".repeat(32);
 /** Length-checked constant-time string comparison (bearers, secrets). */
 export function constantTimeEqual(a: string, b: string): boolean {
@@ -164,6 +178,156 @@ export const titleOf = (ref: PrRef): string => {
   const t = `Fix · ${prRefKey(ref)}`;
   return t.length <= ROOM_TITLE_MAX ? t : `${t.slice(0, ROOM_TITLE_MAX - 1)}…`;
 };
+
+/** The last read of a room's task board, as stored in `FixRoomRow.tasks`. */
+export type TaskSnap = { n: number; status: RoomTask["status"]; blocked: boolean };
+type TaskTo = Extract<RoomMarker, { kind: "task" }>["changes"][number]["to"];
+
+/** One marker `diffTasks` wants posted, and what it changes in the snapshot once it is out. */
+type PumpStep = {
+  marker: RoomMarker;
+  /** A per-task `task` marker (the rest are milestones). */
+  quiet: boolean;
+  apply(snap: Map<number, TaskSnap>): void;
+};
+
+export type DiffContext = {
+  team: string;
+  hostLogin: string;
+  /** The room already announced that everything is confirmed (default: `prev` says so). */
+  wasDone?: boolean;
+};
+
+/** A room member's name as the thread shows it: our own agents (`host.fx-*`) are the host's
+ *  agent, `host.user` is the host; anything that is not a member name is "someone". */
+function shownName(raw: string, hostLogin: string): string {
+  let name = raw;
+  if (raw === "host.user") name = hostLogin;
+  else if (raw.startsWith("host.fx-")) name = `${hostLogin}-agent`;
+  else if (raw.startsWith("host.")) name = "someone";
+  return PARTYLINE_MEMBER_RE.test(name) ? name : "someone";
+}
+
+const isDone = (s: RoomTask["status"]): boolean => s === "done" || s === "confirmed";
+
+function planTasks(
+  prev: readonly TaskSnap[],
+  next: readonly RoomTask[],
+  ctx: DiffContext,
+): PumpStep[] {
+  const old = new Map(prev.map((t) => [t.n, t]));
+  const merged = new Map(old);
+  for (const t of next) merged.set(t.number, { n: t.number, status: t.status, blocked: t.blocked });
+  const total = merged.size;
+  const confirmed = [...merged.values()].filter((t) => t.status === "confirmed").length;
+  const { team, hostLogin } = ctx;
+  const name = (raw: string | undefined): string =>
+    raw === undefined ? "someone" : shownName(raw, hostLogin);
+  const sorted = [...next].sort((a, b) => a.number - b.number);
+  const steps: PumpStep[] = [];
+
+  const filed = new Map<string, number[]>();
+  for (const t of sorted) {
+    if (old.has(t.number)) continue;
+    const by = name(t.createdBy);
+    filed.set(by, [...(filed.get(by) ?? []), t.number]);
+  }
+  for (const [by, tasks] of filed) {
+    steps.push({
+      marker: { kind: "filed", team, by, tasks, confirmed, total },
+      quiet: false,
+      apply: (snap) => {
+        for (const n of tasks) snap.set(n, { n, status: "open", blocked: false });
+      },
+    });
+  }
+
+  // A task that was just filed is compared with a fresh open one.
+  const base = (t: RoomTask): TaskSnap =>
+    old.get(t.number) ?? { n: t.number, status: "open", blocked: false };
+  const changes: { n: number; to: TaskTo; by: string; status: RoomTask["status"] }[] = [];
+  for (const t of sorted) {
+    const was = base(t);
+    if (was.status === t.status) continue;
+    const to: TaskTo = isDone(was.status) && t.status === "open" ? "reopened" : t.status;
+    const by =
+      to === "claimed" || to === "done"
+        ? name(t.holder)
+        : to === "confirmed" || to === "reopened"
+          ? name(t.createdBy)
+          : "someone";
+    changes.push({ n: t.number, to, by, status: t.status });
+  }
+  for (let i = 0; i < changes.length; i += CHANGES_MAX) {
+    const chunk = changes.slice(i, i + CHANGES_MAX);
+    steps.push({
+      marker: {
+        kind: "task",
+        team,
+        changes: chunk.map(({ n, to, by }) => ({ n, to, by })),
+        confirmed,
+        total,
+      },
+      quiet: true,
+      apply: (snap) => {
+        for (const c of chunk) {
+          const cur = snap.get(c.n);
+          snap.set(c.n, { n: c.n, status: c.status, blocked: cur?.blocked ?? false });
+        }
+      },
+    });
+  }
+
+  for (const t of sorted) {
+    if (!t.blocked || base(t).blocked) continue;
+    steps.push({
+      marker: { kind: "human", team, task: t.number, by: name(t.holder), reason: "blocked" },
+      quiet: false,
+      apply: (snap) => {
+        const cur = snap.get(t.number);
+        snap.set(t.number, { n: t.number, status: cur?.status ?? "open", blocked: true });
+      },
+    });
+  }
+
+  const wasDone = ctx.wasDone ?? (prev.length > 0 && prev.every((t) => t.status === "confirmed"));
+  if (total > 0 && confirmed === total && !wasDone) {
+    steps.push({
+      marker: { kind: "done", team, confirmed, total },
+      quiet: false,
+      apply: () => undefined,
+    });
+  }
+  return steps;
+}
+
+/** What a pump would post: new tasks per author (`filed`), status changes in groups of 20
+ *  (`task`), a `human` per task that became blocked, and `done` when everything is confirmed.
+ *  `prev` is the stored snapshot; a task missing from `next` is no change. */
+export function diffTasks(
+  prev: readonly TaskSnap[],
+  next: readonly RoomTask[],
+  ctx: DiffContext,
+): RoomMarker[] {
+  return planTasks(prev, next, ctx).map((s) => s.marker);
+}
+
+function parseSnaps(json: string): TaskSnap[] {
+  try {
+    const v = JSON.parse(json) as unknown;
+    if (!Array.isArray(v)) return [];
+    return v.filter(
+      (t): t is TaskSnap =>
+        typeof t === "object" &&
+        t !== null &&
+        Number.isSafeInteger((t as TaskSnap).n) &&
+        typeof (t as TaskSnap).blocked === "boolean" &&
+        ["open", "claimed", "done", "confirmed"].includes((t as TaskSnap).status),
+    );
+  } catch {
+    return [];
+  }
+}
 
 function parseList(json: string): string[] {
   try {
@@ -316,6 +480,163 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
   }
 
   // The role path: a downgrade, a block or a removed contact reached the rooms host's revoke.
+  async function fixEndpoint(
+    team: string,
+    as: "view" | "user",
+  ): Promise<{ url: string; bearer: string } | undefined> {
+    const room = store.fixRoom(team);
+    if (room === undefined) return undefined;
+    if (room.hosted) {
+      const port = rooms.port();
+      if (port === undefined || room.state === "closed") return undefined;
+      const bearer = as === "view" ? await rooms.fixViewer(team) : await rooms.fixUser(team);
+      return { url: `http://127.0.0.1:${port}/mcp`, bearer };
+    }
+    const join = store.fixRoomJoin(team);
+    if (room.state !== "joined" || join === undefined || deps.member === undefined) {
+      return undefined;
+    }
+    if ((as === "view" ? join.agentToken : join.userToken) === "") return undefined;
+    const proxy = await deps.member.ensureProxy(room.hostLogin);
+    return { url: proxy.url, bearer: internalFor(team, as) };
+  }
+
+  // ---- progress lines: the room's task board becomes thread markers -----------------------------
+
+  /** Teams whose pump is reading or posting now (a post meanwhile asks for one more pass). */
+  const pumping = new Map<string, { again: boolean }>();
+  const pumpTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Teams inside their 15 s `task` window, and whether changes are waiting for it to end. */
+  const windows = new Map<string, { timer: ReturnType<typeof setTimeout>; waiting: boolean }>();
+  const oversized = new Set<string>();
+
+  function schedulePump(team: string, ms: number): void {
+    if (pumpTimers.has(team)) return;
+    const t = setTimeout(() => {
+      pumpTimers.delete(team);
+      void pump(team);
+    }, ms);
+    t.unref?.();
+    pumpTimers.set(team, t);
+  }
+
+  function openWindow(team: string): void {
+    const timer = setTimeout(() => {
+      const w = windows.get(team);
+      windows.delete(team);
+      if (w?.waiting === true) void pump(team);
+    }, TASK_WINDOW_MS);
+    timer.unref?.();
+    windows.set(team, { timer, waiting: false });
+  }
+
+  async function pumpOnce(team: string): Promise<void> {
+    const room = hostedRoom(team);
+    if (room === undefined || room.state !== "open") return;
+    const ep = await fixEndpoint(team, "view");
+    if (ep === undefined) return;
+    const read = await deps.api.tasks(ep.url, ep.bearer, room.roomId, { includeConfirmed: true });
+    // A failed read is nothing: the next post or poll tries again.
+    if (read.kind !== "ok") return;
+    const fresh = hostedRoom(team);
+    if (fresh === undefined || fresh.state !== "open") return;
+    const prev = parseSnaps(fresh.tasks);
+    const merged = new Set([...prev.map((t) => t.n), ...read.value.map((t) => t.number)]);
+    if (merged.size > 100) {
+      if (!oversized.has(team)) log(`fix rooms: ${team} has ${merged.size} tasks: no markers`);
+      oversized.add(team);
+      return;
+    }
+    oversized.delete(team);
+    const hostLogin = normalizeLogin(deps.self() ?? fresh.hostLogin);
+    const steps = planTasks(prev, read.value, {
+      team,
+      hostLogin,
+      wasDone: fresh.total > 0 && fresh.confirmed === fresh.total,
+    });
+    const snap = new Map(prev.map((t) => [t.n, t]));
+    let complete = true;
+    for (const step of steps) {
+      if (step.quiet) {
+        const w = windows.get(team);
+        if (w !== undefined) {
+          w.waiting = true;
+          complete = false;
+          break;
+        }
+      }
+      let text: string | undefined;
+      try {
+        text = marker(step.marker);
+      } catch (e) {
+        // A marker that cannot be built would repeat forever: drop it and move on.
+        log(`fix rooms: progress marker: ${e instanceof Error ? e.message : "error"}`);
+      }
+      if (text !== undefined) {
+        try {
+          await post(fresh.conv, fresh.root, text);
+        } catch (e) {
+          log(`fix rooms: progress post: ${e instanceof Error ? e.message : "error"}`);
+          complete = false;
+          break;
+        }
+      }
+      step.apply(snap);
+      if (step.quiet) openWindow(team);
+    }
+    // Tasks that are not (or no longer) blocked, and ones the board cannot show: bookkeeping only.
+    for (const t of read.value) {
+      const cur = snap.get(t.number);
+      if (cur?.blocked && !t.blocked) snap.set(t.number, { ...cur, blocked: false });
+    }
+    const list = [...snap.values()].sort((a, b) => a.n - b.n);
+    const total = merged.size;
+    const confirmed = [...merged].filter((n) => {
+      const t = read.value.find((x) => x.number === n);
+      return (t?.status ?? prev.find((x) => x.n === n)?.status) === "confirmed";
+    }).length;
+    const row = hostedRoom(team) ?? fresh;
+    // The counts move only once a finished `done` could not be lost by it.
+    const hold = !complete && confirmed === total && total > 0;
+    store.putFixRoom({
+      ...row,
+      tasks: JSON.stringify(list),
+      ...(hold ? {} : { confirmed, total }),
+    });
+    deps.push?.({ conv: row.conv });
+  }
+
+  function pump(team: string): Promise<void> {
+    const running = pumping.get(team);
+    if (running !== undefined) {
+      running.again = true;
+      return Promise.resolve();
+    }
+    const state = { again: false };
+    pumping.set(team, state);
+    return (async () => {
+      try {
+        await pumpOnce(team);
+      } catch (e) {
+        log(`fix rooms: pump: ${e instanceof Error ? e.message : "error"}`);
+      } finally {
+        pumping.delete(team);
+      }
+      if (state.again) schedulePump(team, 0);
+    })();
+  }
+
+  const unsubscribePosts = rooms.onFixPost?.((team) => schedulePump(team, PUMP_DELAY_MS));
+  const poller =
+    rooms.onFixPost === undefined
+      ? setInterval(() => {
+          for (const r of store.fixRooms()) {
+            if (r.hosted && r.state === "open") void pump(r.team);
+          }
+        }, POLL_MS)
+      : undefined;
+  poller?.unref?.();
+
   const unsubscribe = rooms.onFixRevoked((login, team) => {
     if (!quiet.has(`${team}\0${normalizeLogin(login)}`)) void afterRemoved(team, [login]);
   });
@@ -691,23 +1012,7 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       }
     },
 
-    async fixEndpoint(team, as) {
-      const room = store.fixRoom(team);
-      if (room === undefined) return undefined;
-      if (room.hosted) {
-        const port = rooms.port();
-        if (port === undefined || room.state === "closed") return undefined;
-        const bearer = as === "view" ? await rooms.fixViewer(team) : await rooms.fixUser(team);
-        return { url: `http://127.0.0.1:${port}/mcp`, bearer };
-      }
-      const join = store.fixRoomJoin(team);
-      if (room.state !== "joined" || join === undefined || deps.member === undefined) {
-        return undefined;
-      }
-      if ((as === "view" ? join.agentToken : join.userToken) === "") return undefined;
-      const proxy = await deps.member.ensureProxy(room.hostLogin);
-      return { url: proxy.url, bearer: internalFor(team, as) };
-    },
+    fixEndpoint,
 
     sessionBearer(hostLogin, bearer) {
       if (bearer === undefined) return undefined;
@@ -742,8 +1047,16 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       return { token };
     },
 
+    pump,
+
     close() {
       unsubscribe();
+      unsubscribePosts?.();
+      if (poller !== undefined) clearInterval(poller);
+      for (const t of pumpTimers.values()) clearTimeout(t);
+      pumpTimers.clear();
+      for (const w of windows.values()) clearTimeout(w.timer);
+      windows.clear();
       for (const w of [...pending.values()]) w.settle({ ok: false, reason: "host-offline" });
     },
   };

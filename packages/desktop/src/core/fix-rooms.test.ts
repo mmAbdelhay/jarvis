@@ -1,7 +1,8 @@
 import { type Contact, parseRoomMarker, type Role } from "@jarvis/core";
 import { type CollabStore, createSqliteCollabStore } from "@jarvis/platform";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createFixRoomsService, type FixRoomsService } from "./fix-rooms.js";
+import { createFixRoomsService, diffTasks, type FixRoomsService } from "./fix-rooms.js";
+import type { RoomTask } from "./rooms-api.js";
 import { fixTeamName } from "./rooms-host.js";
 
 const KEY = "github.com/acme/api";
@@ -20,7 +21,7 @@ const contact = (login: string, role?: Role, over: Partial<Contact> = {}): Conta
   ...over,
 });
 
-function harness() {
+function harness(opts: { postEvents?: boolean } = {}) {
   const store: CollabStore = createSqliteCollabStore(":memory:");
   const sent: { text: string; thread: string }[] = [];
   const denied: string[] = [];
@@ -29,6 +30,10 @@ function harness() {
   let at = 10;
   let closeFails = false;
   let sendFails = false;
+  let board: RoomTask[] = [];
+  let boardFails = false;
+  const postListeners = new Set<(team: string, roomId: string) => void>();
+  const tasksCalls: unknown[][] = [];
   let membersFail = false;
   const dropped: string[] = [];
   store.putConversation({
@@ -126,11 +131,25 @@ function harness() {
       listeners.add(l);
       return () => listeners.delete(l);
     },
+    ...(opts.postEvents === false
+      ? {}
+      : {
+          onFixPost(l: (team: string, roomId: string) => void) {
+            postListeners.add(l);
+            return () => postListeners.delete(l);
+          },
+        }),
   };
   const svc: FixRoomsService = createFixRoomsService({
     store,
     rooms,
-    api: { createRoom: async () => ({ kind: "ok", value: ROOM_ID }) },
+    api: {
+      createRoom: async () => ({ kind: "ok", value: ROOM_ID }),
+      tasks: async (...args: unknown[]) => {
+        tasksCalls.push(args);
+        return boardFails ? { kind: "unreachable" } : { kind: "ok", value: board };
+      },
+    },
     self: () => "me",
     now: () => 99,
     send: async ({ text, thread }) => {
@@ -158,6 +177,16 @@ function harness() {
     setSendFails: (v: boolean) => {
       sendFails = v;
     },
+    setBoard: (v: RoomTask[]) => {
+      board = v;
+    },
+    setBoardFails: (v: boolean) => {
+      boardFails = v;
+    },
+    post: (team: string) => {
+      for (const l of [...postListeners]) l(team, ROOM_ID);
+    },
+    tasksCalls,
   };
 }
 
@@ -294,7 +323,10 @@ describe("fix rooms, host side", () => {
     const svc = createFixRoomsService({
       store: h.store,
       rooms: h.rooms,
-      api: { createRoom: async () => ({ kind: "ok", value: ROOM_ID }) },
+      api: {
+        createRoom: async () => ({ kind: "ok", value: ROOM_ID }),
+        tasks: async () => ({ kind: "ok", value: [] }),
+      },
       self: () => "me",
       now: () => 1,
       send: async ({ text }) => {
@@ -328,7 +360,10 @@ describe("fix rooms, host side", () => {
     const svc = createFixRoomsService({
       store: h.store,
       rooms: h.rooms,
-      api: { createRoom: async () => ({ kind: "ok", value: ROOM_ID }) },
+      api: {
+        createRoom: async () => ({ kind: "ok", value: ROOM_ID }),
+        tasks: async () => ({ kind: "ok", value: [] }),
+      },
       self: () => undefined,
       now: () => 1,
       send: async () => {},
@@ -471,7 +506,10 @@ describe("fix rooms, member side", () => {
       rooms: {
         onFixRevoked: () => () => undefined,
       } as never,
-      api: { createRoom: async () => ({ kind: "ok", value: ROOM_ID }) },
+      api: {
+        createRoom: async () => ({ kind: "ok", value: ROOM_ID }),
+        tasks: async () => ({ kind: "ok", value: [] }),
+      },
       self: () => "me",
       now: () => 50,
       send: async () => undefined,
@@ -771,5 +809,219 @@ describe("fix rooms, member side", () => {
     const p = m.svc.join(join);
     m.svc.close();
     expect(await p).toEqual({ ok: false, reason: "host-offline" });
+  });
+});
+
+describe("fix rooms, progress lines", () => {
+  const task = (n: number, over: Partial<RoomTask> = {}): RoomTask => ({
+    number: n,
+    status: "open",
+    blocked: false,
+    priority: "normal",
+    title: `t${n}`,
+    createdBy: "gaber-agent",
+    ...over,
+  });
+
+  async function opened(opts: { postEvents?: boolean } = {}) {
+    const h = harness(opts);
+    const r = await h.svc.open({ conv: CONV, root: ROOT, members: ["gaber"] });
+    const team = "team" in r ? r.team : "";
+    h.sent.length = 0;
+    const markers = () => h.sent.map((s) => parseRoomMarker(s.text)).filter((m) => m !== undefined);
+    return { h, team, markers };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("seven new tasks by gaber-agent give one filed marker with 7 numbers", async () => {
+    const { h, team, markers } = await opened();
+    h.setBoard([1, 2, 3, 4, 5, 6, 7].map((n) => task(n)));
+    await h.svc.pump(team);
+    expect(markers()).toEqual([
+      {
+        kind: "filed",
+        team,
+        by: "gaber-agent",
+        tasks: [1, 2, 3, 4, 5, 6, 7],
+        confirmed: 0,
+        total: 7,
+      },
+    ]);
+    expect(h.tasksCalls[0]?.[3]).toEqual({ includeConfirmed: true });
+    expect(h.store.fixRoom(team)?.total).toBe(7);
+    await h.svc.pump(team);
+    expect(markers()).toHaveLength(1);
+  });
+
+  it("three status changes within 15 s give one task marker", async () => {
+    const { h, team, markers } = await opened();
+    h.setBoard([1, 2, 3].map((n) => task(n)));
+    await h.svc.pump(team);
+    h.sent.length = 0;
+    h.setBoard([
+      task(1, { status: "claimed", holder: "gaber-agent" }),
+      task(2, { status: "claimed", holder: "host.fx-abc" }),
+      task(3),
+    ]);
+    await h.svc.pump(team);
+    h.setBoard([
+      task(1, { status: "done", holder: "gaber-agent" }),
+      task(2, { status: "claimed", holder: "host.fx-abc" }),
+      task(3, { status: "claimed", holder: "host.fx-abc" }),
+    ]);
+    await h.svc.pump(team);
+    // The second change waits for the window to end.
+    expect(markers()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(15_000);
+    const all = markers();
+    expect(all.map((m) => m.kind)).toEqual(["task", "task"]);
+    expect(all[0]).toMatchObject({
+      changes: [
+        { n: 1, to: "claimed", by: "gaber-agent" },
+        { n: 2, to: "claimed", by: "me-agent" },
+      ],
+    });
+    expect(all[1]).toMatchObject({
+      changes: [
+        { n: 1, to: "done", by: "gaber-agent" },
+        { n: 3, to: "claimed", by: "me-agent" },
+      ],
+    });
+  });
+
+  it("a reopen is reported as reopened", async () => {
+    const { h, team, markers } = await opened();
+    h.setBoard([task(1, { status: "done", holder: "gaber-agent" })]);
+    await h.svc.pump(team);
+    h.sent.length = 0;
+    h.setBoard([task(1)]);
+    await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(markers()).toMatchObject([
+      { kind: "task", changes: [{ n: 1, to: "reopened", by: "gaber-agent" }] },
+    ]);
+  });
+
+  it("blocked gives a human marker once, not on every pump", async () => {
+    const { h, team, markers } = await opened();
+    h.setBoard([task(1)]);
+    await h.svc.pump(team);
+    h.sent.length = 0;
+    h.setBoard([task(1, { blocked: true })]);
+    await h.svc.pump(team);
+    await h.svc.pump(team);
+    expect(markers()).toEqual([{ kind: "human", team, task: 1, by: "someone", reason: "blocked" }]);
+  });
+
+  it("all confirmed gives done once", async () => {
+    const { h, team, markers } = await opened();
+    h.setBoard([task(1), task(2)]);
+    await h.svc.pump(team);
+    h.sent.length = 0;
+    h.setBoard([task(1, { status: "confirmed" }), task(2, { status: "confirmed" })]);
+    await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
+    await h.svc.pump(team);
+    expect(markers().map((m) => m.kind)).toEqual(["task", "done"]);
+    expect(markers()[1]).toMatchObject({ confirmed: 2, total: 2 });
+    expect(h.store.fixRoom(team)).toMatchObject({ confirmed: 2, total: 2 });
+  });
+
+  it("a failed tasks read posts nothing and keeps the old snapshot", async () => {
+    const { h, team, markers } = await opened();
+    h.setBoard([task(1)]);
+    await h.svc.pump(team);
+    h.sent.length = 0;
+    const before = h.store.fixRoom(team)?.tasks;
+    h.setBoardFails(true);
+    h.setBoard([task(1, { status: "claimed" })]);
+    await h.svc.pump(team);
+    expect(markers()).toEqual([]);
+    expect(h.store.fixRoom(team)?.tasks).toBe(before);
+  });
+
+  it("a failed send keeps the snapshot so the next pump retries", async () => {
+    const { h, team, markers } = await opened();
+    h.setBoard([task(1)]);
+    h.setSendFails(true);
+    await h.svc.pump(team);
+    expect(h.store.fixRoom(team)?.tasks).toBe("[]");
+    h.setSendFails(false);
+    await h.svc.pump(team);
+    expect(markers()).toHaveLength(1);
+  });
+
+  it("a task missing from a read is no change", async () => {
+    const { h, team, markers } = await opened();
+    h.setBoard([task(1), task(2)]);
+    await h.svc.pump(team);
+    h.sent.length = 0;
+    h.setBoard([task(2)]);
+    await h.svc.pump(team);
+    expect(markers()).toEqual([]);
+    expect(h.store.fixRoom(team)?.total).toBe(2);
+  });
+
+  it("more than 100 tasks post no marker", async () => {
+    const { h, team, markers } = await opened();
+    h.setBoard(Array.from({ length: 101 }, (_, i) => task(i + 1)));
+    await h.svc.pump(team);
+    expect(markers()).toEqual([]);
+  });
+
+  it("splits more than 20 changes over several markers", async () => {
+    const { h, team, markers } = await opened();
+    const nums = Array.from({ length: 30 }, (_, i) => i + 1);
+    h.setBoard(nums.map((n) => task(n)));
+    await h.svc.pump(team);
+    h.sent.length = 0;
+    h.setBoard(nums.map((n) => task(n, { status: "claimed", holder: "gaber-agent" })));
+    await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
+    const sizes = markers().map((m) => (m.kind === "task" ? m.changes.length : 0));
+    expect(sizes).toEqual([20, 10]);
+  });
+
+  it("a post schedules a pump after 3 s", async () => {
+    const { h, team, markers } = await opened();
+    h.setBoard([task(1)]);
+    h.post(team);
+    h.post(team);
+    await vi.advanceTimersByTimeAsync(2_900);
+    expect(markers()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(markers()).toHaveLength(1);
+  });
+
+  it("no onPost falls back to a 30 s poll", async () => {
+    const { h, team, markers } = await opened({ postEvents: false });
+    h.setBoard([task(1)]);
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(markers()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(markers()).toHaveLength(1);
+    h.svc.close();
+    void team;
+  });
+
+  it("diffTasks maps host names and never needs a task from the previous read", () => {
+    const out = diffTasks(
+      [],
+      [task(1, { createdBy: "host.user" }), task(2, { createdBy: "host.fx-1" })],
+      {
+        team: "j-0123456789ab",
+        hostLogin: "me",
+      },
+    );
+    expect(out).toMatchObject([
+      { kind: "filed", by: "me", tasks: [1] },
+      { kind: "filed", by: "me-agent", tasks: [2] },
+    ]);
   });
 });

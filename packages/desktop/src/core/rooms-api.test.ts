@@ -135,6 +135,10 @@ describe("rooms api against a real partyline", () => {
     ]);
 
     expect(await api.tasks(url, token, roomId)).toEqual({ kind: "ok", value: [] });
+    expect(await api.tasks(url, token, roomId, { includeConfirmed: true })).toEqual({
+      kind: "ok",
+      value: [],
+    });
     expect(await api.addTask(url, other, roomId, "ship it")).toEqual({ kind: "ok", value: 1 });
     const tasks = await api.tasks(url, token, roomId);
     expect(tasks.kind === "ok" && tasks.value).toEqual([
