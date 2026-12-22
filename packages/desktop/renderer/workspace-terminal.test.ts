@@ -1112,6 +1112,21 @@ describe("splitting a terminal tab", () => {
     expect(seen).toHaveLength(heard);
   });
 
+  it("has no focused pane while its project's terminal is hidden, and says so", async () => {
+    const { renderWorkspaceTerminals, focusedTerminalPane, onTerminalFocusChange } = await load();
+    renderWorkspaceTerminals([tab()], "tab-1", "acme");
+    const seen: (string | undefined)[] = [];
+    onTerminalFocusChange(() => seen.push(focusedTerminalPane("tab-1")));
+
+    renderWorkspaceTerminals([tab()], "tab-1", "other");
+    expect(focusedTerminalPane("tab-1")).toBeUndefined();
+    expect(seen).toEqual([undefined]);
+
+    renderWorkspaceTerminals([tab()], "tab-1", "acme");
+    expect(focusedTerminalPane("tab-1")).toBe("tab-1");
+    expect(seen).toEqual([undefined, "tab-1"]);
+  });
+
   describe("the clear button", () => {
     const clearButton = () => document.querySelector<HTMLButtonElement>(".clear-toggle");
 

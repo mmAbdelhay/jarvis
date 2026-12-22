@@ -508,6 +508,24 @@ describe("office activity watcher", () => {
       expect(panes["t1"]).not.toHaveProperty("unseen");
     });
 
+    it("counts a pane looked at while its scan was still reading", async () => {
+      const { w, watcher, turn } = await watched(BUSY);
+      let answer: (view: AgentView) => void = () => {};
+      vi.mocked(w.deps.agentView).mockImplementationOnce(
+        () => new Promise((resolve) => (answer = resolve)),
+      );
+      watcher.markDirty();
+      await w.advance(OFFICE_SCAN_MS);
+      w.viewing.add("pane:t1");
+      watcher.viewingChanged();
+      answer(IDLE);
+      await w.advance(0);
+      w.viewing.clear();
+      const panes = await turn(IDLE);
+      expect(panes["t1"]).toMatchObject({ state: "idle" });
+      expect(panes["t1"]).not.toHaveProperty("unseen");
+    });
+
     it("clears only the pane now looked at, and says so once", async () => {
       const { w, watcher, turn } = await watched(BUSY, ["t1", "t1:p2"]);
       await turn(IDLE);

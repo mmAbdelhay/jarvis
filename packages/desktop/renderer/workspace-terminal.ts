@@ -810,13 +810,16 @@ export function initWorkspaceTerminals(): void {
 
 const focusListeners = new Set<() => void>();
 
-/** The shell key of the pane that has the focus in a tab's terminal. */
+/** The shell key of the pane that has the focus in a tab's terminal, while
+ *  that terminal is showing: a hidden one (another project is selected) is
+ *  not looked at, however active its tab stays. */
 export function focusedTerminalPane(tabId: string): string | undefined {
-  const entry = panes.get(tabId);
+  const entry = tabId === visibleTabId ? panes.get(tabId) : undefined;
   return entry === undefined ? undefined : paneKeys.get(entry.tree.focused());
 }
 
-/** Called when a tab's focused pane is first drawn and wherever it moves. */
+/** Called when the showing terminal changes (to none, too) and when focus
+ *  moves between its panes. */
 export function onTerminalFocusChange(listener: () => void): () => void {
   focusListeners.add(listener);
   return () => focusListeners.delete(listener);
@@ -958,6 +961,8 @@ export function renderWorkspaceTerminals(
   // caller, unconditionally, as before.
   const wasShowing = visibleTabId;
   visibleTabId = showing;
+  // Before the return below: hiding has to be heard as much as showing.
+  if (wasShowing !== showing) announceFocus();
   if (showing === undefined) return;
   const pane = panes.get(showing);
   if (pane === undefined) return;
@@ -1416,8 +1421,6 @@ function ensurePane(
     linkChips: new Map(),
   };
   panes.set(tabId, pane);
-  // A new tree focuses its first pane without saying so.
-  announceFocus();
   // Where the shell started is known from the tab itself, so the sidebar has
   // a root and its switch works before the shell has said anything: a shell
   // that runs a program ahead of its first prompt (a resumed Claude) never
