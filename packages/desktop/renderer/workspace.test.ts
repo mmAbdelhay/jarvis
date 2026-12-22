@@ -4049,6 +4049,13 @@ describe("the vertical layout", () => {
     expect(all("#workspace-tree *")).toHaveLength(0);
   });
 
+  it("forgets a press on a tab when the layout changes under it", () => {
+    chip("tab-1")?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect($("workspace-tree").hasAttribute("data-pressed")).toBe(true);
+    applyWorkspaceLayout("horizontal");
+    expect($("workspace-tree").hasAttribute("data-pressed")).toBe(false);
+  });
+
   it("moves the chips between the layouts rather than rebuilding them", () => {
     const inTree = chip("tab-1");
     expect($("workspace-tree").contains(inTree)).toBe(true);

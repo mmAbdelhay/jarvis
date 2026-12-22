@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { WorkspaceTab } from "@jarvis/core";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { setPoppedTabs } from "./popped.js";
 import type { AgentRow, ProjectRow, TabRow } from "./workspace-tree-model.js";
@@ -93,6 +93,7 @@ beforeEach(() => {
   host = document.getElementById("tree") as HTMLElement;
   tree = createWorkspaceTree(host, actions);
 });
+afterEach(() => tree.dispose());
 
 describe("a project row", () => {
   beforeEach(() => tree.render([project("alpha", { tabs: [tabRow("t1")] })]));
@@ -364,6 +365,9 @@ describe("the pointer", () => {
     }
     return event;
   };
+  const chip = () => chips.get("t1") ?? null;
+  const end = (type: string, target: EventTarget | null = chip()) =>
+    target?.dispatchEvent(new MouseEvent(type, { bubbles: true }));
   beforeEach(() => {
     tree.render([
       project("alpha", { tabs: [tabRow("t1", { agents: [agent("t1"), agent("t1:p2")] })] }),
@@ -374,9 +378,10 @@ describe("the pointer", () => {
     ["the arrow", () => within(0, ".workspace-tree-arrow")],
     ["+", () => within(0, ".workspace-tree-add")],
     ["an agent row", () => row(2)],
-    ["a tab", () => chips.get("t1") ?? null],
+    ["a tab", chip],
   ])("never leaves the keys in the tree after a press on %s", (_name, target) => {
     pressOn(target());
+    end("mouseup", target());
     expect(host.contains(document.activeElement)).toBe(false);
   });
 
@@ -390,7 +395,63 @@ describe("the pointer", () => {
 
   // Preventing the press would stop the drag it may be the start of.
   it("lets a press on a tab go on to a drag", () => {
-    expect(pressOn(chips.get("t1") ?? null).defaultPrevented).toBe(false);
+    expect(pressOn(chip()).defaultPrevented).toBe(false);
+  });
+
+  // Chromium cancels a drag when the focus moves under the press.
+  it.each([
+    ["mouseup", false],
+    ["mouseup", true],
+    ["dragend", false],
+    ["dragend", true],
+  ])("moves no focus from a press on a tab until its %s (keys here: %s)", (type, keysHere) => {
+    if (keysHere) row(0).focus();
+    pressOn(chip());
+    expect(focusedRow()).toBe(1);
+    expect(host.hasAttribute("data-pressed")).toBe(true);
+    tree.render([project("alpha", { tabs: [tabRow("t1", { status: "working" })] })]);
+    expect(focusedRow()).toBe(1);
+    expect(actions.releaseKeys).not.toHaveBeenCalled();
+    end(type);
+    expect(actions.releaseKeys).toHaveBeenCalledTimes(1);
+    expect(host.contains(document.activeElement)).toBe(false);
+    expect(host.hasAttribute("data-pressed")).toBe(false);
+  });
+
+  it("hears a release anywhere in the window, once", () => {
+    pressOn(chip());
+    end("mouseup", window);
+    expect(actions.releaseKeys).toHaveBeenCalledTimes(1);
+    row(0).focus();
+    end("mouseup", window);
+    end("dragend", window);
+    expect(actions.releaseKeys).toHaveBeenCalledTimes(1);
+    expect(focusedRow()).toBe(0);
+  });
+
+  // The native menu this opens takes the release for itself.
+  it("does not wait for the release of another button, which drags nothing", () => {
+    row(0).focus();
+    const event = new MouseEvent("mousedown", { button: 2, bubbles: true, cancelable: true });
+    chip()?.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(actions.releaseKeys).toHaveBeenCalledTimes(1);
+    expect(host.hasAttribute("data-pressed")).toBe(false);
+  });
+
+  it("ends a press that turned into the menu", () => {
+    pressOn(chip());
+    end("contextmenu");
+    expect(actions.releaseKeys).toHaveBeenCalledTimes(1);
+  });
+
+  it("forgets a press when the tree goes", () => {
+    pressOn(chip());
+    tree.dispose();
+    end("mouseup", window);
+    end("dragend", window);
+    expect(actions.releaseKeys).not.toHaveBeenCalled();
+    expect(host.hasAttribute("data-pressed")).toBe(false);
   });
 
   it("leaves a rename its own presses", () => {
@@ -402,19 +463,19 @@ describe("the pointer", () => {
     expect(actions.releaseKeys).not.toHaveBeenCalled();
   });
 
-  it("lets a rename open while the press that asked for it is still settling", () => {
-    pressOn(chips.get("t1") ?? null);
-    actions.releaseKeys.mockClear();
+  it("leaves the keys with a rename opened during a press", () => {
+    pressOn(chip());
     const input = document.createElement("input");
     chips.get("t1")?.replaceChildren(input);
     input.focus();
+    end("mouseup");
     expect(actions.releaseKeys).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(input);
   });
 
-  it("does not mistake later keyboard focus for its own", async () => {
-    pressOn(chips.get("t1") ?? null);
-    await new Promise((resolve) => setTimeout(resolve));
+  it("does not mistake later keyboard focus for its own", () => {
+    pressOn(chip());
+    end("mouseup");
     row(0).focus();
     expect(focusedRow()).toBe(0);
   });

@@ -432,6 +432,7 @@ export function applyWorkspaceLayout(next: WorkspaceLayout): void {
     column = undefined;
     for (const { home, control } of borrowed) home.replaceWith(control);
     borrowed = [];
+    tree?.dispose();
     tree?.render([]);
     tree = undefined;
   }

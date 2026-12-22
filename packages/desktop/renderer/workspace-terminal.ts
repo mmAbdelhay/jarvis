@@ -910,11 +910,17 @@ function paneFor(paneKey: string): TerminalPane | undefined {
  *  every push from main redraws, and taking them would end a rename or lose
  *  the row being moved from. Only the keyboard brings them to a row (see
  *  workspace-tree.ts). A terminal that has just come on screen was asked for,
- *  so it takes them from a row or the switcher, but never from a rename. */
+ *  so it takes them from a row or the switcher, but never from a rename, nor
+ *  while a tab is pressed: that would cancel the drag it may become, and the
+ *  tree hands the keys over itself when the press ends. */
 function treeKeepsKeys(sameTerminal: boolean): boolean {
   const focused = document.activeElement;
   if (focused?.closest("#workspace-column") == null) return false;
-  return sameTerminal || focused instanceof HTMLInputElement;
+  return (
+    sameTerminal ||
+    focused instanceof HTMLInputElement ||
+    focused.closest("[data-pressed]") !== null
+  );
 }
 
 /** Gives the keys to the terminal on screen. False when there is none. */

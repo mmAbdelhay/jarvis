@@ -73,7 +73,7 @@ function setText(parent: HTMLElement, className: string, text: string | undefine
 export function createWorkspaceTree(
   host: HTMLElement,
   actions: TreeActions,
-): { render(rows: readonly ProjectRow[]): void } {
+): { render(rows: readonly ProjectRow[]): void; dispose(): void } {
   host.setAttribute("role", "tree");
   host.setAttribute("aria-label", MESSAGES.treeLabel(PRIMARY_LANGUAGE));
 
@@ -83,25 +83,46 @@ export function createWorkspaceTree(
   /** The one row in the tab order. */
   let current: RowView | undefined;
 
-  /** True while a press is moving the focus, as opposed to the keyboard. */
-  let pressing = false;
+  /** Forgets the press on a chip that is under way, if there is one. */
+  let endPress = (): void => {};
 
   /** Only the keyboard brings the keys here: a pointer is done with the tree
    *  once it lets go, and the terminal must still be typed into. */
   function onPress(event: MouseEvent): void {
     const target = event.target as Element;
     if (target.closest("input") !== null) return;
-    if (host.contains(document.activeElement)) actions.releaseKeys();
-    if (target.closest(".workspace-tab") === null) {
+    // Only the main button drags, and the menu another one opens may keep its
+    // release to itself.
+    if (event.button !== 0 || target.closest(".workspace-tab") === null) {
+      if (host.contains(document.activeElement)) actions.releaseKeys();
       event.preventDefault();
       return;
     }
-    // Prevented, a press on a chip could not become a drag, so its row takes
-    // the focus and hands it straight on (focusin, below).
-    pressing = true;
-    setTimeout(() => {
-      pressing = false;
-    });
+    followPress();
+  }
+
+  /** A press on a chip may become a drag, which Chromium gives up as soon as
+   *  the press is prevented or the focus is moved under it. So its row takes
+   *  the focus, and hands it on only once the press is over. */
+  function followPress(): void {
+    endPress();
+    const onEnd = (): void => {
+      endPress();
+      const focused = document.activeElement;
+      // A rename that opened meanwhile is wanted where it is.
+      if (host.contains(focused) && !(focused instanceof HTMLInputElement)) actions.releaseKeys();
+    };
+    // A drag sends no mouseup, and the menu of a Ctrl+click may keep it. On the
+    // window and before the chip, which stops some of these.
+    const ends = ["mouseup", "dragend", "contextmenu"] as const;
+    for (const type of ends) window.addEventListener(type, onEnd, true);
+    // Read by workspace-terminal.ts, whose redraws would take the keys.
+    host.dataset["pressed"] = "";
+    endPress = () => {
+      for (const type of ends) window.removeEventListener(type, onEnd, true);
+      delete host.dataset["pressed"];
+      endPress = () => {};
+    };
   }
 
   const visible = (): RowView[] => order.filter((view) => !view.element.hidden);
@@ -159,11 +180,7 @@ export function createWorkspaceTree(
     element.setAttribute("aria-level", String(level));
     const view: RowView = { element, level, ...build(element) };
     element.addEventListener("mousedown", onPress);
-    element.addEventListener("focusin", (event) => {
-      setCurrent(view);
-      // The row's own focus only: a rename opening in it is wanted there.
-      if (pressing && event.target === element) actions.releaseKeys();
-    });
+    element.addEventListener("focusin", () => setCurrent(view));
     element.addEventListener("keydown", (event) => onKey(view, event));
     views.set(key, view);
     return view;
@@ -368,5 +385,5 @@ export function createWorkspaceTree(
     else current?.element.focus();
   }
 
-  return { render };
+  return { render, dispose: () => endPress() };
 }

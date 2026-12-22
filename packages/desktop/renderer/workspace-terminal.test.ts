@@ -226,6 +226,16 @@ describe("workspace terminals", () => {
       expect(focused()).toBeGreaterThan(before);
     });
 
+    it("leaves them alone while a tab in the tree is pressed, whatever comes on screen", async () => {
+      const { focusIn, focused, render } = await show();
+      focusIn(
+        `<div id="workspace-column"><div data-pressed><div data-keys tabindex="0"></div></div></div>`,
+      );
+      const before = focused();
+      render("tab-2");
+      expect(focused()).toBe(before);
+    });
+
     it("never takes them from a rename", async () => {
       const { focusIn, focused, render } = await show();
       focusIn(`<div id="workspace-column"><input data-keys /></div>`);
