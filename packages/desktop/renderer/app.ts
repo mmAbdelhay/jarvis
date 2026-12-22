@@ -55,6 +55,7 @@ import { mountHostKeys } from "./host-key.js";
 import { mountChatUnread } from "./chat-unread.js";
 import { mountCollabTopbar } from "./collab-topbar.js";
 import { mountAccountMenu } from "./account-menu.js";
+import { openStatusDialog } from "./status-dialog.js";
 import { initStatusStore } from "./status-ui.js";
 import { mountAddPerson } from "./add-person.js";
 import { type Inbox, mountInbox, wireInboxChord } from "./inbox-view.js";
@@ -68,6 +69,7 @@ import { initScreenshotButton } from "./screenshot-button.js";
 import { initMachineSwitcher } from "./machine-switcher.js";
 import { initBattery, topbarDate } from "./topbar-status.js";
 import { initStatusbar, initTopbar } from "./statusbar.js";
+import { wireTrayOpen } from "./tray-open.js";
 import { onAgentProgress, progressForSession, refreshAgentProgress } from "./agent-progress.js";
 import { initWorkspaceMenu } from "./workspace-menu.js";
 import { initOffice, type Office } from "./office-view.js";
@@ -750,13 +752,14 @@ function wireNav(): void {
   });
   // The Workspace button's chevron: Tabs (the button's own route) or the
   // Office. Absent markup (a minimal harness) wires nothing.
+  const openOffice = (): void => {
+    releaseVoice();
+    showView("office");
+    office?.show();
+  };
   const workspaceMenu = initWorkspaceMenu({
     openTabs: () => document.getElementById("nav-workspace")?.click(),
-    openOffice: () => {
-      releaseVoice();
-      showView("office");
-      office?.show();
-    },
+    openOffice,
   });
   try {
     office = initOffice({
@@ -903,6 +906,13 @@ function wireNav(): void {
     window.jarvis.onChatOpen?.((target) => {
       showView("people");
       people?.open(target);
+    });
+    wireTrayOpen(window.jarvis, {
+      people: () => document.getElementById("nav-people")?.click(),
+      activity: () => people?.openActivity(),
+      office: openOffice,
+      settings: () => document.getElementById("nav-settings")?.click(),
+      outOfOffice: () => openStatusDialog("ooo"),
     });
     window.jarvis.onCallNotificationAction?.((a) => calls?.answer(a.call, a.action));
     window.jarvis.onAppFocus?.((a) => calls?.appFocus(a.focused));

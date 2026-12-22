@@ -3300,6 +3300,15 @@ describe("people view: shared tasks", () => {
     expect(built.root.querySelector('.thr-chip[data-filter="tasks"]')).toBeNull();
   });
 
+  it("openActivity opens the Activity list", async () => {
+    const built = build();
+    await flush();
+    const bell = built.root.querySelector('[aria-expanded][aria-haspopup="dialog"]');
+    expect(bell?.getAttribute("aria-expanded")).toBe("false");
+    built.view.openActivity();
+    expect(bell?.getAttribute("aria-expanded")).toBe("true");
+  });
+
   it("openMessage selects the conversation and flashes the message", async () => {
     const scroll = vi.fn();
     (HTMLElement.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = scroll;

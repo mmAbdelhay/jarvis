@@ -39,6 +39,8 @@ export type PeopleActivity = {
   button: HTMLButtonElement;
   /** The popover; mount it where it can overlay the view. */
   popover: HTMLElement;
+  /** Opens the popover, as the bell does; nothing when it is open. */
+  open(): void;
 };
 
 export function createActivity(ctx: Ctx): PeopleActivity {
@@ -233,6 +235,7 @@ export function createActivity(ctx: Ctx): PeopleActivity {
     document.removeEventListener("keydown", onKey, true);
   }
   function open(): void {
+    if (!pop.hidden) return;
     pop.hidden = false;
     button.setAttribute("aria-expanded", "true");
     place();
@@ -258,5 +261,5 @@ export function createActivity(ctx: Ctx): PeopleActivity {
     })
     .catch(() => undefined);
 
-  return { button, popover: pop };
+  return { button, popover: pop, open };
 }

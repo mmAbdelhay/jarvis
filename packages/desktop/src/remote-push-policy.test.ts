@@ -40,6 +40,8 @@ const DESKTOP_ONLY = new Set([
   "tracker:actionChanged",
   "tracker:alert",
   "tracker:openApproval",
+  // The page a tray menu item opens in this window.
+  "tray:open",
   // status:update is forwarded to a phone (latest-only), so it is not listed here.
 ]);
 

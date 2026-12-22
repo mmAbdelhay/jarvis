@@ -55,6 +55,16 @@ describe("Activity bell and popover", () => {
     expect(badge.textContent).toBe("99+");
   });
 
+  it("opens from outside its bell, and stays open when asked twice", async () => {
+    const h = harness([entry("a")]);
+    h.act.open();
+    h.act.open();
+    await flush();
+    expect(h.act.popover.hidden).toBe(false);
+    expect(h.act.button.getAttribute("aria-expanded")).toBe("true");
+    expect(h.act.popover.querySelectorAll(".act-item")).toHaveLength(1);
+  });
+
   it("asks the laptop for the chosen filter, so every kind is reachable", async () => {
     const h = harness([entry("a", { kind: "pr", title: "Your turn on acme/api #412" })]);
     h.act.button.click();

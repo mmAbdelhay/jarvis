@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import type { DevToolsDock } from "./browser-host.js";
 import type { HostKey } from "./hosted-keys.js";
+import type { TrayTarget } from "./tray.js";
 import {
   checkAgent,
   gitFailureText,
@@ -267,6 +268,8 @@ export type IpcChannels = {
   "collab:activityUpdate": { unread: number; extra: number };
   // Main → window: a notification was clicked; open that conversation (or person).
   "chat:openTarget": { conv?: string; login?: string; thread?: string };
+  // Main → window: a tray menu item was clicked; open its page.
+  "tray:open": { target: TrayTarget };
   // Main → window: Accept or Decline pressed on an incoming call's notification.
   "call:notificationAction": { call: string; action: "accept" | "decline" };
   // Main → window: the speech model download for captions (whisper-model.ts).
@@ -1656,6 +1659,7 @@ export type RendererApi = {
   onCollabAlert(cb: (alert: CollabAlert) => void): void;
   onCollabActivity(cb: (update: { unread: number; extra: number }) => void): void;
   onChatOpen(cb: (target: { conv?: string; login?: string; thread?: string }) => void): void;
+  onTrayOpen(cb: (a: { target: TrayTarget }) => void): void;
   onCallNotificationAction(cb: (a: { call: string; action: "accept" | "decline" }) => void): void;
   onAppFocus(cb: (a: { focused: boolean }) => void): void;
   onSystemClock(cb: (a: { hour12?: boolean }) => void): void;
