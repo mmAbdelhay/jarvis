@@ -5,6 +5,7 @@
 // fix-denied notices. `fix_room_members` is written only through `rooms.setFixMembers`.
 import {
   type Contact,
+  parsePrMarker,
   decide,
   formatRoomMarker,
   isRoomMarkerText,
@@ -25,7 +26,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { CollabStore, FixRoomRow, FixSessionRow } from "@jarvis/platform";
 import { ROOM_TITLE_MAX, type RoomsApi, type RoomTask } from "./rooms-api.js";
 import type { FixReply } from "./collab-peer.js";
-import { memberName, type RoomsHost } from "./rooms-host.js";
+import { fixTeamName, memberName, type RoomsHost } from "./rooms-host.js";
 import type { RoomsMember } from "./rooms-member.js";
 
 export type FixMemberOption = {
@@ -478,13 +479,39 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
     own: boolean;
   };
 
+  /** May this login host a fix room for the PR a thread tracks? The PR's author (the thread's
+   *  stored row or its GitHub snapshot) or whoever started tracking it (the signed sender of the
+   *  thread's tracker marker), and a current member of the conversation. */
+  function legitHost(conv: string, root: string, pr: string, login: string): boolean {
+    const l = normalizeLogin(login);
+    if (!(store.conversation(conv)?.members ?? []).some((x) => normalizeLogin(x) === l)) {
+      return false;
+    }
+    const row = store.prThread(conv, root);
+    const author =
+      row === undefined ? "" : row.author !== "" ? row.author : snapshotOf(row.gh)?.author;
+    if (author !== undefined && author !== "" && normalizeLogin(author) === l) return true;
+    return store.chatThread(conv, root).some((r) => {
+      if (r.thread === undefined || r.deleted === true || normalizeLogin(r.sender) !== l) {
+        return false;
+      }
+      const t = parsePrMarker(r.text);
+      return t?.kind === "track" && prRefKey(t.ref).toLowerCase() === pr.toLowerCase();
+    });
+  }
+
   /** The first valid `open` for a team in a PR thread: its sender is the payload's host. */
   function openIn(conv: string, root: string, team: string): Judged["open"] {
     for (const r of store.chatThread(conv, root)) {
       if (r.thread === undefined || r.deleted === true) continue;
       const o = isRoomMarkerText(r.text) ? parseRoomMarker(r.text) : undefined;
       if (o?.kind !== "open" || o.team !== team) continue;
-      if (normalizeLogin(r.sender) === normalizeLogin(o.host)) return o;
+      if (
+        normalizeLogin(r.sender) === normalizeLogin(o.host) &&
+        legitHost(conv, root, o.pr, o.host)
+      ) {
+        return o;
+      }
     }
     return undefined;
   }
@@ -521,6 +548,8 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       }
       // First open wins: a stored team or thread keeps its host.
       const stored = room ?? there;
+      // Only a legitimate host's open counts (a room we already hold was vetted when stored).
+      if (stored === undefined && !legitHost(m.conv, root, marker.pr, sender)) return undefined;
       if (stored !== undefined) {
         const same =
           stored.team === marker.team &&
@@ -617,7 +646,8 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
         // The same effect as a `fix-denied` for "removed".
         needsUpdate.delete(room.team);
         pending.get(room.team)?.settle({ ok: false, reason: "not-member" });
-        revoke(room, "denied").catch((e: unknown) => {
+        // The row as just written: a stale copy would undo the new member list.
+        revoke(store.fixRoom(room.team) ?? room, "denied").catch((e: unknown) => {
           log(`fix rooms: revoke: ${e instanceof Error ? e.message : "error"}`);
         });
       } else if (added && (room.state === "declined" || room.state === "denied")) {
@@ -639,14 +669,17 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       deps.push?.({ conv: m.conv });
     }
     if (room === undefined) return { handled: true, quiet: false };
+    // A row we declined, were denied or that closed raises nothing.
+    if (room.state !== "open" && room.state !== "offered" && room.state !== "joined") {
+      return { handled: true, quiet: false };
+    }
     if (k.kind === "filed" || k.kind === "human" || k.kind === "done") {
-      // "All but the sender" means the person whose agent acted: the host posts for everyone,
-      // so its own person is told too (only the acting agent's owner is left out).
-      const by = k.kind === "done" ? undefined : normalizeLogin(k.by);
-      const actor = by === me || by === `${me}-agent`;
-      if (notify === "all-but-sender" && !actor) alert(m, k.kind, k.team, thread);
+      // Both people hear it, whoever's agent acted: the host's own person too.
+      if (notify === "all-but-sender") alert(m, k.kind, k.team, thread);
     } else if (k.kind === "pushed" && notify === "reviewers") {
-      if (!own && me !== normalizeLogin(room.author) && membersOf(room).includes(me)) {
+      // The reviewer: in the room (or its host), and not the PR's author.
+      const inRoom = room.hosted || membersOf(room).includes(me);
+      if (!own && inRoom && me !== normalizeLogin(room.author)) {
         alert(m, "pushed", k.team, thread);
       }
     }
@@ -1129,6 +1162,20 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       if (pr === null) return;
       const repo = pr[1] as string;
       const projectKey = (await deps.projectKeyOf(repo)) ?? "";
+      // The team name belongs to the PR: a marker carrying another PR's team is not an offer.
+      if (
+        projectKey !== "" &&
+        m.team !== fixTeamName(projectKey, { repo, number: Number(pr[2]) })
+      ) {
+        return;
+      }
+      const thread = store.prThread(conv, root);
+      const prAuthor =
+        thread === undefined
+          ? ""
+          : thread.author !== ""
+            ? thread.author
+            : (snapshotOf(thread.gh)?.author ?? "");
       // Everything above awaited: the same marker may have been offered twice.
       if (store.fixRoom(m.team) !== undefined || store.fixRoomFor(conv, root) !== undefined) return;
       store.putFixRoom({
@@ -1141,7 +1188,7 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
         roomId: m.room,
         hostLogin,
         hosted: false,
-        author: hostLogin,
+        author: prAuthor === "" ? "" : normalizeLogin(prAuthor),
         state: "offered",
         members: JSON.stringify(uniq(m.members)),
         tasks: "[]",
