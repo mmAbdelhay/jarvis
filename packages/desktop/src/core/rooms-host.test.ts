@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -429,6 +430,9 @@ describe("rooms host", () => {
     };
     const chosen = (): Contact => {
       store.upsertContact(contact({ [KEY]: "agent-chat" }));
+      store.upsertContact(
+        contact({ [KEY]: "agent-chat" }, { login: "sara", displayLogin: "Sara" }),
+      );
       return contact({ [KEY]: "agent-chat" });
     };
 
@@ -438,6 +442,75 @@ describe("rooms host", () => {
       expect(team).toBe(fixTeamName(KEY, { repo: "ACME/app", number: 7 }));
       expect(team).not.toBe(fixTeamName(KEY, { repo: "acme/app", number: 8 }));
       expect(team).not.toBe(teamName(KEY));
+      expect(team).toBe(teamName(`${KEY}#acme/app#7`));
+    });
+
+    it("names a session member host.fx-<8 hex of sha256(sessionId)>, never the raw id", async () => {
+      const team = fixRoom();
+      const host = make();
+      const m = await host.fixSessionMember(team, "session-abc-123");
+      const hex = createHash("sha256").update("session-abc-123").digest("hex").slice(0, 8);
+      expect(m.name).toBe(`host.fx-${hex}`);
+      expect(store.partylineMembers()[0]?.agentId).toBe("fx:session-abc-123");
+    });
+
+    it("a role lowered with no revoke call is un-chosen on start; a later raise does not restore it", async () => {
+      const c = chosen();
+      const team = fixRoom();
+      store.setFixRoomMembers(team, ["gaber", "sara"]);
+      store.upsertContact(
+        contact({ [KEY]: "agent-chat" }, { login: "sara", displayLogin: "Sara" }),
+      );
+      store.setRole("gaber", KEY, "chat");
+      const host = make();
+      const fix: [string, string][] = [];
+      host.onFixRevoked((l, t) => fix.push([l, t]));
+      await host.warm();
+      expect(fix).toEqual([["gaber", team]]);
+      expect(store.fixRoomMembers(team)).toEqual(["sara"]);
+      store.setRole("gaber", KEY, "agent-chat");
+      expect(await host.fixJoin(c, team)).toEqual({ ok: false, reason: "not-member" });
+    });
+
+    it("reconcile un-chooses a login whose role dropped or who was removed", async () => {
+      chosen();
+      const team = fixRoom();
+      store.setFixRoomMembers(team, ["gaber"]);
+      const host = make();
+      await host.warm();
+      const fix: [string, string][] = [];
+      host.onFixRevoked((l, t) => fix.push([l, t]));
+      store.removeContact("gaber");
+      await host.reconcile();
+      expect(fix).toEqual([["gaber", team]]);
+      expect(store.fixRoomMembers(team)).toEqual([]);
+    });
+
+    it("fixUser, fixViewer and setFixMembers refuse a project team or an unknown team", async () => {
+      const host = make();
+      const proj = await host.ensureTeam(KEY);
+      await expect(host.fixUser(proj)).rejects.toThrow();
+      await expect(host.fixViewer(proj)).rejects.toThrow();
+      await expect(host.setFixMembers(proj, [])).rejects.toThrow();
+      await expect(host.fixUser("j-000000000000")).rejects.toThrow();
+    });
+
+    it("activateFixSession refuses a closed room", async () => {
+      const team = fixRoom("closed");
+      const host = make();
+      const m = await host.fixSessionMember(team, "s1");
+      store.putFixSession({
+        sessionId: "s1",
+        team,
+        side: "host",
+        memberName: m.name,
+        bearer: m.token,
+        guardSecret: "g",
+        dir: "/x",
+        state: "active",
+        createdAt: 1,
+      });
+      await expect(host.activateFixSession(team, "s1")).rejects.toThrow();
     });
 
     it("fixJoin refuses a contact with agent-chat who was not chosen", async () => {
@@ -723,6 +796,9 @@ describe("rooms host", () => {
       await vi.waitFor(() => expect(seen).toEqual([[team, roomId]]));
       const viewer = await host.fixViewer(team);
       expect(viewer).not.toBe(fixToken);
+      await expect(host.closeFixRoom(team, roomId)).rejects.toThrow(); // not the stored room id
+      const row = store.fixRoom(team);
+      if (row) store.putFixRoom({ ...row, roomId });
       await host.closeFixRoom(team, roomId);
       await expect(host.closeFixRoom("j-000000000000", roomId)).rejects.toThrow();
       await expect(host.closeFixRoom(team, "nope")).rejects.toThrow();
