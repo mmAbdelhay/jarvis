@@ -79,6 +79,7 @@ export type RoomsHostDeps = {
     | "deletePartylineMember"
     | "roomBindings"
     | "fixRooms"
+    | "deleteFixRoom"
     | "fixRoomMembers"
     | "setFixRoomMembers"
     | "fixSessions"
@@ -161,6 +162,10 @@ export type RoomsHost = {
   onFixPost(listener: (team: string, roomId: string) => void): () => void;
   /** Closes a room of a fix team on the server. */
   closeFixRoom(team: string, roomId: string): Promise<void>;
+  /** Takes a fix team back entirely (a failed open): closes `roomId` (or the stored row's) on the
+   *  server, removes every member of the team there and in the store, deletes the fix room's
+   *  rows. Fires no event. */
+  dropFixTeam(team: string, roomId?: string): Promise<void>;
   /** The partyline port once started (loopback only), else undefined. */
   port(): number | undefined;
   close(): Promise<void>;
@@ -862,6 +867,31 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
       const pl = await start();
       if (pl.closeRoom === undefined) throw new Error("rooms: this bundle cannot close a room");
       await pl.closeRoom(team, roomId);
+    },
+
+    async dropFixTeam(team, roomId) {
+      assertFixTeam(team);
+      const id = roomId ?? deps.store.fixRooms().find((r) => r.team === team)?.roomId;
+      const rows = deps.store.partylineMembers().filter((m) => m.team === team);
+      for (const m of rows) deps.store.deletePartylineMember(team, m.name);
+      deps.store.deleteFixRoom(team);
+      ensuredFix.delete(team);
+      const pl = await (starting ?? Promise.resolve(running)).catch(() => undefined);
+      if (pl === undefined) return;
+      if (id !== undefined && FIX_ROOM_ID_RE.test(id)) {
+        try {
+          await pl.closeRoom?.(team, id);
+        } catch {
+          // already gone
+        }
+      }
+      for (const m of rows) {
+        try {
+          pl.removeMember(team, m.name);
+        } catch {
+          // not on the server
+        }
+      }
     },
 
     port: () => running?.port,

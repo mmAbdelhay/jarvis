@@ -564,6 +564,20 @@ describe("rooms host", () => {
       await expect(host.fixUser("j-000000000000")).rejects.toThrow();
     });
 
+    it("dropFixTeam removes every member of the team, the room and the stored rows", async () => {
+      const host = make();
+      const team = await host.ensureFixTeam({ projectKey: KEY, ref: REF });
+      await host.fixUser(team);
+      fixRoom();
+      store.setFixRoomMembers(team, ["gaber"]);
+      expect(store.partylineMembers().some((m) => m.team === team)).toBe(true);
+      await host.dropFixTeam(team);
+      expect(store.partylineMembers().some((m) => m.team === team)).toBe(false);
+      expect(store.fixRoom(team)).toBeUndefined();
+      expect(store.fixRoomMembers(team)).toEqual([]);
+      await expect(host.dropFixTeam(await host.ensureTeam(KEY))).rejects.toThrow();
+    });
+
     it("activateFixSession refuses a closed room", async () => {
       const team = fixRoom("closed");
       const host = make();

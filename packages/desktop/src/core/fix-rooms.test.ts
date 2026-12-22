@@ -29,6 +29,8 @@ function harness() {
   let at = 10;
   let closeFails = false;
   let sendFails = false;
+  let membersFail = false;
+  const dropped: string[] = [];
   store.putConversation({
     id: CONV,
     kind: "group",
@@ -103,7 +105,12 @@ function harness() {
       return "tok";
     },
     port: () => 4321,
+    async dropFixTeam(team: string) {
+      dropped.push(team);
+      store.deleteFixRoom(team);
+    },
     async setFixMembers(team: string, logins: string[]) {
+      if (membersFail) throw new Error("boom");
       const dropped = store.fixRoomMembers(team).filter((l) => !logins.includes(l));
       store.setFixRoomMembers(team, logins);
       for (const l of dropped) for (const f of [...listeners]) f(l, team);
@@ -137,8 +144,13 @@ function harness() {
     denied,
     closed,
     listeners,
+    rooms,
     setCloseFails: (v: boolean) => {
       closeFails = v;
+    },
+    dropped,
+    setMembersFail: (v: boolean) => {
+      membersFail = v;
     },
     setSendFails: (v: boolean) => {
       sendFails = v;
@@ -247,12 +259,80 @@ describe("fix rooms, host side", () => {
     expect(await h.svc.openOptions({ conv: CONV, root: ROOT })).toEqual({ error: "exists" });
   });
 
-  it("open takes the room back when the marker cannot be posted", async () => {
+  it("open rolls back through the rooms host when the marker cannot be posted, and a retry works", async () => {
     h.setSendFails(true);
     expect(await h.svc.open({ conv: CONV, root: ROOT, members: ["gaber"] })).toEqual({
-      error: "send-failed",
+      error: "open-failed",
     });
     expect(h.store.fixRoomFor(CONV, ROOT)).toBeUndefined();
+    expect(h.dropped).toHaveLength(1);
+    h.setSendFails(false);
+    expect("team" in (await h.svc.open({ conv: CONV, root: ROOT, members: ["gaber"] }))).toBe(true);
+  });
+
+  it("open rolls back when setFixMembers throws, and a retry is not exists", async () => {
+    h.setMembersFail(true);
+    expect(await h.svc.open({ conv: CONV, root: ROOT, members: ["gaber"] })).toEqual({
+      error: "open-failed",
+    });
+    expect(h.store.fixRoomFor(CONV, ROOT)).toBeUndefined();
+    expect(h.dropped).toHaveLength(1);
+    expect(h.sent).toHaveLength(0);
+    h.setMembersFail(false);
+    const out = await h.svc.open({ conv: CONV, root: ROOT, members: ["gaber"] });
+    expect("team" in out).toBe(true);
+    expect(h.store.fixRoomMembers("team" in out ? out.team : "")).toEqual(["gaber"]);
+  });
+
+  it("a long repository name keeps the title within ROOM_TITLE_MAX and open works", async () => {
+    const repo = `${"o".repeat(39)}/${"r".repeat(100)}`;
+    const pr = h.store.prThread(CONV, ROOT);
+    if (pr) h.store.putPrThread({ ...pr, repo });
+    const svc = createFixRoomsService({
+      store: h.store,
+      rooms: h.rooms,
+      api: { createRoom: async () => ({ kind: "ok", value: ROOM_ID }) },
+      self: () => "me",
+      now: () => 1,
+      send: async ({ text }) => {
+        h.sent.push({ text, thread: ROOT });
+      },
+      projectKeyOf: async () => KEY,
+      notifyFixDenied: () => {},
+    });
+    const out = await svc.open({ conv: CONV, root: ROOT, members: [] });
+    expect("team" in out).toBe(true);
+    const title = svc.viewFor(CONV, ROOT)?.title ?? "";
+    expect(title.length).toBeLessThanOrEqual(80);
+    expect(title.endsWith("…")).toBe(true);
+    const m = parseRoomMarker((h.sent[0] as { text: string }).text);
+    expect(m).toMatchObject({ kind: "open" });
+    expect(
+      ((h.sent[0] as { text: string }).text.split("\n")[0] as string).length,
+    ).toBeLessThanOrEqual(200);
+  });
+
+  it("setMembers leaves the ledger alone when setFixMembers throws", async () => {
+    const out = await h.svc.open({ conv: CONV, root: ROOT, members: ["gaber", "omar"] });
+    const team = "team" in out ? out.team : "";
+    const before = h.store.fixRoom(team)?.members;
+    h.setMembersFail(true);
+    await expect(h.svc.setMembers({ team, members: ["gaber"] })).rejects.toThrow("boom");
+    expect(h.store.fixRoom(team)?.members).toBe(before);
+  });
+
+  it("openOptions without a signed-in login throws instead of saying not-tracked", async () => {
+    const svc = createFixRoomsService({
+      store: h.store,
+      rooms: h.rooms,
+      api: { createRoom: async () => ({ kind: "ok", value: ROOM_ID }) },
+      self: () => undefined,
+      now: () => 1,
+      send: async () => {},
+      projectKeyOf: async () => KEY,
+      notifyFixDenied: () => {},
+    });
+    await expect(svc.openOptions({ conv: CONV, root: ROOT })).rejects.toThrow("Sign in");
   });
 
   it("setMembers re-checks added logins, posts one members marker and queues fix-denied", async () => {

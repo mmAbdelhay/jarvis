@@ -16,7 +16,7 @@ import {
   roleFor,
 } from "@jarvis/core";
 import type { CollabStore, FixRoomRow, FixSessionRow } from "@jarvis/platform";
-import type { RoomsApi } from "./rooms-api.js";
+import { ROOM_TITLE_MAX, type RoomsApi } from "./rooms-api.js";
 import type { RoomsHost } from "./rooms-host.js";
 
 export type FixMemberOption = {
@@ -69,7 +69,13 @@ export type FixRoomsDeps = {
   store: CollabStore;
   rooms: Pick<
     RoomsHost,
-    "ensureFixTeam" | "fixUser" | "setFixMembers" | "closeFixRoom" | "onFixRevoked" | "port"
+    | "ensureFixTeam"
+    | "fixUser"
+    | "setFixMembers"
+    | "closeFixRoom"
+    | "dropFixTeam"
+    | "onFixRevoked"
+    | "port"
   >;
   api: Pick<RoomsApi, "createRoom">;
   /** Our own login. */
@@ -90,7 +96,10 @@ export type FixRoomsDeps = {
 /** The most members a room names (the marker's cap). */
 const MEMBERS_MAX = 20;
 const ZERO_ROOM = "0".repeat(32);
-const titleOf = (ref: PrRef): string => `Fix · ${prRefKey(ref)}`;
+const titleOf = (ref: PrRef): string => {
+  const t = `Fix · ${prRefKey(ref)}`;
+  return t.length <= ROOM_TITLE_MAX ? t : `${t.slice(0, ROOM_TITLE_MAX - 1)}…`;
+};
 
 function parseList(json: string): string[] {
   try {
@@ -118,6 +127,8 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
   const { store, rooms } = deps;
   const lang = (): "en" | "ar" => deps.lang?.() ?? "en";
   const opening = new Set<string>();
+  /** (team, login) pairs a setMembers call is removing and announcing itself. */
+  const quiet = new Set<string>();
   const key = (conv: string, root: string): string => `${conv}/${root}`;
   const log = (line: string): void => deps.log?.(line);
 
@@ -190,7 +201,7 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
 
   // The role path: a downgrade, a block or a removed contact reached the rooms host's revoke.
   const unsubscribe = rooms.onFixRevoked((login, team) => {
-    void afterRemoved(team, [login]);
+    if (!quiet.has(`${team}\0${normalizeLogin(login)}`)) void afterRemoved(team, [login]);
   });
 
   async function defaults(
@@ -221,8 +232,9 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       if (pr === undefined || pr.mode !== "tracking") return { error: "not-tracked" };
       const existing = store.fixRoomFor(conv, root);
       if (existing !== undefined && !existing.hosted) return { error: "exists" };
-      const self = deps.self() === undefined ? undefined : normalizeLogin(deps.self() as string);
-      if (self === undefined) return { error: "not-tracked" };
+      const selfRaw = deps.self();
+      if (selfRaw === undefined) throw new Error("Sign in to GitHub first");
+      const self = normalizeLogin(selfRaw);
       const projectKey = existing?.projectKey ?? (await deps.projectKeyOf(pr.repo));
       if (projectKey === undefined) return { error: "no-project" };
       const current = existing === undefined ? [] : store.fixRoomMembers(existing.team);
@@ -248,7 +260,7 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
         const pr = store.prThread(conv, root);
         if (pr === undefined || pr.mode !== "tracking") return { error: "not-tracked" };
         const selfRaw = deps.self();
-        if (selfRaw === undefined) return { error: "not-tracked" };
+        if (selfRaw === undefined) return { error: "not-signed-in" };
         const self = normalizeLogin(selfRaw);
         const projectKey = await deps.projectKeyOf(pr.repo);
         if (projectKey === undefined) return { error: "no-project" };
@@ -265,41 +277,47 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
           return { error: "invalid-room" };
         }
         const team = await rooms.ensureFixTeam({ projectKey, ref });
-        const token = await rooms.fixUser(team);
-        const port = rooms.port();
-        if (port === undefined) return { error: "rooms-off" };
-        const created = await deps.api.createRoom(`http://127.0.0.1:${port}/mcp`, token);
-        if (created.kind !== "ok") return { error: "no-room" };
-        // Everything above awaited: a downgrade may have landed.
-        if (!qualifies(chosen, projectKey, conv)) return { error: "members-changed" };
-        const row: FixRoomRow = {
-          team,
-          projectKey,
-          conv,
-          root,
-          repo: pr.repo,
-          number: pr.number,
-          roomId: created.value,
-          hostLogin: self,
-          hosted: true,
-          author: normalizeLogin(pr.author !== "" ? pr.author : selfRaw),
-          state: "open",
-          members: JSON.stringify(chosen),
-          tasks: "[]",
-          confirmed: 0,
-          total: 0,
-          lastSeq: 0,
-          createdAt: deps.now(),
+        let roomId: string | undefined;
+        // Any failure from here on takes the whole team back, so a retry starts clean.
+        const rollback = async (why: string): Promise<{ error: string }> => {
+          await rooms.dropFixTeam(team, roomId).catch((e: unknown) => {
+            log(`fix rooms: rollback: ${e instanceof Error ? e.message : "error"}`);
+          });
+          return { error: why };
         };
-        store.putFixRoom(row);
-        await rooms.setFixMembers(team, chosen);
         try {
-          await post(conv, root, marker({ kind: "open", ...base, team, room: created.value }));
+          const token = await rooms.fixUser(team);
+          const port = rooms.port();
+          if (port === undefined) return await rollback("rooms-off");
+          const created = await deps.api.createRoom(`http://127.0.0.1:${port}/mcp`, token);
+          if (created.kind !== "ok") return await rollback("no-room");
+          roomId = created.value;
+          // Everything above awaited: a downgrade may have landed.
+          if (!qualifies(chosen, projectKey, conv)) return await rollback("members-changed");
+          store.putFixRoom({
+            team,
+            projectKey,
+            conv,
+            root,
+            repo: pr.repo,
+            number: pr.number,
+            roomId,
+            hostLogin: self,
+            hosted: true,
+            author: normalizeLogin(pr.author !== "" ? pr.author : selfRaw),
+            state: "open",
+            members: JSON.stringify(chosen),
+            tasks: "[]",
+            confirmed: 0,
+            total: 0,
+            lastSeq: 0,
+            createdAt: deps.now(),
+          });
+          await rooms.setFixMembers(team, chosen);
+          await post(conv, root, marker({ kind: "open", ...base, team, room: roomId }));
         } catch (e) {
-          // Nobody was told: take the room back so a retry starts clean.
-          store.deleteFixRoom(team);
-          log(`fix rooms: open marker: ${e instanceof Error ? e.message : "error"}`);
-          return { error: "send-failed" };
+          log(`fix rooms: open: ${e instanceof Error ? e.message : "error"}`);
+          return await rollback("open-failed");
         }
         deps.push?.({ conv });
         return { team };
@@ -321,9 +339,18 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       if (added.length === 0 && removed.length === 0) return;
       if (!qualifies(added, room.projectKey, room.conv)) throw new Error("members-changed");
       const text = marker({ kind: "members", team, members: next, added, removed });
-      // The stored list first: the revoke listener then finds nobody left to announce.
-      store.putFixRoom({ ...room, members: JSON.stringify(next) });
-      await rooms.setFixMembers(team, next);
+      // This call announces its own removals: the revoke listener skips them meanwhile.
+      for (const l of removed) quiet.add(`${team}\0${l}`);
+      try {
+        await rooms.setFixMembers(team, next);
+      } finally {
+        for (const l of removed) quiet.delete(`${team}\0${l}`);
+      }
+      const now = hostedRoom(team);
+      if (now !== undefined) {
+        const kept = parseList(now.members).filter((l) => !removed.includes(l));
+        store.putFixRoom({ ...now, members: JSON.stringify(uniq([...kept, ...added])) });
+      }
       deps.push?.({ conv: room.conv });
       for (const l of removed) {
         const mbox = store.contact(l)?.mbox;
