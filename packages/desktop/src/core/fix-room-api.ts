@@ -14,7 +14,11 @@ import { memberName } from "./rooms-host.js";
 import type { RoomMessagesResult, RoomPerson, RoomTasksResult } from "./rooms-remote.js";
 
 /** The one push the fix rooms add: who is waiting for the author's decision. */
-export type FixRoomUpdate = { pending: PushRequest[] };
+export type FixRoomUpdate = {
+  pending: PushRequest[];
+  /** A restart-into-room connect finished: its error code, if it failed. Never a path. */
+  connect?: { sessionId: string; error?: string };
+};
 
 export type FixRoomApi = {
   openOptions: FixRoomsService["openOptions"];
@@ -65,6 +69,16 @@ export function createFixRoomApi(deps: FixRoomApiDeps): FixRoomApi {
     return out;
   }
 
+  /** No endpoint: a member room we were only offered (or were denied) is not-allowed, not offline. */
+  function noEndpoint(team: string): "not-allowed" | "host-offline" {
+    const room = store.fixRoom(team);
+    return room !== undefined &&
+      !room.hosted &&
+      (room.state === "offered" || room.state === "declined" || room.state === "denied")
+      ? "not-allowed"
+      : "host-offline";
+  }
+
   /** The stored room, or a refusal: a room that is not open to us has nothing to read or post. */
   function roomOf(team: string): { roomId: string } {
     const room = store.fixRoom(team);
@@ -88,7 +102,7 @@ export function createFixRoomApi(deps: FixRoomApiDeps): FixRoomApi {
       const { roomId } = roomOf(team);
       const ep = await deps.rooms.fixEndpoint(team, "view");
       if (ep === undefined)
-        return { messages: [], people: [], stale: true, status: "host-offline" };
+        return { messages: [], people: [], stale: true, status: noEndpoint(team) };
       const out = await api.read(ep.url, ep.bearer, roomId, since ?? 0);
       if (out.kind === "ok") {
         return {
@@ -109,7 +123,7 @@ export function createFixRoomApi(deps: FixRoomApiDeps): FixRoomApi {
     async tasks({ team }) {
       const { roomId } = roomOf(team);
       const ep = await deps.rooms.fixEndpoint(team, "view");
-      if (ep === undefined) return { tasks: [], people: [], stale: true, status: "host-offline" };
+      if (ep === undefined) return { tasks: [], people: [], stale: true, status: noEndpoint(team) };
       const out = await api.tasks(ep.url, ep.bearer, roomId);
       if (out.kind === "ok") {
         const tasks: RoomTask[] = out.value;
@@ -132,7 +146,13 @@ export function createFixRoomApi(deps: FixRoomApiDeps): FixRoomApi {
       const clean = checkPostText(text);
       const { roomId } = roomOf(team);
       const ep = await deps.rooms.fixEndpoint(team, "user");
-      if (ep === undefined) throw new Error("The host is offline: the message was not sent");
+      if (ep === undefined) {
+        throw new Error(
+          noEndpoint(team) === "not-allowed"
+            ? "Not allowed in this room"
+            : "The host is offline: the message was not sent",
+        );
+      }
       const out = await api.post(ep.url, ep.bearer, roomId, clean);
       if (out.kind === "ok") return { seq: out.value };
       if (out.kind === "unauthorized") throw new Error("Not allowed in this room any more");

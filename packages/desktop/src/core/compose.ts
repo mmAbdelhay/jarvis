@@ -84,7 +84,8 @@ import { createFixGuard, defaultScriptDir } from "./fix-guard.js";
 import { createFixPush } from "./fix-push.js";
 import { createFixRoomApi, type FixRoomApi } from "./fix-room-api.js";
 import { createFixRoomsService, type FixRoomAlert, type FixRoomsService } from "./fix-rooms.js";
-import { spawnArgs, spawnEnv } from "./fix-spawn.js";
+import { fixRoomAlertParts, fixRoomUpdate } from "./fix-notify.js";
+import { spawnOptions } from "./fix-spawn.js";
 import { createFixSessions, type FixSessions } from "./fix-sessions.js";
 import { createRoomsApi } from "./rooms-api.js";
 import { createRoomsHost, loadPartylineBundle } from "./rooms-host.js";
@@ -651,9 +652,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     createPtySpawner(() => agentEnv, {
       // A session connected to a fix room also gets its own guard settings and room config;
       // every other session spawns exactly as before (fix-spawn.ts).
-      extraArgs: (agent, projectPath, sessionId) =>
-        spawnArgs(roomsAgents?.cachedArgs(agent, projectPath) ?? [], fixSessionsRef, sessionId),
-      extraEnv: (_agent, _projectPath, sessionId) => spawnEnv(fixSessionsRef, sessionId),
+      ...spawnOptions(
+        () => roomsAgents,
+        () => fixSessionsRef,
+      ),
     }),
     sessionStore,
   );
@@ -2925,9 +2927,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     },
     // Fix rooms: a per-session bearer is swapped for the real token (or refused) before anything
     // else; set once the services below exist, and until then no bearer is one of ours.
-    sessionBearer: (hostLogin, bearer) =>
-      fixRoomsRef?.sessionBearer(hostLogin, bearer) ??
-      fixSessionsRef?.sessionBearer(hostLogin, bearer),
+    sessionBearer: (hostLogin, bearer) => fixRoomsRef?.sessionBearer(hostLogin, bearer),
     log: (line) => console.error(`[collab] ${line}`),
   });
   const projectKeyOf = async (path: string): Promise<string | undefined> => {
@@ -2974,10 +2974,12 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     lang: () => PRIMARY_LANGUAGE,
     log: (line) => console.error(`[collab] ${line}`),
   });
+  // The sweep's synchronous part (every old row refuses) runs before the spawner can see the
+  // service; then the drops finish, the rooms host warms (teams survive a restart), and fix
+  // rooms restore after both.
+  const sweeping = fixSessions.sweep();
   fixSessionsRef = fixSessions;
-  // Sweep first, then the rooms host warms (teams survive a restart); fix rooms restore after both.
-  const fixStartup: Promise<void> = fixSessions
-    .sweep()
+  const fixStartup: Promise<void> = sweeping
     .catch((error: unknown) => {
       console.error(`[collab] fix sessions sweep failed: ${errorMessage(error)}`);
     })
@@ -3726,20 +3728,11 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   };
   /** A fix-room milestone: shows like a message and pushes to phones; the body obeys previews. */
   const notifyFixRoom = (alert: FixRoomAlert): void => {
-    const previews = config.collab?.messagePreviews !== false;
-    const named = remoteAccess.pushSettings().includeProjectNames;
-    notifyAlert(
-      {
-        kind: "fix-room",
-        title: "Jarvis",
-        body: previews ? alert.text : "Fix room update",
-        conv: alert.conv,
-        thread: alert.thread,
-        team: alert.team,
-      },
-      named ? alert.text : "Fix room update",
-      { kind: "pr", title: alert.text, body: "" },
-    );
+    const parts = fixRoomAlertParts(alert, {
+      previews: config.collab?.messagePreviews !== false,
+      projectNames: remoteAccess.pushSettings().includeProjectNames,
+    });
+    notifyAlert(parts.alert, parts.pushBody, parts.activity);
   };
   const fixRoomsApi = createRoomsApi();
   const fixRooms = createFixRoomsService({
@@ -3781,10 +3774,16 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   fixGuard.setPushPolicy((call) => fixPush.policy(call));
   fixGuard.onPushResult((r) => void fixPush.onResult(r));
   // The phone and the room view learn of waiting requests and of a connect finishing.
-  const pushFixPending = (): void =>
-    broadcast.send("fixroom:update", { pending: fixPush.pending() });
-  fixPush.onChange(pushFixPending);
-  fixSessions.onResult(() => pushFixPending());
+  fixPush.onChange(() => broadcast.send("fixroom:update", fixRoomUpdate(fixPush.pending())));
+  fixSessions.onResult((r) =>
+    broadcast.send(
+      "fixroom:update",
+      fixRoomUpdate(fixPush.pending(), {
+        sessionId: r.sessionId,
+        ...(r.error === undefined ? {} : { error: r.error }),
+      }),
+    ),
+  );
   const fixRoomApi: FixRoomApi = createFixRoomApi({
     store: collabStore,
     rooms: fixRooms,

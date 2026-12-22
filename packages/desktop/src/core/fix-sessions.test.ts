@@ -827,6 +827,59 @@ describe("fix sessions", () => {
     expect(h.fs.lookupSecret("anything")).toBeUndefined();
   });
 
+  it("a spawn during an in-flight sweep gets no fix args or env, from the first synchronous step", async () => {
+    h.joinMember();
+    h.add(session(UUID_A));
+    h.add(session(UUID_B));
+    await h.fs.connect(HOST_TEAM, { kind: "existing", sessionId: UUID_A });
+    await h.fs.connect(MEMBER_TEAM, { kind: "existing", sessionId: UUID_B });
+    expect(h.fs.argsFor(UUID_A)).not.toEqual([]);
+    const secret = h.rowOf(UUID_A)?.guardSecret ?? "";
+    const bearer = h.rowOf(UUID_B)?.bearer ?? "";
+    const running = h.fs.sweep();
+    // Not awaited: the drops and the dir removal are still pending.
+    expect(h.fs.argsFor(UUID_A)).toEqual([]);
+    expect(h.fs.argsFor(UUID_B)).toEqual([]);
+    expect(h.fs.envFor(UUID_A)).toEqual({});
+    expect(h.fs.lookupSecret(secret)).toBeUndefined();
+    expect(h.fs.sessionBearer("gaber", bearer)).toEqual({ refuse: true });
+    await running;
+  });
+
+  it("payload rule: connect, options and the result events carry no path, secret or token", async () => {
+    h.add(session(UUID_A));
+    const fresh = await h.fs.connect(HOST_TEAM, {
+      kind: "new",
+      agentId: AGENT.id,
+      worktree: "",
+      brief: "b",
+    });
+    const existing = await h.fs.connect(HOST_TEAM, { kind: "existing", sessionId: UUID_A });
+    h.setCheckoutError("fetch-failed");
+    const failed = await h.fs.connect(HOST_TEAM, {
+      kind: "new",
+      agentId: AGENT.id,
+      worktree: "",
+      brief: "b",
+    });
+    const rows = h.store.fixSessions();
+    expect(rows.length).toBeGreaterThan(0);
+    const secrets = rows.flatMap((r) => [r.bearer, r.guardSecret, r.dir, r.memberName]);
+    const json = JSON.stringify([
+      fresh,
+      existing,
+      failed,
+      await h.fs.options(HOST_TEAM),
+      h.results,
+    ]);
+    for (const needle of [...secrets, PATH, "/wt/", base, "t", "settings.json", "mcp.json"].filter(
+      (n) => n.length > 1,
+    )) {
+      expect(json, needle).not.toContain(needle);
+    }
+    expect(json).toContain("fetch-failed");
+  });
+
   it("no token in options() output", async () => {
     h.add(session(UUID_A));
     h.add(session(UUID_B, { projectPath: "/elsewhere" }));

@@ -363,6 +363,47 @@ describe("policy", () => {
   });
 });
 
+describe("payload rule", () => {
+  it("nothing a phone or the room sees carries a path, URL, command, token or secret", async () => {
+    const command = "git push --force-with-lease origin HEAD:refs/heads/evil-sentinel";
+    const sentinels = [
+      h.wt,
+      realpathSync(h.wt),
+      h.remote,
+      pathToFileURL(h.remote).href,
+      h.dir,
+      "/Users/",
+      "evil-sentinel",
+      "git push",
+      "b".repeat(64),
+      "s".repeat(64),
+      "tok",
+    ];
+    h.commit("b.txt");
+    await h.fp.policy(h.call({ command, cwd: "/Users/me/secret-worktree" }));
+    sentinels.push("/Users/me/secret-worktree");
+    const seen: unknown[] = [h.fp.pending()];
+    const id = h.fp.pending()[0]?.id as string;
+    seen.push({ pending: h.fp.pending() }, await h.fp.decide({ id, push: true }));
+    // A second, refused decision (unknown id) and a held one.
+    seen.push(await h.fp.decide({ id, push: true }));
+    h.commit("c.txt");
+    await h.fp.policy(h.call({ command }));
+    seen.push(await h.fp.decide({ id: h.fp.pending()[0]?.id as string, push: false }));
+    seen.push(h.alerts, h.thread, h.roomPosts, h.told);
+    const json = JSON.stringify(seen);
+    expect(json).toContain(SID);
+    for (const needle of sentinels) {
+      // The agent's own text is told only to the agent; the rest never carries these.
+      if (needle === "git push") continue;
+      expect(json, needle).not.toContain(needle);
+    }
+    expect(JSON.stringify([h.fp.pending(), h.alerts, h.thread, h.roomPosts])).not.toContain(
+      "git push",
+    );
+  });
+});
+
 describe("decide", () => {
   const request = async () => {
     const head = h.commit("b.txt");

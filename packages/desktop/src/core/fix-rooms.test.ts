@@ -227,6 +227,17 @@ describe("fix rooms, host side", () => {
     expect(logins(r)).not.toContain("stranger");
   });
 
+  it("payload rule: openOptions, open, the view and the endpoint-free results carry no token or URL", async () => {
+    const options = await h.svc.openOptions({ conv: CONV, root: ROOT });
+    const out = await h.svc.open({ conv: CONV, root: ROOT, members: ["gaber"] });
+    const view = h.svc.viewFor(CONV, ROOT);
+    expect(view?.hosted).toBe(true);
+    const json = JSON.stringify([options, out, view]);
+    for (const needle of ["tok", "view-tok", "4321", "127.0.0.1", "http", "/Users/", "mcp"]) {
+      expect(json, needle).not.toContain(needle);
+    }
+  });
+
   it("openOptions marks a contact below agent-chat needs-agent-chat and unchecked", async () => {
     const r = await h.svc.openOptions({ conv: CONV, root: ROOT });
     const m = "members" in r ? r.members : [];
@@ -1352,6 +1363,8 @@ describe("fix rooms, receiving markers", () => {
       expect(r.alerts).toEqual([
         { event: "added", conv: CONV, thread: ROOT, team: TEAM, text: expect.any(String) },
       ]);
+      // The alert reaches the laptop and a phone: no URL, path, command or token in it.
+      expect(JSON.stringify(r.alerts)).not.toMatch(/https?:|\/Users\/|git push|[0-9a-f]{40}/);
     }
   });
 

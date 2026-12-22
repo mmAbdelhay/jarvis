@@ -14,7 +14,7 @@ describe("alertPolicy", () => {
       push: false,
     });
     expect(alertPolicy("fix-room", "dnd", true).show).toBe(false);
-    expect(pushKindOf("fix-room")).toBeUndefined();
+    expect(pushKindOf("fix-room")).toBe("chat");
   });
   it("rings calls whatever the status (the call service already declines under DND)", () => {
     expect(alertPolicy("call", "busy", false)).toEqual({ show: true, sound: false, push: true });

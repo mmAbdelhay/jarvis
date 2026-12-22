@@ -875,13 +875,21 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
 
     async sweep() {
       for (const w of [...waits.values()]) w.cancel();
-      for (const r of store.fixSessions()) {
+      // Synchronously, before any await: every row refuses (argsFor, envFor, lookupSecret,
+      // sessionBearer) at once; only then the slow drops.
+      const rows = store.fixSessions();
+      for (const r of rows) {
+        deps.guard.retire(r.sessionId);
+        worktrees.delete(r.sessionId);
+        store.putFixSession({ ...r, state: "revoked" });
+        if (r.side === "member") revokedBearers.push(r.bearer);
+      }
+      for (const r of rows) {
         if (r.side === "host") {
           await rooms.dropFixSession(r.team, r.sessionId).catch((e: unknown) => {
             log(`sweep: ${e instanceof Error ? e.message : "error"}`);
           });
         }
-        store.putFixSession({ ...r, state: "revoked" });
         store.deleteFixSession(r.sessionId);
         await removeDir(r.dir);
       }

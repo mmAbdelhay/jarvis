@@ -44,7 +44,7 @@ type CollabAuditEvent = Extract<AuditEvent, { kind: "collab" }>;
 const LOGIN = /^[A-Za-z0-9-]{1,39}$/;
 const ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 /** The bounded id fields an audited channel's input may carry (card, coedit session, transfer, call). */
-const ID_KEYS = ["id", "sid", "xfer", "call", "team"] as const;
+const ID_KEYS = ["id", "sid", "xfer", "call", "team", "sessionId"] as const;
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);

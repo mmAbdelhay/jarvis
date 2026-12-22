@@ -33,7 +33,7 @@ function harness(over: { room?: boolean; endpoint?: boolean } = {}) {
     push: { pending: () => [], decide: vi.fn() },
     api: { read, tasks, post } as never,
   };
-  return { api: createFixRoomApi(deps), read, tasks, post, fixEndpoint };
+  return { api: createFixRoomApi(deps), deps, read, tasks, post, fixEndpoint };
 }
 
 describe("fix room api", () => {
@@ -63,6 +63,21 @@ describe("fix room api", () => {
     await expect(harness({ endpoint: false }).api.post({ team: TEAM, text: "x" })).rejects.toThrow(
       "offline",
     );
+  });
+
+  it("a member room that is only offered reads as not-allowed, not host-offline", async () => {
+    const h = harness({ endpoint: false });
+    (h.deps.store as { fixRoom: unknown }).fixRoom = () => ({
+      roomId: ROOM_ID,
+      hosted: false,
+      state: "offered",
+    });
+    expect(await h.api.messages({ team: TEAM })).toMatchObject({
+      status: "not-allowed",
+      stale: true,
+    });
+    expect(await h.api.tasks({ team: TEAM })).toMatchObject({ status: "not-allowed" });
+    await expect(h.api.post({ team: TEAM, text: "x" })).rejects.toThrow("Not allowed");
   });
 
   it("the task board comes back with its people", async () => {

@@ -119,4 +119,21 @@ describe("withCollabAudit", () => {
       },
     ]);
   });
+
+  it("fixroom:disconnect records which session, and connect never records a path or brief", async () => {
+    const { events, call } = setup({
+      "fixroom:disconnect": async () => undefined,
+      "fixroom:connect": async () => ({ sessionId: "s", phase: "started" }),
+    });
+    const sid = "0f3a1b2c-0000-4000-8000-000000000000";
+    await call("fixroom:disconnect", { sessionId: sid });
+    await call("fixroom:connect", {
+      team: "j-0123456789ab",
+      target: { kind: "new", agentId: "a", worktree: "/Users/me/wt", brief: "git push --force" },
+    });
+    expect(events[0]).toMatchObject({ channel: "fixroom:disconnect", id: sid });
+    const json = JSON.stringify(events);
+    expect(json).not.toContain("/Users/");
+    expect(json).not.toContain("git push");
+  });
 });
