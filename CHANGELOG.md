@@ -8,6 +8,12 @@ version and the downloads. This file is the index.
 
 ## Unreleased
 
+- Todos: an **Aa** button and the font zoom keys scale the page from 90% to 150%, and sub-tasks are drawn larger.
+- Coming back to the Workspace or People gives the keys back to the terminal, the agent chat or the message box
+  you were typing in.
+- Terminal: drag the file sidebar's edge to resize it; double-click it for the normal width.
+- Links no longer turn dark blue under the pointer.
+
 ## [0.4.2] — 2026-12-22
 
 - Tray icon, by Mohamed Gaber: a red dot when a chat message, missed call, pull request waiting on you or

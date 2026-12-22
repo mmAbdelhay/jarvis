@@ -192,6 +192,10 @@ simply stops at the root, symlinks resolved first so a link pointing outside
 the project doesn't reopen the door. This is the feature's actual security
 boundary, not an incidental limit.
 
+Drag its edge to make it wider or narrower, and double-click the edge to go back
+to the normal width. The width is the same in every Terminal tab and is
+remembered on this computer.
+
 It is dismissable from **⌘P → "Toggle file sidebar"** — there is no keyboard
 chord for it, only the palette entry.
 

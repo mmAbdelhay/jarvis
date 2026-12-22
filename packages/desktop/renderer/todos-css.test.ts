@@ -99,7 +99,7 @@ describe("Todos v2 CSS", () => {
 
   it("the width variable has a fallback and the handle shows only from 900px up", () => {
     expect(css).toMatch(
-      /flex: 0 1 var\(--todos-detail-w, 420px\); max-width: none; min-width: 320px/,
+      /flex: 0 1 calc\(var\(--todos-detail-w, 420px\) \/ var\(--todos-scale\)\); max-width: none; min-width: calc\(320px \/ var\(--todos-scale\)\)/,
     );
     expect(declarations(".todos-resize")).toContain("display: none");
     expect(css).toMatch(/@media \(min-width: 900px\)[^@]*\.todos-resize \{[^}]*display: flex/);
@@ -160,5 +160,25 @@ describe("Todos shared points CSS", () => {
         .split("\n/*")[0]
         ?.match(/#[0-9a-fA-F]{3,8}\b/g) ?? [],
     ).toEqual([]);
+  });
+});
+
+describe("Todos size", () => {
+  it("scales the page's parts, and not the Aa button or its menu", () => {
+    expect(css).toContain(
+      ".todos-rail, .todos-centre, .todos-detail, .todos-dlg { zoom: var(--todos-scale); }",
+    );
+    expect(declarations(".todos-zoom")).toContain("zoom: calc(1 / var(--todos-scale))");
+  });
+
+  it("draws a sub-task no smaller than a point's row", () => {
+    expect(declarations(".todos-subtask-title")).toContain("font-size: 14px");
+  });
+});
+
+describe("links", () => {
+  it("never take a background colour on hover", () => {
+    expect(css).toMatch(/\n\s*a:hover \{ color: var\(--accent-text\); \}/);
+    expect(css).not.toMatch(/[^-]color: var\(--accent-(soft|quiet)\)/);
   });
 });
