@@ -131,19 +131,6 @@ function renderFinding(entry: FindingEntry, allowance: number): string {
   return [entry.header, ...kept, quote(`… (cut, ${cut} more characters)`)].join("\n");
 }
 
-/** The largest per-entry allowance whose total (short entries keep their size) fits `budget`. */
-function allowanceFor(sizes: readonly number[], budget: number): number {
-  let low = 0;
-  let high = Math.max(0, ...sizes);
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2);
-    const total = sizes.reduce((sum, size) => sum + Math.min(size, mid) + 2, 0);
-    if (total <= budget) low = mid;
-    else high = mid - 1;
-  }
-  return low;
-}
-
 /** The review comments of a PR as one message for its fix room: the same untrusted framing and
  *  invisible-character cleaning as buildCommentsMessage, under the room's post limit. An oversized
  *  body is cut (inside its quote) so the others still fit; only entries that cannot get a useful
@@ -168,29 +155,52 @@ export function buildFixRoomFindingsParts(
       body: sanitizeForPaste(comment.body),
     };
   });
-  const fullSizes = entries.map((e) => renderFinding(e, Number.MAX_SAFE_INTEGER).length);
-  let budget = FIX_ROOM_FINDINGS_MAX - head.length - tail.length - 120;
-  // The text's UTF-16 length is the guarantee: if the pieces still overshoot, shrink and redo.
-  for (let attempt = 0; ; attempt++) {
-    let included = entries.length;
-    let allowance = allowanceFor(fullSizes.slice(0, included), budget);
-    while (
-      included > 0 &&
-      allowance < Math.min(FIX_ROOM_MIN_ENTRY, ...fullSizes.slice(0, included))
-    ) {
-      included--;
-      allowance = allowanceFor(fullSizes.slice(0, included), budget);
+  // One greedy pass in selection order, measured in UTF-16 length of the rendered strings. The
+  // intro, the preamble, the tail and the longest possible closing line are reserved first.
+  const closing = (dropped: number): string =>
+    `(${dropped} more comment${dropped === 1 ? "" : "s"} not included)`;
+  let left =
+    FIX_ROOM_FINDINGS_MAX - head.length - tail.length - closing(entries.length).length - 3 * 2;
+  const parts: string[] = [];
+  let dropped = 0;
+  let cutDone = false;
+  const wholes = entries.map((entry) => renderFinding(entry, Number.MAX_SAFE_INTEGER));
+  for (const [at, entry] of entries.entries()) {
+    const whole = wholes[at] ?? "";
+    if (whole.length + 2 <= left) {
+      parts.push(whole);
+      left -= whole.length + 2;
+      continue;
     }
-    const parts = entries.slice(0, included).map((e) => renderFinding(e, allowance));
-    const dropped = entries.length - included;
-    const more =
-      dropped > 0 ? [`(${dropped} more comment${dropped === 1 ? "" : "s"} not included)`] : [];
-    const text = sanitizeForPaste([head, ...parts, ...more, tail].join("\n\n"));
-    if (text.length <= FIX_ROOM_FINDINGS_MAX || attempt >= 40 || budget <= 0) {
-      return { text, included: text.length <= FIX_ROOM_FINDINGS_MAX ? included : 0 };
+    // The first entry that does not fit is cut to what is left, when that leaves it a useful body.
+    const marker = `   > … (cut, ${entry.body.length} more characters)`.length + 1;
+    if (!cutDone && left - 2 >= entry.header.length + FIX_ROOM_MIN_ENTRY + marker) {
+      // Later entries that still fit whole keep their room: the cut takes only the rest.
+      const minCut = entry.header.length + FIX_ROOM_MIN_ENTRY + marker;
+      let reserved = 0;
+      for (const later of wholes.slice(at + 1)) {
+        if (left - 2 - (reserved + later.length + 2) >= minCut) reserved += later.length + 2;
+      }
+      const cut = renderFinding(entry, left - 2 - reserved);
+      parts.push(cut);
+      left -= cut.length + 2;
+      cutDone = true;
+      continue;
     }
-    budget -= Math.max(50, text.length - FIX_ROOM_FINDINGS_MAX);
+    dropped++;
   }
+  const build = (): string =>
+    sanitizeForPaste(
+      [head, ...parts, ...(dropped > 0 ? [closing(dropped)] : []), tail].join("\n\n"),
+    );
+  let text = build();
+  // The guarantee: never over the room's limit. Should the pieces ever overshoot, drop from the end.
+  while (text.length > FIX_ROOM_FINDINGS_MAX && parts.length > 0) {
+    parts.pop();
+    dropped++;
+    text = build();
+  }
+  return { text, included: parts.length };
 }
 
 export function buildFixRoomFindings(

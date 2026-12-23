@@ -214,16 +214,16 @@ describe("buildFixRoomFindings oversize", () => {
     expect(text).not.toMatch(/not included/);
   });
 
-  it("cuts several oversized bodies, each one present", () => {
+  it("with several oversized bodies, the first is cut and the rest are counted as dropped", () => {
     const text = buildFixRoomFindings(
       pr,
       [at("1", "A".repeat(9000)), at("2", "B".repeat(9000)), at("3", "C".repeat(9000))],
       () => "10:00",
     );
     expect(text.length).toBeLessThanOrEqual(8000);
-    for (const letter of ["A", "B", "C"])
-      expect(text).toContain(`   > ${letter}AAA`.replace("AAA", letter.repeat(3)));
-    expect(text.match(/\(cut, \d+ more characters\)/g)).toHaveLength(3);
+    expect(text).toContain("   > AAAA");
+    expect(text.match(/\(cut, \d+ more characters\)/g)).toHaveLength(1);
+    expect(text).toContain("(2 more comments not included)");
   });
 
   it("leaves no unquoted line after a cut, and the preamble whole", () => {
@@ -298,5 +298,76 @@ describe("buildFixRoomFindings length guarantee", () => {
       expect(known).toBe(true);
     }
     expect(buildFixRoomFindingsParts(pr, list, () => "x").included).toBeGreaterThan(0);
+  });
+});
+
+describe("buildFixRoomFindings greedy pass", () => {
+  const at = (id: string, over: Partial<ReviewComment> = {}): ReviewComment => ({
+    ...comment,
+    id,
+    ...over,
+  });
+  const inline = (i: number): ReviewComment =>
+    at(String(i), {
+      kind: "review-inline",
+      path: "packages/desktop/src/review-service.ts",
+      line: 1234,
+      body: "x".repeat(300),
+    });
+  const fmt = () => "10:00";
+
+  it.each([60, 100, 150, 200, 300])("one short + %i inline 300-char comments", (n) => {
+    const list = [at("0", { body: "ok" }), ...Array.from({ length: n }, (_, i) => inline(i + 1))];
+    const out = buildFixRoomFindingsParts(pr, list, fmt);
+    expect(out.text.length).toBeLessThanOrEqual(8000);
+    expect(out.included).toBeGreaterThan(5);
+    // As many as fit: one more whole entry would not have fitted in what is left.
+    const again = buildFixRoomFindingsParts(pr, list.slice(0, out.included + 1), fmt);
+    expect(again.text.length).toBeLessThanOrEqual(8000);
+    expect(out.text).toContain(`${out.included < list.length ? "more comment" : "Address"}`);
+  });
+
+  it("only the first entry that does not fit is cut; later whole ones still land", () => {
+    const list = [
+      at("1", { body: "A".repeat(9000) }),
+      at("2", { body: "second" }),
+      at("3", { body: "third" }),
+    ];
+    const out = buildFixRoomFindingsParts(pr, list, fmt);
+    expect(out.included).toBe(3);
+    expect(out.text.match(/\(cut, \d+ more characters\)/g)).toHaveLength(1);
+    expect(out.text).toContain("   > second");
+    expect(out.text).toContain("   > third");
+  });
+
+  it("random cases: length bound, and something included whenever one entry's header + 200 fits", () => {
+    let seed = 12345;
+    const rnd = (n: number): number => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed % n;
+    };
+    const pieces = ["x", "é", "😀", "漢", "\n", " ", "line of text "];
+    for (let k = 0; k < 250; k++) {
+      const count = 1 + rnd(120);
+      const list = Array.from({ length: count }, (_, i) => {
+        const len = [2, 30, 300, 1500, 9000][rnd(5)] ?? 30;
+        let body = "";
+        while (body.length < len) body += pieces[rnd(pieces.length)] ?? "x";
+        return at(String(i), {
+          kind: rnd(2) === 0 ? "issue" : "review-inline",
+          path: rnd(3) === 0 ? "p/".repeat(rnd(2600)) + "f.ts" : "src/a.ts",
+          author: "u".repeat(1 + rnd(80)),
+          body,
+        });
+      });
+      const out = buildFixRoomFindingsParts(pr, list, fmt);
+      expect(out.text.length).toBeLessThanOrEqual(8000);
+      expect(out.text).toContain(UNTRUSTED_PREAMBLE);
+      expect(
+        /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(out.text),
+      ).toBe(false);
+      // Header (clipped: <= ~250) + 200 + the cut line always fits in an empty message.
+      expect(out.included).toBeGreaterThan(0);
+    }
   });
 });
