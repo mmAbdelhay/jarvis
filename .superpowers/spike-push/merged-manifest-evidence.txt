@@ -1,0 +1,7 @@
+222-            android:exported="false" />
+223-
+224-        <service
+225:            android:name="expo.modules.jarvispush.JarvisMessagingService"
+226-            android:exported="false" >
+227-            <intent-filter android:priority="100" >
+228-                <action android:name="com.google.firebase.MESSAGING_EVENT" />
