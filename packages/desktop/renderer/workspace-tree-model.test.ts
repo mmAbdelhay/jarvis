@@ -21,6 +21,7 @@ const tab = (id: string, project = "alpha"): WorkspaceTab => ({
 const tree = (
   input: {
     tabs?: WorkspaceTab[];
+    order?: string[];
     selected?: string;
     panes?: OfficeActivity["panes"];
     collapsed?: string[];
@@ -28,6 +29,7 @@ const tree = (
 ) =>
   buildTree({
     tabs: input.tabs ?? [tab("t1")],
+    order: input.order ?? [],
     selected: input.selected ?? "",
     activity: { panes: input.panes ?? {}, sessions: {} },
     collapsed: new Set(input.collapsed),
@@ -36,13 +38,30 @@ const tree = (
 const firstTab = (panes: OfficeActivity["panes"]) => tree({ panes })[0]?.tabs[0];
 
 describe("buildTree rows", () => {
-  it("orders projects by their first tab and keeps the tabs' order", () => {
-    const rows = tree({ tabs: [tab("t3", "beta"), tab("t1"), tab("t2", "beta")] });
-    expect(rows.map((row) => row.project)).toEqual(["beta", "alpha"]);
-    expect(rows[0]?.tabs.map((row) => row.tab.id)).toEqual(["t3", "t2"]);
+  it("lists projects in the order given, whichever tab came first, and keeps the tabs' order", () => {
+    const rows = tree({
+      tabs: [tab("t3", "beta"), tab("t1"), tab("t2", "beta")],
+      order: ["alpha", "unopened", "beta"],
+    });
+    expect(rows.map((row) => row.project)).toEqual(["alpha", "beta"]);
+    expect(rows[1]?.tabs.map((row) => row.tab.id)).toEqual(["t3", "t2"]);
   });
 
-  it("lists a selected project with no tabs last", () => {
+  it("keeps a selected project in its place when its last tab closes", () => {
+    const rows = tree({ tabs: [tab("t2", "beta")], order: ["alpha", "beta"], selected: "alpha" });
+    expect(rows.map((row) => row.project)).toEqual(["alpha", "beta"]);
+    expect(rows[0]?.tabs).toEqual([]);
+  });
+
+  it("lists projects missing from the order last, by their first tab", () => {
+    const rows = tree({
+      tabs: [tab("t1", "gone"), tab("t2", "lost"), tab("t3")],
+      order: ["alpha"],
+    });
+    expect(rows.map((row) => row.project)).toEqual(["alpha", "gone", "lost"]);
+  });
+
+  it("lists a selected project with no tabs and no place in the order last", () => {
     const rows = tree({ selected: "empty" });
     expect(rows.map((row) => [row.project, row.selected])).toEqual([
       ["alpha", false],
