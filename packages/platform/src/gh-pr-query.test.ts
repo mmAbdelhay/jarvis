@@ -28,11 +28,29 @@ describe("gh PR search", () => {
     });
   });
 
+  it("reads base, body (cut at 4000), labels, assignees and the last commit time", () => {
+    const pr = parsePrSearch(fixture(), "mm/jarvis", "me").prs.find((p) => p.number === 18);
+    expect(pr).toMatchObject({
+      baseRef: "master",
+      labels: ["bug", "ui"],
+      assignees: ["gaber"],
+      lastCommitAt: Date.parse("2026-12-23T06:00:00Z"),
+    });
+    expect(pr?.body).toHaveLength(4_000);
+    expect(PR_SEARCH_QUERY).toContain("baseRefName");
+    expect(PR_SEARCH_QUERY).toContain("labels(first: 10) { nodes { name } }");
+    expect(PR_SEARCH_QUERY).toContain("assignees(first: 10) { nodes { login } }");
+    expect(PR_SEARCH_QUERY).toContain("committedDate");
+  });
+
   it("leaves the signals out when GitHub sends none", () => {
     const pr = parsePrSearch(fixture(), "mm/jarvis", "me").prs.find((p) => p.number === 21);
     expect(pr).not.toHaveProperty("checks");
     expect(pr).not.toHaveProperty("mergeable");
     expect(pr).not.toHaveProperty("additions");
+    for (const key of ["baseRef", "body", "labels", "assignees", "lastCommitAt"]) {
+      expect(pr).not.toHaveProperty(key);
+    }
   });
 
   it("builds raw-string variables, never -F", () => {

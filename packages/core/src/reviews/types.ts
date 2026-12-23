@@ -29,6 +29,16 @@ export type PullRequest = {
   /** Epoch ms. */
   createdAt?: number;
   updatedAt?: number;
+  /** The branch the PR merges into. */
+  baseRef?: string;
+  /** The description, cut at 4_000 characters. Only `thread()` carries it, never `list()`. */
+  body?: string;
+  /** At most 10; only `thread()` carries them. */
+  labels?: string[];
+  /** At most 10 logins; only `thread()` carries them. */
+  assignees?: string[];
+  /** When the head commit was made (epoch ms). */
+  lastCommitAt?: number;
 };
 
 export type AuthorAssociation =

@@ -2455,23 +2455,11 @@
   .reviews-dock__wait { padding: var(--s2) var(--s3); border-radius: 6px; background: var(--warn-quiet);
     color: var(--warn); font: 12px/1.5 var(--font-ui); }
   .reviews-dock__list { display: flex; flex-direction: column; gap: var(--s3); }
-  .reviews-dock__comment { display: flex; flex-direction: column; gap: var(--s1);
-    padding-inline-start: var(--s3); border-inline-start: 2px solid var(--border); }
-  .reviews-dock__comment--delivered { border-inline-start-color: var(--good); }
-  .reviews-dock__comment--queued { border-inline-start-color: var(--warn); }
-  .reviews-dock__meta { display: flex; gap: var(--s2); font: 12px/1.4 var(--font-mono); }
-  .reviews-dock__path { color: var(--accent-text); }
-  .reviews-dock__state { color: var(--text-secondary); }
-  .reviews-dock__comment--queued .reviews-dock__state { color: var(--warn); }
-  .reviews-dock__body { margin: 0; font: 13px/1.5 var(--font-ui); color: var(--text-secondary);
-    overflow-wrap: anywhere; }
-  .reviews-dock__hint { margin: 0; font-size: 11px; opacity: 0.75; }
-  .reviews-dock__more { align-self: flex-start; border: 0; background: transparent; padding: 0;
-    color: var(--accent-text); font: 12px var(--font-ui); cursor: pointer; }
-  .reviews-dock__deliver { align-self: flex-start; height: 26px; padding: 0 var(--s3);
-    border: 1px solid var(--border); border-radius: 6px; background: transparent;
-    color: var(--accent-text); font: 12px/1 var(--font-ui); cursor: pointer; }
-  .reviews-dock__deliver:hover { border-color: var(--accent); }
+  .reviews-dock .reviews-comment-head { gap: var(--s2); }
+  .reviews-dock .reviews-body { font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
+  .reviews-dock__pick { width: 100%; }
+  .reviews-dock__composer { padding: var(--s2) 0 0; border-top: 0; }
+  .reviews-dock__composer .reviews-reply-input { flex: 1 1 100%; }
   .reviews-dock__empty, .reviews-dock__none { color: var(--text-muted); font: 13px/1.5 var(--font-ui); }
   .reviews-dock__empty p { margin: 0 0 var(--s2); }
   .reviews-toggle { position: absolute; inset-block-start: 3px; inset-inline-end: 40px; z-index: 5;
@@ -7185,6 +7173,14 @@ button.reviews-group-head[aria-expanded="true"]::before { content: "\25BE"; }
 .reviews-empty { padding: 20px 14px; color: var(--text-muted); font-size: 13px; }
 .reviews-thread { flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; }
 .reviews-thread-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: var(--s3) var(--s4); border-bottom: 1px solid var(--hairline); }
+.reviews-thread-meta { flex: 1 0 100%; display: flex; flex-direction: column; gap: 6px; }
+.reviews-meta-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.reviews-desc { padding: var(--s2) var(--s3); border: 1px solid var(--hairline); border-radius: 8px; max-height: 320px; overflow: auto; }
+.reviews-section { display: flex; flex-direction: column; gap: 14px; }
+.reviews-section-title { margin: 0; font-size: 12px; font-weight: 600; color: var(--text-secondary); overflow-wrap: anywhere; }
+.reviews-node { display: flex; flex-direction: column; gap: 10px; }
+.reviews-node--resolved { opacity: 0.6; }
+.reviews-resolved-bar { display: flex; }
 .reviews-thread-title { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
 .reviews-thread-title .reviews-num { font-weight: 500; }
 .reviews-muted { font-size: 12px; color: var(--text-secondary); }
@@ -7220,7 +7216,7 @@ button.reviews-group-head[aria-expanded="true"]::before { content: "\25BE"; }
 .reviews-hunk-add { color: var(--good); }
 .reviews-hunk-del { color: var(--bad); }
 .reviews-body { margin: 0; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
-.reviews-body .chat-pre, .reviews-dock__body .chat-pre { max-height: 320px; }
+.reviews-body .chat-pre { max-height: 320px; }
 .reviews-suggestion { margin-block-start: 6px; border: 1px solid var(--accent-dim); border-radius: 10px; overflow: hidden; }
 .reviews-suggestion .chat-pre { margin: 0; border-radius: 0; }
 .reviews-suggestion-label { padding: 4px 12px; font-size: 12px; color: var(--accent-text); background: var(--surface-alt); }

@@ -23,6 +23,10 @@ import {
   listTerminalPanes,
   REVIEW_REPLY_MAX,
   REVIEW_WAIT_LABEL_KEYS,
+  REVIEWS_RENDER_CAP,
+  REVIEWS_SEARCH_DEBOUNCE_MS,
+  REVIEWS_TICK_MS,
+  REVIEWS_VIEW_STATE_KEY,
   REVIEWS_STATUS_POLL_MS,
   REVIEWS_VIEW_DEBOUNCE_MS,
   type ReviewsApi,
@@ -183,6 +187,8 @@ function text(id: string): string {
 }
 
 beforeEach(() => {
+  // The page now remembers its view; tests must not inherit one another's.
+  window.localStorage.clear();
   document.body.innerHTML = `<div class="nav">${navButton()}</div>${region(
     "<!-- Reviews view -->",
     "<!-- /Reviews view -->",
@@ -378,6 +384,8 @@ describe("Reviews page — list", () => {
     const search = document.getElementById("reviews-search") as HTMLInputElement;
     search.value = "docker";
     search.dispatchEvent(new Event("input"));
+    // The search box is debounced (PERF-6).
+    await new Promise((r) => setTimeout(r, REVIEWS_SEARCH_DEBOUNCE_MS));
 
     const rows = document.querySelectorAll("#reviews-list .reviews-row");
     expect(rows.length).toBe(1);
@@ -836,7 +844,7 @@ describe("Reviews page — thread", () => {
     expect(thread.textContent).toContain("coverage 91%");
     // The long one expands and stays expanded across a re-render.
     more()[0]?.click();
-    expect(thread.querySelectorAll(".reviews-comment:nth-child(2) .reviews-body br")).toHaveLength(
+    expect(thread.querySelectorAll(".reviews-node:nth-of-type(2) .reviews-body br")).toHaveLength(
       39,
     );
     const hide = [...thread.querySelectorAll<HTMLButtonElement>("button")].find(
@@ -1881,7 +1889,11 @@ describe("Reviews page — quick actions", () => {
     find(MESSAGES.reviewsResolve("en"))?.click();
     await flush();
     expect(api.reviewsResolveThread).toHaveBeenCalledWith(KEY, "PRRT_1", true);
+    // A resolved thread sits behind "Show resolved", dimmed once it is shown.
+    expect(find(MESSAGES.reviewsUnresolve("en"))).toBeUndefined();
+    find(MESSAGES.reviewsShowResolved(1, "en"))?.click();
     expect(find(MESSAGES.reviewsUnresolve("en"))).toBeDefined();
+    expect(document.querySelector(".reviews-node--resolved")).not.toBeNull();
   });
 
   it("Check out confirms with the project and branch, then opens the pane; no project says so", async () => {
@@ -2152,5 +2164,268 @@ describe("Reviews page — fix rooms", () => {
     ["the PR is done", { prThread: { ...PRT, status: "merged", turn: "none" as const } }],
   ])("Start fix room is hidden when %s", async (_name, over) => {
     expect((await startCase(over)).start).toBeUndefined();
+  });
+});
+
+describe("Reviews page — the thread header and the file grouping", () => {
+  const withThread = (
+    pr: PullRequest,
+    comments: QueuedComment[],
+    threads?: ReviewThread["threads"],
+  ) =>
+    fakeApi({
+      list: [item({ pr })],
+      thread: {
+        pr,
+        link: LINKED,
+        waitReason: null,
+        pending: [],
+        comments,
+        ...(threads ? { threads } : {}),
+      },
+    });
+
+  const find = (label: string): HTMLButtonElement | undefined =>
+    [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === label,
+    );
+
+  it("the header shows author, base ← head and last pushed", async () => {
+    const pr = {
+      ...PR,
+      author: "alice",
+      baseRef: "master",
+      headRef: "feat/x",
+      lastCommitAt: Date.now() - 2 * 3_600_000,
+      labels: ["bug"],
+    };
+    const { view } = await start(withThread(pr, []));
+    await view.open(KEY);
+    const head = document.querySelector(".reviews-thread-head")?.textContent ?? "";
+    expect(head).toContain(MESSAGES.reviewsAuthorLine("alice", "en"));
+    expect(head).toContain(MESSAGES.reviewsBaseHead("master", "feat/x", "en"));
+    expect(head).toContain(MESSAGES.reviewsLastPushed("2h ago", "en"));
+    expect(head).toContain("bug");
+  });
+
+  it("the description is collapsed until asked for, then rendered as text", async () => {
+    const pr = { ...PR, body: "Why: **because**\n<img src=x>", assignees: ["gaber"] };
+    const { view } = await start(withThread(pr, []));
+    await view.open(KEY);
+    expect(document.querySelector(".reviews-desc")).toBeNull();
+    expect(document.querySelector(".reviews-thread-head")?.textContent).toContain("@gaber");
+    find(MESSAGES.reviewsDescription("en"))?.click();
+    expect(document.querySelector(".reviews-desc strong")?.textContent).toBe("because");
+    expect(document.querySelector(".reviews-desc img")).toBeNull();
+  });
+
+  it("groups inline threads by file, nests replies, and chips an outdated thread", async () => {
+    const at = Date.UTC(2026, 9, 18, 14, 5);
+    const inline = (id: string, path: string, over: Partial<ReviewComment> = {}) =>
+      queued("history", {
+        id,
+        kind: "review-inline",
+        path,
+        line: 3,
+        createdAt: at + Number(id),
+        ...over,
+      });
+    const { view } = await start(
+      withThread(
+        PR,
+        [
+          queued("history", { id: "1", createdAt: at }),
+          inline("20", "b.ts"),
+          inline("21", "b.ts", { inReplyTo: "20" }),
+          inline("10", "a.ts"),
+        ],
+        [{ id: "T20", resolved: false, outdated: true, path: "b.ts", rootCommentId: "20" }],
+      ),
+    );
+    await view.open(KEY);
+    const titles = [...document.querySelectorAll(".reviews-section-title")].map(
+      (n) => n.textContent,
+    );
+    expect(titles).toEqual([MESSAGES.reviewsConversation("en"), "a.ts", "b.ts"]);
+    expect(
+      document.querySelectorAll(".reviews-node")[2]?.querySelectorAll(".reviews-comment"),
+    ).toHaveLength(2);
+    expect(document.body.textContent).toContain(MESSAGES.reviewsOutdated("en"));
+  });
+});
+
+function memoryStorage(): Pick<Storage, "getItem" | "setItem"> {
+  const map = new Map<string, string>();
+  return {
+    getItem: (k) => map.get(k) ?? null,
+    setItem: (k, v) => void map.set(k, v),
+  };
+}
+
+function resetDom(): void {
+  document.body.innerHTML = `<div class="nav">${navButton()}</div>${region(
+    "<!-- Reviews view -->",
+    "<!-- /Reviews view -->",
+  )}`;
+}
+
+describe("Reviews page — remembered state, ticking times, capped lists", () => {
+  it("restores search, tab and selection after a reload", async () => {
+    (document.getElementById("view-reviews") as HTMLElement).hidden = false;
+    const storage = memoryStorage();
+    const first = initReviews({
+      api: fakeApi({}),
+      panes: async () => [],
+      openPane: vi.fn(),
+      storage,
+    });
+    await first.refresh();
+    await first.open(KEY);
+    type(document.getElementById("reviews-search") as HTMLTextAreaElement, "listener");
+    await new Promise((r) => setTimeout(r, REVIEWS_SEARCH_DEBOUNCE_MS));
+    resetDom();
+    const again = initReviews({
+      api: fakeApi({}),
+      panes: async () => [],
+      openPane: vi.fn(),
+      storage,
+    });
+    await again.refresh();
+    await flush();
+    expect((document.getElementById("reviews-search") as HTMLInputElement).value).toBe("listener");
+    expect(document.querySelector("[aria-selected=true]")).not.toBeNull();
+  });
+
+  it("drops a stored selection that is no longer listed, silently", async () => {
+    (document.getElementById("view-reviews") as HTMLElement).hidden = false;
+    const storage = memoryStorage();
+    storage.setItem(
+      REVIEWS_VIEW_STATE_KEY,
+      JSON.stringify({
+        search: "",
+        repo: "",
+        tab: "",
+        selected: "x/y#9",
+        collapsed: ["drafts"],
+        hideBots: false,
+      }),
+    );
+    const api = fakeApi({});
+    const view = initReviews({ api, panes: async () => [], openPane: vi.fn(), storage });
+    await view.refresh();
+    await flush();
+    expect(api.reviewsThread).not.toHaveBeenCalledWith("x/y#9");
+    expect(document.querySelector(".reviews-row--on")).toBeNull();
+  });
+
+  it("ignores a corrupt stored state", async () => {
+    const storage = memoryStorage();
+    storage.setItem(REVIEWS_VIEW_STATE_KEY, "{nope");
+    const view = initReviews({
+      api: fakeApi({}),
+      panes: async () => [],
+      openPane: vi.fn(),
+      storage,
+    });
+    await view.refresh();
+    expect(document.querySelectorAll(".reviews-row")).toHaveLength(1);
+  });
+
+  it("debounces the search box", async () => {
+    vi.useFakeTimers();
+    await start(
+      fakeApi({
+        list: [item(), item({ pr: { ...PR, number: 2, title: "other thing" } })],
+      }),
+    );
+    type(document.getElementById("reviews-search") as HTMLTextAreaElement, "other");
+    expect(document.querySelectorAll(".reviews-row")).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(REVIEWS_SEARCH_DEBOUNCE_MS);
+    expect(document.querySelectorAll(".reviews-row")).toHaveLength(1);
+    vi.useRealTimers();
+  });
+
+  it("rebuilds the repo select only when the repo set changes", async () => {
+    const { view } = await start(fakeApi({}));
+    const select = document.getElementById("reviews-repo") as HTMLSelectElement;
+    const first = select.querySelector("option");
+    await view.refresh();
+    expect(select.querySelector("option")).toBe(first);
+  });
+
+  it("relative times tick without a push", async () => {
+    (document.getElementById("view-reviews") as HTMLElement).hidden = false;
+    vi.useFakeTimers();
+    const t0 = Date.now();
+    await start(fakeApi({ list: [item({ lastActivity: t0 - 5 * 60_000 })] }));
+    const cell = document.querySelector("[data-at]") as HTMLElement;
+    const before = cell.textContent;
+    await vi.advanceTimersByTimeAsync(REVIEWS_TICK_MS * 2 + 60_000);
+    expect(cell.textContent).not.toBe(before);
+    vi.useRealTimers();
+  });
+
+  it("renders at most 200 rows, then Show more adds the rest", async () => {
+    await start(
+      fakeApi({
+        list: Array.from({ length: 250 }, (_, i) => item({ pr: { ...PR, number: i + 1 } })),
+      }),
+    );
+    expect(document.querySelectorAll(".reviews-row")).toHaveLength(REVIEWS_RENDER_CAP);
+    const more = document.querySelector<HTMLButtonElement>(".reviews-more");
+    expect(more?.textContent).toBe(MESSAGES.reviewsShowMoreRows(50, "en"));
+    more?.click();
+    expect(document.querySelectorAll(".reviews-row")).toHaveLength(250);
+    expect(document.querySelector(".reviews-more")).toBeNull();
+  });
+
+  it("draws a selected row that is past the cap", async () => {
+    const list = Array.from({ length: 250 }, (_, i) => item({ pr: { ...PR, number: i + 1 } }));
+    const storage = memoryStorage();
+    storage.setItem(
+      REVIEWS_VIEW_STATE_KEY,
+      JSON.stringify({
+        search: "",
+        repo: "",
+        tab: "",
+        selected: "mm/jarvis#240",
+        collapsed: [],
+        hideBots: false,
+      }),
+    );
+    const view = initReviews({
+      api: fakeApi({ list }),
+      panes: async () => [],
+      openPane: vi.fn(),
+      storage,
+    });
+    await view.refresh();
+    await flush();
+    expect(document.querySelector('[data-key="mm/jarvis#240"]')).not.toBeNull();
+    expect(document.querySelectorAll(".reviews-row")).toHaveLength(REVIEWS_RENDER_CAP + 1);
+  });
+
+  it("an early save keeps the restored repo", async () => {
+    const storage = memoryStorage();
+    storage.setItem(
+      REVIEWS_VIEW_STATE_KEY,
+      JSON.stringify({
+        search: "",
+        repo: "mm/jarvis",
+        tab: "",
+        selected: "x/y#9",
+        collapsed: [],
+        hideBots: false,
+      }),
+    );
+    const view = initReviews({
+      api: fakeApi({}),
+      panes: async () => [],
+      openPane: vi.fn(),
+      storage,
+    });
+    await view.refresh();
+    await flush();
+    expect(JSON.parse(storage.getItem(REVIEWS_VIEW_STATE_KEY) ?? "{}").repo).toBe("mm/jarvis");
   });
 });

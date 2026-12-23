@@ -1,7 +1,6 @@
 import type { DeliveryWait, LinkResult, QueuedComment } from "@jarvis/core";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
-import { fileIcon } from "./file-icons.js";
 import type {
   PollOutcome,
   ReviewListItem,
@@ -11,10 +10,18 @@ import type {
 import { detectLanguage, formatAgo } from "./format.js";
 import { cleanText } from "./collab-text.js";
 import { renderReviewBody } from "./review-markdown.js";
+import {
+  JARVIS_MARKER,
+  REVIEW_REPLY_MAX,
+  type ReviewCommentCtx,
+  renderThreadSections,
+  replyTargetOf,
+} from "./review-comment.js";
+import { buildThreadModel } from "./review-thread-model.js";
 
-/** core's REVIEW_MARKER (reviews/types.ts), which the renderer cannot import
- *  as a value; reviews-view.test.ts pins the two equal. */
-export const JARVIS_MARKER = "<!-- jarvis:auto -->";
+// These moved into review-comment.ts (the shared renderer) so that module has
+// no import cycle with this one; they stay importable from here.
+export { JARVIS_MARKER, REVIEW_REPLY_MAX, replyTargetOf };
 
 // The Reviews page (Task 11): every PR the poller knows on the left, the
 // selected one's comments on the right, with its link to a Terminal pane
@@ -68,6 +75,8 @@ export type ReviewsViewDeps = {
     onOpened(team: string): void;
   }): void;
   now?(): number;
+  /** Where the page keeps its view state (default: window.localStorage). */
+  storage?: Pick<Storage, "getItem" | "setItem">;
 };
 
 export type ReviewsView = {
@@ -103,11 +112,16 @@ const STUCK: ReadonlySet<string> = new Set([
 const UNLINK = "__unlink";
 /** A reviews:changed push waits this long, so a burst becomes one refresh. */
 export const REVIEWS_VIEW_DEBOUNCE_MS = 150;
-/** GitHub's own limit on a comment body; longer is refused before IPC. */
-export const REVIEW_REPLY_MAX = 65_536;
 /** While the page is visible, `reviewsStatus` is re-read this often (the
  *  listening line and the banners only), so a dead poller reads stale. */
 export const REVIEWS_STATUS_POLL_MS = 30_000;
+/** localStorage: { search, repo, tab, selected, collapsed: ReviewGroup[], hideBots }. */
+export const REVIEWS_VIEW_STATE_KEY = "jarvis.reviews.view.v1";
+export const REVIEWS_SEARCH_DEBOUNCE_MS = 120;
+/** Rows drawn before "Show more"; each press adds this many again. */
+export const REVIEWS_RENDER_CAP = 200;
+/** While the page is visible, relative times are rewritten this often. */
+export const REVIEWS_TICK_MS = 30_000;
 const L = PRIMARY_LANGUAGE;
 
 const $ = (id: string): HTMLElement => {
@@ -210,6 +224,63 @@ function hhmm(ms: number): string {
 
 function keyOf(item: { pr: { repo: string; number: number } }): string {
   return `${item.pr.repo}#${item.pr.number}`;
+}
+
+function safeLocalStorage(): Pick<Storage, "getItem" | "setItem"> | undefined {
+  try {
+    return window.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+const VIEW_TABS = ["", "mine", "review-requested", "reviewed"] as const;
+const VIEW_GROUPS: readonly string[] = [
+  "needs-review",
+  "changes-requested",
+  "approved",
+  "waiting",
+  "reviewed",
+  "drafts",
+];
+
+type ViewState = {
+  search: string;
+  repo: string;
+  tab: (typeof VIEW_TABS)[number];
+  selected: string | undefined;
+  collapsed: string[];
+  hideBots: boolean;
+};
+
+/** What the page saved last time; anything malformed is ignored field by field. */
+function readViewState(
+  storage: Pick<Storage, "getItem" | "setItem"> | undefined,
+): ViewState | undefined {
+  let raw: unknown;
+  try {
+    const text = storage?.getItem(REVIEWS_VIEW_STATE_KEY);
+    if (text === null || text === undefined) return undefined;
+    raw = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const r = raw as Record<string, unknown>;
+  const tab = VIEW_TABS.find((t) => t === r.tab) ?? "";
+  return {
+    search: typeof r.search === "string" ? r.search.slice(0, 200) : "",
+    repo: typeof r.repo === "string" ? r.repo.slice(0, 200) : "",
+    tab,
+    selected:
+      typeof r.selected === "string" && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+$/.test(r.selected)
+        ? r.selected
+        : undefined,
+    collapsed: Array.isArray(r.collapsed)
+      ? r.collapsed.filter((g): g is string => typeof g === "string" && VIEW_GROUPS.includes(g))
+      : ["drafts"],
+    hideBots: r.hideBots === true,
+  };
 }
 
 function repoName(repo: string): string {
@@ -317,6 +388,16 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   let hideBots = false;
   /** Comments ticked for "Send these findings to the fix room", for one PR at a time. */
   let pickedFindings: { prKey: string; ids: Set<string> } | undefined;
+  /** Rows shown before "Show more"; reset whenever the filters change. */
+  let renderCap = REVIEWS_RENDER_CAP;
+  /** The repo set the select was last built for, so it is rebuilt only on change. */
+  let repoSetKey: string | undefined;
+  /** A restored repo waits here until the select has its options. */
+  let pendingRepo: string | undefined;
+  /** A restored selection is checked against the first list, then dropped if gone. */
+  let selectionUnverified = false;
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
+  const storage = deps.storage ?? safeLocalStorage();
   let notice: { text: string; bad: boolean } | undefined;
   /** The inline confirm step (approve / request changes / check out) open for one PR. */
   let confirming: { kind: "approve" | "request-changes" | "checkout"; prKey: string } | undefined;
@@ -357,8 +438,75 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   poll.title = MESSAGES.reviewsCheckNow(L);
   poll.addEventListener("click", () => void pollNow());
   syncPollButtons();
-  search.addEventListener("input", () => renderList());
-  repoSelect.addEventListener("change", () => renderList());
+  const restored = readViewState(storage);
+  if (restored !== undefined) {
+    search.value = restored.search;
+    pendingRepo = restored.repo;
+    roleTab = restored.tab;
+    hideBots = restored.hideBots;
+    draftsOpen = !restored.collapsed.includes("drafts");
+    if (restored.selected !== undefined) {
+      selected = restored.selected;
+      cursor = restored.selected;
+      selectionUnverified = true;
+    }
+  }
+  function saveViewState(): void {
+    try {
+      storage?.setItem(
+        REVIEWS_VIEW_STATE_KEY,
+        JSON.stringify({
+          search: search.value,
+          repo: pendingRepo ?? repoSelect.value,
+          tab: roleTab,
+          selected,
+          collapsed: draftsOpen ? [] : ["drafts"],
+          hideBots,
+        }),
+      );
+    } catch {
+      // Storage full or blocked: the page just forgets next time.
+    }
+  }
+  search.addEventListener("input", () => {
+    if (searchTimer !== undefined) clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      searchTimer = undefined;
+      renderCap = REVIEWS_RENDER_CAP;
+      renderList();
+      saveViewState();
+    }, REVIEWS_SEARCH_DEBOUNCE_MS);
+  });
+  repoSelect.addEventListener("change", () => {
+    renderCap = REVIEWS_RENDER_CAP;
+    renderList();
+    saveViewState();
+  });
+  // UX-15: relative times move on their own while the page is on show.
+  setInterval(() => {
+    if (document.getElementById("view-reviews")?.hidden !== false) return;
+    if (document.visibilityState === "hidden") return;
+    for (const node of document.querySelectorAll<HTMLElement>("#view-reviews [data-at]")) {
+      node.textContent = agoText(node.dataset.kind ?? "last", Number(node.dataset.at));
+    }
+  }, REVIEWS_TICK_MS);
+  function agoText(kind: string, at: number): string {
+    const ago = formatAgo(at, now(), L);
+    return kind === "opened"
+      ? MESSAGES.reviewsOpened(ago, L)
+      : kind === "updated"
+        ? MESSAGES.reviewsUpdated(ago, L)
+        : kind === "pushed"
+          ? MESSAGES.reviewsLastPushed(ago, L)
+          : ago;
+  }
+  /** A span whose text is a relative time and carries what the tick needs to redo it. */
+  function agoNode(kind: string, at: number, className?: string): HTMLElement {
+    const node = el("span", className, agoText(kind, at));
+    node.dataset.at = String(at);
+    node.dataset.kind = kind;
+    return node;
+  }
 
   api.onReviewsChanged((prKey) => {
     pushed = pushed === undefined ? { key: prKey } : { key: pushed.key === prKey ? prKey : null };
@@ -477,6 +625,15 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       renderBanner();
       return;
     }
+    // A selection restored from last time that is no longer listed: dropped, no notice.
+    if (selectionUnverified) {
+      selectionUnverified = false;
+      if (selected !== undefined && !items.some((item) => keyOf(item) === selected)) {
+        selected = undefined;
+        cursor = undefined;
+        saveViewState();
+      }
+    }
     // A PR that is gone from the list loses its selection.
     if (
       selected !== undefined &&
@@ -526,7 +683,9 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       threadError = undefined;
     }
     selected = prKey;
+    selectionUnverified = false;
     cursor = prKey;
+    saveViewState();
     renderList();
     await loadThread(prKey);
   }
@@ -660,7 +819,12 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
 
   function renderRepoOptions(): void {
     const repos = [...new Set(items.map((item) => item.pr.repo))].sort();
-    const current = repoSelect.value;
+    const setKey = repos.join("\n");
+    if (setKey === repoSetKey) return;
+    repoSetKey = setKey;
+    const current = pendingRepo ?? repoSelect.value;
+    // A restored repo is only trusted once there are repos to check it against.
+    if (items.length > 0) pendingRepo = undefined;
     repoSelect.replaceChildren();
     const all = el("option", undefined, MESSAGES.reviewsAllRepos(L));
     all.value = "";
@@ -703,6 +867,8 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
 
   function selectTab(role: RoleTab, focus = false): void {
     roleTab = role;
+    renderCap = REVIEWS_RENDER_CAP;
+    saveViewState();
     renderList();
     if (focus) document.querySelector<HTMLElement>("#reviews-tabs [aria-selected=true]")?.focus();
   }
@@ -783,6 +949,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     box.setAttribute("role", "listbox");
     box.setAttribute("aria-label", MESSAGES.reviewsListLabel(L));
     list.append(box);
+    let drawn = 0;
     for (const group of REVIEW_GROUP_ORDER) {
       const members = rows.filter((item) => item.group === group);
       if (members.length === 0) continue;
@@ -794,6 +961,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       if (group === "drafts") {
         const toggle = button(title, "reviews-group-head", () => {
           draftsOpen = !draftsOpen;
+          saveViewState();
           renderList();
           document
             .querySelector<HTMLElement>(".reviews-group--drafts .reviews-group-head")
@@ -806,7 +974,25 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       }
       box.append(section);
       if (collapsed) continue;
-      for (const item of members) section.append(renderRow(item));
+      for (const item of members) {
+        // The selected row is always drawn, even past the cap.
+        if (drawn >= renderCap && keyOf(item) !== selected) continue;
+        section.append(renderRow(item));
+        drawn += 1;
+      }
+    }
+    const hidden = rows.filter((item) => item.group !== "drafts" || draftsOpen).length - drawn;
+    if (hidden > 0) {
+      const more = button(
+        MESSAGES.reviewsShowMoreRows(Math.min(REVIEWS_RENDER_CAP, hidden), L),
+        "reviews-btn reviews-more",
+        () => {
+          renderCap += REVIEWS_RENDER_CAP;
+          renderList();
+          document.querySelector<HTMLElement>(".reviews-more")?.focus();
+        },
+      );
+      list.append(more);
     }
     syncRows(hadFocus);
   }
@@ -879,14 +1065,10 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       );
     }
     if (createdAt !== undefined) {
-      signals.append(
-        el("span", undefined, MESSAGES.reviewsOpened(formatAgo(createdAt, now(), L), L)),
-      );
+      signals.append(agoNode("opened", createdAt));
     }
     if (updatedAt !== undefined) {
-      signals.append(
-        el("span", undefined, MESSAGES.reviewsUpdated(formatAgo(updatedAt, now(), L), L)),
-      );
+      signals.append(agoNode("updated", updatedAt));
     }
     if (signals.childNodes.length > 0) main.append(signals);
 
@@ -894,11 +1076,10 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     const stateCell = el("span", `reviews-state mono reviews-state--${state.kind}`);
     stateCell.append(dot(state.kind), el("span", undefined, state.text));
 
-    const last = el(
-      "span",
-      "reviews-last mono",
-      item.lastActivity === 0 ? "—" : formatAgo(item.lastActivity, now(), L),
-    );
+    const last =
+      item.lastActivity === 0
+        ? el("span", "reviews-last mono", "—")
+        : agoNode("last", item.lastActivity, "reviews-last mono");
     row.append(main, stateCell, last);
     return row;
   }
@@ -1316,201 +1497,108 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     }
   }
 
-  function commentNode(
-    prKey: string,
-    entry: QueuedComment,
-    all: QueuedComment[],
-    threadInfos: readonly { id: string; resolved: boolean; rootCommentId: string }[],
-  ): HTMLElement {
-    const { comment, state } = entry;
-    const article = el("article", `reviews-comment reviews-comment--${state}`);
-    if (comment.inReplyTo !== undefined) article.classList.add("reviews-comment--reply");
-
-    const head = el("div", "reviews-comment-head");
-    const own = state === "own";
-    head.append(
-      el(
-        "span",
-        `mono reviews-author${own ? " reviews-author--own" : ""}`,
-        own ? MESSAGES.reviewsYou(L) : `@${comment.author}`,
-      ),
-    );
-    const where =
-      comment.kind === "review-inline" && comment.path !== undefined
-        ? `${comment.path}${comment.line === undefined ? "" : `:${comment.line}`}`
-        : comment.kind === "review-body"
-          ? MESSAGES.reviewsKindReview(L)
-          : MESSAGES.reviewsKindIssue(L);
-    if (comment.kind === "review-inline" && comment.path !== undefined) {
-      const parts = comment.path.split("/");
-      const folder = parts.length > 1 ? parts[parts.length - 2] : undefined;
-      head.append(
-        fileIcon(
-          parts[parts.length - 1] ?? comment.path,
-          folder === undefined ? {} : { parent: folder },
-        ),
-      );
-    }
-    head.append(
-      el(
-        "span",
-        `mono reviews-where${comment.kind === "review-inline" ? " reviews-where--path" : ""}`,
-        where,
-      ),
-    );
-    head.append(el("span", "reviews-spacer"));
-    if (roomAcceptsFindings(thread?.fixRoom) && sendableFinding(entry)) {
-      const box = document.createElement("input");
-      box.type = "checkbox";
-      box.className = "reviews-pick";
-      box.checked = pickedFindings?.prKey === prKey && pickedFindings.ids.has(comment.id);
-      box.setAttribute("aria-label", MESSAGES.reviewsIncludeFinding(L));
-      box.addEventListener("change", () => {
-        if (pickedFindings?.prKey !== prKey) pickedFindings = { prKey, ids: new Set() };
-        if (box.checked) pickedFindings.ids.add(comment.id);
-        else pickedFindings.ids.delete(comment.id);
-        renderThread();
-      });
-      head.append(box);
-    }
-
-    if (state === "queued") {
-      head.append(
-        el(
-          "span",
-          "mono reviews-state--queued",
-          MESSAGES.reviewsCommentQueued(hhmm(comment.createdAt), L),
-        ),
-      );
-      head.append(
-        button(
-          MESSAGES.reviewsDeliverNow(L),
-          "reviews-btn reviews-btn--small reviews-btn--accent",
-          () => {
-            void deliver(() => api.reviewsDeliverNow(prKey));
-          },
-        ),
-      );
-    } else if (state === "delivered") {
-      const replied = all.some(
-        (other) => other.state === "own" && other.comment.inReplyTo === comment.id,
-      );
-      const text = MESSAGES.reviewsCommentDelivered(
-        hhmm(entry.deliveredAt ?? comment.createdAt),
-        L,
-      );
-      head.append(
-        el(
-          "span",
-          "mono reviews-muted",
-          replied ? `${text} · ${MESSAGES.reviewsCommentReplied(L)}` : text,
-        ),
-      );
-    } else if (state === "history" && comment.body.includes(JARVIS_MARKER)) {
-      // Never queued (core trigger.ts): Jarvis's own marker, so no Send.
-      head.append(el("span", "mono reviews-muted", MESSAGES.reviewsCommentSkippedMarker(L)));
-    } else if (state === "history") {
-      if (entry.held === true) {
-        const chip = el("span", "mono reviews-chip reviews-held", MESSAGES.reviewsHeld(L));
-        chip.title = MESSAGES.reviewsHeldHint(L);
-        head.append(
-          chip,
-          el("span", "reviews-muted reviews-held-hint", MESSAGES.reviewsHeldHint(L)),
-        );
-      } else {
-        head.append(el("span", "mono reviews-muted", MESSAGES.reviewsCommentHistory(L)));
-      }
-      head.append(
-        button(
-          MESSAGES.reviewsSendToSession(L),
-          "reviews-btn reviews-btn--small reviews-btn--accent",
-          () => {
-            void requeue(prKey, comment.id);
-          },
-        ),
-      );
-    } else {
-      head.append(el("span", "mono reviews-muted", hhmm(comment.createdAt)));
-    }
-    if (!own && comment.kind === "review-inline") {
-      head.append(
-        button(MESSAGES.reviewsReply(L), "reviews-btn reviews-btn--small", () => {
-          replyTo = { id: replyTargetOf(comment), author: comment.author };
+  function commentCtx(prKey: string): ReviewCommentCtx {
+    return {
+      prKey,
+      language: L,
+      expanded: expandedBodies,
+      findingPick: {
+        enabled: (entry) => roomAcceptsFindings(thread?.fixRoom) && sendableFinding(entry),
+        checked: (id) => pickedFindings?.prKey === prKey && pickedFindings.ids.has(id),
+        toggle: (id, on) => {
+          if (pickedFindings?.prKey !== prKey) pickedFindings = { prKey, ids: new Set() };
+          if (on) pickedFindings.ids.add(id);
+          else pickedFindings.ids.delete(id);
           renderThread();
-          document.getElementById("reviews-reply-input")?.focus();
-        }),
-      );
-    }
-    const info =
-      comment.kind === "review-inline" && comment.inReplyTo === undefined
-        ? threadInfos.find((t) => t.rootCommentId === comment.id)
-        : undefined;
-    if (!own && info !== undefined) {
-      head.append(
-        button(
-          info.resolved ? MESSAGES.reviewsUnresolve(L) : MESSAGES.reviewsResolve(L),
-          "reviews-btn reviews-btn--small",
-          () => void resolveThread(prKey, info),
-        ),
-      );
-    }
-    article.append(head);
-
-    if (comment.diffHunk !== undefined && comment.diffHunk !== "") {
-      const hunk = el("pre", "reviews-hunk mono");
-      for (const line of comment.diffHunk.split("\n").slice(-6)) {
-        const span = el(
-          "span",
-          line.startsWith("+")
-            ? "reviews-hunk-add"
-            : line.startsWith("-")
-              ? "reviews-hunk-del"
-              : undefined,
-        );
-        span.textContent = `${cleanText(line)}\n`;
-        hunk.append(span);
-      }
-      article.append(hunk);
-    }
-    const expandKey = `${prKey}:${comment.id}`;
-    const expanded = expandedBodies.has(expandKey);
-    const toggle = (): void => {
-      if (expandedBodies.has(expandKey)) expandedBodies.delete(expandKey);
-      else expandedBodies.add(expandKey);
-      renderThread();
-    };
-    const rendered = renderReviewBody(cleanText(comment.body), {
+        },
+      },
+      onToggle: (key) => {
+        if (expandedBodies.has(key)) expandedBodies.delete(key);
+        else expandedBodies.add(key);
+        renderThread();
+      },
       onLink: (href) => {
         api.plansOpenLink(href).catch(() => showNotice(MESSAGES.reviewsActionFailed(L), true));
       },
-      expanded,
-      isBot: comment.isBot,
-    });
-    if (comment.isBot && !expanded) {
-      const line = el("div", "reviews-bot-line");
+      onReply: (target, author) => {
+        replyTo = { id: target, author };
+        renderThread();
+        document.getElementById("reviews-reply-input")?.focus();
+      },
+      onDeliver: () => {
+        void deliver(() => api.reviewsDeliverNow(prKey));
+      },
+      onRequeue: (id) => {
+        void requeue(prKey, id);
+      },
+      onResolve: (id, resolved) => {
+        void resolveThread(prKey, { id, resolved: !resolved });
+      },
+    };
+  }
+
+  /** Who, where it merges, when it last moved, labels, assignees and the description. */
+  function threadMeta(prKey: string, current: ReviewThread): HTMLElement {
+    const pr = current.pr;
+    const meta = el("div", "reviews-thread-meta");
+    const line = el("div", "reviews-meta-line");
+    line.append(el("span", "reviews-muted", MESSAGES.reviewsAuthorLine(pr.author, L)));
+    if (pr.isDraft) line.append(el("span", "mono reviews-chip", MESSAGES.reviewsDraft(L)));
+    if (pr.baseRef !== undefined && pr.baseRef !== "") {
       line.append(
-        el("span", "reviews-muted", MESSAGES.reviewsBotCollapsed(comment.author, L)),
-        button(MESSAGES.reviewsShowMore(L), "reviews-link", toggle),
+        el("span", "mono reviews-muted", MESSAGES.reviewsBaseHead(pr.baseRef, pr.headRef, L)),
       );
-      article.append(line);
-      return article;
     }
-    const body = el("div", "reviews-body");
-    const bodyLanguage = detectLanguage(comment.body);
-    body.dir = bodyLanguage === "ar" ? "rtl" : "ltr";
-    body.classList.toggle("arabic", bodyLanguage === "ar");
-    body.append(rendered.node);
-    article.append(body);
-    if (rendered.collapsible) {
-      article.append(
-        button(
-          expanded ? MESSAGES.reviewsShowLess(L) : MESSAGES.reviewsShowMore(L),
-          "reviews-link",
-          toggle,
+    if (pr.lastCommitAt !== undefined) {
+      line.append(agoNode("pushed", pr.lastCommitAt, "reviews-muted"));
+    }
+    meta.append(line);
+    const labels = pr.labels ?? [];
+    if (labels.length > 0) {
+      const row = el("div", "reviews-meta-line");
+      row.setAttribute("aria-label", MESSAGES.reviewsLabels(L));
+      row.append(...labels.map((name) => el("span", "mono reviews-chip", name)));
+      meta.append(row);
+    }
+    const assignees = pr.assignees ?? [];
+    if (assignees.length > 0) {
+      const row = el("div", "reviews-meta-line");
+      row.append(
+        el(
+          "span",
+          "reviews-muted",
+          `${MESSAGES.reviewsAssignees(L)}: ${assignees.map((a) => `@${a}`).join(", ")}`,
         ),
       );
+      meta.append(row);
     }
-    return article;
+    if (pr.body !== undefined && pr.body.trim() !== "") {
+      const key = `${prKey}:__desc`;
+      const open = expandedBodies.has(key);
+      const toggle = button(MESSAGES.reviewsDescription(L), "reviews-link", () => {
+        if (expandedBodies.has(key)) expandedBodies.delete(key);
+        else expandedBodies.add(key);
+        renderThread();
+      });
+      toggle.setAttribute("aria-expanded", String(open));
+      meta.append(toggle);
+      if (open) {
+        const rendered = renderReviewBody(cleanText(pr.body), {
+          onLink: (href) => {
+            api.plansOpenLink(href).catch(() => showNotice(MESSAGES.reviewsActionFailed(L), true));
+          },
+          expanded: true,
+          isBot: false,
+          language: L,
+        });
+        const body = el("div", "reviews-body reviews-desc");
+        const bodyLanguage = detectLanguage(pr.body);
+        body.dir = bodyLanguage === "ar" ? "rtl" : "ltr";
+        body.append(rendered.node);
+        meta.append(body);
+      }
+    }
+    return meta;
   }
 
   async function requeue(prKey: string, commentId: string): Promise<void> {
@@ -1776,6 +1864,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     }
     const bots = button(MESSAGES.reviewsHideBots(L), "reviews-btn reviews-btn--small", () => {
       hideBots = !hideBots;
+      saveViewState();
       renderThread();
     });
     bots.setAttribute("aria-pressed", String(hideBots));
@@ -1814,6 +1903,8 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       );
     }
 
+    head.append(threadMeta(prKey, current));
+
     const oldForm = renderedPr === prKey ? pane.querySelector<HTMLElement>("#reviews-reply") : null;
     const oldPicker = pane.querySelector<HTMLSelectElement>("select.reviews-picker");
     const picked = oldPicker?.value;
@@ -1834,9 +1925,10 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       setText(noticeNode, notice.text);
     }
 
-    const rows = current.comments
-      .filter((entry) => !(hideBots && entry.comment.isBot))
-      .map((entry) => commentNode(prKey, entry, current.comments, current.threads ?? []));
+    const shown = current.comments.filter((entry) => !(hideBots && entry.comment.isBot));
+    const rows = renderThreadSections(buildThreadModel(shown, current.threads), commentCtx(prKey), {
+      all: current.comments,
+    });
     const oldList = oldForm === null ? null : pane.querySelector<HTMLElement>(".reviews-comments");
     const comments = oldList ?? el("div", "reviews-comments");
     const scrollTop = comments.scrollTop;
@@ -1873,9 +1965,4 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   renderThread();
   renderBanner();
   return { refresh: () => refresh(null), open };
-}
-
-/** GitHub only takes replies to a thread's top-level comment. */
-export function replyTargetOf(comment: { id: string; inReplyTo?: string }): string {
-  return comment.inReplyTo ?? comment.id;
 }

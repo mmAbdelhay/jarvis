@@ -1,8 +1,9 @@
 import * as Clipboard from "expo-clipboard";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -14,7 +15,7 @@ import {
 import { ActionSheet } from "@/components/ActionSheet";
 import { Sheet } from "@/components/Sheet";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { type ChipTone, ReviewChip, StatusDot } from "@/components/ReviewsSection";
+import { type ChipTone, formatReviewAge, ReviewChip, StatusDot } from "@/components/ReviewsSection";
 import { MarkdownText } from "@/components/MarkdownText";
 import { ScreenHeader } from "@/components/ScreenHeader";
 import { useWidePanelTitle, WidePanel } from "@/components/WidePanel";
@@ -28,18 +29,22 @@ import {
   createReviewsStore,
   isolate,
   paneLabelOf,
+  clearSentDraft,
   prKeyFromParam,
+  REVIEW_REPLY_MAX,
+  reviewDraft,
   safeGithubUrl,
+  setReviewDraft,
   type ReviewCardModel,
   type ReviewsPaneOption,
   type ReviewThread,
   type ReviewThreadInfo,
   type ReviewThreadComment,
-  type ReviewThreadEntry,
   type ReviewWaitReason,
   type ReviewsState,
   fixRoomRoute,
-  reviewThreadEntries,
+  reviewThreadSections,
+  type ReviewThreadSectionEntry,
   threadActions,
 } from "@/lib/reviews-store";
 import { useRpcClient } from "@/lib/rpc-context";
@@ -87,11 +92,33 @@ export default function ReviewThreadRoute() {
   const wide = useLayoutClass().kind === "wide";
   const store = useMemo(() => createReviewsStore({ client }), [client]);
   const [state, setState] = useState<ReviewsState>({ ...store.state });
-  const [draft, setDraft] = useState("");
+  // The unsent reply is kept per PR for the app session, so leaving the thread keeps it.
+  const [draft, setDraftText] = useState(() => (key === undefined ? "" : reviewDraft(key)));
+  const keyNow = useRef(key);
+  keyNow.current = key;
+  const setDraft = (text: string) => {
+    setDraftText(text);
+    if (key !== undefined) setReviewDraft(key, text);
+  };
+  const [tooLong, setTooLong] = useState(false);
+  // "Now" for the relative times: refreshed every 30 s while the screen is focused.
+  const [clock, setClock] = useState(() => Date.now());
   const [target, setTarget] = useState<ReplyTarget | undefined>(undefined);
+  // The wide layout may keep this screen mounted when the PR changes: the box then
+  // follows the PR (its own draft, no reply target), never carrying one PR's text to another.
+  const shownKey = useRef(key);
+  useEffect(() => {
+    if (shownKey.current === key) return;
+    shownKey.current = key;
+    setDraftText(key === undefined ? "" : reviewDraft(key));
+    setTarget(undefined);
+    setTooLong(false);
+  }, [key]);
   const [busy, setBusy] = useState(false);
   const [hideBots, setHideBots] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [showResolved, setShowResolved] = useState(false);
+  const [showDescription, setShowDescription] = useState(false);
   const [paneSheet, setPaneSheet] = useState<PaneSheet | undefined>(undefined);
   const [confirm, setConfirm] = useState<Confirm | undefined>(undefined);
   const [reviewBody, setReviewBody] = useState("");
@@ -105,7 +132,12 @@ export default function ReviewThreadRoute() {
         void store.refreshStatus();
         void store.loadPanes();
       }
-      return unsubscribe;
+      setClock(Date.now());
+      const clockTimer = setInterval(() => setClock(Date.now()), 30_000);
+      return () => {
+        clearInterval(clockTimer);
+        unsubscribe();
+      };
     }, [store, key]),
   );
   const thread = state.thread;
@@ -113,12 +145,23 @@ export default function ReviewThreadRoute() {
   useWidePanelTitle(thread === undefined ? undefined : title);
   const send = async () => {
     if (busy || draft.trim().length === 0) return;
+    // Refused here, before the RPC: the laptop would refuse it too.
+    if (draft.length > REVIEW_REPLY_MAX) {
+      setTooLong(true);
+      return;
+    }
     setBusy(true);
+    const sentKey = key;
+    const sentText = draft;
     const ok = await store.reply(draft, target?.id);
     setBusy(false);
     if (ok) {
-      setDraft("");
-      setTarget(undefined);
+      if (sentKey !== undefined) clearSentDraft(sentKey, sentText);
+      // Only clear the box if it still shows the PR the reply went to.
+      if (keyNow.current === sentKey) {
+        setDraftText("");
+        setTarget(undefined);
+      }
     }
   };
   const deliver = async () => {
@@ -177,6 +220,77 @@ export default function ReviewThreadRoute() {
     state.error?.code === "actionFailed"
       ? state.error.code
       : undefined;
+  const card = (entry: ReviewThreadSectionEntry) => {
+    if (thread === undefined) return null;
+    return (
+      <CommentCard
+        key={entry.comment.id}
+        language={language}
+        expanded={expanded.has(entry.comment.id)}
+        onToggle={() =>
+          setExpanded((set) => {
+            const next = new Set(set);
+            if (!next.delete(entry.comment.id)) next.add(entry.comment.id);
+            return next;
+          })
+        }
+        entry={entry}
+        busy={busy}
+        onDeliver={() => void deliver()}
+        onRequeue={() => void run(() => store.requeue(entry.comment.id))}
+        threadInfo={
+          entry.threadId === undefined
+            ? undefined
+            : thread.threads?.find((info) => info.id === entry.threadId)
+        }
+        onResolve={(info) => void run(() => store.resolveThread(info.id, !info.resolved))}
+        onReply={() => setTarget({ id: entry.comment.id, author: entry.comment.author })}
+      />
+    );
+  };
+  const renderSections = (current: ReviewThread) => {
+    const shown = hideBots
+      ? { ...current, comments: current.comments.filter((entry) => !entry.comment.isBot) }
+      : current;
+    const sections = reviewThreadSections(shown);
+    const all = [...sections.conversation, ...sections.files.flatMap((file) => file.entries)];
+    const resolvedCount = all.filter((entry) => entry.resolved).length;
+    const visible = (entries: ReviewThreadSectionEntry[]) =>
+      entries.filter((entry) => showResolved || !entry.resolved);
+    return (
+      <>
+        {resolvedCount > 0 && (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setShowResolved((on) => !on)}
+            style={styles.action}
+          >
+            <Text style={styles.actionText}>
+              {t(language, showResolved ? "reviews.showLess" : "reviews.showResolved", {
+                count: String(resolvedCount),
+              })}
+            </Text>
+          </Pressable>
+        )}
+        {visible(sections.conversation).length > 0 && (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>{t(language, "reviews.conversation")}</Text>
+            {visible(sections.conversation).map(card)}
+          </View>
+        )}
+        {sections.files.map((file) => {
+          const entries = visible(file.entries);
+          if (entries.length === 0) return null;
+          return (
+            <View key={file.path} style={styles.section}>
+              <Text style={[styles.sectionTitle, styles.metaPath]}>{file.path}</Text>
+              {entries.map(card)}
+            </View>
+          );
+        })}
+      </>
+    );
+  };
   return (
     <WideShell>
       <WidePanel title={t(language, "reviews.title")}>
@@ -207,6 +321,13 @@ export default function ReviewThreadRoute() {
             {loadFailed && <Text style={styles.error}>{t(language, "reviews.loadFailed")}</Text>}
             {thread !== undefined && (
               <>
+                <PrHeader
+                  language={language}
+                  pr={thread.pr}
+                  now={clock}
+                  showDescription={showDescription}
+                  onToggleDescription={() => setShowDescription((on) => !on)}
+                />
                 <LinkCard language={language} thread={thread} panes={panes} />
                 {actions !== undefined && (
                   <View style={styles.actions}>
@@ -321,6 +442,18 @@ export default function ReviewThreadRoute() {
                           </Text>
                         </Pressable>
                       )}
+                    {safeGithubUrl(thread.pr.url) !== undefined && (
+                      <Pressable
+                        accessibilityRole="link"
+                        onPress={() => {
+                          const url = safeGithubUrl(thread.pr.url);
+                          if (url !== undefined) void Linking.openURL(url).catch(() => undefined);
+                        }}
+                        style={styles.action}
+                      >
+                        <Text style={styles.actionText}>{t(language, "reviews.openGithub")}</Text>
+                      </Pressable>
+                    )}
                     <Pressable accessibilityRole="button" onPress={copyLink} style={styles.action}>
                       <Text style={styles.actionText}>
                         {t(language, copied ? "reviews.copied" : "reviews.copyLink")}
@@ -385,38 +518,7 @@ export default function ReviewThreadRoute() {
                     <Text style={styles.actionText}>{t(language, "reviews.hideBots")}</Text>
                   </Pressable>
                 )}
-                {reviewThreadEntries(thread)
-                  .filter((entry) => !(hideBots && entry.comment.isBot))
-                  .map((entry) => (
-                    <CommentCard
-                      key={entry.comment.id}
-                      language={language}
-                      expanded={expanded.has(entry.comment.id)}
-                      onToggle={() =>
-                        setExpanded((set) => {
-                          const next = new Set(set);
-                          if (!next.delete(entry.comment.id)) next.add(entry.comment.id);
-                          return next;
-                        })
-                      }
-                      entry={entry}
-                      busy={busy}
-                      onDeliver={() => void deliver()}
-                      onRequeue={() => void run(() => store.requeue(entry.comment.id))}
-                      threadInfo={
-                        entry.comment.kind === "review-inline" &&
-                        entry.comment.inReplyTo === undefined
-                          ? thread.threads?.find((info) => info.rootCommentId === entry.comment.id)
-                          : undefined
-                      }
-                      onResolve={(info) =>
-                        void run(() => store.resolveThread(info.id, !info.resolved))
-                      }
-                      onReply={() =>
-                        setTarget({ id: entry.comment.id, author: entry.comment.author })
-                      }
-                    />
-                  ))}
+                {renderSections(thread)}
               </>
             )}
             {state.error?.code === "deliverWaiting" && state.error.wait !== undefined && (
@@ -466,6 +568,7 @@ export default function ReviewThreadRoute() {
                   value={draft}
                   onChangeText={(text) => {
                     setDraft(text);
+                    if (tooLong) setTooLong(false);
                     if (actionError !== undefined) store.clearError();
                   }}
                   placeholder={t(language, "reviews.replyPlaceholder")}
@@ -473,6 +576,7 @@ export default function ReviewThreadRoute() {
                   accessibilityLabel={t(language, "reviews.replyLabel")}
                   style={styles.input}
                   multiline
+                  maxLength={REVIEW_REPLY_MAX}
                   editable={!busy}
                 />
                 <Pressable
@@ -484,6 +588,18 @@ export default function ReviewThreadRoute() {
                   <Text style={styles.sendText}>{t(language, "reviews.send")}</Text>
                 </Pressable>
               </View>
+              {(tooLong || draft.length > REVIEW_REPLY_MAX - 1000) && (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={[styles.counter, tooLong && styles.error]}
+                >
+                  {tooLong
+                    ? t(language, "reviews.replyTooLong")
+                    : t(language, "reviews.charsLeft", {
+                        count: Math.max(0, REVIEW_REPLY_MAX - draft.length),
+                      })}
+                </Text>
+              )}
             </View>
           )}
           <Sheet
@@ -644,9 +760,102 @@ function LinkCard(props: {
   );
 }
 
+/** The last six lines of a diff hunk, added lines green and removed ones red. Text only. */
+function DiffHunk(props: { hunk: string }) {
+  return (
+    <View style={styles.hunk}>
+      {props.hunk
+        .split("\n")
+        .slice(-6)
+        .map((line, index) => (
+          <Text
+            // biome-ignore lint/suspicious/noArrayIndexKey: the lines are a fixed, ordered excerpt
+            key={index}
+            style={[
+              styles.hunkLine,
+              line.startsWith("+") && styles.hunkAdd,
+              line.startsWith("-") && styles.hunkDel,
+            ]}
+          >
+            {line}
+          </Text>
+        ))}
+    </View>
+  );
+}
+
+/** Who opened it, where it merges, when it last moved, labels, assignees, and the
+ *  description (collapsed until asked for). */
+function PrHeader(props: {
+  language: Language;
+  pr: ReviewThread["pr"];
+  now: number;
+  showDescription: boolean;
+  onToggleDescription(): void;
+}) {
+  const { language, pr } = props;
+  const head = language === "ar" ? isolate(pr.headRef) : pr.headRef;
+  return (
+    <View style={styles.prHeader}>
+      <View style={styles.chips}>
+        <Text style={styles.meta}>{t(language, "reviews.authorLine", { author: pr.author })}</Text>
+        {pr.isDraft && <ReviewChip label={t(language, "reviews.draft")} tone="muted" />}
+        {pr.baseRef !== undefined && (
+          <Text style={styles.meta}>
+            {t(language, "reviews.baseHead", {
+              base: language === "ar" ? isolate(pr.baseRef) : pr.baseRef,
+              head,
+            })}
+          </Text>
+        )}
+        {pr.lastCommitAt !== undefined && (
+          <Text style={styles.meta}>
+            {t(language, "reviews.lastPushed", {
+              ago: formatReviewAge(language, props.now, pr.lastCommitAt),
+            })}
+          </Text>
+        )}
+      </View>
+      {pr.labels !== undefined && (
+        <View style={styles.chips} accessibilityLabel={t(language, "reviews.labels")}>
+          {pr.labels.map((name) => (
+            <ReviewChip key={name} label={name} tone="muted" />
+          ))}
+        </View>
+      )}
+      {pr.assignees !== undefined && (
+        <Text style={styles.meta}>
+          {t(language, "reviews.assignees")}: {pr.assignees.map((name) => `@${name}`).join(", ")}
+        </Text>
+      )}
+      {pr.body !== undefined && pr.body.trim() !== "" && (
+        <>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: props.showDescription }}
+            onPress={props.onToggleDescription}
+            hitSlop={8}
+          >
+            <Text style={styles.actionText}>{t(language, "reviews.description")}</Text>
+          </Pressable>
+          {props.showDescription && (
+            <MarkdownText
+              language={language}
+              text={labelSuggestions(
+                collapsedBody(pr.body, true, false).text,
+                t(language, "reviews.suggestedChange"),
+              )}
+            />
+          )}
+        </>
+      )}
+    </View>
+  );
+}
+
 function CommentCard(props: {
   language: Language;
-  entry: ReviewThreadEntry;
+  entry: ReviewThreadSectionEntry;
   busy: boolean;
   expanded: boolean;
   onToggle(): void;
@@ -673,7 +882,7 @@ function CommentCard(props: {
         ? comment.path
         : `${comment.path}:${comment.line}`;
   return (
-    <View style={styles.card}>
+    <View style={[styles.card, entry.resolved && styles.resolvedCard]}>
       <View style={styles.metaRow}>
         <Text style={styles.author} numberOfLines={1}>
           @{comment.author}
@@ -684,7 +893,16 @@ function CommentCard(props: {
         <View style={styles.spacer} />
         <ReviewChip label={t(language, chip.key)} tone={chip.tone} />
       </View>
+      {entry.resolved || entry.outdated ? (
+        <View style={styles.chips}>
+          {entry.resolved && <ReviewChip label={t(language, "reviews.resolved")} tone="muted" />}
+          {entry.outdated && <ReviewChip label={t(language, "reviews.outdated")} tone="muted" />}
+        </View>
+      ) : null}
       {entry.held === true && <Text style={styles.meta}>{t(language, "reviews.heldHint")}</Text>}
+      {comment.diffHunk !== undefined && comment.diffHunk !== "" && (
+        <DiffHunk hunk={comment.diffHunk} />
+      )}
       {comment.isBot && !props.expanded ? (
         <Text style={styles.meta}>
           {t(language, "reviews.botCollapsed", { author: comment.author })}
@@ -797,6 +1015,19 @@ const styles = StyleSheet.create({
   meta: { ...theme.type.mono, color: theme.colors.textMuted, flexShrink: 1 },
   metaPath: { color: theme.colors.accentText },
   spacer: { flex: 1 },
+  section: { gap: 10 },
+  sectionTitle: { ...theme.type.meta, color: theme.colors.textMuted },
+  chips: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
+  prHeader: { gap: 8 },
+  resolvedCard: { opacity: 0.6 },
+  hunk: {
+    padding: 8,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.surfaceAlt,
+  },
+  hunkLine: { ...theme.type.mono, color: theme.colors.textMuted },
+  hunkAdd: { color: theme.colors.success },
+  hunkDel: { color: theme.colors.danger },
   body: { ...theme.type.body, color: theme.colors.text, lineHeight: 21 },
   reply: {
     paddingVertical: 10,
@@ -825,6 +1056,7 @@ const styles = StyleSheet.create({
     borderTopColor: theme.colors.hairline,
     backgroundColor: theme.colors.ground,
   },
+  counter: { ...theme.type.body, color: theme.colors.textMuted, alignSelf: "flex-end" },
   replying: { flexDirection: "row", alignItems: "center", gap: 8 },
   replyingText: { ...theme.type.meta, color: theme.colors.textMuted, flex: 1 },
   replyingCancel: { ...theme.type.meta, color: theme.colors.link },

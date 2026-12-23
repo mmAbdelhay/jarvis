@@ -672,6 +672,20 @@ describe("review service actions", () => {
     expect((await h.service.status()).gh).toEqual({ kind: "unreachable", reason: "network" });
   });
 
+  it("list() leaves the description, labels and assignees out; thread() has them", async () => {
+    const h = harness();
+    const full = { ...PR, body: "Why", labels: ["bug"], assignees: ["gaber"], baseRef: "master" };
+    h.emit({ kind: "prs", prs: [full] });
+    const [item] = await h.service.list();
+    expect(item?.pr).toMatchObject({ baseRef: "master" });
+    for (const key of ["body", "labels", "assignees"]) expect(item?.pr).not.toHaveProperty(key);
+    expect((await h.service.thread(PR_KEY))?.pr).toMatchObject({
+      body: "Why",
+      labels: ["bug"],
+      assignees: ["gaber"],
+    });
+  });
+
   it("sendReview pastes the review instruction through the idle gate", async () => {
     const h = harness();
     h.emit({ kind: "prs", prs: [PR] });

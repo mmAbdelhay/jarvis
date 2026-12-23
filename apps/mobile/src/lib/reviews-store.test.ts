@@ -19,6 +19,7 @@ import {
   reviewRoute,
   reviewsFreshness,
   reviewThreadEntries,
+  reviewThreadSections,
   groupReviewItems,
   itemAttention,
   itemGroup,
@@ -29,6 +30,13 @@ import {
   paneLabelOf,
   threadActions,
   type ReviewThread,
+  filterReviewItems,
+  reviewDraft,
+  setReviewDraft,
+  REVIEW_REPLY_MAX,
+  reviewsDataFrom,
+  reviewsRepoFilter,
+  clearSentDraft,
 } from "./reviews-store";
 
 function ok(value: unknown): RpcResult {
@@ -280,6 +288,88 @@ describe("reviewThreadEntries", () => {
     expect(entries).toHaveLength(1);
     expect(entries[0]?.replied).toBe(true);
     expect(entries[0]?.replies.map((reply) => reply.comment.id)).toEqual(["c2"]);
+  });
+});
+
+describe("thread details and sections", () => {
+  const inline = (id: string, path: string, at: number, extra: object = {}) => ({
+    prKey: "owner/jarvis#18",
+    state: "history",
+    comment: { ...comment.comment, id, path, createdAt: at, ...extra },
+  });
+
+  it("keeps diff hunks (cut at 4000) and groups by file", () => {
+    const t = parseReviewThread({
+      pr,
+      link: { kind: "none" },
+      comments: [
+        {
+          ...comment,
+          comment: { ...comment.comment, diffHunk: "@@ -1 +1 @@\n-a\n+b" },
+          state: "history",
+        },
+        inline("c9", "x.ts", 900, { diffHunk: "y".repeat(5000) }),
+      ],
+    })!;
+    expect(t.comments[0]?.comment.diffHunk).toBe("@@ -1 +1 @@\n-a\n+b");
+    expect(t.comments[1]?.comment.diffHunk).toHaveLength(4000);
+    expect(reviewThreadSections(t).files.map((f) => f.path)).toEqual(["trigger.ts", "x.ts"]);
+  });
+
+  it("reads base, description, labels, assignees and last push, and drops junk", () => {
+    const t = parseReviewThread({
+      pr: {
+        ...pr,
+        baseRef: "master",
+        body: "b".repeat(5000),
+        labels: ["bug", 7, "ui"],
+        assignees: ["gaber"],
+        lastCommitAt: 1700000000000,
+      },
+      link: { kind: "none" },
+      comments: [],
+    })!;
+    expect(t.pr).toMatchObject({
+      baseRef: "master",
+      labels: ["bug", "ui"],
+      assignees: ["gaber"],
+      lastCommitAt: 1700000000000,
+    });
+    expect(t.pr.body).toHaveLength(4000);
+    const bare = parseReviewThread({
+      pr: { ...pr, labels: "x", lastCommitAt: -1 },
+      link: { kind: "none" },
+      comments: [],
+    })!;
+    expect(bare.pr).not.toHaveProperty("labels");
+    expect(bare.pr).not.toHaveProperty("lastCommitAt");
+  });
+
+  it("puts issue comments in the conversation, nests replies, and carries resolved/outdated", () => {
+    const t = parseReviewThread({
+      pr,
+      link: { kind: "none" },
+      comments: [
+        {
+          prKey: "owner/jarvis#18",
+          state: "history",
+          comment: { id: "i1", kind: "issue", author: "x", isBot: false, body: "hi", createdAt: 5 },
+        },
+        inline("c1", "b.ts", 20),
+        inline("c2", "b.ts", 30, { inReplyTo: "c1" }),
+        inline("c3", "a.ts", 10),
+      ],
+      threads: [{ id: "T1", resolved: true, outdated: false, rootCommentId: "c1" }],
+    })!;
+    const sections = reviewThreadSections(t);
+    expect(sections.conversation.map((e) => e.comment.id)).toEqual(["i1"]);
+    expect(sections.files.map((f) => f.path)).toEqual(["a.ts", "b.ts"]);
+    expect(sections.files[1]?.entries[0]).toMatchObject({
+      resolved: true,
+      threadId: "T1",
+      outdated: false,
+    });
+    expect(sections.files[1]?.entries[0]?.replies.map((r) => r.comment.id)).toEqual(["c2"]);
   });
 });
 
@@ -1168,5 +1258,69 @@ describe("fix room chip state", () => {
       const [it0] = parseReviewList([{ ...item, fixRoom: { team: "t1", state } }]);
       expect(it0 && reviewCardA11yLabel("en", it0).includes("Fix room")).toBe(named);
     }
+  });
+});
+
+describe("phone list filter, drafts and stale data", () => {
+  const mk = (number: number, repo: string, title: string, headRef: string) =>
+    parseReviewList([{ ...item, pr: { ...item.pr, number, repo, title, headRef } }])[0]!;
+  const ITEMS = [
+    mk(18, "mm/jarvis", "PR comment listener", "feat/reviews"),
+    mk(7, "mm/api", "Fix auth", "fix/AUTH-1"),
+  ];
+  it("filters by number, title, repo and branch", () => {
+    expect(filterReviewItems(ITEMS, { query: "#18", repo: "" }).map((i) => i.pr.number)).toEqual([
+      18,
+    ]);
+    expect(filterReviewItems(ITEMS, { query: "", repo: "mm/api" }).map((i) => i.pr.number)).toEqual(
+      [7],
+    );
+    expect(filterReviewItems(ITEMS, { query: "LISTENER", repo: "" })).toHaveLength(1);
+    expect(filterReviewItems(ITEMS, { query: "auth-1", repo: "" })).toHaveLength(1);
+    expect(filterReviewItems(ITEMS, { query: "", repo: "" })).toHaveLength(2);
+  });
+  it("a draft survives leaving and reopening the thread", () => {
+    setReviewDraft("a/b#1", "half");
+    expect(reviewDraft("a/b#1")).toBe("half");
+    expect(reviewDraft("a/b#2")).toBe("");
+    setReviewDraft("a/b#1", "");
+    expect(reviewDraft("a/b#1")).toBe("");
+  });
+  it("caps a reply at 65536", () => {
+    expect(REVIEW_REPLY_MAX).toBe(65_536);
+  });
+  it("a failed load keeps the time of the last good one", async () => {
+    const client = fakeClient([
+      ok({}),
+      ok([item]),
+      ok({}),
+      { ok: false, error: { kind: "network" } } as never,
+    ]);
+    const store = createReviewsStore({ client: client as never, now: () => 1000 });
+    await store.load();
+    expect(store.state.itemsAt).toBe(1000);
+    await store.load();
+    expect(store.state.error?.code).toBe("loadFailed");
+    expect(store.state.itemsAt).toBe(1000);
+    expect(reviewsDataFrom(store.state.itemsAt)).toMatch(/^\d\d:\d\d$/);
+    expect(reviewsDataFrom(undefined)).toBe("—");
+  });
+});
+
+describe("saved repo filter and draft settling", () => {
+  it("uses a saved repo only when it is still listed", () => {
+    expect(reviewsRepoFilter(["a/b", "c/d"], "c/d")).toBe("c/d");
+    expect(reviewsRepoFilter(["a/b"], "gone/x")).toBe("");
+    expect(reviewsRepoFilter([], "gone/x")).toBe("");
+    expect(reviewsRepoFilter(["a/b"], "")).toBe("");
+  });
+  it("a sent draft is cleared only while it still holds what was sent", () => {
+    setReviewDraft("a/b#1", "sent text");
+    clearSentDraft("a/b#1", "sent text");
+    expect(reviewDraft("a/b#1")).toBe("");
+    setReviewDraft("a/b#1", "sent text plus more");
+    clearSentDraft("a/b#1", "sent text");
+    expect(reviewDraft("a/b#1")).toBe("sent text plus more");
+    setReviewDraft("a/b#1", "");
   });
 });

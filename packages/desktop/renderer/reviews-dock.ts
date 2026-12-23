@@ -13,16 +13,21 @@ import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { detectLanguage } from "./format.js";
 import { cleanText } from "./collab-text.js";
-import { renderReviewBody } from "./review-markdown.js";
+import { REVIEW_REPLY_MAX, type ReviewCommentCtx, renderThreadSections } from "./review-comment.js";
+import { buildThreadModel } from "./review-thread-model.js";
 import type { ReviewListItem, ReviewThread, ReviewWaitReason } from "../src/review-service.js";
 
 export type ReviewsDockApi = Pick<
   RendererApi,
-  "reviewsList" | "reviewsThread" | "reviewsLink" | "reviewsPause" | "reviewsDeliverNow"
+  | "reviewsList"
+  | "reviewsThread"
+  | "reviewsLink"
+  | "reviewsPause"
+  | "reviewsDeliverNow"
+  | "reviewsReply"
+  | "reviewsOpenOnGithub"
 > &
   Partial<Pick<RendererApi, "plansOpenLink">>;
-
-type QueuedComment = ReviewThread["comments"][number];
 
 /** `owner/name#n` — the renderer may not value-import core's prKey. */
 export function prKeyOf(item: Pick<ReviewListItem, "pr">): string {
@@ -34,17 +39,9 @@ export function paneOfTab(paneKey: string, tabId: string): boolean {
   return paneKey === tabId || paneKey.startsWith(`${tabId}:`);
 }
 
-/** The PR linked to any pane of `tabId`, first one wins. */
-export function linkedItemFor(
-  items: readonly ReviewListItem[],
-  tabId: string,
-): ReviewListItem | undefined {
-  return items.find((item) => item.link.kind === "linked" && paneOfTab(item.link.paneKey, tabId));
-}
-
-function hhmm(ms: number): string {
-  const d = new Date(ms);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+/** Every PR linked to any pane of `tabId`, in list order. */
+export function linkedItemsFor(items: readonly ReviewListItem[], tabId: string): ReviewListItem[] {
+  return items.filter((item) => item.link.kind === "linked" && paneOfTab(item.link.paneKey, tabId));
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -85,8 +82,9 @@ export type ReviewsDock = {
   open(): void;
   close(): void;
   toggle(): void;
-  /** The tab's linked PR (or none); re-reads its thread when open. */
-  setItem(item: ReviewListItem | undefined): Promise<void>;
+  /** The PRs linked to the tab (none, one, or several to choose from); re-reads
+   *  the shown PR's thread when open. */
+  setItems(items: readonly ReviewListItem[]): Promise<void>;
   /** Re-reads the current PR's thread, if the dock is open. */
   refresh(): Promise<void>;
   dispose(): void;
@@ -98,8 +96,18 @@ export function createReviewsDock(deps: ReviewsDockDeps): ReviewsDock {
   root.hidden = true;
   root.setAttribute("aria-label", MESSAGES.reviewsDockToggleText(language));
 
+  let items: readonly ReviewListItem[] = [];
+  /** The PR picked in the select, kept for the life of the tab's dock. */
+  let chosen: string | undefined;
+  const currentItem = (): ReviewListItem | undefined =>
+    items.find((candidate) => prKeyOf(candidate) === chosen) ?? items[0];
   let item: ReviewListItem | undefined;
   const expandedBodies = new Set<string>();
+  /** The inline reply box: under which comment, and where the reply goes. */
+  let replyOpen: { commentId: string; target: string; author: string } | undefined;
+  const drafts = new Map<string, string>();
+  const sending = new Set<string>();
+  let notice: string | undefined;
   let thread: ReviewThread | undefined;
   /** A Deliver-now refusal, shown until the next successful read. */
   let refusal: ReviewWaitReason | "failed" | undefined;
@@ -147,93 +155,116 @@ export function createReviewsDock(deps: ReviewsDockDeps): ReviewsDock {
     await refresh();
   }
 
-  function stateLabel(comment: QueuedComment): string {
-    switch (comment.state) {
-      case "delivered":
-        return MESSAGES.reviewsDockStateDelivered(
-          comment.deliveredAt === undefined ? "" : hhmm(comment.deliveredAt),
-          language,
-        ).trimEnd();
-      case "queued":
-        return MESSAGES.reviewsDockStateQueued(language);
-      case "own":
-        return MESSAGES.reviewsDockStateOwn(language);
-      default:
-        return comment.held === true
-          ? MESSAGES.reviewsHeld(language)
-          : MESSAGES.reviewsDockStateHistory(language);
+  async function sendReply(prKey: string, input: HTMLTextAreaElement): Promise<void> {
+    const body = input.value.trim();
+    if (body === "" || replyOpen === undefined) return;
+    if (body.length > REVIEW_REPLY_MAX) {
+      notice = MESSAGES.reviewsReplyTooLong(REVIEW_REPLY_MAX, language);
+      render();
+      return;
     }
+    if (sending.has(prKey)) return;
+    const target = replyOpen.target === "" ? undefined : replyOpen.target;
+    sending.add(prKey);
+    notice = undefined;
+    render();
+    let ok = true;
+    try {
+      await deps.api.reviewsReply(prKey, body, target);
+      drafts.delete(prKey);
+      replyOpen = undefined;
+    } catch {
+      ok = false;
+      notice = MESSAGES.reviewsReplyFailed(language);
+    } finally {
+      sending.delete(prKey);
+    }
+    if (ok) await refresh();
+    else render();
   }
 
-  function renderComment(prKey: string, entry: QueuedComment): HTMLElement {
-    const row = el("div", `reviews-dock__comment reviews-dock__comment--${entry.state}`);
-    const meta = el("div", "reviews-dock__meta");
-    meta.append(el("span", "reviews-dock__author", `@${entry.comment.author}`));
-    if (entry.comment.path !== undefined) {
-      const where =
-        entry.comment.line === undefined
-          ? entry.comment.path
-          : `${entry.comment.path}:${entry.comment.line}`;
-      meta.append(el("span", "reviews-dock__path", where));
-    }
-    meta.append(el("span", "reviews-dock__spacer"));
-    meta.append(el("span", "reviews-dock__state", stateLabel(entry)));
-    row.append(meta);
-    if (entry.state === "history" && entry.held === true) {
-      row.append(el("p", "reviews-dock__hint", MESSAGES.reviewsHeldHint(language)));
-    }
-    const expandKey = `${prKey}:${entry.comment.id}`;
-    const expanded = expandedBodies.has(expandKey);
-    const toggle = (): void => {
-      if (expandedBodies.has(expandKey)) expandedBodies.delete(expandKey);
-      else expandedBodies.add(expandKey);
+  function composer(prKey: string, open: { author: string }): HTMLElement {
+    const busy = sending.has(prKey);
+    const form = el("form", "reviews-composer reviews-dock__composer");
+    const label = el("span", "reviews-replying");
+    label.append(el("span", "mono", MESSAGES.reviewsReplyingTo(open.author, language)));
+    const cancel = el("button", "reviews-link", MESSAGES.reviewsCancel(language));
+    cancel.type = "button";
+    cancel.addEventListener("click", () => {
+      replyOpen = undefined;
       render();
-    };
-    const rendered = renderReviewBody(cleanText(entry.comment.body), {
+    });
+    label.append(cancel);
+    const input = el("textarea", "reviews-input reviews-reply-input");
+    input.dir = "auto";
+    input.rows = 2;
+    input.maxLength = REVIEW_REPLY_MAX;
+    input.value = drafts.get(prKey) ?? "";
+    input.readOnly = busy;
+    input.setAttribute("aria-label", MESSAGES.reviewsReplyLabel(language));
+    input.addEventListener("input", () => {
+      if (input.value === "") drafts.delete(prKey);
+      else drafts.set(prKey, input.value);
+    });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        void sendReply(prKey, input);
+      }
+    });
+    const submit = el(
+      "button",
+      "reviews-btn reviews-btn--primary",
+      MESSAGES.reviewsReply(language),
+    );
+    submit.type = "submit";
+    submit.disabled = busy;
+    if (busy) submit.setAttribute("aria-busy", "true");
+    form.append(label, input, submit);
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void sendReply(prKey, input);
+    });
+    return form;
+  }
+
+  function commentCtx(prKey: string): ReviewCommentCtx {
+    return {
+      prKey,
+      language,
+      expanded: expandedBodies,
+      topLevelReply: true,
+      onToggle: (key) => {
+        if (expandedBodies.has(key)) expandedBodies.delete(key);
+        else expandedBodies.add(key);
+        render();
+      },
       onLink: (href) => {
         deps.api.plansOpenLink?.(href).catch(() => undefined);
       },
-      expanded,
-      isBot: entry.comment.isBot,
-      language,
-    });
-    const toggleButton = (label: string): HTMLButtonElement => {
-      const more = el("button", "reviews-dock__more", label);
-      more.type = "button";
-      more.addEventListener("click", toggle);
-      return more;
+      onReply: (target, author, commentId) => {
+        replyOpen = { commentId: commentId ?? target, target, author };
+        notice = undefined;
+        render();
+        root.querySelector("textarea")?.focus();
+      },
+      onDeliver: () => void deliverNow(prKey),
     };
-    if (entry.comment.isBot && !expanded) {
-      row.append(
-        el("p", "reviews-dock__body", MESSAGES.reviewsBotCollapsed(entry.comment.author, language)),
-        toggleButton(MESSAGES.reviewsShowMore(language)),
-      );
-    } else {
-      const body = el("div", "reviews-dock__body");
-      const bodyLanguage = detectLanguage(entry.comment.body);
-      body.dir = bodyLanguage === "ar" ? "rtl" : "ltr";
-      body.classList.toggle("arabic", bodyLanguage === "ar");
-      body.append(rendered.node);
-      row.append(body);
-      if (rendered.collapsible) {
-        row.append(
-          toggleButton(
-            expanded ? MESSAGES.reviewsShowLess(language) : MESSAGES.reviewsShowMore(language),
-          ),
-        );
-      }
+  }
+
+  /** Makes the chosen (or first) PR the shown one; a different PR starts clean. */
+  async function select(): Promise<void> {
+    const next = currentItem();
+    const changedPr =
+      (next === undefined ? "" : prKeyOf(next)) !== (item === undefined ? "" : prKeyOf(item));
+    item = next;
+    if (changedPr) {
+      thread = undefined;
+      refusal = undefined;
+      replyOpen = undefined;
+      notice = undefined;
     }
-    if (entry.state === "queued") {
-      const button = el(
-        "button",
-        "reviews-dock__deliver",
-        MESSAGES.reviewsDockDeliverNow(language),
-      );
-      button.type = "button";
-      button.addEventListener("click", () => void deliverNow(prKey));
-      row.append(button);
-    }
-    return row;
+    await refresh();
   }
 
   function render(): void {
@@ -265,13 +296,35 @@ export function createReviewsDock(deps: ReviewsDockDeps): ReviewsDock {
     const open = el("button", "reviews-dock__open", MESSAGES.reviewsDockOpenInReviews(language));
     open.type = "button";
     open.addEventListener("click", () => deps.onOpenInReviews?.(prKey));
+    const github = el("button", "reviews-dock__open", MESSAGES.reviewsOpenGithub(language));
+    github.type = "button";
+    github.addEventListener("click", () => {
+      deps.api.reviewsOpenOnGithub(prKey).catch(() => undefined);
+    });
     header.append(
       el("h2", "reviews-dock__title", MESSAGES.reviewsDockHeading(current.pr.number, language)),
       el("span", "reviews-dock__spacer"),
+      github,
       open,
       close,
     );
     root.append(header);
+    if (items.length > 1) {
+      const pick = el("select", "reviews-picker reviews-dock__pick");
+      pick.setAttribute("aria-label", MESSAGES.reviewsDockPickPr(language));
+      for (const candidate of items) {
+        const option = document.createElement("option");
+        option.value = prKeyOf(candidate);
+        option.textContent = cleanText(`#${candidate.pr.number} ${candidate.pr.title}`);
+        pick.append(option);
+      }
+      pick.value = prKey;
+      pick.addEventListener("change", () => {
+        chosen = pick.value;
+        void select();
+      });
+      root.append(pick);
+    }
 
     const comments = thread?.comments ?? [];
     const wait = refusal ?? thread?.waitReason ?? current.waitReason ?? null;
@@ -288,7 +341,21 @@ export function createReviewsDock(deps: ReviewsDockDeps): ReviewsDock {
     if (comments.length === 0) {
       list.append(el("p", "reviews-dock__none", MESSAGES.reviewsDockNoComments(language)));
     }
-    for (const entry of comments) list.append(renderComment(prKey, entry));
+    list.append(
+      ...renderThreadSections(buildThreadModel(comments, thread?.threads), commentCtx(prKey), {
+        all: comments,
+        decorate: (entry, article) => {
+          if (replyOpen?.commentId === entry.comment.id) {
+            article.append(composer(prKey, replyOpen));
+          }
+        },
+      }),
+    );
+    if (notice !== undefined) {
+      const bad = el("div", "reviews-dock__wait", notice);
+      bad.setAttribute("role", "alert");
+      root.append(bad);
+    }
     root.append(list);
   }
 
@@ -300,15 +367,9 @@ export function createReviewsDock(deps: ReviewsDockDeps): ReviewsDock {
     open: () => setOpen(true),
     close: () => setOpen(false),
     toggle: () => setOpen(!!root.hidden),
-    async setItem(next) {
-      const changedPr =
-        (next === undefined ? "" : prKeyOf(next)) !== (item === undefined ? "" : prKeyOf(item));
-      item = next;
-      if (changedPr) {
-        thread = undefined;
-        refusal = undefined;
-      }
-      await refresh();
+    async setItems(next) {
+      items = next;
+      await select();
     },
     refresh,
     dispose() {

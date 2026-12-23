@@ -132,6 +132,15 @@ export type ReviewListItem = {
   fixRoom?: { team: string; state: string };
 };
 
+/** The list carries no description, labels or assignees: only `thread()` does. */
+function withoutDetails(pr: PullRequest): PullRequest {
+  const slim = { ...pr };
+  delete slim.body;
+  delete slim.labels;
+  delete slim.assignees;
+  return slim;
+}
+
 export type ReviewPrThread = {
   conv: string;
   root: string;
@@ -1044,7 +1053,7 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
       const waitReason = waits.get(key) ?? null;
       const { prThread, fixRoom } = prThreadWithRoom(pr);
       items.push({
-        pr,
+        pr: withoutDetails(pr),
         link,
         queued,
         delivered: thread.filter((q) => q.state === "delivered").length,
