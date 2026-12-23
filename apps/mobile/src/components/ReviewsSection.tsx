@@ -1,9 +1,12 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { type Language, t } from "@/lib/i18n";
+import { formatClockTime } from "@/lib/format";
+import { type Language, type MessageKey, t } from "@/lib/i18n";
 import {
   type ReviewCardChip,
   type ReviewCardModel,
   type ReviewListItem,
+  type ReviewsHomeModel,
+  type ReviewsState,
   reviewAge,
   reviewCardModel,
   sortReviewItems,
@@ -112,26 +115,94 @@ export function ReviewCard(props: {
   );
 }
 
+const SETUP_KEYS: Record<
+  Extract<ReviewsHomeModel, { kind: "setup" }>["reason"],
+  { title: MessageKey; hint?: MessageKey }
+> = {
+  "no-gh": { title: "reviews.setup.noGh", hint: "reviews.setup.noGhHint" },
+  "logged-out": { title: "reviews.setup.loggedOut", hint: "reviews.setup.loggedOutHint" },
+  off: { title: "reviews.setup.off", hint: "reviews.setup.offHint" },
+  unreachable: { title: "reviews.setup.unreachable", hint: "reviews.setup.unreachableHint" },
+  checking: { title: "reviews.setup.checking" },
+};
+
+/** Why Reviews is empty: a compact card (title + hint, no buttons); tapping opens /reviews. */
+export function ReviewsSetupCard(props: {
+  language: Language;
+  reason: Extract<ReviewsHomeModel, { kind: "setup" }>["reason"];
+  onPress?(): void;
+}) {
+  const keys = SETUP_KEYS[props.reason];
+  const title = t(props.language, keys.title);
+  return (
+    <Pressable
+      accessibilityRole={props.onPress ? "button" : "text"}
+      accessibilityLabel={title}
+      disabled={props.onPress === undefined}
+      onPress={props.onPress}
+      style={styles.card}
+    >
+      <StatusDot tone={props.reason === "checking" ? "muted" : "warning"} />
+      <View style={styles.text}>
+        <Text style={styles.title}>{title}</Text>
+        {keys.hint !== undefined && <Text style={styles.sub}>{t(props.language, keys.hint)}</Text>}
+      </View>
+    </Pressable>
+  );
+}
+
+/** One line per repo error and the rate-limit line, for the /reviews screen. */
+export function ReviewsStatusLines(props: { language: Language; status: ReviewsState["status"] }) {
+  const { status, language } = props;
+  if (status === undefined) return null;
+  const until = status.rateLimitedUntil;
+  return (
+    <View style={styles.lines}>
+      {until !== undefined && (
+        <Text style={styles.sub}>
+          {t(language, "reviews.rateLimited", { time: formatClockTime(until) })}
+        </Text>
+      )}
+      {status.repoErrors.map((error) => (
+        <Text key={error.repo} style={styles.sub} numberOfLines={2}>
+          {t(language, "reviews.repoError", { repo: error.repo, message: error.message })}
+        </Text>
+      ))}
+    </View>
+  );
+}
+
 /**
  * Home's REVIEWS section, above SESSIONS on both layouts: the count, "All
- * reviews", and the PRs that most need the user. Hidden entirely when the
- * laptop reports none (or doesn't serve reviews at all).
+ * reviews", and the PRs that most need the user; or a setup card saying why
+ * there are none. Hidden when gh is fine and there are no PRs, or the laptop
+ * doesn't serve reviews at all.
  */
 export function ReviewsSection(props: {
   language: Language;
-  items: readonly ReviewListItem[] | undefined;
+  model: ReviewsHomeModel;
   now: number;
   onOpen(key: string): void;
   onAll(): void;
 }) {
-  const items = props.items ?? [];
-  if (items.length === 0) return null;
-  const shown = sortReviewItems(items).slice(0, SECTION_LIMIT);
+  const { model } = props;
+  if (model.kind === "hidden") return null;
+  if (model.kind === "setup") {
+    return (
+      <View style={styles.section} accessibilityLabel={t(props.language, "reviews.title")}>
+        <View style={styles.header}>
+          <Text style={styles.sectionTitle}>{t(props.language, "reviews.section")}</Text>
+        </View>
+        <ReviewsSetupCard language={props.language} reason={model.reason} onPress={props.onAll} />
+      </View>
+    );
+  }
+  const shown = sortReviewItems(model.items).slice(0, SECTION_LIMIT);
   return (
     <View style={styles.section} accessibilityLabel={t(props.language, "reviews.title")}>
       <View style={styles.header}>
         <Text style={styles.sectionTitle}>{t(props.language, "reviews.section")}</Text>
-        <Text style={styles.count}>{items.length}</Text>
+        <Text style={styles.count}>{model.count}</Text>
         <View style={styles.spacer} />
         <Pressable accessibilityRole="link" onPress={props.onAll}>
           <Text style={styles.link}>{t(props.language, "reviews.all")}</Text>
@@ -168,6 +239,7 @@ const DOT_COLOR: Record<ReviewCardModel["tone"], string> = {
 
 const styles = StyleSheet.create({
   section: { gap: 8 },
+  lines: { gap: 4 },
   header: { flexDirection: "row", alignItems: "baseline", gap: 10 },
   sectionTitle: { ...theme.type.sectionLabelLarge, color: theme.colors.textMuted },
   count: { fontFamily: theme.font.semibold, fontSize: 13, color: theme.colors.accentText },

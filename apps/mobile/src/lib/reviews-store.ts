@@ -135,6 +135,11 @@ function time(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
+/** An activity time worth showing: 0 means "never", not 1970. */
+function activity(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
 function parsePr(value: unknown): ReviewPr | undefined {
   const raw = record(value);
   if (raw === undefined) return undefined;
@@ -177,7 +182,7 @@ function parseItem(value: unknown): ReviewListItem | undefined {
   if (pr === undefined || link === undefined) return undefined;
   if (!count(raw.queued) || !count(raw.delivered)) return undefined;
   const waitReason = parseWait(raw.waitReason);
-  const lastActivity = time(raw.lastActivity) ? raw.lastActivity : undefined;
+  const lastActivity = activity(raw.lastActivity) ? raw.lastActivity : undefined;
   return {
     key: `${pr.repo}#${pr.number}`,
     pr,
@@ -264,6 +269,90 @@ export function parseReviewThread(value: unknown): ReviewThread | undefined {
     ...(waitReason === undefined ? {} : { waitReason }),
     comments,
   };
+}
+
+// ---- laptop status ---------------------------------------------------------
+
+export type ReviewsGhState =
+  | { kind: "ok"; login: string }
+  | { kind: "no-gh" }
+  | { kind: "logged-out" }
+  | { kind: "unreachable"; reason: "network" | "rate-limited" | "api" }
+  | { kind: "checking" };
+
+export type ReviewsStatus = {
+  gh: ReviewsGhState;
+  enabled: boolean;
+  paused: string[];
+  repoErrors: { repo: string; message: string }[];
+  rateLimitedUntil?: number;
+  lastOkAt?: number;
+};
+
+const MAX_REPO_ERRORS = 10;
+const MAX_REPO_ERROR_CHARS = 200;
+
+function parseGh(value: unknown): ReviewsGhState {
+  const raw = record(value);
+  if (raw === undefined) return { kind: "checking" };
+  if (raw.kind === "ok" && str(raw.login)) return { kind: "ok", login: raw.login };
+  if (raw.kind === "no-gh") return { kind: "no-gh" };
+  if (raw.kind === "logged-out") return { kind: "logged-out" };
+  if (raw.kind === "unreachable") {
+    const reason = raw.reason === "network" || raw.reason === "rate-limited" ? raw.reason : "api";
+    return { kind: "unreachable", reason };
+  }
+  // A kind from a newer laptop: never signed out, just not reachable by name.
+  return { kind: "unreachable", reason: "api" };
+}
+
+/** `reviews:status`'s value; undefined when it is not an object. `gh: null`
+ *  (the laptop's first check has not finished) is `checking`. */
+export function parseReviewStatus(value: unknown): ReviewsStatus | undefined {
+  const raw = record(value);
+  if (raw === undefined) return undefined;
+  const repoErrors: { repo: string; message: string }[] = [];
+  const errors = record(raw.repoErrors);
+  if (errors !== undefined) {
+    for (const [repo, message] of Object.entries(errors)) {
+      if (repoErrors.length >= MAX_REPO_ERRORS) break;
+      if (str(message)) repoErrors.push({ repo, message: message.slice(0, MAX_REPO_ERROR_CHARS) });
+    }
+  }
+  const paused = Array.isArray(raw.paused) ? raw.paused.filter(str) : [];
+  const until = activity(raw.rateLimitedUntil) ? raw.rateLimitedUntil : undefined;
+  const lastOkAt = activity(raw.lastOkAt) ? raw.lastOkAt : undefined;
+  return {
+    gh: parseGh(raw.gh),
+    enabled: raw.enabled !== false,
+    paused,
+    repoErrors,
+    ...(until === undefined ? {} : { rateLimitedUntil: until }),
+    ...(lastOkAt === undefined ? {} : { lastOkAt }),
+  };
+}
+
+export type ReviewsHomeModel =
+  | { kind: "hidden" }
+  | { kind: "setup"; reason: "no-gh" | "logged-out" | "off" | "unreachable" | "checking" }
+  | { kind: "list"; items: ReviewListItem[]; count: number };
+
+/** What Home shows for Reviews: the list, a setup card saying why there is
+ *  none, or nothing (gh fine and no PRs, or a laptop without the channel). */
+export function reviewsHomeModel(input: {
+  status?: ReviewsStatus;
+  statusUnsupported: boolean;
+  items?: readonly ReviewListItem[];
+}): ReviewsHomeModel {
+  const items = [...(input.items ?? [])];
+  if (input.statusUnsupported && items.length === 0) return { kind: "hidden" };
+  const status = input.status;
+  if (status !== undefined) {
+    if (!status.enabled) return { kind: "setup", reason: "off" };
+    if (status.gh.kind !== "ok") return { kind: "setup", reason: status.gh.kind };
+  }
+  if (items.length === 0) return { kind: "hidden" };
+  return { kind: "list", items, count: items.length };
 }
 
 // ---- view models -----------------------------------------------------------
@@ -397,6 +486,9 @@ export type ReviewsError = { code: ReviewsErrorCode; detail?: string; wait?: Rev
 
 export type ReviewsState = {
   items?: ReviewListItem[];
+  status?: ReviewsStatus;
+  /** The laptop has no `reviews:status` (old build) or a policy forbids it. */
+  statusUnsupported?: boolean;
   thread?: ReviewThread;
   error?: ReviewsError;
 };
@@ -453,8 +545,23 @@ export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
 
   async function load(): Promise<void> {
     const sequence = ++loadSequence;
-    const result = await deps.client.call("reviews:list", []);
+    // Status first: a test double hands results out in call order.
+    const [statusResult, result] = await Promise.all([
+      deps.client.call("reviews:status", []),
+      deps.client.call("reviews:list", []),
+    ]);
     if (sequence !== loadSequence) return;
+    if (statusResult.ok) {
+      const status = parseReviewStatus(statusResult.value);
+      if (status !== undefined) state.status = status;
+      state.statusUnsupported = false;
+    } else if (
+      statusResult.error.kind === "remote" &&
+      (statusResult.error.code === "unknown-channel" || statusResult.error.code === "forbidden")
+    ) {
+      state.statusUnsupported = true;
+      state.status = undefined;
+    }
     if (!result.ok) state.error = rpcError(result, "loadFailed");
     else {
       state.items = parseReviewList(result.value);

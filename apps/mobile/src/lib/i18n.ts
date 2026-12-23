@@ -2379,6 +2379,32 @@ export const STRINGS = {
   "reviews.reply": { en: "Reply", ar: "رد" },
   "reviews.cancelReply": { en: "Cancel reply", ar: "إلغاء الرد" },
   "reviews.send": { en: "Send", ar: "إرسال" },
+  "reviews.setup.noGh": { en: "GitHub CLI isn't installed", ar: "أداة GitHub CLI غير مثبّتة" },
+  "reviews.setup.loggedOut": { en: "GitHub isn't signed in", ar: "لم يتم تسجيل الدخول إلى GitHub" },
+  "reviews.setup.off": { en: "Review watching is off", ar: "متابعة المراجعات متوقفة" },
+  "reviews.setup.unreachable": { en: "GitHub can't be reached", ar: "تعذّر الوصول إلى GitHub" },
+  "reviews.setup.checking": { en: "Checking GitHub…", ar: "جارٍ فحص GitHub…" },
+  "reviews.setup.noGhHint": {
+    en: "Install gh on your computer, then run gh auth login.",
+    ar: "ثبّت gh على حاسوبك ثم شغّل gh auth login.",
+  },
+  "reviews.setup.loggedOutHint": {
+    en: "Run gh auth login on your computer.",
+    ar: "شغّل gh auth login على حاسوبك.",
+  },
+  "reviews.setup.offHint": {
+    en: "Turn on Reviews in Jarvis on your computer.",
+    ar: "فعّل المراجعات في Jarvis على حاسوبك.",
+  },
+  "reviews.setup.unreachableHint": {
+    en: "Your computer can't talk to GitHub right now. It will retry.",
+    ar: "حاسوبك لا يستطيع الاتصال بـ GitHub الآن. ستتم إعادة المحاولة.",
+  },
+  "reviews.rateLimited": {
+    en: "GitHub rate limit — retrying around {time}",
+    ar: "تم بلوغ حد GitHub — إعادة المحاولة حوالي {time}",
+  },
+  "reviews.repoError": { en: "{repo}: {message}", ar: "{repo} — {message}" },
   "reviews.error.replyFailed": { en: "Couldn't post the reply.", ar: "تعذّر نشر الرد." },
   "reviews.error.deliverFailed": {
     en: "Couldn't deliver the comments.",

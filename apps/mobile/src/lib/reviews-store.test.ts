@@ -6,7 +6,10 @@ import {
   REVIEWS_PUSH_DEBOUNCE_MS,
   parseReviewList,
   prKeyFromParam,
+  parseReviewStatus,
   parseReviewThread,
+  type ReviewsStatus,
+  reviewsHomeModel,
   reviewAge,
   reviewCardModel,
   reviewRoute,
@@ -251,7 +254,7 @@ describe("reviewThreadEntries — Jarvis marker", () => {
 
 describe("createReviewsStore", () => {
   it("loads the list", async () => {
-    const client = fakeClient([ok([item])]);
+    const client = fakeClient([ok(undefined), ok([item])]);
     const store = createReviewsStore({ client: client as never });
     await store.load();
     expect(client.call).toHaveBeenCalledWith("reviews:list", []);
@@ -261,6 +264,7 @@ describe("createReviewsStore", () => {
 
   it("records a load failure", async () => {
     const client = fakeClient([
+      ok(undefined),
       { ok: false, error: { kind: "remote", text: "nope" } } as RpcResult,
     ]);
     const store = createReviewsStore({ client: client as never });
@@ -380,7 +384,10 @@ describe("createReviewsStore", () => {
     client.call.mockClear();
     client.push("reviews:changed", "other/repo#2");
     await vi.advanceTimersByTimeAsync(REVIEWS_PUSH_DEBOUNCE_MS);
-    expect(client.call.mock.calls.map((call) => call[0])).toEqual(["reviews:list"]);
+    expect(client.call.mock.calls.map((call) => call[0])).toEqual([
+      "reviews:status",
+      "reviews:list",
+    ]);
     vi.useRealTimers();
     stop();
     expect(client.unsubscribe).toHaveBeenCalledWith("reviews:changed");
@@ -424,10 +431,76 @@ describe("reviews store pushes and loads", () => {
     );
     const store = createReviewsStore({ client: client as never });
     const first = store.load();
+    client.call.mockResolvedValueOnce(ok(undefined));
     client.call.mockResolvedValueOnce(ok([{ ...item, queued: 4 }]));
     await store.load();
-    release(ok([{ ...item, queued: 9 }]));
+    release(ok(undefined));
     await first;
     expect(store.state.items?.[0]?.queued).toBe(4);
+  });
+});
+
+describe("Home truth (B6, PH-1)", () => {
+  const OK: ReviewsStatus = {
+    gh: { kind: "ok", login: "me" },
+    enabled: true,
+    paused: [],
+    repoErrors: [],
+  };
+  const ITEM = parseReviewList([item])[0] as NonNullable<ReturnType<typeof parseReviewList>[0]>;
+
+  it("an item with lastActivity 0 has no age", () => {
+    expect(parseReviewList([{ ...item, lastActivity: 0 }])[0]?.lastActivity).toBeUndefined();
+  });
+  it("parseReviewStatus accepts unknown gh kinds as unreachable", () => {
+    expect(
+      parseReviewStatus({ gh: { kind: "future" }, enabled: true, paused: [], repoErrors: {} })?.gh,
+    ).toEqual({ kind: "unreachable", reason: "api" });
+    expect(
+      parseReviewStatus({ gh: null, enabled: true, paused: [], repoErrors: { "a/b": "x" } }),
+    ).toEqual({
+      gh: { kind: "checking" },
+      enabled: true,
+      paused: [],
+      repoErrors: [{ repo: "a/b", message: "x" }],
+    });
+  });
+  it("home model: logged-out with no PRs is a setup card, not hidden (PH-1)", () => {
+    expect(
+      reviewsHomeModel({
+        status: { ...OK, gh: { kind: "logged-out" } },
+        statusUnsupported: false,
+        items: [],
+      }),
+    ).toEqual({ kind: "setup", reason: "logged-out" });
+    expect(
+      reviewsHomeModel({
+        status: { ...OK, enabled: false },
+        statusUnsupported: false,
+        items: [ITEM],
+      }),
+    ).toEqual({ kind: "setup", reason: "off" });
+    expect(reviewsHomeModel({ status: OK, statusUnsupported: false, items: [] })).toEqual({
+      kind: "hidden",
+    });
+  });
+  it("home model with no status channel", () => {
+    expect(reviewsHomeModel({ statusUnsupported: true, items: [] })).toEqual({ kind: "hidden" });
+    expect(reviewsHomeModel({ statusUnsupported: true, items: [ITEM] })).toEqual({
+      kind: "list",
+      items: [ITEM],
+      count: 1,
+    });
+  });
+  it("load() reads status and list, and marks an old laptop", async () => {
+    const client = fakeClient([
+      { ok: false, error: { kind: "remote", code: "unknown-channel", text: "", language: "en" } },
+      ok([]),
+    ]);
+    const store = createReviewsStore({ client: client as never });
+    await store.load();
+    expect(client.call).toHaveBeenCalledWith("reviews:status", []);
+    expect(client.call).toHaveBeenCalledWith("reviews:list", []);
+    expect(store.state.statusUnsupported).toBe(true);
   });
 });

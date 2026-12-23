@@ -1,7 +1,7 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
-import { ReviewCard } from "@/components/ReviewsSection";
+import { ReviewCard, ReviewsSetupCard, ReviewsStatusLines } from "@/components/ReviewsSection";
 import { ScreenHeader } from "@/components/ScreenHeader";
 import { SegmentTabs } from "@/components/SegmentTabs";
 import { WidePanel } from "@/components/WidePanel";
@@ -10,6 +10,7 @@ import { t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import {
   createReviewsStore,
+  reviewsHomeModel,
   type ReviewsState,
   reviewRoute,
   sortReviewItems,
@@ -47,6 +48,11 @@ export default function ReviewsRoute() {
   const requests = items.filter((item) => item.pr.role === "review-requested");
   const shown = sortReviewItems(tab === "mine" ? mine : requests);
   const now = Date.now();
+  const home = reviewsHomeModel({
+    status: state.status,
+    statusUnsupported: state.statusUnsupported === true,
+    items: state.items,
+  });
   return (
     <WideShell>
       <WidePanel title={t(language, "reviews.title")}>
@@ -69,6 +75,8 @@ export default function ReviewsRoute() {
               />
             }
           >
+            {home.kind === "setup" && <ReviewsSetupCard language={language} reason={home.reason} />}
+            <ReviewsStatusLines language={language} status={state.status} />
             <SegmentTabs
               label={t(language, "reviews.tabs")}
               tabs={[
