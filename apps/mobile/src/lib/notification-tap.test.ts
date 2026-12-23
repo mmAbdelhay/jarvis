@@ -131,3 +131,12 @@ describe("planNavigation: review pushes without a pr", () => {
 test("NOTIFICATION_NAV_WAIT_MS is 15_000", () => {
   expect(NOTIFICATION_NAV_WAIT_MS).toBe(15_000);
 });
+
+describe("smarter review pushes", () => {
+  test("a review-ci-failed tap opens its PR thread", () => {
+    expect(planNavigation({ kind: "review-ci-failed", pr: "a/b#1" }, new Set())).toEqual({
+      route: "/reviews/a%2Fb%231",
+    });
+    expect(planNavigation({ kind: "review-digest" }, new Set())).toEqual({ route: "/reviews" });
+  });
+});

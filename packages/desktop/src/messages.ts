@@ -969,6 +969,24 @@ export const MESSAGES = {
     language === "ar"
       ? "تعليق جديد، تعليق ينتظر بلا جلسة، طلب مراجعة. لا يحمل الإشعار نص التعليق أبدًا."
       : "New comment, comment waiting with no session, review requested. A notification never carries the comment text.",
+  reviewsSettingsNotifyCi: (language: "ar" | "en"): string =>
+    language === "ar" ? "إشعار عند فشل CI في طلباتي" : "Notify when CI fails on my PRs",
+  reviewsSettingsNotifyApproved: (language: "ar" | "en"): string =>
+    language === "ar" ? "إشعار عند الموافقة على طلباتي" : "Notify when my PRs are approved",
+  reviewsSettingsNotifyConflicts: (language: "ar" | "en"): string =>
+    language === "ar" ? "إشعار عند ظهور تعارضات في طلباتي" : "Notify when my PRs get conflicts",
+  reviewsSettingsNotifyStale: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "إشعار بطلبات المراجعة المتأخرة"
+      : "Notify about review requests waiting too long",
+  reviewsSettingsQuietHours: (language: "ar" | "en"): string =>
+    language === "ar" ? "ساعات الهدوء" : "Quiet hours",
+  reviewsSettingsQuietFrom: (language: "ar" | "en"): string => (language === "ar" ? "من" : "From"),
+  reviewsSettingsQuietTo: (language: "ar" | "en"): string => (language === "ar" ? "إلى" : "To"),
+  reviewsSettingsQuietNote: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "خلال ساعات الهدوء لا يصلك إشعار؛ تصلك رسالة واحدة بالعدد بعدها."
+      : "During quiet hours nothing is sent; you get one count afterwards.",
   // ---- end Reviews (Task 12)
   planEmptyTitle: (language: "ar" | "en"): string =>
     language === "ar" ? "لا توجد خطة لهذه الجلسة بعد" : "No plan for this session yet",
@@ -8543,6 +8561,8 @@ export const MESSAGES = {
     // `owner/name` only when notify.ts passed it (includeProjectNames).
     // Never the comment's own text: this builder is never handed it.
     pr?: { number: number; repo?: string },
+    // review-digest: how many updates it stands for.
+    count?: number,
   ): string => {
     const prLabel =
       pr === undefined
@@ -8608,6 +8628,28 @@ export const MESSAGES = {
         return language === "ar"
           ? `طُلبت مراجعتك على ${prLabel}.`
           : `Your review was requested on ${prLabel}.`;
+      case "review-ci-failed":
+        return language === "ar" ? `فشل فحص CI على ${prLabel}.` : `CI failed on ${prLabel}.`;
+      case "review-approved":
+        return language === "ar" ? `تمت الموافقة على ${prLabel}.` : `${prLabel} was approved.`;
+      case "review-conflict":
+        return language === "ar"
+          ? `${prLabel} فيه تعارضات تمنع الدمج.`
+          : `${prLabel} has merge conflicts.`;
+      case "review-stale":
+        return language === "ar"
+          ? `طلب مراجعة على ${prLabel} ينتظر منذ مدة.`
+          : `A review request on ${prLabel} has been waiting a while.`;
+      case "review-digest": {
+        const n = count ?? 0;
+        return language === "ar"
+          ? pr === undefined
+            ? `${n} تحديثات مراجعة.`
+            : `${n} تحديثات مراجعة على ${prLabel}.`
+          : pr === undefined
+            ? `${n} review updates.`
+            : `${n} review updates on ${prLabel}.`;
+      }
       case "device-joined":
         return language === "ar"
           ? "انضم جهاز جديد إلى جارفيس بكلمة مرور المالك."

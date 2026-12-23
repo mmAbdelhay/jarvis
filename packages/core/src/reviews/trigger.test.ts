@@ -136,7 +136,16 @@ describe("review types", () => {
       ignoreBots: true,
       autoLink: true,
       batchSeconds: 30,
-      notify: { comment: true, queued: true, requested: true },
+      notify: {
+        comment: true,
+        queued: true,
+        requested: true,
+        ciFailed: true,
+        approved: true,
+        conflicts: true,
+        stale: true,
+      },
+      quietHours: null,
     });
   });
 });

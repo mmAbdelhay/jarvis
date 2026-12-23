@@ -529,7 +529,16 @@ function defaultReviews(): ReviewsConfig {
     autoLink: true,
     batchSeconds: 30,
     trust: "collaborators",
-    notify: { comment: true, queued: true, requested: true },
+    notify: {
+      comment: true,
+      queued: true,
+      requested: true,
+      ciFailed: true,
+      approved: true,
+      conflicts: true,
+      stale: true,
+    },
+    quietHours: null,
   };
 }
 
@@ -753,6 +762,32 @@ function renderReviews(): void {
     if (section !== undefined)
       section.trust = trust.value === "anyone" ? "anyone" : "collaborators";
   });
+  const quietTime = (id: string, value: string, which: "from" | "to"): HTMLInputElement => {
+    const input = document.createElement("input");
+    input.type = "time";
+    input.id = id;
+    input.value = value;
+    input.addEventListener("change", () => {
+      const section = reviewsDraft();
+      if (section === undefined) return;
+      const other = which === "from" ? quietTo.value : quietFrom.value;
+      // Equal times are refused by Save; keep the field on its last good value.
+      if (input.value === "" || input.value === other) {
+        input.value = section.quietHours?.[which] ?? value;
+        return;
+      }
+      if (section.quietHours !== null)
+        section.quietHours = { ...section.quietHours, [which]: input.value };
+      clearSaveStatus();
+    });
+    return input;
+  };
+  const quietFrom = quietTime(
+    "settings-reviews-quiet-from",
+    cfg.quietHours?.from ?? "22:00",
+    "from",
+  );
+  const quietTo = quietTime("settings-reviews-quiet-to", cfg.quietHours?.to ?? "08:00", "to");
   const pushOn = cfg.notify.comment || cfg.notify.queued || cfg.notify.requested;
 
   host.replaceChildren(
@@ -800,11 +835,53 @@ function renderReviews(): void {
         MESSAGES.reviewsSettingsPush(language),
         (on) => {
           const section = reviewsDraft();
-          if (section !== undefined) section.notify = { comment: on, queued: on, requested: on };
+          if (section !== undefined) {
+            section.notify = { ...section.notify, comment: on, queued: on, requested: on };
+          }
         },
       ),
     ),
     reviewsNote(MESSAGES.reviewsSettingsPushNote(language)),
+    ...(
+      [
+        ["ciFailed", "settings-reviews-notify-ci", MESSAGES.reviewsSettingsNotifyCi(language)],
+        [
+          "approved",
+          "settings-reviews-notify-approved",
+          MESSAGES.reviewsSettingsNotifyApproved(language),
+        ],
+        [
+          "conflicts",
+          "settings-reviews-notify-conflicts",
+          MESSAGES.reviewsSettingsNotifyConflicts(language),
+        ],
+        ["stale", "settings-reviews-notify-stale", MESSAGES.reviewsSettingsNotifyStale(language)],
+      ] as const
+    ).map(([key, id, label]) =>
+      reviewsField(
+        label,
+        reviewsSwitch(id, cfg.notify[key], label, (on) => {
+          const section = reviewsDraft();
+          if (section !== undefined) section.notify = { ...section.notify, [key]: on };
+        }),
+      ),
+    ),
+    reviewsField(
+      MESSAGES.reviewsSettingsQuietHours(language),
+      reviewsSwitch(
+        "settings-reviews-quiet",
+        cfg.quietHours !== null,
+        MESSAGES.reviewsSettingsQuietHours(language),
+        (on) => {
+          const section = reviewsDraft();
+          if (section === undefined) return;
+          section.quietHours = on ? { from: quietFrom.value, to: quietTo.value } : null;
+        },
+      ),
+    ),
+    reviewsField(MESSAGES.reviewsSettingsQuietFrom(language), quietFrom, quietFrom.id),
+    reviewsField(MESSAGES.reviewsSettingsQuietTo(language), quietTo, quietTo.id),
+    reviewsNote(MESSAGES.reviewsSettingsQuietNote(language)),
   );
   renderReviewsGh();
   renderReviewsRepos();

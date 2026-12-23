@@ -607,10 +607,22 @@ describe("review service notifications", () => {
   it("forwards new comments and review requests as notifications", async () => {
     const h = harness();
     h.emit({ kind: "comments", prKey: PR_KEY, added: 2 });
-    h.emit({ kind: "review-requested", pr: { ...PR, role: "review-requested" } });
+    h.emit({ kind: "review-requested", pr: { ...PR, number: 19, role: "review-requested" } });
     expect(h.notifies).toEqual([
       { kind: "review-comment", pr: PR_KEY },
-      { kind: "review-requested", pr: PR_KEY },
+      { kind: "review-requested", pr: "Acme/App#19" },
+    ]);
+  });
+
+  it("a burst on one PR becomes one digest after the window", async () => {
+    const h = harness();
+    h.emit({ kind: "comments", prKey: PR_KEY, added: 1 });
+    h.emit({ kind: "comments", prKey: PR_KEY, added: 1 });
+    h.emit({ kind: "review-requested", pr: { ...PR, role: "review-requested" } });
+    await h.advance(120_000);
+    expect(h.notifies).toEqual([
+      { kind: "review-comment", pr: PR_KEY },
+      { kind: "review-digest", pr: PR_KEY, count: 2 },
     ]);
   });
 });
@@ -1627,5 +1639,54 @@ describe("review service pending instructions", () => {
         error: "nope",
       });
     });
+  });
+});
+
+describe("review service smarter notifications", () => {
+  const restart = (h: Harness) => harness({ store: h.store, start: h.now });
+
+  it("CI failing on my PR notifies once; a restart does not re-fire", async () => {
+    const h = harness();
+    h.emit({ kind: "prs", prs: [{ ...PR, checks: "pending" }] });
+    h.emit({ kind: "prs", prs: [{ ...PR, checks: "failure" }] });
+    h.emit({ kind: "prs", prs: [{ ...PR, checks: "failure" }] });
+    await h.service.whenIdle();
+    expect(h.notifies.filter((n) => n.kind === "review-ci-failed")).toEqual([
+      { kind: "review-ci-failed", pr: PR_KEY },
+    ]);
+    const h2 = restart(h);
+    h2.emit({ kind: "prs", prs: [{ ...PR, checks: "failure" }] });
+    await h2.service.whenIdle();
+    expect(h2.notifies).toEqual([]);
+  });
+
+  it("a switched-off kind is dropped before the gate", async () => {
+    const h = harness();
+    h.config.notify = { ...h.config.notify, approved: false };
+    h.emit({ kind: "prs", prs: [PR] });
+    h.emit({ kind: "prs", prs: [{ ...PR, reviewDecision: "APPROVED" }] });
+    await h.service.whenIdle();
+    expect(h.notifies).toEqual([]);
+  });
+
+  it("a stale review request notifies once per day, and not again after a restart", async () => {
+    const day = 86_400_000;
+    const h = harness({ start: 100 * day });
+    const stale: PullRequest = {
+      ...PR,
+      role: "review-requested",
+      createdAt: 100 * day - 5 * day,
+      updatedAt: 100 * day - 5 * day,
+    };
+    h.emit({ kind: "prs", prs: [stale] });
+    h.emit({ kind: "prs", prs: [stale] });
+    await h.service.whenIdle();
+    expect(h.notifies.filter((n) => n.kind === "review-stale")).toEqual([
+      { kind: "review-stale", pr: PR_KEY },
+    ]);
+    const h2 = restart(h);
+    h2.emit({ kind: "prs", prs: [stale] });
+    await h2.service.whenIdle();
+    expect(h2.notifies.filter((n) => n.kind === "review-stale")).toEqual([]);
   });
 });

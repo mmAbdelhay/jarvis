@@ -1980,6 +1980,26 @@ describe("reviews", () => {
     expect(parsed.repos).not.toBe(DEFAULT_REVIEWS_CONFIG.repos);
   });
 
+  it("quietHours parses HH:MM pairs and rejects equal or malformed ones", () => {
+    expect(parseReviews({ quietHours: { from: "22:00", to: "08:00" } }).quietHours).toEqual({
+      from: "22:00",
+      to: "08:00",
+    });
+    expect(parseReviews({}).quietHours).toBeNull();
+    const msg =
+      'Config `reviews.quietHours` must be { from: "HH:MM", to: "HH:MM" } with different times';
+    expect(() => parseReviews({ quietHours: { from: "8:00", to: "09:00" } })).toThrow(msg);
+    expect(() => parseReviews({ quietHours: { from: "09:00", to: "09:00" } })).toThrow(msg);
+  });
+
+  it("reads the four new notify switches", () => {
+    expect(parseReviews({ notify: { ciFailed: false, stale: false } }).notify).toEqual({
+      ...DEFAULT_REVIEWS_CONFIG.notify,
+      ciFailed: false,
+      stale: false,
+    });
+  });
+
   it("reads every key and keeps defaults for the rest", () => {
     const parsed = parseReviews({
       intervalSeconds: 15,
@@ -1994,7 +2014,7 @@ describe("reviews", () => {
       repos: { "acme/app": true, "acme/old": false },
       authors: ["alice"],
       requireText: "@jarvis",
-      notify: { comment: true, queued: false, requested: true },
+      notify: { ...DEFAULT_REVIEWS_CONFIG.notify, queued: false },
     });
   });
 

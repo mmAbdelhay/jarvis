@@ -6,3 +6,4 @@ export * from "./delivery.js";
 export * from "./message.js";
 export * from "./poller.js";
 export * from "./pr-url.js";
+export * from "./notify-gate.js";

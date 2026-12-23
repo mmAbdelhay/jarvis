@@ -118,7 +118,16 @@ const fullDraft: JarvisConfig = {
     autoLink: true,
     batchSeconds: 10,
     trust: "anyone",
-    notify: { comment: true, queued: false, requested: true },
+    notify: {
+      comment: true,
+      queued: false,
+      requested: true,
+      ciFailed: true,
+      approved: false,
+      conflicts: true,
+      stale: true,
+    },
+    quietHours: { from: "22:00", to: "08:00" },
   },
   awake: { mode: "agents", simulateInput: true, idleSeconds: 300 },
 };

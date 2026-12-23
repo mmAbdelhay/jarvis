@@ -100,7 +100,17 @@ export type ReviewsConfig = {
   batchSeconds: number;
   /** Whose comments are pasted to the agent: the repository team only, or anyone. */
   trust: "collaborators" | "anyone";
-  notify: { comment: boolean; queued: boolean; requested: boolean };
+  notify: {
+    comment: boolean;
+    queued: boolean;
+    requested: boolean;
+    ciFailed: boolean;
+    approved: boolean;
+    conflicts: boolean;
+    stale: boolean;
+  };
+  /** Local "HH:MM" (24 h) window with no notices, spanning midnight when from > to; null is off. */
+  quietHours: { from: string; to: string } | null;
 };
 
 export const DEFAULT_REVIEWS_CONFIG: ReviewsConfig = {
@@ -113,7 +123,16 @@ export const DEFAULT_REVIEWS_CONFIG: ReviewsConfig = {
   autoLink: true,
   batchSeconds: 30,
   trust: "collaborators",
-  notify: { comment: true, queued: true, requested: true },
+  notify: {
+    comment: true,
+    queued: true,
+    requested: true,
+    ciFailed: true,
+    approved: true,
+    conflicts: true,
+    stale: true,
+  },
+  quietHours: null,
 };
 
 export const REVIEW_MARKER = "<!-- jarvis:auto -->";

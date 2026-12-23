@@ -25,6 +25,9 @@ import {
   reviewInstruction,
   REVIEW_INSTRUCTION_TTL_MS,
   REVIEW_PRUNE_EVERY_MS,
+  createReviewNotifyGate,
+  reviewTransitions,
+  type ReviewNotice,
   summaryInstruction,
   type AgentConfig,
   type DeliveryWait,
@@ -33,6 +36,7 @@ import {
   type PaneState,
   type PollOutcome,
   type PrKey,
+  type PrSignals,
   type PullRequest,
   type QueuedComment,
   type ReviewComment,
@@ -97,10 +101,7 @@ export type ReviewPoller = {
   pollNow(opts?: { manual?: boolean }): Promise<PollOutcome>;
 };
 
-export type ReviewNotify =
-  | { kind: "review-comment"; pr: PrKey }
-  | { kind: "review-queued"; pr: PrKey }
-  | { kind: "review-requested"; pr: PrKey };
+export type ReviewNotify = ReviewNotice;
 
 export type ReviewWaitReason = Exclude<DeliveryWait, "nothing">;
 
@@ -316,9 +317,19 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
   const changed = (key: PrKey | null): void => {
     for (const cb of changedListeners) cb(key);
   };
-  const notify = (e: ReviewNotify): void => {
-    for (const cb of notifyListeners) cb(e);
-  };
+  /** Every notice goes through the gate: quiet hours hold it, a burst for one PR groups. */
+  const notifyGate = createReviewNotifyGate({
+    now: deps.now,
+    schedule: deps.schedule,
+    quietHours: () => deps.config().quietHours,
+    emit: (e) => {
+      for (const cb of notifyListeners) cb(e);
+    },
+  });
+  const notify = (e: ReviewNotify): void => notifyGate.push(e);
+  /** The CI / approval / conflict state each PR had at the last listing (memory only,
+   *  so a restart is a first sighting and never notifies). */
+  let lastSignals = new Map<string, PrSignals>();
 
   function exclusive<T>(fn: () => Promise<T>): Promise<T> {
     const run = chain.then(fn);
@@ -758,6 +769,7 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         for (const pr of [...kept, ...event.prs])
           next.set(lower(makePrKey(pr.repo, pr.number)), pr);
         prs = next;
+        detectTransitions(event.prs, erroredRepos);
         // A PR gone from a listing that worked takes its waiting instructions
         // with it; a repo that failed this tick keeps them.
         for (const item of [...pending.values()]) {
@@ -798,6 +810,48 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         // A newer poller's event kind this service does not know: ignored.
         return;
     }
+  }
+
+  const NOTIFY_SWITCH = {
+    "review-ci-failed": "ciFailed",
+    "review-approved": "approved",
+    "review-conflict": "conflicts",
+  } as const;
+
+  /** On each listing: what changed on my PRs since the last one, and requests gone stale. */
+  function detectTransitions(listed: readonly PullRequest[], erroredRepos: ReadonlySet<string>) {
+    const cfg = deps.config();
+    const at = deps.now();
+    const nextSignals = new Map<string, PrSignals>();
+    for (const [key, signals] of lastSignals) {
+      // A repo that failed this tick keeps what it last said.
+      if (erroredRepos.has(lower(key.slice(0, key.lastIndexOf("#")))))
+        nextSignals.set(key, signals);
+    }
+    for (const pr of listed) {
+      if (erroredRepos.has(lower(pr.repo))) continue;
+      const prKey = makePrKey(pr.repo, pr.number);
+      const key = lower(prKey);
+      const signals: PrSignals = {
+        role: pr.role,
+        ...(pr.checks !== undefined ? { checks: pr.checks } : {}),
+        ...(pr.reviewDecision !== undefined ? { reviewDecision: pr.reviewDecision } : {}),
+        ...(pr.mergeable !== undefined ? { mergeable: pr.mergeable } : {}),
+      };
+      for (const kind of reviewTransitions(lastSignals.get(key), signals)) {
+        if (cfg.notify[NOTIFY_SWITCH[kind]]) notify({ kind, pr: prKey });
+      }
+      nextSignals.set(key, signals);
+      if (cfg.notify.stale && isStaleRequest(pr, at)) {
+        const marker = `stale|${prKey}|${Math.floor(at / 86_400_000)}`;
+        void exclusive(async () => {
+          if (await deps.store.wasNotified(marker)) return;
+          await deps.store.markNotified(marker);
+          notify({ kind: "review-stale", pr: prKey });
+        });
+      }
+    }
+    lastSignals = nextSignals;
   }
 
   async function markSeenAndPrune(
@@ -1348,6 +1402,7 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
       stopExit();
       changedListeners.clear();
       notifyListeners.clear();
+      notifyGate.dispose();
     },
   };
 }

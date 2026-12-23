@@ -335,3 +335,17 @@ describe("parsePushRegisterResult", () => {
     expect(parsePushRegisterResult(null)).toBeUndefined();
   });
 });
+
+describe("review push kinds", () => {
+  it("the new review kinds are push kinds", () => {
+    for (const k of [
+      "review-ci-failed",
+      "review-approved",
+      "review-conflict",
+      "review-stale",
+      "review-digest",
+    ]) {
+      expect(PUSH_KINDS).toContain(k);
+    }
+  });
+});

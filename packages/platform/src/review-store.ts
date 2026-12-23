@@ -176,10 +176,15 @@ function prKeysOf(state: State): Set<PrKey> {
   for (const key of Object.keys(state.manualLinks)) keys.add(key);
   for (const item of state.instructions ?? []) keys.add(item.prKey);
   for (const entry of state.notified) {
-    if (!entry.startsWith("queued|")) keys.add(entry);
+    const prefix = entry.startsWith("queued|")
+      ? "queued|"
+      : entry.startsWith("stale|")
+        ? "stale|"
+        : "";
+    if (prefix === "") keys.add(entry);
     else {
-      const end = entry.indexOf("|", "queued|".length);
-      if (end > 0) keys.add(entry.slice("queued|".length, end));
+      const end = entry.indexOf("|", prefix.length);
+      if (end > 0) keys.add(entry.slice(prefix.length, end));
     }
   }
   return keys;
@@ -509,7 +514,18 @@ export function createReviewStore(
             return !skip.has(key.slice(0, key.lastIndexOf("#")).toLowerCase());
           })
           .map(([key]) => key);
-        if (gone.length === 0) return backfilled ? 0 : false;
+        // A stale-request marker is per day: any older than 2 days goes on every prune.
+        const today = Math.floor(at / 86_400_000);
+        let staleDropped = false;
+        for (const entry of [...data.notified]) {
+          if (!entry.startsWith("stale|")) continue;
+          const day = Number(entry.slice(entry.lastIndexOf("|") + 1));
+          if (!Number.isFinite(day) || day < today - 2) {
+            data.notified.delete(entry);
+            staleDropped = true;
+          }
+        }
+        if (gone.length === 0) return backfilled || staleDropped ? 0 : false;
         const lower = new Set(gone.map((key) => key.toLowerCase()));
         const goneSet = new Set(gone);
         for (const [id, entry] of Object.entries(data.comments)) {
@@ -522,9 +538,15 @@ export function createReviewStore(
         }
         for (const entry of [...data.notified]) {
           const lowered = entry.toLowerCase();
-          const target = lowered.startsWith("queued|")
-            ? lowered.slice("queued|".length, lowered.indexOf("|", "queued|".length))
-            : lowered;
+          const prefix = lowered.startsWith("queued|")
+            ? "queued|"
+            : lowered.startsWith("stale|")
+              ? "stale|"
+              : "";
+          const target =
+            prefix === ""
+              ? lowered
+              : lowered.slice(prefix.length, lowered.indexOf("|", prefix.length));
           if (lower.has(target)) data.notified.delete(entry);
         }
         if (data.instructions !== undefined) {

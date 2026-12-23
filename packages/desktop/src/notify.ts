@@ -15,7 +15,7 @@
 // can trigger a push, and owns exactly the timers behind the
 // "waiting for you" quiet-period heuristic.
 import { looksLikePrompt, PROMPT_TAIL_CHARS } from "@jarvis/core";
-import type { PrKey, Session, SessionManager, Turn } from "@jarvis/core";
+import type { PrKey, ReviewNotifyKind, Session, SessionManager, Turn } from "@jarvis/core";
 import type { ExpoPushMessage } from "@jarvis/remote";
 import { PUSH_TTL_SECONDS } from "@jarvis/remote";
 import { isPrKey, MAX_PUSH_PROJECT_CHARS } from "@jarvis/wire";
@@ -46,9 +46,24 @@ export type NotifyEvent =
   | { kind: "device-joined" };
 
 export type ReviewNotifyEvent = {
-  kind: "review-comment" | "review-queued" | "review-requested";
-  pr: PrKey;
+  kind: ReviewNotifyKind;
+  /** A digest for quiet hours carries none. */
+  pr?: PrKey;
+  /** review-digest only: how many updates it stands for. */
+  count?: number;
 };
+
+/** Every kind a review push can have. */
+export const REVIEW_PUSH_KINDS: readonly ReviewNotifyKind[] = [
+  "review-comment",
+  "review-queued",
+  "review-requested",
+  "review-ci-failed",
+  "review-approved",
+  "review-conflict",
+  "review-stale",
+  "review-digest",
+];
 
 export type PushTarget = {
   deviceId: string;
@@ -85,7 +100,12 @@ function eventKeyOf(event: NotifyEvent): string {
     case "review-comment":
     case "review-queued":
     case "review-requested":
-      return event.pr;
+    case "review-ci-failed":
+    case "review-approved":
+    case "review-conflict":
+    case "review-stale":
+    case "review-digest":
+      return event.pr ?? "";
   }
 }
 
@@ -109,6 +129,11 @@ function projectOf(event: NotifyEvent): string | null {
     case "review-comment":
     case "review-queued":
     case "review-requested":
+    case "review-ci-failed":
+    case "review-approved":
+    case "review-conflict":
+    case "review-stale":
+    case "review-digest":
     case "device-joined":
       return null;
   }
@@ -131,6 +156,11 @@ function sessionIdOf(event: NotifyEvent): string | undefined {
     case "review-comment":
     case "review-queued":
     case "review-requested":
+    case "review-ci-failed":
+    case "review-approved":
+    case "review-conflict":
+    case "review-stale":
+    case "review-digest":
     case "device-joined":
       return undefined;
   }
@@ -152,6 +182,11 @@ export function relevantChannels(event: NotifyEvent): { channel: string; key?: s
     case "review-comment":
     case "review-queued":
     case "review-requested":
+    case "review-ci-failed":
+    case "review-approved":
+    case "review-conflict":
+    case "review-stale":
+    case "review-digest":
       return [{ channel: "reviews:changed" }];
     case "device-joined":
       return [];
@@ -254,7 +289,14 @@ export function buildPushMessage(
   return {
     to: target.token,
     title: MESSAGES.pushTitle(target.language),
-    body: MESSAGES.pushBody(event.kind, project, target.language, detail, prLabel),
+    body: MESSAGES.pushBody(
+      event.kind,
+      project,
+      target.language,
+      detail,
+      prLabel,
+      event.kind === "review-digest" ? event.count : undefined,
+    ),
     data,
     sound: "default",
     priority: "high",
@@ -293,7 +335,12 @@ function prOf(event: NotifyEvent): PrKey | undefined {
     case "review-comment":
     case "review-queued":
     case "review-requested":
-      return isPrKey(event.pr) ? event.pr : undefined;
+    case "review-ci-failed":
+    case "review-approved":
+    case "review-conflict":
+    case "review-stale":
+    case "review-digest":
+      return event.pr !== undefined && isPrKey(event.pr) ? event.pr : undefined;
     default:
       return undefined;
   }
@@ -437,7 +484,11 @@ export function createNotifier(deps: NotifierDeps): Notifier {
 
   function review(event: ReviewNotifyEvent): void {
     if (disposed) return;
-    emit({ kind: event.kind, pr: event.pr });
+    emit({
+      kind: event.kind,
+      ...(event.pr !== undefined ? { pr: event.pr } : {}),
+      ...(event.count !== undefined ? { count: event.count } : {}),
+    });
   }
 
   function deviceJoined(): void {

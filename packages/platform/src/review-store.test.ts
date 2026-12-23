@@ -604,6 +604,23 @@ describe("the store is cached, batched, pruned and private", () => {
     expect(await store.wasNotified("x")).toBe(false);
   });
 
+  it("prune drops old stale keys", async () => {
+    const store = createReviewStore(await tempFile());
+    await store.markNotified("stale|a/b#1|25");
+    await store.markNotified("stale|a/b#1|29");
+    await store.prune(30 * DAY);
+    expect(await store.wasNotified("stale|a/b#1|25")).toBe(false);
+    expect(await store.wasNotified("stale|a/b#1|29")).toBe(true);
+  });
+
+  it("prune drops a gone PR's stale keys with it", async () => {
+    const store = createReviewStore(await tempFile());
+    await store.markSeen(["a/b#1"], 0);
+    await store.markNotified("stale|a/b#1|30");
+    await store.prune(30 * DAY);
+    expect(await store.wasNotified("stale|a/b#1|30")).toBe(false);
+  });
+
   it("prune drops only PRs unseen for 14 days, with everything they own", async () => {
     const store = createReviewStore(await tempFile());
     await store.setCursor("repo:a/b", REPO_CURSOR);
