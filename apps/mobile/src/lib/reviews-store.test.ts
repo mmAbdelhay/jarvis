@@ -5,6 +5,7 @@ import {
   isPrKey,
   REVIEWS_PUSH_DEBOUNCE_MS,
   parseReviewList,
+  prThreadLabelKey,
   prKeyFromParam,
   parseReviewStatus,
   cleanInvisible,
@@ -1076,5 +1077,42 @@ describe("row signals (T13)", () => {
     expect(label).toContain("CI failing");
     expect(label).toContain("Conflicts");
     expect(label).toContain("Review request is stale");
+  });
+});
+
+describe("parseReviewList prThread", () => {
+  it("parses prThread and drops a malformed one", () => {
+    expect(
+      parseReviewList([{ ...item, prThread: { conv: "c", root: "r", status: "x", turn: "me" } }])[0]
+        ?.prThread,
+    ).toEqual({ conv: "c", root: "r", status: "x", turn: "me" });
+    expect(parseReviewList([{ ...item, prThread: { conv: 1 } }])[0]?.prThread).toBeUndefined();
+    expect(
+      parseReviewList([
+        { ...item, prThread: { conv: "c", root: "r", status: "x", turn: "bogus" } },
+      ])[0]?.prThread,
+    ).toBeUndefined();
+  });
+});
+
+describe("prThreadLabelKey", () => {
+  it("says done only for merged or closed", () => {
+    expect(prThreadLabelKey({ conv: "c", root: "r", status: "merged", turn: "none" })).toBe(
+      "reviews.prThread.none",
+    );
+    expect(prThreadLabelKey({ conv: "c", root: "r", status: "waiting-review", turn: "none" })).toBe(
+      "reviews.prThread.open",
+    );
+    expect(prThreadLabelKey({ conv: "c", root: "r", status: "x", turn: "me" })).toBe(
+      "reviews.prThread.me",
+    );
+  });
+  it("the card's screen-reader label includes the PR thread", () => {
+    const label = reviewCardA11yLabel("en", {
+      ...parseReviewList([
+        { ...item, prThread: { conv: "c", root: "r", status: "x", turn: "me" } },
+      ])[0]!,
+    });
+    expect(label).toContain("PR thread · your turn");
   });
 });

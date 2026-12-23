@@ -118,6 +118,15 @@ export type ReviewListItem = {
   attention?: ReviewAttention;
   /** A review request nobody has touched for two days; absent from an older laptop. */
   stale?: boolean;
+  /** The laptop's tracked people thread for this PR; absent when none or malformed. */
+  prThread?: ReviewPrThread;
+};
+
+export type ReviewPrThread = {
+  conv: string;
+  root: string;
+  status: string;
+  turn: "me" | "them" | "none";
 };
 
 export type ReviewCommentData = {
@@ -158,6 +167,7 @@ export type ReviewThread = {
   threads?: ReviewThreadInfo[];
   /** The laptop project Check out would open a terminal in; absent when none matches. */
   checkoutProject?: string;
+  prThread?: ReviewPrThread;
 };
 
 /** One GitHub review thread: Resolve acts on `id`, shown on the comment `rootCommentId`. */
@@ -323,6 +333,7 @@ function parseItem(value: unknown): ReviewListItem | undefined {
   const group = (REVIEW_GROUP_ORDER as readonly unknown[]).includes(raw.group)
     ? (raw.group as ReviewGroup)
     : undefined;
+  const prThread = parsePrThread(raw.prThread);
   const attention =
     raw.attention === null ||
     raw.attention === "stuck" ||
@@ -341,7 +352,17 @@ function parseItem(value: unknown): ReviewListItem | undefined {
     ...(group === undefined ? {} : { group }),
     ...(attention === undefined ? {} : { attention }),
     ...(raw.stale === true ? { stale: true } : {}),
+    ...(prThread === undefined ? {} : { prThread }),
   };
+}
+
+function parsePrThread(value: unknown): ReviewPrThread | undefined {
+  const raw = record(value);
+  if (raw === undefined) return undefined;
+  const { conv, root, status, turn } = raw;
+  if (!str(conv) || conv === "" || !str(root) || root === "" || !str(status)) return undefined;
+  if (turn !== "me" && turn !== "them" && turn !== "none") return undefined;
+  return { conv, root, status, turn };
 }
 
 /** `reviews:list`'s value; a malformed item is dropped. */
@@ -427,6 +448,7 @@ export function parseReviewThread(value: unknown): ReviewThread | undefined {
   }
   const waitReason = parseWait(raw.waitReason);
   const threads = parseThreads(raw.threads);
+  const prThread = parsePrThread(raw.prThread);
   return {
     key: `${pr.repo}#${pr.number}`,
     pr,
@@ -438,6 +460,7 @@ export function parseReviewThread(value: unknown): ReviewThread | undefined {
     ...(str(raw.checkoutProject) && raw.checkoutProject !== ""
       ? { checkoutProject: raw.checkoutProject }
       : {}),
+    ...(prThread === undefined ? {} : { prThread }),
   };
 }
 
@@ -702,6 +725,21 @@ export function reviewSignals(item: ReviewListItem): ReviewRowSignals {
   };
 }
 
+/** The row chip's i18n key: "done" only for a merged or closed thread. */
+export function prThreadLabelKey(
+  link: ReviewPrThread,
+):
+  | "reviews.prThread.me"
+  | "reviews.prThread.them"
+  | "reviews.prThread.none"
+  | "reviews.prThread.open" {
+  if (link.turn === "me") return "reviews.prThread.me";
+  if (link.turn === "them") return "reviews.prThread.them";
+  return link.status === "merged" || link.status === "closed"
+    ? "reviews.prThread.none"
+    : "reviews.prThread.open";
+}
+
 /** What the card says to a screen reader: the state and the link, not only the title. */
 export function reviewCardA11yLabel(language: Language, item: ReviewListItem): string {
   const model = reviewCardModel(item);
@@ -718,6 +756,7 @@ export function reviewCardA11yLabel(language: Language, item: ReviewListItem): s
   if (signals.ci !== undefined) parts.push(t(language, CI_KEYS[signals.ci]));
   if (signals.conflicts) parts.push(t(language, "reviews.conflicts"));
   if (signals.stale) parts.push(t(language, "reviews.staleRequest"));
+  if (item.prThread !== undefined) parts.push(t(language, prThreadLabelKey(item.prThread)));
   return parts.join(", ");
 }
 

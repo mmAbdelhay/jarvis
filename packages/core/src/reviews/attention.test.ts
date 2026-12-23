@@ -129,3 +129,19 @@ describe("isStaleRequest", () => {
     expect(isStaleRequest({ ...PR, updatedAt: 0 }, now)).toBe(false);
   });
 });
+
+describe("PR thread turn", () => {
+  it("your turn on a PR thread needs you; their turn does not", () => {
+    expect(
+      reviewAttention({ pr: PR, queued: 0, linked: true, waitReason: null, prThreadTurn: "me" }),
+    ).toBe("needs-review");
+    expect(
+      reviewAttention({ pr: PR, queued: 0, linked: true, waitReason: null, prThreadTurn: "them" }),
+    ).toBeNull();
+  });
+  it("does not override stuck or an existing attention", () => {
+    expect(
+      reviewAttention({ pr: PR, queued: 1, linked: false, waitReason: null, prThreadTurn: "me" }),
+    ).toBe("stuck");
+  });
+});

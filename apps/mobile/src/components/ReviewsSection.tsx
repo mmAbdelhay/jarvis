@@ -9,6 +9,7 @@ import {
   type ReviewsHomeModel,
   type ReviewsState,
   isolate,
+  prThreadLabelKey,
   itemAttention,
   reviewAge,
   reviewCardA11yLabel,
@@ -191,6 +192,13 @@ export function ReviewCard(props: {
         {signals.conflicts && <ReviewChip label={t(language, "reviews.conflicts")} tone="danger" />}
         {signals.stale && (
           <ReviewChip label={t(language, "reviews.staleRequest")} tone="warning" outlined />
+        )}
+        {item.prThread !== undefined && (
+          <ReviewChip
+            label={t(language, prThreadLabelKey(item.prThread))}
+            tone={item.prThread.turn === "me" ? "warning" : "accent"}
+            outlined
+          />
         )}
         {showLinked && <ReviewChip label={t(language, "reviews.linked")} tone="accent" outlined />}
         {model.chip.kind !== "none" && <ReviewChip label={chip.label} tone={chip.tone} />}

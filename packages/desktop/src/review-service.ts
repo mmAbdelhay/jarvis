@@ -124,6 +124,15 @@ export type ReviewListItem = {
   attention: ReviewAttention;
   /** A review request of mine nobody has touched for two days. */
   stale: boolean;
+  /** The tracked people thread for this PR, when there is one. */
+  prThread?: ReviewPrThread;
+};
+
+export type ReviewPrThread = {
+  conv: string;
+  root: string;
+  status: string;
+  turn: "me" | "them" | "none";
 };
 
 export type ReviewThread = {
@@ -137,6 +146,8 @@ export type ReviewThread = {
   threads?: ReviewThreadInfo[];
   /** The first configured project whose repository is this PR's; absent when none is. */
   checkoutProject?: string;
+  /** The tracked people thread for this PR, when there is one. */
+  prThread?: ReviewPrThread;
 };
 
 export type ReviewActionOutcome = { ok: true } | { ok: false; error: string };
@@ -194,6 +205,16 @@ export type ReviewServiceDeps = {
   openTerminal(project: string): { ok: true; value: string } | { ok: false };
   /** Configured projects, name → directory, in config order. */
   projects(): Readonly<Record<string, string>>;
+  /** Tracked PR threads from People, read on every list/thread call. */
+  prThreads?(): readonly {
+    conv: string;
+    root: string;
+    repo: string;
+    number: number;
+    status?: string;
+    turn?: "me" | "them" | "none";
+    fixRoom?: { team: string; state: string };
+  }[];
 };
 
 export type ReviewService = {
@@ -954,6 +975,16 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
     for (const canonical of touched) changed(canonical);
   }
 
+  /** The first tracked PR thread for this PR (case-insensitive repo#number), if any. */
+  function prThreadOf(pr: PullRequest): ReviewPrThread | undefined {
+    const wanted = `${pr.repo}#${pr.number}`.toLowerCase();
+    const hit = deps.prThreads?.().find((t) => `${t.repo}#${t.number}`.toLowerCase() === wanted);
+    if (hit === undefined) return undefined;
+    const status = hit.status ?? "none";
+    const done = status === "merged" || status === "closed";
+    return { conv: hit.conv, root: hit.root, status, turn: done ? "none" : (hit.turn ?? "none") };
+  }
+
   /** The list's items and each PR's thread stamp, from one thread read per PR
    *  over a snapshot taken before any await. */
   async function derive(snapshot: readonly [string, PullRequest][]): Promise<{
@@ -975,6 +1006,7 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
       const link = links.get(key) ?? { kind: "none" as const };
       const queued = thread.filter((q) => q.state === "queued").length;
       const waitReason = waits.get(key) ?? null;
+      const prThread = prThreadOf(pr);
       items.push({
         pr,
         link,
@@ -984,8 +1016,15 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         lastActivity,
         pending: instructionsOf(key).length,
         group: reviewGroup(pr),
-        attention: reviewAttention({ pr, queued, linked: link.kind === "linked", waitReason }),
+        attention: reviewAttention({
+          pr,
+          queued,
+          linked: link.kind === "linked",
+          waitReason,
+          ...(prThread === undefined ? {} : { prThreadTurn: prThread.turn }),
+        }),
         stale: isStaleRequest(pr, deps.now()),
+        ...(prThread === undefined ? {} : { prThread }),
       });
       stamps.set(key, { canonical, stamp: threadStamp(thread) });
     }
@@ -1242,8 +1281,10 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         ? await threadsOf(pr)
         : undefined;
       const checkoutProject = await projectFor(pr);
+      const prThread = prThreadOf(pr);
       return {
         pr,
+        ...(prThread === undefined ? {} : { prThread }),
         link: links.get(key) ?? { kind: "none" },
         waitReason: waits.get(key) ?? null,
         comments,

@@ -53,6 +53,8 @@ export type ReviewsViewDeps = {
   openPane(paneKey: string): void;
   /** Settings on its Reviews section; the Off card's button. */
   openSettings?(): void;
+  /** Shows the People thread of a tracked PR. */
+  openPrThread?(conv: string, root: string): void;
   now?(): number;
 };
 
@@ -825,6 +827,15 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     if (item.pr.mergeable === "CONFLICTING") {
       chips.append(
         el("span", "reviews-chip reviews-chip--conflicts", MESSAGES.reviewsConflicts(L)),
+      );
+    }
+    if (item.prThread !== undefined) {
+      chips.append(
+        el(
+          "span",
+          `reviews-chip reviews-chip--prthread-${item.prThread.turn}`,
+          MESSAGES.reviewsPrThread(item.prThread.turn, L, item.prThread.status),
+        ),
       );
     }
     if (item.stale) {
@@ -1626,6 +1637,15 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
         button(MESSAGES.reviewsAskReview(L), "reviews-btn", () => {
           void deliver(() => api.reviewsSendReview(prKey, paneKey), true);
         }),
+      );
+    }
+    const prThread = current.prThread;
+    if (prThread !== undefined && deps.openPrThread !== undefined) {
+      const open = deps.openPrThread;
+      head.append(
+        button(MESSAGES.reviewsOpenPrThread(L), "reviews-btn", () =>
+          open(prThread.conv, prThread.root),
+        ),
       );
     }
     const bots = button(MESSAGES.reviewsHideBots(L), "reviews-btn reviews-btn--small", () => {

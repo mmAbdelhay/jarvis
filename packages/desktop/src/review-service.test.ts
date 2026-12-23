@@ -296,6 +296,7 @@ function harness(
 
   return {
     service,
+    deps,
     store,
     writes,
     openTerminal,
@@ -1724,5 +1725,48 @@ describe("review service smarter notifications", () => {
     q.emit({ kind: "prs", prs: [PR] });
     q.emit({ kind: "prs", prs: [{ ...PR, mergeable: "CONFLICTING" }] });
     expect(q.notifies).toEqual([]);
+  });
+});
+
+describe("review service PR threads", () => {
+  it("a tracked PR thread is stamped on its Reviews item, case-insensitively", async () => {
+    const h = harness();
+    h.deps.prThreads = () => [
+      {
+        conv: "c1",
+        root: "r1",
+        repo: "MM/Jarvis",
+        number: 18,
+        status: "changes-requested",
+        turn: "me",
+      },
+      {
+        conv: "c2",
+        root: "r2",
+        repo: "mm/jarvis",
+        number: 18,
+        status: "waiting-review",
+        turn: "them",
+      },
+    ];
+    h.emit({ kind: "prs", prs: [{ ...PR, repo: "mm/jarvis", role: "mine" }] });
+    const [item] = await h.service.list();
+    expect(item).toMatchObject({
+      prThread: { conv: "c1", root: "r1", status: "changes-requested", turn: "me" },
+      attention: "needs-review",
+    });
+    expect((await h.service.thread("mm/jarvis#18"))?.prThread).toMatchObject({ conv: "c1" });
+  });
+
+  it("a done PR thread shows done and does not affect attention; no thread, no stamp", async () => {
+    const h = harness();
+    h.emit({ kind: "prs", prs: [PR] });
+    expect((await h.service.list())[0]?.prThread).toBeUndefined();
+    h.deps.prThreads = () => [
+      { conv: "c1", root: "r1", repo: "acme/app", number: 18, status: "merged", turn: "me" },
+    ];
+    const [item] = await h.service.list();
+    expect(item?.prThread).toMatchObject({ status: "merged", turn: "none" });
+    expect(item?.attention).toBeNull();
   });
 });

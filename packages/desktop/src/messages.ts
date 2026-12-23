@@ -8731,6 +8731,32 @@ export const MESSAGES = {
     language === "ar" ? `حُدّث ${ago}` : `updated ${ago}`,
   reviewsStaleRequest: (language: "ar" | "en"): string =>
     language === "ar" ? "طلب مراجعة قديم" : "Review request is stale",
+  /** `status` tells done (merged/closed) from an open thread nobody is waiting on. */
+  reviewsPrThread: (
+    turn: "me" | "them" | "none",
+    language: "ar" | "en",
+    status?: string,
+  ): string => {
+    const done = status === undefined || status === "merged" || status === "closed";
+    if (language === "ar") {
+      return turn === "me"
+        ? "سلسلة PR · دورك"
+        : turn === "them"
+          ? "سلسلة PR · دورهم"
+          : done
+            ? "سلسلة PR · منتهية"
+            : "سلسلة PR";
+    }
+    return turn === "me"
+      ? "PR thread · your turn"
+      : turn === "them"
+        ? "PR thread · their turn"
+        : done
+          ? "PR thread · done"
+          : "PR thread";
+  },
+  reviewsOpenPrThread: (language: "ar" | "en"): string =>
+    language === "ar" ? "فتح سلسلة PR" : "Open PR thread",
   reviewsListeningAt: (login: string, time: string, language: "ar" | "en"): string =>
     language === "ar"
       ? `يستمع · gh ${login} · آخر فحص ${time}`

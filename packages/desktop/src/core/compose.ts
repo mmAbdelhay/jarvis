@@ -1540,6 +1540,16 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     platform,
   );
   const reviews = createReviewService({
+    prThreads: () =>
+      (peoplePrs?.list("all") ?? []).map(({ conv, root, view }) => ({
+        conv,
+        root,
+        repo: view.repo,
+        number: view.number,
+        status: view.status ?? "none",
+        turn: view.turn,
+        fixRoom: view.fixRoom && { team: view.fixRoom.team, state: view.fixRoom.state },
+      })),
     shells,
     screenText: (paneKey) => paneScreens.screenText(paneKey),
     terminal,

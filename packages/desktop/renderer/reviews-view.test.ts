@@ -1948,3 +1948,52 @@ describe("Reviews page — quick actions", () => {
     expect(writeText).not.toHaveBeenCalled();
   });
 });
+
+describe("Reviews page — PR thread link", () => {
+  it("Open PR thread opens the people thread", async () => {
+    const openPrThread = vi.fn();
+    const api = fakeApi({
+      thread: {
+        pr: PR,
+        link: LINKED,
+        waitReason: null,
+        comments: [],
+        pending: [],
+        prThread: { conv: "c1", root: "r1", status: "waiting-review", turn: "them" },
+      },
+    });
+    const view = initReviews({ api, panes: async () => [], openPane: vi.fn(), openPrThread });
+    await view.open(KEY);
+    [...document.querySelectorAll("button")]
+      .find((b) => b.textContent === MESSAGES.reviewsOpenPrThread("en"))
+      ?.click();
+    expect(openPrThread).toHaveBeenCalledWith("c1", "r1");
+  });
+
+  it("a row shows the PR thread turn chip", async () => {
+    const api = fakeApi({
+      list: [item({ prThread: { conv: "c1", root: "r1", status: "x", turn: "me" } })],
+    });
+    const view = initReviews({ api, panes: async () => [], openPane: vi.fn() });
+    await view.refresh();
+    expect(document.querySelector("#reviews-list")?.textContent).toContain(
+      MESSAGES.reviewsPrThread("me", "en"),
+    );
+  });
+
+  it("an open thread whose turn is none is not called done; a merged one is", async () => {
+    const api = fakeApi({
+      list: [
+        item({ prThread: { conv: "c1", root: "r1", status: "waiting-review", turn: "none" } }),
+      ],
+    });
+    const view = initReviews({ api, panes: async () => [], openPane: vi.fn() });
+    await view.refresh();
+    const text = document.querySelector("#reviews-list")?.textContent ?? "";
+    expect(text).toContain(MESSAGES.reviewsPrThread("none", "en", "waiting-review"));
+    expect(text).not.toContain("done");
+    expect(MESSAGES.reviewsPrThread("none", "en", "merged")).toBe("PR thread · done");
+    expect(MESSAGES.reviewsPrThread("none", "en", "closed")).toBe("PR thread · done");
+    expect(MESSAGES.reviewsPrThread("none", "ar", "waiting-review")).toBe("سلسلة PR");
+  });
+});

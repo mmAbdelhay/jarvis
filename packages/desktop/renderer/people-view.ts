@@ -54,6 +54,8 @@ export function mountPeopleView(
   open(target: { conv?: string; login?: string; thread?: string }): void;
   /** That conversation, scrolled to the message and flashing it (the Todos "From chat" link). */
   openMessage(conv: string, messageId: string): void;
+  /** That conversation with the thread's panel open (Reviews → Open PR thread). */
+  openThread(conv: string, root: string): void;
   /** The Activity log, as its bell opens it. */
   openActivity(): void;
   /** The conversation shown now, when the view is in sight. */
@@ -65,6 +67,7 @@ export function mountPeopleView(
   /** Runs after every render (set once mounted: tells main which conversation is in sight). */
   let afterRender = (): void => {};
   const drafts = new Map<string, string>();
+  let reloading = false;
   // Messages count as read only while they can be seen: not behind the Inbox, not in a hidden window.
   const visible = (): boolean =>
     root.closest("[hidden]") === null && !document.hidden && !hasOpenModal() && !s.threadsOpen;
@@ -124,7 +127,17 @@ export function mountPeopleView(
     },
     openThread(conv, root) {
       const c = s.convs.find((x) => x.id === conv);
-      if (c === undefined) return;
+      if (c === undefined) {
+        // Not loaded yet (a conversation made since the list was read): read the list, once.
+        if (!reloading) {
+          reloading = true;
+          void ctx.refreshConvs().then(() => {
+            reloading = false;
+            if (s.convs.some((x) => x.id === conv)) ctx.openThread(conv, root);
+          });
+        }
+        return;
+      }
       s.pendingThread = { conv, root };
       if (c.kind === "group") ctx.select({ kind: "group", conv });
       else {
@@ -540,6 +553,7 @@ export function mountPeopleView(
     },
     open: openTarget,
     openMessage: (conv, id) => ctx.openMessage(conv, id),
+    openThread: (conv, root) => ctx.openThread(conv, root),
     openActivity: () => list.openActivity(),
     viewing: viewingNow,
     viewingThread: viewingThreadNow,

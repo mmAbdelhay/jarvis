@@ -286,6 +286,22 @@ export default function ReviewThreadRoute() {
                         </Text>
                       </Pressable>
                     )}
+                    {thread.prThread !== undefined && (
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => {
+                          const link = thread.prThread;
+                          if (link === undefined) return;
+                          router.push({
+                            pathname: "/thread",
+                            params: { conv: link.conv, root: link.root },
+                          });
+                        }}
+                        style={styles.action}
+                      >
+                        <Text style={styles.actionText}>{t(language, "reviews.openPrThread")}</Text>
+                      </Pressable>
+                    )}
                     <Pressable accessibilityRole="button" onPress={copyLink} style={styles.action}>
                       <Text style={styles.actionText}>
                         {t(language, copied ? "reviews.copied" : "reviews.copyLink")}

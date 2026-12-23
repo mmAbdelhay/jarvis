@@ -3547,4 +3547,16 @@ describe("people view: shared tasks", () => {
     expect(scroll).toHaveBeenCalled();
     expect(built.root.querySelector('[data-id="m1"]')?.classList.contains("is-flash")).toBe(false);
   });
+
+  it("openThread loads conversations first when the conversation is not loaded yet", async () => {
+    const chatList = vi.fn(async () => [] as ReturnType<typeof conv>[]);
+    const built = build({ chatList, chatMessages: vi.fn(async () => [msg("m1")]) });
+    await flush();
+    chatList.mockImplementation(async () => [conv("d1", ["me", "bob"])]);
+    const calls = chatList.mock.calls.length;
+    built.view.openThread("d1", "m1");
+    await flush();
+    expect(chatList.mock.calls.length).toBeGreaterThan(calls);
+    expect(built.root.querySelector('[data-id="m1"]')).not.toBeNull();
+  });
 });
