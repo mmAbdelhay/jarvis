@@ -224,7 +224,6 @@ const config: ExpoConfig = {
     // Chat GIFs animate on Android (Fresco animated-gif via expo.gif.enabled).
     "./plugins/android-gif.cjs",
     "./plugins/android-call-pip.cjs",
-    "./plugins/android-push-spike.cjs",
   ],
   extra: {
     router: {

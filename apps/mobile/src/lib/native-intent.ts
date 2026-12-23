@@ -38,7 +38,5 @@ export function redirectSystemPath(path: string): string {
     stashPairingLink(path);
     return "/pair";
   }
-  // SPIKE (throwaway): lets adb drive app/spike-push.tsx.
-  if (path.startsWith("jarvis://spike-push?")) return "/spike-push?" + path.slice("jarvis://spike-push?".length);
   return "/";
 }
