@@ -37,6 +37,11 @@ object PushPoster {
 
   fun handle(ctx: Context, data: Map<String, String>) {
     val kind = data["kind"]
+    // Wiped (or never set up): nothing can open this push and the user switched push off, so say nothing.
+    if (PushStore.pushKeyOrNull(ctx) == null) {
+      Log.w(PUSH_TAG, "push dropped: no key stored kind=$kind")
+      return
+    }
     val env = if (data["v"] == "1" && kind != null && kind in KINDS) open(ctx, kind, data) else null
     if (kind == null || env == null) {
       Log.w(PUSH_TAG, "unreadable push kind=$kind; posting the generic note")

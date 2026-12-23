@@ -163,14 +163,20 @@ class JarvisConnectedModule : Module() {
     }
 
     AsyncFunction("pushDeleteToken") { promise: Promise ->
-      // Wipe first and settle at once; deleting the token is best effort after that.
+      // Wipe first. Then settle when the delete finishes or after 4 s, whichever is first: a
+      // re-register right after must not be handed the token that is still being deleted.
       PushStore.wipe(context)
+      val settled = java.util.concurrent.atomic.AtomicBoolean(false)
+      fun settle() {
+        if (settled.compareAndSet(false, true)) promise.resolve(null)
+      }
       try {
-        FirebaseMessaging.getInstance().deleteToken()
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ settle() }, 4000L)
+        FirebaseMessaging.getInstance().deleteToken().addOnCompleteListener { settle() }
       } catch (e: Exception) {
         // Firebase never came up: nothing more to delete.
+        settle()
       }
-      promise.resolve(null)
     }
 
     Function("pushKey") { PushStore.pushKey(context) }
