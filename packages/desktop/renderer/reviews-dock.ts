@@ -87,7 +87,7 @@ export function createReviewsDock(deps: ReviewsDockDeps): ReviewsDock {
   let item: ReviewListItem | undefined;
   let thread: ReviewThread | undefined;
   /** A Deliver-now refusal, shown until the next successful read. */
-  let refusal: ReviewWaitReason | undefined;
+  let refusal: ReviewWaitReason | "failed" | undefined;
   let requestId = 0;
   let disposed = false;
 
@@ -127,7 +127,7 @@ export function createReviewsDock(deps: ReviewsDockDeps): ReviewsDock {
       const outcome = await deps.api.reviewsDeliverNow(prKey);
       refusal = outcome.sent || outcome.wait === "nothing" ? undefined : outcome.wait;
     } catch {
-      refusal = undefined;
+      refusal = "failed";
     }
     await refresh();
   }
@@ -215,7 +215,11 @@ export function createReviewsDock(deps: ReviewsDockDeps): ReviewsDock {
     const comments = thread?.comments ?? [];
     const wait = refusal ?? thread?.waitReason ?? current.waitReason ?? null;
     const hasQueued = comments.some((c) => c.state === "queued") || current.queued > 0;
-    if (wait !== null && (hasQueued || refusal !== undefined)) {
+    if (wait === "failed") {
+      const failed = el("div", "reviews-dock__wait", MESSAGES.reviewsDockDeliverFailed(language));
+      failed.setAttribute("role", "alert");
+      root.append(failed);
+    } else if (wait !== null && (hasQueued || refusal !== undefined)) {
       root.append(el("div", "reviews-dock__wait", MESSAGES.reviewsDockWait(wait, language)));
     }
 

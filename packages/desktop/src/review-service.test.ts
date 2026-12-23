@@ -1019,3 +1019,15 @@ describe("review service pushes only real changes (B2, B3, B12, PERF-5)", () => 
     expect(pushes).toEqual([null, null]);
   });
 });
+
+describe("status freshness (Task 6)", () => {
+  it("lastOkAt is the poller's last good tick", async () => {
+    const h = harness();
+    expect((await h.service.status()).lastOkAt).toBeNull();
+    h.emit({ kind: "status", status: { kind: "ok", login: "mm" } });
+    h.emit({ kind: "prs", prs: [] });
+    const at = h.now;
+    h.advance(89_000);
+    expect(await h.service.status()).toMatchObject({ lastOkAt: at, intervalSeconds: 60 });
+  });
+});

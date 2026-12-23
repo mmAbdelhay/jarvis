@@ -7119,6 +7119,10 @@ html.call-pip-doc body { margin: 0; background: var(--terminal-ground); color: v
 .reviews-icon-btn:hover { color: var(--text); }
 .reviews-errors { margin: var(--s2) 20px 0; font-size: 12px; color: var(--bad); }
 .reviews-errors[hidden] { display: none; }
+.reviews-banner { margin: var(--s2) 20px 0; font-size: 12px; color: var(--warn); display: flex; gap: var(--s2); align-items: center; }
+.reviews-banner[hidden] { display: none; }
+.reviews-listening--stale { color: var(--warn); }
+.reviews-thread-error { color: var(--warn); }
 .reviews-setup { margin: var(--s4) 20px 20px; padding: 20px; border: 1px solid var(--hairline); border-radius: 10px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .reviews-setup[hidden] { display: none; }
 .reviews-setup-title { display: flex; align-items: center; gap: var(--s2); font-size: 15px; font-weight: 700; }

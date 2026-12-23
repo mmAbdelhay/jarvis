@@ -18,6 +18,7 @@ import {
   listTerminalPanes,
   REVIEW_REPLY_MAX,
   REVIEW_WAIT_LABEL_KEYS,
+  REVIEWS_STATUS_POLL_MS,
   REVIEWS_VIEW_DEBOUNCE_MS,
   type ReviewsApi,
 } from "./reviews-view.js";
@@ -87,6 +88,8 @@ const OK_STATUS: ReviewStatus = {
   enabled: true,
   repoErrors: {},
   rateLimitedUntil: null,
+  lastOkAt: null,
+  intervalSeconds: 60,
 };
 
 function fakeApi(opts: { status?: ReviewStatus; list?: ReviewListItem[]; thread?: ReviewThread }) {
@@ -221,6 +224,8 @@ describe("Reviews page — list", () => {
         enabled: true,
         repoErrors: {},
         rateLimitedUntil: null,
+        lastOkAt: null,
+        intervalSeconds: 60,
         paused: [],
         repos: [],
       },
@@ -919,5 +924,129 @@ describe("Reviews page — pushes and a thread that keeps its state", () => {
     await refreshing;
     await flush();
     expect(document.getElementById("nav-reviews-count")?.textContent).toBe("7");
+  });
+});
+
+describe("Reviews page — failures and stale data (Task 6)", () => {
+  const THREAD: ReviewThread = { pr: PR, link: LINKED, waitReason: null, comments: [] };
+
+  it("a dead poller reads stale, not fresh", async () => {
+    const now = Date.UTC(2026, 11, 23, 10, 0);
+    const view = initReviews({
+      api: fakeApi({ status: { ...OK_STATUS, lastOkAt: now - 4 * 60_000, intervalSeconds: 60 } }),
+      panes: async () => [],
+      openPane: vi.fn(),
+      now: () => now,
+    });
+    await view.refresh();
+    await flush();
+    const line = document.getElementById("reviews-listening");
+    expect(line?.classList.contains("reviews-listening--stale")).toBe(true);
+    expect(line?.textContent).toContain("no new check since");
+  });
+
+  it("a live poller reads listening with the poller's own time, and null reads not checked", async () => {
+    const now = Date.UTC(2026, 11, 23, 10, 0);
+    const lastOkAt = now - 30_000;
+    const view = initReviews({
+      api: fakeApi({ status: { ...OK_STATUS, lastOkAt } }),
+      panes: async () => [],
+      openPane: vi.fn(),
+      now: () => now,
+    });
+    await view.refresh();
+    await flush();
+    const d = new Date(lastOkAt);
+    const hh = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    expect(text("reviews-listening")).toBe(MESSAGES.reviewsListeningAt("mmAbdelhay", hh, "en"));
+    expect(
+      document.getElementById("reviews-listening")?.classList.contains("reviews-listening--stale"),
+    ).toBe(false);
+  });
+
+  it("never checked reads not-checked-yet", async () => {
+    await start(fakeApi({}));
+    expect(text("reviews-listening")).toBe(MESSAGES.reviewsNotChecked("en"));
+  });
+
+  it("a failed refresh keeps the rows and shows the banner; the next good one hides it", async () => {
+    const api = fakeApi({});
+    const { view } = await start(api);
+    api.reviewsList.mockRejectedValueOnce(new Error("x"));
+    await view.refresh();
+    await flush();
+    expect(document.querySelectorAll(".reviews-row")).toHaveLength(1);
+    expect(document.getElementById("reviews-banner")?.hidden).toBe(false);
+    expect(text("reviews-banner")).toContain(MESSAGES.reviewsRetry("en"));
+    await view.refresh();
+    await flush();
+    expect(document.getElementById("reviews-banner")?.hidden).toBe(true);
+  });
+
+  it("a merged PR says so instead of Pick a PR", async () => {
+    const api = fakeApi({ thread: undefined });
+    const { view } = await start(api);
+    await view.open(KEY);
+    expect(text("reviews-thread")).toContain(MESSAGES.reviewsThreadGone("en"));
+    expect(text("reviews-thread")).not.toContain(MESSAGES.reviewsPickPr("en"));
+  });
+
+  it("the selection clears on the next list without the gone PR", async () => {
+    const api = fakeApi({ thread: undefined });
+    const { view } = await start(api);
+    await view.open(KEY);
+    api.reviewsList.mockResolvedValue([]);
+    await view.refresh();
+    await flush();
+    expect(text("reviews-thread")).toContain(MESSAGES.reviewsPickPr("en"));
+  });
+
+  it("a thrown thread read says failed, and Retry reads it again", async () => {
+    const api = fakeApi({ thread: THREAD });
+    api.reviewsThread.mockRejectedValueOnce(new Error("x"));
+    const { view } = await start(api);
+    await view.open(KEY);
+    expect(text("reviews-thread")).toContain(MESSAGES.reviewsThreadFailed("en"));
+    const retry = [...document.querySelectorAll<HTMLButtonElement>("#reviews-thread button")].find(
+      (b) => b.textContent === MESSAGES.reviewsRetry("en"),
+    );
+    retry?.click();
+    await flush();
+    expect(api.reviewsThread).toHaveBeenCalledTimes(2);
+    expect(text("reviews-thread")).not.toContain(MESSAGES.reviewsThreadFailed("en"));
+  });
+
+  it("a failed Open on GitHub is reported", async () => {
+    const api = fakeApi({ thread: THREAD });
+    api.reviewsOpenOnGithub.mockRejectedValueOnce(new Error("x"));
+    const { view } = await start(api);
+    await view.open(KEY);
+    [...document.querySelectorAll("button")]
+      .find((b) => b.textContent === MESSAGES.reviewsOpenGithub("en"))
+      ?.click();
+    await flush();
+    expect(text("reviews-notice")).toBe(MESSAGES.reviewsOpenGithubFailed("en"));
+  });
+
+  it("re-reads only the status every 30 s while visible, without touching list or thread", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = fakeApi({ thread: THREAD });
+      const { view } = await start(api);
+      await view.open(KEY);
+      document.getElementById("view-reviews")!.hidden = false;
+      const lists = api.reviewsList.mock.calls.length;
+      const threads = api.reviewsThread.mock.calls.length;
+      const statuses = api.reviewsStatus.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(REVIEWS_STATUS_POLL_MS);
+      expect(api.reviewsStatus.mock.calls.length).toBe(statuses + 1);
+      expect(api.reviewsList.mock.calls.length).toBe(lists);
+      expect(api.reviewsThread.mock.calls.length).toBe(threads);
+      document.getElementById("view-reviews")!.hidden = true;
+      await vi.advanceTimersByTimeAsync(REVIEWS_STATUS_POLL_MS);
+      expect(api.reviewsStatus.mock.calls.length).toBe(statuses + 1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

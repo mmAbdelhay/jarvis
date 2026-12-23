@@ -110,6 +110,10 @@ export type ReviewStatus = {
   repoErrors: Record<string, string>;
   /** When GitHub's rate limit lifts (epoch ms); null once a poll lists PRs again. */
   rateLimitedUntil: number | null;
+  /** When the poller last finished a tick whose gh status was ok (epoch ms); null before the first. */
+  lastOkAt: number | null;
+  /** The poll interval from the live config, so a page can tell a dead poller from a quiet one. */
+  intervalSeconds: number;
 };
 
 export type DeliveryOutcome = { sent: true } | { sent: false; wait: DeliveryWait };
@@ -208,6 +212,7 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
   let ghStatus: GhStatus | null = null;
   const repoErrors = new Map<string, string>();
   let rateLimitedUntil: number | null = null;
+  let lastOkAt: number | null = null;
   /** Known PRs, keyed by lowercased prKey (gh's casing is kept on the PR).
    *  Replaced by reference on every poll, never cleared and refilled, so a
    *  read that took a snapshot is never torn by the next tick. */
@@ -628,6 +633,7 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         return;
       case "prs": {
         rateLimitedUntil = null;
+        lastOkAt = deps.now();
         // Only repos that listed this tick lose their error; a failed repo
         // keeps its last known PRs (and so its links and queue).
         for (const repo of repoErrors.keys()) {
@@ -670,6 +676,8 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
       enabled: deps.config().enabled,
       repoErrors: Object.fromEntries(repoErrors),
       rateLimitedUntil,
+      lastOkAt,
+      intervalSeconds: deps.config().intervalSeconds,
     };
   }
 

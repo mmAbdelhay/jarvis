@@ -71,6 +71,8 @@ describe("reviews:* dispatch: routing", () => {
       repos: ["acme/web"],
       repoErrors: { "acme/web": "boom" },
       rateLimitedUntil: null,
+      lastOkAt: null,
+      intervalSeconds: 60,
     };
     const items = [{ pr: PULL, link: { kind: "none" }, queued: 1, delivered: 0 }];
     const table = createDispatchTable(

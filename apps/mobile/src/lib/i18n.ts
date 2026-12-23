@@ -2139,6 +2139,8 @@ export const STRINGS = {
   "inbox.files": { en: "{count} files", ar: "{count} ملفات" },
   "inbox.reviewDiff": { en: "Review diff ›", ar: "راجع التغييرات ›" },
   "inbox.hideDiff": { en: "Hide diff", ar: "إخفاء التغييرات" },
+  "inbox.diffFailed": { en: "Couldn't load the change.", ar: "تعذّر تحميل التغيير." },
+  "inbox.retry": { en: "Retry", ar: "أعد المحاولة" },
   "inbox.refusedGit": {
     en: "Refused: this edit touches the .git folder, so it can't be applied.",
     ar: "مرفوض: هذا التعديل يمس مجلد .git لذا لا يمكن تطبيقه.",

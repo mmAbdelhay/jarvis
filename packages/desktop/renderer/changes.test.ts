@@ -507,6 +507,8 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
       enabled: false,
       repoErrors: {},
       rateLimitedUntil: null,
+      lastOkAt: null,
+      intervalSeconds: 60,
       paused: [],
       repos: [],
     })),

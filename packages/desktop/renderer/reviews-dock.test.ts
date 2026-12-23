@@ -5,6 +5,7 @@
 // body lands as text (never markup — it is someone else's words), and that
 // the dock's and the chip's buttons reach the right reviews:* channel.
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MESSAGES } from "../src/messages.js";
 import type { ReviewListItem, ReviewThread } from "../src/review-service.js";
 import {
   createLinkChip,
@@ -139,6 +140,18 @@ describe("the reviews dock", () => {
 
     expect(fake.reviewsDeliverNow).toHaveBeenCalledWith("me/jarvis#18");
     expect(fake.reviewsThread).toHaveBeenCalledWith("me/jarvis#18");
+  });
+
+  it("a failed Deliver now says it failed", async () => {
+    const fake = api();
+    fake.reviewsDeliverNow.mockRejectedValueOnce(new Error("x"));
+    const dock = createReviewsDock({ api: fake });
+    document.body.append(dock.element);
+    dock.open();
+    await dock.setItem(item());
+    dock.element.querySelector<HTMLButtonElement>(".reviews-dock__deliver")?.click();
+    await settle();
+    expect(dock.element.textContent).toContain(MESSAGES.reviewsDockDeliverFailed("en"));
   });
 
   it("says why when Deliver now could not send", async () => {

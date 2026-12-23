@@ -7674,6 +7674,8 @@ export const MESSAGES = {
         ? "مرفوض: هذا التعديل يمس .git ولا يُطبَّق أبدًا."
         : "Refused: this change touches .git and is never applied.",
       loadingDiff: ar ? "جارٍ تحميل التعديل…" : "Loading the change…",
+      diffFailed: ar ? "تعذّر تحميل التعديل." : "Couldn't load the change.",
+      retry: ar ? "أعد المحاولة" : "Retry",
       openEditHint: ar
         ? "افتح «تعديل الـ diff» لمراجعة التغيير كاملًا."
         : "Open Edit diff to review the whole change.",
@@ -8626,10 +8628,33 @@ export const MESSAGES = {
   reviewsRoleMine: (language: "ar" | "en"): string => (language === "ar" ? "طلباتي" : "My PRs"),
   reviewsRoleRequested: (language: "ar" | "en"): string =>
     language === "ar" ? "طلبات المراجعة" : "Review requests",
-  reviewsListening: (login: string, time: string, language: "ar" | "en"): string =>
+  reviewsListeningAt: (login: string, time: string, language: "ar" | "en"): string =>
     language === "ar"
       ? `يستمع · gh ${login} · آخر فحص ${time}`
       : `listening · gh ${login} · checked ${time}`,
+  reviewsNotChecked: (language: "ar" | "en"): string =>
+    language === "ar" ? "لم يُفحص بعد" : "not checked yet",
+  reviewsStale: (time: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `لا فحص جديد منذ ${time}، قد تكون البيانات قديمة`
+      : `no new check since ${time}, data may be out of date`,
+  reviewsRefreshFailed: (time: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `تعذّر التحديث، البيانات من ${time}`
+      : `Couldn't refresh, showing data from ${time}`,
+  reviewsRetry: (language: "ar" | "en"): string => (language === "ar" ? "أعد المحاولة" : "Retry"),
+  reviewsThreadFailed: (language: "ar" | "en"): string =>
+    language === "ar" ? "تعذّر تحميل التعليقات." : "Couldn't load the comments.",
+  reviewsThreadGone: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لم يعد طلب الدمج هذا في القائمة، ربما دُمج أو أُغلق."
+      : "This pull request is no longer listed. It may have been merged or closed.",
+  reviewsOpenGithubFailed: (language: "ar" | "en"): string =>
+    language === "ar" ? "تعذّر فتح GitHub." : "Couldn't open GitHub.",
+  reviewsDockDeliverFailed: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "تعذّر إرسال التعليقات إلى الجلسة."
+      : "Couldn't send the comments to the session.",
   reviewsOff: (language: "ar" | "en"): string =>
     language === "ar" ? "المراجعات متوقفة من الإعدادات" : "Reviews are off in Settings",
   reviewsCheckNow: (language: "ar" | "en"): string =>

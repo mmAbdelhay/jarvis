@@ -79,6 +79,9 @@ const UNLINK = "__unlink";
 export const REVIEWS_VIEW_DEBOUNCE_MS = 150;
 /** GitHub's own limit on a comment body; longer is refused before IPC. */
 export const REVIEW_REPLY_MAX = 65_536;
+/** While the page is visible, `reviewsStatus` is re-read this often (the
+ *  listening line and the banners only), so a dead poller reads stale. */
+export const REVIEWS_STATUS_POLL_MS = 30_000;
 const L = PRIMARY_LANGUAGE;
 
 const $ = (id: string): HTMLElement => {
@@ -174,7 +177,12 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   let selected: string | undefined;
   let thread: ReviewThread | undefined;
   let paneLabels = new Map<string, string>();
+  /** When the renderer last loaded the list successfully (the banner's "data from"). */
   let checkedAt: number | undefined;
+  /** The last refresh failed: the data on screen is older than it looks. */
+  let refreshFailed = false;
+  /** Why the open PR has no thread: the read threw, or the PR is no longer there. */
+  let threadError: "failed" | "gone" | undefined;
   /** The review comment the composer answers, or top level. */
   let replyTo: { id: string; author: string } | undefined;
   /** PRs with a reply in flight; read on render so the guard survives a patch. */
@@ -190,6 +198,8 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   let listSeq = 0;
   /** Bumped by every thread load, apart from the list's, so neither cancels the other. */
   let threadSeq = 0;
+  /** Bumped by every status-only read; touches neither listSeq nor threadSeq. */
+  let statusSeq = 0;
   /** The PR the thread pane was last built for: the same PR is patched in
    *  place (reply box, scroll, picker survive), another is rebuilt. */
   let renderedPr: string | undefined;
@@ -234,6 +244,23 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     }, REVIEWS_VIEW_DEBOUNCE_MS);
   });
 
+  // R2: the poller's last good tick is only known by asking, so while the page
+  // is visible the status is re-read; only the listening line and banners redraw.
+  async function readStatusOnly(): Promise<void> {
+    if ($("view-reviews").hidden) return;
+    const seq = ++statusSeq;
+    try {
+      const next = await api.reviewsStatus();
+      if (seq !== statusSeq) return;
+      status = next;
+    } catch {
+      return;
+    }
+    renderStatus();
+    renderBanner();
+  }
+  setInterval(() => void readStatusOnly(), REVIEWS_STATUS_POLL_MS);
+
   /** Re-reads the Terminal panes the labels and the picker come from. */
   async function readPanes(): Promise<void> {
     const panes = await deps.panes().catch(() => undefined);
@@ -275,11 +302,29 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       if (panes !== undefined)
         paneLabels = new Map(panes.map((pane) => [pane.paneKey, pane.label]));
       checkedAt = now();
+      refreshFailed = false;
     } catch {
+      if (seq !== listSeq) return;
+      refreshFailed = true;
+      renderBanner();
       return;
+    }
+    // A PR that is gone from the list loses its selection.
+    if (
+      selected !== undefined &&
+      threadError === "gone" &&
+      !items.some((item) => keyOf(item) === selected)
+    ) {
+      selected = undefined;
+      thread = undefined;
+      threadError = undefined;
+      replyTo = undefined;
+      picking = false;
+      renderThread();
     }
     renderBadge();
     renderStatus();
+    renderBanner();
     renderList();
     if (selected !== undefined && (changed === null || changed === selected)) {
       await loadThread(selected);
@@ -292,9 +337,12 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       const next = await api.reviewsThread(prKey);
       if (selected !== prKey || seq !== threadSeq) return;
       thread = next;
+      // No thread for a PR the page lists (or listed): it was merged or closed.
+      threadError = next === undefined ? "gone" : undefined;
     } catch {
       if (selected !== prKey || seq !== threadSeq) return;
       thread = undefined;
+      threadError = "failed";
     }
     renderThread();
   }
@@ -304,6 +352,8 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       replyTo = undefined;
       picking = false;
       notice = undefined;
+      thread = undefined;
+      threadError = undefined;
     }
     selected = prKey;
     renderList();
@@ -338,8 +388,20 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     setup.hidden = ok && !off;
     board.hidden = off || !(ok || keepBoard);
     if (ok && !off) {
-      setText(listening, MESSAGES.reviewsListening(gh.login, hhmm(checkedAt ?? now()), L));
+      const lastOkAt = status?.lastOkAt ?? null;
+      const interval = status?.intervalSeconds ?? 60;
+      const stale = lastOkAt !== null && now() - lastOkAt > 3 * interval * 1000;
+      listening.classList.toggle("reviews-listening--stale", stale);
+      setText(
+        listening,
+        lastOkAt === null
+          ? MESSAGES.reviewsNotChecked(L)
+          : stale
+            ? MESSAGES.reviewsStale(hhmm(lastOkAt), L)
+            : MESSAGES.reviewsListeningAt(gh.login, hhmm(lastOkAt), L),
+      );
     } else {
+      listening.classList.remove("reviews-listening--stale");
       listening.textContent = "";
       if (off) renderOff(setup);
       else renderSetup(setup, gh);
@@ -354,6 +416,21 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     }
     for (const [repo, message] of entries)
       errors.append(el("div", undefined, `${repo}: ${message}`));
+  }
+
+  function renderBanner(): void {
+    const banner = $("reviews-banner");
+    banner.replaceChildren();
+    banner.hidden = !refreshFailed;
+    if (!refreshFailed) return;
+    banner.append(
+      el(
+        "span",
+        undefined,
+        MESSAGES.reviewsRefreshFailed(checkedAt === undefined ? "—" : hhmm(checkedAt), L),
+      ),
+      button(MESSAGES.reviewsRetry(L), "reviews-btn reviews-btn--small", () => void refresh(null)),
+    );
   }
 
   function renderOff(setup: HTMLElement): void {
@@ -851,9 +928,36 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     const pane = $("reviews-thread");
     // A half-typed reply survives re-renders through `drafts`, keyed by PR;
     // for the PR already on screen the form node itself is kept too.
-    if (selected === undefined || thread === undefined) {
+    if (selected === undefined) {
       renderedPr = undefined;
       pane.replaceChildren(el("div", "reviews-empty", MESSAGES.reviewsPickPr(L)));
+      return;
+    }
+    if (thread === undefined) {
+      renderedPr = undefined;
+      if (threadError === undefined) {
+        pane.replaceChildren();
+        return;
+      }
+      const failed = threadError === "failed";
+      const box = el(
+        "div",
+        "reviews-empty reviews-thread-error",
+        failed ? MESSAGES.reviewsThreadFailed(L) : MESSAGES.reviewsThreadGone(L),
+      );
+      box.setAttribute("role", "alert");
+      if (failed) {
+        const prKey = selected;
+        box.append(
+          " ",
+          button(
+            MESSAGES.reviewsRetry(L),
+            "reviews-btn reviews-btn--small",
+            () => void loadThread(prKey),
+          ),
+        );
+      }
+      pane.replaceChildren(box);
       return;
     }
     const prKey = selected;
@@ -883,7 +987,9 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
         void deliver(() => api.reviewsPostSummary(prKey), true);
       }),
       button(MESSAGES.reviewsOpenGithub(L), "reviews-btn", () => {
-        void api.reviewsOpenOnGithub(prKey).catch(() => undefined);
+        void api
+          .reviewsOpenOnGithub(prKey)
+          .catch(() => showNotice(MESSAGES.reviewsOpenGithubFailed(L), true));
       }),
     );
 
@@ -932,6 +1038,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   }
 
   renderThread();
+  renderBanner();
   return { refresh: () => refresh(null), open };
 }
 

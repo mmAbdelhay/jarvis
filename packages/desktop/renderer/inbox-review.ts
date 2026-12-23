@@ -90,7 +90,7 @@ export type Review = {
 };
 
 export function createReview(api: ReviewApi, hooks: ReviewHooks): Review {
-  const bodies = new Map<string, { key: string; body: WorkBody | undefined }>();
+  const bodies = new Map<string, { key: string; body: WorkBody | undefined; failed?: true }>();
   const fetching = new Set<string>();
   /** Cards whose diff is open for editing, with the reviewer's current text. */
   const editing = new Map<string, string>();
@@ -107,7 +107,7 @@ export function createReview(api: ReviewApi, hooks: ReviewHooks): Review {
       api
         .workBody({ id: card.id })
         .then((body) => bodies.set(card.id, { key, body }))
-        .catch(() => bodies.set(card.id, { key, body: undefined }))
+        .catch(() => bodies.set(card.id, { key, body: undefined, failed: true }))
         .finally(() => {
           fetching.delete(`${card.id}\n${key}`);
           hooks.changed();
@@ -127,6 +127,7 @@ export function createReview(api: ReviewApi, hooks: ReviewHooks): Review {
     render(card) {
       const t = T();
       const body = bodyOf(card);
+      const failed = bodies.get(card.id)?.failed === true && body === undefined;
       const original = body?.diff;
       const draft = editing.get(card.id);
       const isEditing = draft !== undefined;
@@ -191,7 +192,26 @@ export function createReview(api: ReviewApi, hooks: ReviewHooks): Review {
         main.append(banner);
       }
       if (original === undefined) {
-        main.append(el("div", "inbox-hint", t.loadingDiff));
+        if (failed) {
+          const row = el("div", "inbox-hint inbox-hint--failed");
+          row.setAttribute("role", "alert");
+          row.append(
+            el("span", undefined, `${t.diffFailed} `),
+            btn(
+              t.retry,
+              () => {
+                bodies.delete(card.id);
+                hooks.changed();
+              },
+              "people-btn inbox-retry",
+            ),
+          );
+          const retry = row.querySelector("button");
+          if (retry !== null) retry.dataset["k"] = "retry-diff";
+          main.append(row);
+        } else if ([...fetching].some((k) => k.startsWith(`${card.id}\n`))) {
+          main.append(el("div", "inbox-hint", t.loadingDiff));
+        }
       } else if (isEditing) {
         const view = renderWorkDiff(draft, { editable: true });
         const area = view.element.querySelector("textarea");
