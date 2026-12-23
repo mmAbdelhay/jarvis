@@ -291,6 +291,16 @@ const TO_WORD: Record<Lang, Record<string, string>> = {
   },
 };
 
+/** Does `title` name exactly this PR ref (not `owner/repo#71` for `#7`, nor `x-owner/repo#7`)? */
+function namesPr(title: string, pr: string): boolean {
+  for (let at = title.indexOf(pr); at !== -1; at = title.indexOf(pr, at + 1)) {
+    const before = title[at - 1] ?? " ";
+    const after = title[at + pr.length] ?? " ";
+    if (!/[\w./#-]/.test(before) && !/[\w-]/.test(after)) return true;
+  }
+  return false;
+}
+
 const plural = (n: number, one: string, many: string): string => (n === 1 ? one : many);
 
 function line(m: RoomMarker, lang: Lang): string {
@@ -299,7 +309,7 @@ function line(m: RoomMarker, lang: Lang): string {
     case "open": {
       const head = en ? "🛠 Fix room opened: " : "🛠 فُتحت غرفة إصلاح: ";
       // The title usually names the PR already ("Fix · owner/repo#7"): say it once.
-      const pr = oneLine(m.title).includes(m.pr) ? "" : ` · ${m.pr}`;
+      const pr = namesPr(oneLine(m.title), m.pr) ? "" : ` · ${m.pr}`;
       const tail = en ? `${pr} (host @${m.host})` : `${pr} (المضيف @${m.host})`;
       const room = READABLE_MAX - head.length - tail.length;
       return `${head}${fit(oneLine(m.title), Math.max(1, room))}${tail}`;

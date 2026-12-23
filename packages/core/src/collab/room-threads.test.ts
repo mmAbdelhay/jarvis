@@ -111,6 +111,21 @@ describe("fix-room markers", () => {
     expect(parseRoomMarker(formatRoomMarker(m, "en"))).toEqual(m);
   });
 
+  it("only a whole PR ref in the title hides the ref (not #71 for #7)", () => {
+    const m: RoomMarker = {
+      kind: "open",
+      team: TEAM,
+      room: "a".repeat(32),
+      host: "you",
+      pr: "acme/api#7",
+      members: ["gaber"],
+      title: "Fix · acme/api#71",
+    };
+    expect(formatRoomMarker(m, "en").split("\n")[0]).toBe(
+      "🛠 Fix room opened: Fix · acme/api#71 · acme/api#7 (host @you)",
+    );
+  });
+
   it("names push-held's marker line without a readable-only match", () => {
     const text = formatRoomMarker({ kind: "push-held", team: TEAM, id: ID }, "en");
     expect(text.split("\n")[1]).toMatch(/^jarvis-room-push-held:/);

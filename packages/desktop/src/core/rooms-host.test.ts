@@ -910,6 +910,24 @@ describe("rooms host", () => {
       await expect(host.closeFixRoom(team, roomId)).rejects.toThrow(); // not the stored room id
       const row = store.fixRoom(team);
       if (row) store.putFixRoom({ ...row, roomId });
+      // Structured waits only: a title that looks like one counts for nothing.
+      await api.addTask(url(), fixToken, roomId, "first");
+      await api.addTask(url(), fixToken, roomId, "tidy | waits for: #1");
+      expect(await host.fixTaskWaits(team, roomId)).toEqual([]);
+      await api.call(url(), fixToken, "update_task", {
+        room: roomId,
+        task: 2,
+        action: "edit",
+        waits_for: [1],
+      });
+      expect(await host.fixTaskWaits(team, roomId)).toEqual([1]);
+      await api.call(url(), fixToken, "update_task", {
+        room: roomId,
+        task: 2,
+        action: "edit",
+        waits_for: [],
+      });
+      expect(await host.fixTaskWaits(team, roomId)).toEqual([]);
       await host.closeFixRoom(team, roomId);
       await expect(host.closeFixRoom("j-000000000000", roomId)).rejects.toThrow();
       await expect(host.closeFixRoom(team, "nope")).rejects.toThrow();

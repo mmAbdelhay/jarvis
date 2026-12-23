@@ -82,6 +82,9 @@ export type RoomsState = {
   /** The laptop's own (localized) reason for a failed post, cleaned. */
   postDetail?: string;
   error?: MessageKey;
+  /** A closed fix room's kept copy: when it was taken, or that none was kept. */
+  historyAsOf?: number;
+  historyNotKept?: boolean;
 };
 
 export type RoomsStore = {
@@ -224,10 +227,17 @@ export function parseRoomsUpdate(v: unknown): ProjectRooms[] | undefined {
   return out;
 }
 
-export function parseMessagesResult(
-  v: unknown,
-):
-  | { messages: RoomMessage[]; people: RoomPerson[]; stale: boolean; status: RoomStatus }
+export function parseMessagesResult(v: unknown):
+  | {
+      messages: RoomMessage[];
+      people: RoomPerson[];
+      stale: boolean;
+      status: RoomStatus;
+      /** A closed fix room read from the laptop's kept copy: when it was taken (ms). */
+      asOf?: number;
+      /** Nothing was kept for this closed fix room. */
+      notKept?: true;
+    }
   | undefined {
   if (!isRecord(v) || !Array.isArray(v.messages) || typeof v.stale !== "boolean") return undefined;
   if (typeof v.status !== "string" || !STATUSES.has(v.status)) return undefined;
@@ -241,7 +251,14 @@ export function parseMessagesResult(
     }
     messages.push({ seq: m.seq, from: cleanLine(m.from, 40), text: cleanBody(m.text), at: m.at });
   }
-  return { messages, people, stale: v.stale, status: v.status as RoomStatus };
+  return {
+    messages,
+    people,
+    stale: v.stale,
+    status: v.status as RoomStatus,
+    ...(typeof v.asOf === "number" && v.asOf > 0 ? { asOf: v.asOf } : {}),
+    ...(v.notKept === true ? { notKept: true as const } : {}),
+  };
 }
 
 export function parseTasksResult(
@@ -405,6 +422,8 @@ export function createRoomsStore(deps: {
       people: mergePeople(parsed.people),
       stale: parsed.stale,
       status: parsed.status,
+      historyAsOf: parsed.asOf,
+      historyNotKept: parsed.notKept === true,
     });
   }
 
@@ -460,6 +479,8 @@ export function createRoomsStore(deps: {
         people: [],
         stale: false,
         status: "ready",
+        historyAsOf: undefined,
+        historyNotKept: false,
         postError: undefined,
         postDetail: undefined,
         error: undefined,

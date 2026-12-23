@@ -7,8 +7,8 @@
 // comes from the stored row, never from the caller.
 import type { CollabStore } from "@jarvis/platform";
 import type { FixPush, PushRequest } from "./fix-push.js";
-import { readHistory } from "./fix-history.js";
-import { type FixRoomsService, parseBoard, reasonsOf } from "./fix-rooms.js";
+import { type FixHistory, historyJson, mergeMessages, readHistory } from "./fix-history.js";
+import type { FixRoomsService } from "./fix-rooms.js";
 import type { FixSessions } from "./fix-sessions.js";
 import { checkPostText, type RoomsApi, type RoomTask } from "./rooms-api.js";
 import { memberName } from "./rooms-host.js";
@@ -38,11 +38,13 @@ export type FixRoomApi = {
 };
 
 export type FixRoomApiDeps = {
-  store: Pick<CollabStore, "fixRoom" | "contacts">;
+  store: Pick<CollabStore, "fixRoom" | "putFixRoom" | "contacts">;
   rooms: Pick<
     FixRoomsService,
-    "openOptions" | "open" | "setMembers" | "join" | "decline" | "fixEndpoint"
+    "openOptions" | "open" | "setMembers" | "join" | "decline" | "fixEndpoint" | "reasons"
   >;
+  /** Milliseconds, for when a kept copy was taken (default `Date.now`). */
+  now?: () => number;
   sessions: Pick<FixSessions, "options" | "connect" | "disconnect">;
   push: Pick<FixPush, "pending" | "decide">;
   api: Pick<RoomsApi, "read" | "tasks" | "post">;
@@ -87,18 +89,33 @@ export function createFixRoomApi(deps: FixRoomApiDeps): FixRoomApi {
     return { roomId: room.roomId };
   }
 
-  /** A member's kept copy of a room the host closed (their access is gone; the history stays). */
-  function keptHistory(team: string): ReturnType<typeof readHistory> {
+  const now = deps.now ?? Date.now;
+
+  /** A member's kept copy of a room the host closed (their access is gone; the copy stays). */
+  function keptHistory(team: string): { history: FixHistory | undefined } | undefined {
     const room = store.fixRoom(team);
     if (room === undefined || room.hosted || room.state !== "closed") return undefined;
-    return readHistory(room.tasks) ?? { tasks: [], messages: [] };
+    return { history: readHistory(room.tasks) };
   }
 
-  /** The tasks, each marked `human` when some task waited for it: a decision, not a finding. */
-  function marked(team: string, tasks: RoomTask[]): RoomTask[] {
+  /** While joined, every good read refreshes the member's copy (the newest messages, the board). */
+  function keep(team: string, change: (h: FixHistory) => FixHistory): void {
     const room = store.fixRoom(team);
-    const known = room?.hosted === true ? parseBoard(room.tasks).reasons : [];
-    const reasons = reasonsOf(known, tasks);
+    if (room === undefined || room.hosted || room.state !== "joined") return;
+    const before = readHistory(room.tasks) ?? { tasks: [], messages: [], savedAt: 0 };
+    const after = change(before);
+    const same =
+      JSON.stringify([before.tasks, before.messages]) ===
+      JSON.stringify([after.tasks, after.messages]);
+    if (same) return;
+    store.putFixRoom({ ...room, tasks: historyJson({ ...after, savedAt: now() }) });
+  }
+
+  /** The tasks, each marked `human` when some task waits for it (the board's structured waits,
+   *  read now; host only): a decision, not a finding. */
+  async function marked(team: string, tasks: RoomTask[]): Promise<RoomTask[]> {
+    if (store.fixRoom(team)?.hosted !== true) return tasks;
+    const reasons = new Set(await deps.rooms.reasons(team));
     return tasks.map((t) => (reasons.has(t.number) ? { ...t, human: true as const } : t));
   }
 
@@ -118,12 +135,14 @@ export function createFixRoomApi(deps: FixRoomApiDeps): FixRoomApi {
       const { roomId } = roomOf(team);
       const kept = keptHistory(team);
       if (kept !== undefined) {
-        const messages = kept.messages.filter((m) => m.seq > (since ?? 0));
+        const h = kept.history;
+        const messages = (h?.messages ?? []).filter((m) => m.seq > (since ?? 0));
         return {
           messages,
           people: people(messages.map((m) => m.from)),
           stale: false,
           status: "ready",
+          ...(h === undefined ? { notKept: true as const } : { asOf: h.savedAt }),
         };
       }
       const ep = await deps.rooms.fixEndpoint(team, "view");
@@ -131,6 +150,7 @@ export function createFixRoomApi(deps: FixRoomApiDeps): FixRoomApi {
         return { messages: [], people: [], stale: true, status: noEndpoint(team) };
       const out = await api.read(ep.url, ep.bearer, roomId, since ?? 0);
       if (out.kind === "ok") {
+        keep(team, (h) => ({ ...h, messages: mergeMessages(h.messages, out.value) }));
         return {
           messages: out.value,
           people: people(out.value.map((m) => m.from)),
@@ -150,18 +170,23 @@ export function createFixRoomApi(deps: FixRoomApiDeps): FixRoomApi {
       const { roomId } = roomOf(team);
       const kept = keptHistory(team);
       if (kept !== undefined) {
+        const list = kept.history?.tasks ?? [];
         return {
-          tasks: marked(team, kept.tasks),
-          people: people(kept.tasks.flatMap((t) => [t.holder, t.createdBy])),
+          tasks: list,
+          people: people(list.flatMap((t) => [t.holder, t.createdBy])),
           stale: false,
           status: "ready",
+          ...(kept.history === undefined
+            ? { notKept: true as const }
+            : { asOf: kept.history.savedAt }),
         };
       }
       const ep = await deps.rooms.fixEndpoint(team, "view");
       if (ep === undefined) return { tasks: [], people: [], stale: true, status: noEndpoint(team) };
       const out = await api.tasks(ep.url, ep.bearer, roomId, { includeConfirmed: true });
       if (out.kind === "ok") {
-        const tasks: RoomTask[] = marked(team, out.value);
+        keep(team, (h) => ({ ...h, tasks: out.value }));
+        const tasks: RoomTask[] = await marked(team, out.value);
         return {
           tasks,
           people: people(tasks.flatMap((t) => [t.holder, t.createdBy])),

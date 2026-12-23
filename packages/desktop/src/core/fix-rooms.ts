@@ -24,7 +24,6 @@ import {
 } from "@jarvis/core";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { CollabStore, FixRoomRow, FixSessionRow } from "@jarvis/platform";
-import { historyJson } from "./fix-history.js";
 import { ROOM_TITLE_MAX, type RoomsApi, type RoomTask } from "./rooms-api.js";
 import type { FixReply } from "./collab-peer.js";
 import { fixTeamName, memberName, type RoomsHost } from "./rooms-host.js";
@@ -162,6 +161,9 @@ export type FixRoomsService = {
     hostLogin: string,
     bearer: string | undefined,
   ): { token: string } | { refuse: true } | undefined;
+  /** Host: the tasks others wait for (human decisions, not findings), from the board's structured
+   *  waits; [] for a room that is not ours or when they cannot be read. Never rejects. */
+  reasons(team: string): Promise<number[]>;
   /** Host: reads the room's tasks and posts what changed since the last pump (a failed read
    *  posts nothing). Never rejects. */
   pump(team: string): Promise<void>;
@@ -177,6 +179,7 @@ export type FixRoomsDeps = {
     | "fixUser"
     | "setFixMembers"
     | "closeFixRoom"
+    | "fixTaskWaits"
     | "dropFixTeam"
     | "onFixRevoked"
     | "fixViewer"
@@ -258,16 +261,10 @@ export type DiffContext = {
   doneSent?: boolean;
   /** Tasks that already raised a `human` marker. */
   humans?: ReadonlySet<number>;
-  /** Tasks some other task waited for: a human decision, not a finding (never counted). */
+  /** Tasks some other task waits for now (the board's structured waits): human decisions, not
+   *  findings, so never counted. Recomputed on every read, never remembered. */
   reasons?: ReadonlySet<number>;
 };
-
-/** Every task number a task of `next` waits for, added to `known`: the reasons a human is asked. */
-export function reasonsOf(known: Iterable<number>, next: readonly RoomTask[]): Set<number> {
-  const out = new Set(known);
-  for (const t of next) for (const n of t.waitsFor ?? []) out.add(n);
-  return out;
-}
 
 /** A room member's name as the thread shows it: our own agents (`host.fx-*`) are the host's
  *  agent, `host.user` is the host; anything that is not a member name is "someone". */
@@ -289,7 +286,7 @@ function planTasks(
   const old = new Map(prev.map((t) => [t.n, t]));
   const merged = new Map(old);
   for (const t of next) merged.set(t.number, { n: t.number, status: t.status, blocked: t.blocked });
-  const reasons = reasonsOf(ctx.reasons ?? [], next);
+  const reasons = ctx.reasons ?? new Set<number>();
   const findings = [...merged.values()].filter((t) => !reasons.has(t.n));
   const total = findings.length;
   const confirmed = findings.filter((t) => t.status === "confirmed").length;
@@ -388,12 +385,12 @@ export function diffTasks(
   return planTasks(prev, next, ctx).map((s) => s.marker);
 }
 
-type StoredBoard = { t: TaskSnap[]; humans: number[]; reasons: number[]; done: boolean };
+type StoredBoard = { t: TaskSnap[]; humans: number[]; done: boolean };
 
-/** `FixRoomRow.tasks`: `{ t: snapshot, humans: [task numbers], reasons: [task numbers], done }`
- *  (a bare snapshot array is read too). */
+/** `FixRoomRow.tasks`: `{ t: snapshot, humans: [task numbers], done }` (a bare snapshot array is
+ *  read too). */
 export function parseBoard(json: string): StoredBoard {
-  const empty: StoredBoard = { t: [], humans: [], reasons: [], done: false };
+  const empty: StoredBoard = { t: [], humans: [], done: false };
   try {
     const v = JSON.parse(json) as unknown;
     const list = Array.isArray(v) ? v : (v as { t?: unknown } | null)?.t;
@@ -407,10 +404,11 @@ export function parseBoard(json: string): StoredBoard {
         ["open", "claimed", "done", "confirmed"].includes((x as TaskSnap).status),
     );
     if (Array.isArray(v)) return { ...empty, t };
-    const o = v as { humans?: unknown; reasons?: unknown; done?: unknown };
-    const ints = (x: unknown): number[] =>
-      Array.isArray(x) ? (x.filter(Number.isSafeInteger) as number[]) : [];
-    return { t, humans: ints(o.humans), reasons: ints(o.reasons), done: o.done === true };
+    const o = v as { humans?: unknown; done?: unknown };
+    const humans = Array.isArray(o.humans)
+      ? (o.humans.filter(Number.isSafeInteger) as number[])
+      : [];
+    return { t, humans, done: o.done === true };
   } catch {
     return empty;
   }
@@ -485,29 +483,12 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
     if (!used) await deps.member.closeProxy(host).catch(() => undefined);
   }
 
-  /** The member's copy of a room's findings and messages (a `tasks` column value; "" when none). */
-  async function keepHistory(room: FixRoomRow): Promise<string> {
-    try {
-      const ep = await fixEndpoint(room.team, "view");
-      if (ep === undefined || deps.api.read === undefined) return "";
-      const [msgs, tasks] = await Promise.all([
-        deps.api.read(ep.url, ep.bearer, room.roomId, 0),
-        deps.api.tasks(ep.url, ep.bearer, room.roomId, { includeConfirmed: true }),
-      ]);
-      if (msgs.kind !== "ok" || tasks.kind !== "ok") return "";
-      return historyJson({ tasks: tasks.value, messages: msgs.value });
-    } catch (e) {
-      log(`fix rooms: history: ${e instanceof Error ? e.message : "error"}`);
-      return "";
-    }
-  }
-
   /** Our access to a member-side room is gone: the join row, every local session, the proxy. The
    *  room row and the thread markers stay, so what was read stays readable. */
   async function revoke(room: FixRoomRow, state: "denied" | "closed"): Promise<void> {
-    // A closed room stays readable: keep what we can still read now, before the access goes.
-    const history = state === "closed" && room.state === "joined" ? await keepHistory(room) : "";
-    store.putFixRoom({ ...room, state, ...(history === "" ? {} : { tasks: history }) });
+    // The member's rolling copy (fix-room-api keeps it while joined) stays in the row: nothing is
+    // read through the tunnel once the room is closed.
+    store.putFixRoom({ ...room, state });
     store.deleteFixRoomJoin(room.team);
     try {
       await deps.sessions?.disconnectAll(room.team);
@@ -656,6 +637,18 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
     const me = normalizeLogin(deps.self() as string);
     const thread = m.thread as string;
     const notify = ROOM_MARKER_NOTIFY[k.kind];
+    if (k.kind === "closed" && room !== undefined && !own && !room.hosted) {
+      // The host's signed word that the room is over: stop reading through the tunnel and keep
+      // the rolling copy as the history (composer gone, view shows "as of").
+      if (room.state === "joined" || room.state === "offered") {
+        needsUpdate.delete(room.team);
+        pending.get(room.team)?.settle({ ok: false, reason: "closed" });
+        revoke(room, "closed").catch((e: unknown) => {
+          log(`fix rooms: revoke: ${e instanceof Error ? e.message : "error"}`);
+        });
+      }
+      return { handled: true, quiet: true };
+    }
     if (k.kind === "task" || k.kind === "push-held" || k.kind === "closed") {
       if (k.kind === "task" && room !== undefined && !own && !room.hosted) {
         store.putFixRoom({ ...room, confirmed: k.confirmed, total: k.total });
@@ -872,16 +865,30 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
     windows.set(team, { timer, waiting: false });
   }
 
+  /** Rooms whose PR just merged or closed: one last pump still runs for them. */
+  const finalPumps = new Set<string>();
+  const pumpable = (room: FixRoomRow | undefined): room is FixRoomRow =>
+    room !== undefined &&
+    (room.state === "open" || (room.state === "closed" && finalPumps.has(room.team)));
+
   async function pumpOnce(team: string): Promise<void> {
     const room = hostedRoom(team);
-    if (room === undefined || room.state !== "open") return;
+    if (!pumpable(room)) return;
     const ep = await fixEndpoint(team, "view");
     if (ep === undefined) return;
     const read = await deps.api.tasks(ep.url, ep.bearer, room.roomId, { includeConfirmed: true });
     // A failed read is nothing: the next post or poll tries again.
     if (read.kind !== "ok") return;
+    // The board's structured waits, read fresh each time (a failure is a failed read).
+    let reasons: Set<number>;
+    try {
+      reasons = new Set(await rooms.fixTaskWaits(team, room.roomId));
+    } catch (e) {
+      log(`fix rooms: waits: ${e instanceof Error ? e.message : "error"}`);
+      return;
+    }
     const fresh = hostedRoom(team);
-    if (fresh === undefined || fresh.state !== "open") return;
+    if (!pumpable(fresh)) return;
     const board = parseBoard(fresh.tasks);
     const prev = board.t;
     const merged = new Set([...prev.map((t) => t.n), ...read.value.map((t) => t.number)]);
@@ -898,7 +905,7 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       hostLogin,
       doneSent: board.done,
       humans: meta.humans,
-      reasons: new Set(board.reasons),
+      reasons,
     });
     const snap = new Map(prev.map((t) => [t.n, t]));
     let failed = false;
@@ -950,7 +957,6 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       retries.delete(team);
     }
     const list = [...snap.values()].sort((a, b) => a.n - b.n);
-    const reasons = reasonsOf(board.reasons, read.value);
     const findings = [...merged].filter((n) => !reasons.has(n));
     const total = findings.length;
     const confirmed = findings.filter((n) => {
@@ -961,7 +967,6 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
     const tasks = JSON.stringify({
       t: list,
       humans: [...meta.humans].sort((a, b) => a - b),
-      reasons: [...reasons].sort((a, b) => a - b),
       done: meta.doneSent,
     });
     // Nothing changed (most polls): no write and no push.
@@ -1192,6 +1197,16 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       };
     },
 
+    async reasons(team) {
+      const room = hostedRoom(team);
+      if (room === undefined) return [];
+      try {
+        return await rooms.fixTaskWaits(team, room.roomId);
+      } catch {
+        return [];
+      }
+    },
+
     onPrStatus(conv, root, status) {
       if (status !== "merged" && status !== "closed") return;
       const room = store.fixRoomFor(conv, root);
@@ -1200,6 +1215,14 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       store.putFixRoom({ ...room, state: "closed" });
       deps.push?.({ conv });
       void (async () => {
+        // One last read first, so the stored counts and the last markers show the final board
+        // (partyline still serves reads on the closed room).
+        finalPumps.add(room.team);
+        try {
+          await pump(room.team);
+        } catch (e) {
+          log(`fix rooms: final pump: ${e instanceof Error ? e.message : "error"}`);
+        }
         try {
           await rooms.closeFixRoom(room.team, room.roomId);
         } catch (e) {

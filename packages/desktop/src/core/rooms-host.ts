@@ -32,6 +32,8 @@ export type PartylineLike = {
   onPost?(listener: (team: string, roomId: string, seq: number) => void): () => void;
   /** Optional so an older bundle still loads: then a room cannot be closed from here. */
   closeRoom?(team: string, roomId: string): Promise<{ alreadyClosed: boolean }>;
+  /** Optional so an older bundle still loads: then the waits cannot be read. */
+  taskWaits?(team: string, roomId: string): Promise<{ number: number; waitsFor: number[] }[]>;
   close(): Promise<void>;
 };
 
@@ -165,6 +167,9 @@ export type RoomsHost = {
   hasPostEvents(): boolean;
   /** Closes a room of a fix team on the server. */
   closeFixRoom(team: string, roomId: string): Promise<void>;
+  /** The task numbers some other task of the room waits for, from the board's structured waits
+   *  (never from task text), confirmed tasks' waits included. Host only. */
+  fixTaskWaits(team: string, roomId: string): Promise<number[]>;
   /** Takes a fix team back entirely (a failed open): closes `roomId` (or the stored row's) on the
    *  server, removes every member of the team there and in the store, deletes the fix room's
    *  rows. Fires no event. */
@@ -874,6 +879,16 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
       const pl = await start();
       if (pl.closeRoom === undefined) throw new Error("rooms: this bundle cannot close a room");
       await pl.closeRoom(team, roomId);
+    },
+
+    async fixTaskWaits(team, roomId) {
+      const room = deps.store.fixRooms().find((r) => r.hosted && r.team === team);
+      if (room === undefined || room.roomId !== roomId) throw new Error("rooms: no such fix room");
+      const pl = await start();
+      if (pl.taskWaits === undefined) throw new Error("rooms: this bundle cannot list waits");
+      const out = new Set<number>();
+      for (const t of await pl.taskWaits(team, roomId)) for (const n of t.waitsFor) out.add(n);
+      return [...out].sort((a, b) => a - b);
     },
 
     async dropFixTeam(team, roomId) {

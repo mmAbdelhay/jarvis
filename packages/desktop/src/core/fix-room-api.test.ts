@@ -19,6 +19,7 @@ function harness(over: { room?: boolean; endpoint?: boolean } = {}) {
     store: {
       fixRoom: (team: string) =>
         over.room === false || team !== TEAM ? undefined : ({ team, roomId: ROOM_ID } as never),
+      putFixRoom: vi.fn(),
       contacts: () => [{ login: "sara", displayLogin: "Sara" }] as never,
     },
     rooms: {
@@ -119,16 +120,16 @@ describe("fix room api", () => {
       roomId: ROOM_ID,
       hosted: false,
       state: "closed",
-      tasks: JSON.stringify({ history }),
+      tasks: JSON.stringify({ history: { ...history, savedAt: 4242 } }),
     });
     const msgs = await h.api.messages({ team: TEAM, since: 1 });
-    expect(msgs).toMatchObject({ stale: false, status: "ready" });
+    expect(msgs).toMatchObject({ stale: false, status: "ready", asOf: 4242 });
     expect(msgs.messages.map((m) => m.text)).toEqual(["second"]);
     const tasks = await h.api.tasks({ team: TEAM });
     expect(tasks).toMatchObject({ stale: false, status: "ready" });
     expect(tasks.tasks.map((t) => t.status)).toEqual(["confirmed"]);
     expect(h.fixEndpoint).not.toHaveBeenCalled();
-    // A closed room with nothing kept is empty, not offline.
+    // A closed room with nothing kept says so: not "no messages", not offline.
     (h.deps.store as { fixRoom: unknown }).fixRoom = () => ({
       roomId: ROOM_ID,
       hosted: false,
@@ -140,11 +141,50 @@ describe("fix room api", () => {
       people: [],
       stale: false,
       status: "ready",
+      notKept: true,
     });
+    expect(await h.api.messages({ team: TEAM })).toMatchObject({ notKept: true, messages: [] });
+  });
+
+  it("while joined, each good read refreshes the member's copy: the newest 200 messages", async () => {
+    const h = harness();
+    let row = { roomId: ROOM_ID, hosted: false, state: "joined", tasks: "[]" };
+    (h.deps.store as { fixRoom: unknown }).fixRoom = () => row;
+    (h.deps.store as { putFixRoom: unknown }).putFixRoom = (r: typeof row) => {
+      row = r;
+    };
+    const api = createFixRoomApi({ ...h.deps, now: () => 99 });
+    const many = (from: number, to: number) =>
+      Array.from({ length: to - from + 1 }, (_, i) => ({
+        seq: from + i,
+        from: "sara-user",
+        text: `m${from + i}`,
+        at: 1,
+      }));
+    h.read.mockResolvedValueOnce({ kind: "ok", value: many(1, 150) } as never);
+    await api.messages({ team: TEAM });
+    h.read.mockResolvedValueOnce({ kind: "ok", value: many(151, 260) } as never);
+    await api.messages({ team: TEAM, since: 150 });
+    const kept = JSON.parse(row.tasks).history;
+    expect(kept.savedAt).toBe(99);
+    expect(kept.messages).toHaveLength(200);
+    expect(kept.messages[0].seq).toBe(61);
+    expect(kept.messages.at(-1).seq).toBe(260);
+    // A failed read changes nothing.
+    h.read.mockResolvedValueOnce({ kind: "unreachable" } as never);
+    await api.messages({ team: TEAM });
+    expect(JSON.parse(row.tasks).history.messages).toHaveLength(200);
   });
 
   it("marks the tasks others waited for as human decisions", async () => {
     const h = harness();
+    (h.deps.rooms as { reasons: unknown }).reasons = async () => [1];
+    (h.deps.store as { fixRoom: unknown }).fixRoom = () => ({
+      roomId: ROOM_ID,
+      hosted: true,
+      state: "open",
+      tasks: "[]",
+    });
     h.tasks.mockResolvedValueOnce({
       kind: "ok",
       value: [
@@ -163,7 +203,6 @@ describe("fix room api", () => {
           priority: "normal",
           title: "fix",
           createdBy: "x",
-          waitsFor: [1],
         },
       ],
     } as never);
@@ -209,6 +248,7 @@ describe("payload rule", () => {
       ...({
         store: {
           fixRoom: () => ({ roomId: ROOM_ID }) as never,
+          putFixRoom: () => undefined,
           contacts: () => [],
         },
         rooms: { fixEndpoint: async () => ({ url: SENTINELS[4], bearer: SENTINELS[0] }) } as never,

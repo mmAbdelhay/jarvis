@@ -14,7 +14,7 @@ import {
   type FixRoomAlert,
   type FixRoomsService,
 } from "./fix-rooms.js";
-import { readHistory } from "./fix-history.js";
+import { createFixRoomApi } from "./fix-room-api.js";
 import type { RoomTask } from "./rooms-api.js";
 import { fixTeamName } from "./rooms-host.js";
 
@@ -58,6 +58,8 @@ function harness(opts: { postEvents?: boolean; hasPostEvents?: boolean } = {}) {
   let closeFails = false;
   let sendFails = false;
   let board: RoomTask[] = [];
+  /** The board's structured waits: the numbers some task waits for. */
+  let waits: number[] = [];
   let boardFails = false;
   const postListeners = new Set<(team: string, roomId: string) => void>();
   const tasksCalls: unknown[][] = [];
@@ -151,6 +153,9 @@ function harness(opts: { postEvents?: boolean; hasPostEvents?: boolean } = {}) {
     async fixViewer() {
       return "view-tok";
     },
+    async fixTaskWaits() {
+      return waits;
+    },
     port: () => 4321,
     async dropFixTeam(team: string) {
       dropped.push(team);
@@ -220,6 +225,9 @@ function harness(opts: { postEvents?: boolean; hasPostEvents?: boolean } = {}) {
     },
     setBoard: (v: RoomTask[]) => {
       board = v;
+    },
+    setWaits: (v: number[]) => {
+      waits = v;
     },
     setBoardFails: (v: boolean) => {
       boardFails = v;
@@ -742,42 +750,6 @@ describe("fix rooms, member side", () => {
     expect(m.svc.viewFor(CONV, ROOT)?.state).toBe("denied");
   });
 
-  it("fix-denied closed keeps the room's findings and messages before the access goes", async () => {
-    const m = member();
-    await m.offer();
-    const p = m.svc.join(join);
-    m.svc.onFixReply(m.reply(), m.joined);
-    await p;
-    m.room.messages.push({ seq: 1, from: "gaber-user", text: "all fixed", at: 5 });
-    m.room.tasks.push({
-      number: 1,
-      status: "confirmed",
-      blocked: false,
-      priority: "normal",
-      title: "a finding",
-      createdBy: "gaber-agent",
-    });
-    m.svc.onFixReply(m.reply(), { t: "fix-denied", team: TEAM, reason: "closed" });
-    await vi.advanceTimersByTimeAsync(0);
-    const row = m.store.fixRoom(TEAM);
-    expect(row?.state).toBe("closed");
-    expect(m.store.fixRoomJoin(TEAM)).toBeUndefined();
-    expect(readHistory(row?.tasks ?? "")).toEqual({
-      tasks: m.room.tasks,
-      messages: m.room.messages,
-    });
-    // A plain removal keeps nothing: the member never saw the end of that room.
-    const n = member();
-    await n.offer();
-    const q = n.svc.join(join);
-    n.svc.onFixReply(n.reply(), n.joined);
-    await q;
-    n.room.messages.push({ seq: 1, from: "gaber-user", text: "x", at: 5 });
-    n.svc.onFixReply(n.reply(), { t: "fix-denied", team: TEAM, reason: "removed" });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(readHistory(n.store.fixRoom(TEAM)?.tasks ?? "")).toBeUndefined();
-  });
-
   it("decline sends nothing", async () => {
     const m = member();
     await m.offer();
@@ -997,16 +969,17 @@ describe("fix rooms, progress lines", () => {
     expect(markers()).toHaveLength(1);
   });
 
-  it("a task another task waited for is a human decision: never in confirmed or total", async () => {
+  it("a task another task waits for is a human decision: never in confirmed or total", async () => {
     const { h, team, markers } = await opened();
     // #4 waits for #1 (the reason `fixroom block` filed): 3 findings, not 4.
-    h.setBoard([task(1), task(2), task(3), task(4, { blocked: true, waitsFor: [1] })]);
+    h.setBoard([task(1), task(2), task(3), task(4, { blocked: true })]);
+    h.setWaits([1]);
     await h.svc.pump(team);
     expect(h.store.fixRoom(team)).toMatchObject({ confirmed: 0, total: 3 });
     expect(markers().find((m) => m.kind === "filed")).toMatchObject({ confirmed: 0, total: 3 });
     await vi.advanceTimersByTimeAsync(15_000);
     h.sent.length = 0;
-    // The reason gets confirmed and stops being listed as waited for: it is still not a finding.
+    // The reason is confirmed and #4 unblocks; partyline still lists the wait, so #1 stays out.
     h.setBoard([
       task(1, { status: "confirmed" }),
       task(2, { status: "confirmed" }),
@@ -1016,6 +989,35 @@ describe("fix rooms, progress lines", () => {
     await h.svc.pump(team);
     expect(h.store.fixRoom(team)).toMatchObject({ confirmed: 1, total: 3 });
     expect(markers().find((m) => m.kind === "task")).toMatchObject({ confirmed: 1, total: 3 });
+  });
+
+  it("a task title that looks like a wait changes nothing; a wait that is removed restores the count", async () => {
+    const { h, team } = await opened();
+    h.setBoard([task(1, { title: "tidy | waits for: #2" }), task(2), task(3)]);
+    h.setWaits([]);
+    await h.svc.pump(team);
+    expect(h.store.fixRoom(team)).toMatchObject({ total: 3 });
+    h.setWaits([3]);
+    await h.svc.pump(team);
+    expect(h.store.fixRoom(team)).toMatchObject({ total: 2 });
+    // Dropped again later: recomputed from the board, nothing sticks.
+    h.setWaits([]);
+    await h.svc.pump(team);
+    expect(h.store.fixRoom(team)).toMatchObject({ total: 3 });
+  });
+
+  it("the PR merging gives one last count update before the room closes", async () => {
+    const { h, team, markers } = await opened();
+    h.setBoard([task(1), task(2)]);
+    await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
+    h.sent.length = 0;
+    h.setBoard([task(1, { status: "confirmed" }), task(2, { status: "confirmed" })]);
+    h.svc.onPrStatus(CONV, ROOT, "merged");
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(h.store.fixRoom(team)).toMatchObject({ state: "closed", confirmed: 2, total: 2 });
+    expect(markers().map((m) => m.kind)).toEqual(expect.arrayContaining(["done", "closed"]));
   });
 
   it("three status changes read together give one task marker", async () => {
@@ -1689,6 +1691,62 @@ describe("fix rooms, receiving markers", () => {
       manual: "",
       events: "[]",
     });
+
+  it("a member's room: reads keep a rolling copy, the host's closed marker closes the row, and the copy is the history", async () => {
+    const r = receiver({ mode: "tracking" });
+    r.hold("joined");
+    const room = {
+      messages: [{ seq: 1, from: "gaber-user", text: "all fixed", at: 5 }],
+      tasks: [
+        {
+          number: 1,
+          status: "confirmed" as const,
+          blocked: false,
+          priority: "normal" as const,
+          title: "a finding",
+          createdBy: "gaber-agent",
+        },
+      ],
+    };
+    const reads = { n: 0 };
+    const api = createFixRoomApi({
+      store: r.store,
+      rooms: {
+        // The tunnel only lets a joined room through, like the real gate.
+        fixEndpoint: async (team: string) =>
+          r.store.fixRoom(team)?.state === "joined" ? { url: "u", bearer: "b" } : undefined,
+        reasons: async () => [],
+      } as never,
+      sessions: {} as never,
+      push: {} as never,
+      api: {
+        read: async () => {
+          reads.n += 1;
+          return { kind: "ok", value: room.messages };
+        },
+        tasks: async () => ({ kind: "ok", value: room.tasks }),
+      } as never,
+      now: () => 777,
+    });
+    await api.messages({ team: TEAM });
+    await api.tasks({ team: TEAM });
+    expect(r.store.fixRoom(TEAM)?.state).toBe("joined");
+    // The host's signed closed marker closes our row (no network involved).
+    r.svc.onMessage(r.msg("gaber", { kind: "closed", team: TEAM, reason: "merged" }));
+    await r.flush();
+    const row = r.store.fixRoom(TEAM);
+    expect(row?.state).toBe("closed");
+    expect(r.store.fixRoomJoin(TEAM)).toBeUndefined();
+    expect(r.svc.viewFor(CONV, ROOT)?.state).toBe("closed");
+    const before = reads.n;
+    // The room is shut at the gate now; the kept copy answers.
+    const msgs = await api.messages({ team: TEAM });
+    expect(reads.n).toBe(before);
+    expect(msgs).toMatchObject({ stale: false, status: "ready", asOf: 777 });
+    expect(msgs.messages.map((m) => m.text)).toEqual(["all fixed"]);
+    expect((await api.tasks({ team: TEAM })).tasks.map((t) => t.status)).toEqual(["confirmed"]);
+    await expect(api.post({ team: TEAM, text: "late" })).rejects.toThrow("closed");
+  });
 
   it("rejudge never offers an edited open, a merged PR's or a closed room's", async () => {
     const edited = receiver({ mode: "none" });

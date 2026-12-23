@@ -208,6 +208,16 @@ describe("rooms-store", () => {
     expect(store.get()).toMatchObject({ unavailable: true, error: "rooms.err.list" });
   });
 
+  it("reads a closed fix room's kept-copy note, and ignores a bad one", () => {
+    const base = { messages: [], people: [], stale: false, status: "ready" };
+    expect(parseMessagesResult({ ...base, asOf: 1700000000000 })).toMatchObject({
+      asOf: 1700000000000,
+    });
+    expect(parseMessagesResult({ ...base, notKept: true })).toMatchObject({ notKept: true });
+    const plain = parseMessagesResult({ ...base, asOf: "soon", notKept: "yes" });
+    expect(plain).toEqual({ messages: [], people: [], stale: false, status: "ready" });
+  });
+
   it("keeps a fix room's human mark on a task and drops anything else untrusted", () => {
     const out = parseTasksResult({
       tasks: [

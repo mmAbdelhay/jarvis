@@ -328,8 +328,17 @@ function RoomsScreen() {
       >
         {segment === "stream" && (
           <>
+            {view.historyAsOf !== undefined && (
+              <Text style={styles.meta}>
+                {t(language, "rooms.history.asOf", {
+                  time: new Date(view.historyAsOf).toLocaleString(language),
+                })}
+              </Text>
+            )}
             {view.messages.length === 0 && (
-              <Text style={styles.meta}>{t(language, "rooms.noMessages")}</Text>
+              <Text style={styles.meta}>
+                {t(language, view.historyNotKept ? "rooms.history.notKept" : "rooms.noMessages")}
+              </Text>
             )}
             {view.messages.map((m) =>
               isAgentSender(m.from, sel.host, view.people) ? (
@@ -405,7 +414,10 @@ function RoomsScreen() {
       {sel.fix !== undefined && (
         <Text style={[styles.meta, styles.pad]}>{t(language, "fix.room.onLaptop")}</Text>
       )}
-      {!(sel.fix !== undefined && params.closed === "1") && (
+      {!(
+        sel.fix !== undefined &&
+        (params.closed === "1" || view.historyAsOf !== undefined || view.historyNotKept)
+      ) && (
         <View style={styles.composer}>
           <Text style={styles.chipOn}>{t(language, "rooms.postAsMe")}</Text>
           {view.postError !== undefined && (
@@ -509,7 +521,11 @@ function TaskColumn(props: {
                 : [
                     t(
                       props.language,
-                      task.human === true ? "rooms.col.human" : `rooms.task.${task.status}`,
+                      task.human !== true
+                        ? `rooms.task.${task.status}`
+                        : task.status === "confirmed" || task.status === "done"
+                          ? "rooms.task.decided"
+                          : "rooms.col.human",
                     ),
                   ]),
               ...(task.blocked ? [t(props.language, "rooms.blocked")] : []),

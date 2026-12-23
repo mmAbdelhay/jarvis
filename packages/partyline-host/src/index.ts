@@ -51,6 +51,9 @@ export type Partyline = {
   onPost?(listener: (team: string, roomId: string, seq: number) => void): () => void;
   /** Optional so an older bundle still loads. Closes a room: watch streams end, later posts are refused. */
   closeRoom?(team: string, roomId: string): Promise<{ alreadyClosed: boolean }>;
+  /** Optional so an older bundle still loads. The room's tasks' structured waits (what each task
+   *  waits for, confirmed ones included), straight from the board, never from task text. */
+  taskWaits?(team: string, roomId: string): Promise<{ number: number; waitsFor: number[] }[]>;
   close(): Promise<void>;
 };
 
@@ -346,6 +349,16 @@ export async function createPartyline(opts: PartylineOptions): Promise<Partyline
       return () => {
         postListeners.delete(listener);
       };
+    },
+    async taskWaits(team, roomId) {
+      const tasks = (await rooms.listTasks(team, roomId, true)) as unknown as {
+        number: number;
+        waitsFor?: number[];
+      }[];
+      return tasks.map((t) => ({
+        number: Number(t.number),
+        waitsFor: (t.waitsFor ?? []).map(Number),
+      }));
     },
     async closeRoom(team, roomId) {
       const { alreadyClosed } = await rooms.close(team, roomId);

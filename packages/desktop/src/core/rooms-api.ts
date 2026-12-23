@@ -38,9 +38,8 @@ export type RoomTask = {
   createdBy: string;
   due?: string;
   overdue?: true;
-  /** The tasks this one waits for that are not confirmed yet (a `blocked` task names them). */
-  waitsFor?: number[];
-  /** Set by the fix-room api: a task some other task waited for is a human decision. */
+  /** Set by the fix-room api: a task some other task waits for (the board's structured waits)
+   *  is a human decision. Never parsed from task text. */
   human?: true;
 };
 
@@ -162,11 +161,6 @@ export function parseTasks(reply: string): RoomTask[] {
       const holder = /^holder: (.*)$/.exec(field)?.[1];
       const by = /^created by: (.*)$/.exec(field)?.[1];
       const due = /^due: (\d{4}-\d{2}-\d{2})( \(overdue\))?$/.exec(field);
-      const waits = /^waits for: (#\d{1,9}(?:, #\d{1,9})*)$/.exec(field)?.[1];
-      if (waits !== undefined && task.waitsFor === undefined) {
-        task.waitsFor = waits.split(", ").map((n) => Number(n.slice(1)));
-        continue;
-      }
       if (holder !== undefined && MEMBER_ONLY.test(holder) && task.holder === undefined) {
         task.holder = holder;
       } else if (by !== undefined && MEMBER_ONLY.test(by) && task.createdBy === "") {

@@ -63,19 +63,27 @@ export type RoomsUpdate = { rooms: RoomsListEntry[] };
 export type RoomPerson = { name: string; login: string; kind: "user" | "agent" };
 export const ROOM_PEOPLE_MAX = 100;
 
+/** A fix room the host closed, read on a member's side from the copy kept while joined. */
+export type RoomHistoryNote = {
+  /** When the copy was last refreshed (ms): "History as of …". */
+  asOf?: number;
+  /** Nothing was ever kept for this room on this device. */
+  notKept?: true;
+};
+
 export type RoomTasksResult = {
   tasks: RoomTask[];
   people: RoomPerson[];
   stale: boolean;
   status: RoomStatus;
-};
+} & RoomHistoryNote;
 export type RoomMessagesResult = {
   messages: RoomMessage[];
   people: RoomPerson[];
   /** Served from the cache because the host could not be reached (or no longer lets us in). */
   stale: boolean;
   status: RoomStatus;
-};
+} & RoomHistoryNote;
 
 export type JoinOutcome =
   | { ok: true }

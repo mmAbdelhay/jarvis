@@ -73,6 +73,9 @@ export function mountFixRoomPane(api: FixApi, o: FixPaneOpts): FixPane {
   let tasks: Awaited<ReturnType<FixApi["roomsTasks"]>>["tasks"] = [];
   let people: Awaited<ReturnType<FixApi["roomsMessages"]>>["people"] = [];
   let disposed = false;
+  /** A closed room read from the copy kept while joined: when it was taken, or that none was. */
+  let asOf: number | undefined;
+  let notKept = false;
 
   const run = (p: Promise<unknown>): void => {
     p.then(
@@ -146,8 +149,9 @@ export function mountFixRoomPane(api: FixApi, o: FixPaneOpts): FixPane {
     }
     const near = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 60;
     stream.replaceChildren(
+      ...(asOf !== undefined && asOf > 0 ? [el("div", "room-note", t.historyAsOf(asOf))] : []),
       ...(messages.length === 0
-        ? [el("div", "room-note", t.noMessages)]
+        ? [el("div", "room-note", notKept ? t.noHistoryKept : t.noMessages)]
         : messages.map((m) => {
             const who = whoIs(m.from, view.host, undefined, people, o.me);
             const row = el("div", "room-msg");
@@ -172,6 +176,8 @@ export function mountFixRoomPane(api: FixApi, o: FixPaneOpts): FixPane {
     if (disposed) return;
     messages = m.messages;
     tasks = tk.tasks;
+    asOf = m.asOf;
+    notKept = m.notKept === true;
     const known = new Map(people.map((p) => [p.name, p]));
     for (const p of [...m.people, ...tk.people]) known.set(p.name, p);
     people = [...known.values()];

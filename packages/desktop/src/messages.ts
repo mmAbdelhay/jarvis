@@ -7509,25 +7509,34 @@ export const MESSAGES = {
       post: ar ? "نشر" : "Post",
       close: ar ? "إغلاق" : "Close",
       noMessages: ar ? "لا رسائل بعد" : "No messages yet",
+      noHistoryKept: ar ? "لم يُحفظ أي سجل" : "No history was kept",
+      historyAsOf: (at: number): string => {
+        const when = new Date(at).toLocaleString(ar ? "ar" : "en");
+        return ar ? `السجل حتى ${when}` : `History as of ${when}`;
+      },
       readFailed: ar ? "تعذّرت قراءة الغرفة" : "Could not read the room",
       postFailed: ar ? "تعذّر إرسال الرسالة" : "The message was not sent",
       taskStatus: (s: string, blocked: boolean, human = false): string =>
-        human
+        human && (s === "confirmed" || s === "done")
           ? ar
-            ? "يحتاج إنسانًا"
-            : "Needs human"
-          : blocked
+            ? "تم القرار"
+            : "Decided"
+          : human
             ? ar
-              ? "محجوبة"
-              : "Blocked"
-            : ((
-                {
-                  open: ar ? "مفتوحة" : "Open",
-                  claimed: ar ? "مستلمة" : "Claimed",
-                  done: ar ? "منجزة" : "Done",
-                  confirmed: ar ? "مؤكدة" : "Confirmed",
-                } as Record<string, string>
-              )[s] ?? s),
+              ? "يحتاج إنسانًا"
+              : "Needs human"
+            : blocked
+              ? ar
+                ? "محجوبة"
+                : "Blocked"
+              : ((
+                  {
+                    open: ar ? "مفتوحة" : "Open",
+                    claimed: ar ? "مستلمة" : "Claimed",
+                    done: ar ? "منجزة" : "Done",
+                    confirmed: ar ? "مؤكدة" : "Confirmed",
+                  } as Record<string, string>
+                )[s] ?? s),
       // The push card.
       pushWants: (agent: string, n: number, branch: string, tasks: number[]): string => {
         const list = tasks.map((t) => `#${t}`).join(", ");

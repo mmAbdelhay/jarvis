@@ -168,4 +168,49 @@ describe("fix room pane", () => {
     expect(document.querySelector(".room-composer")).toBeNull();
     expect(text()).toContain("Fix room closed");
   });
+  it("says when a closed room's history is from, or that none was kept, and a decided decision", async () => {
+    const closed = { ...view, state: "closed", hosted: false };
+    const mount = async (m: Record<string, unknown>, tasks: unknown[]) => {
+      document.body.innerHTML = "";
+      const api = {
+        roomsMessages: vi.fn(async () => ({
+          messages: [],
+          people: [],
+          stale: false,
+          status: "ready",
+          ...m,
+        })),
+        roomsTasks: vi.fn(async () => ({ tasks, people: [], stale: false, status: "ready" })),
+        roomsPost: vi.fn(),
+        fixroomOpenOptions: vi.fn(async () => ({ members: [] })),
+      };
+      const pane = mountFixRoomPane(api as unknown as FixApi, {
+        team: "j-0123456789ab",
+        conv: "d1",
+        root: "m1",
+        view: () => closed as never,
+        me: "me",
+        fail: vi.fn(),
+        changed: vi.fn(),
+        onThread: vi.fn(),
+      });
+      document.body.append(pane.el);
+      await flush();
+    };
+    await mount({ asOf: 1_700_000_000_000 }, [
+      {
+        number: 3,
+        status: "confirmed",
+        blocked: false,
+        title: "Why?",
+        createdBy: "x",
+        human: true,
+      },
+    ]);
+    expect(text()).toContain("History as of");
+    expect(document.querySelector(".fixroom-st--human")?.textContent).toBe("Decided");
+    await mount({ notKept: true }, []);
+    expect(text()).toContain("No history was kept");
+    expect(text()).not.toContain("No messages yet");
+  });
 });
