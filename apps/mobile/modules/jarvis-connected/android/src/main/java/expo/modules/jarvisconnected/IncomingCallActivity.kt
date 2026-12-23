@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -106,11 +107,22 @@ class IncomingCallActivity : Activity() {
     bodyView.text = intent.getStringExtra(EXTRA_BODY) ?: ""
     acceptButton.text = intent.getStringExtra(EXTRA_ACCEPT) ?: ""
     declineButton.text = intent.getStringExtra(EXTRA_DECLINE) ?: ""
+    // Re-enabled for a new ring that replaces a used screen.
+    acceptButton.isEnabled = true
+    declineButton.isEnabled = true
     handler.removeCallbacks(timeout)
+    if (hasEnded(call)) {
+      // The ring ended before this screen finished starting.
+      finish()
+      return
+    }
     handler.postDelayed(timeout, JarvisConnectedModule.RING_TIMEOUT_MS)
   }
 
   private fun accept() {
+    // Each button acts once: both go dead on the first tap.
+    acceptButton.isEnabled = false
+    declineButton.isEnabled = false
     val open = {
       startActivity(
         JarvisConnectedModule.launchIntent(this)
@@ -130,12 +142,23 @@ class IncomingCallActivity : Activity() {
         override fun onDismissSucceeded() {
           open()
         }
-        // Cancelled or error: stay on the call screen.
+
+        // Cancelled or error: stay on the call screen, ready to try again.
+        override fun onDismissCancelled() = retry()
+
+        override fun onDismissError() = retry()
+
+        private fun retry() {
+          acceptButton.isEnabled = true
+          declineButton.isEnabled = true
+        }
       },
     )
   }
 
   private fun decline() {
+    acceptButton.isEnabled = false
+    declineButton.isEnabled = false
     sendBroadcast(
       Intent().setComponent(ComponentName(this, CallActionReceiver::class.java))
         .putExtra(JarvisConnectedModule.EXTRA_CALL, call)
@@ -150,13 +173,26 @@ class IncomingCallActivity : Activity() {
     const val EXTRA_ACCEPT = "acceptLabel"
     const val EXTRA_DECLINE = "declineLabel"
 
-    private var live: IncomingCallActivity? = null
+    private val main = Handler(Looper.getMainLooper())
 
-    /** The ring for `call` has ended: close its screen if it is the one shown. */
+    // Main thread only.
+    private var live: IncomingCallActivity? = null
+    private val ended = HashMap<String, Long>()
+
+    private fun hasEnded(call: String): Boolean {
+      val now = SystemClock.elapsedRealtime()
+      ended.values.removeAll { now - it > JarvisConnectedModule.RING_TIMEOUT_MS }
+      return ended.containsKey(call)
+    }
+
+    /** The ring for `call` has ended: close its screen if it is the one shown, or the one about
+     *  to be shown. Callable from any thread; the check and the finish both run on main. */
     fun finishFor(call: String) {
-      val screen = live ?: return
-      if (screen.call != call) return
-      screen.runOnUiThread { screen.finish() }
+      main.post {
+        ended[call] = SystemClock.elapsedRealtime()
+        val screen = live
+        if (screen != null && screen.call == call) screen.finish()
+      }
     }
   }
 }
