@@ -38,6 +38,7 @@ import android.widget.TextView
  */
 class IncomingCallActivity : Activity() {
   private var call: String = ""
+  private var acting = false
   private val handler = Handler(Looper.getMainLooper())
   private val timeout = Runnable { finish() }
   private lateinit var root: LinearLayout
@@ -68,6 +69,15 @@ class IncomingCallActivity : Activity() {
     window.setBackgroundDrawable(ColorDrawable(BG_TOP))
     window.statusBarColor = Color.TRANSPARENT
     window.navigationBarColor = Color.TRANSPARENT
+    if (Build.VERSION.SDK_INT >= 28) {
+      window.attributes = window.attributes.apply {
+        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+      }
+    }
+    if (Build.VERSION.SDK_INT >= 29) {
+      window.isStatusBarContrastEnforced = false
+      window.isNavigationBarContrastEnforced = false
+    }
     @Suppress("DEPRECATION")
     window.decorView.systemUiVisibility =
       View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
@@ -111,6 +121,8 @@ class IncomingCallActivity : Activity() {
       val mask = oval(Color.WHITE)
       background = RippleDrawable(ColorStateList.valueOf(0x55FFFFFF), base, mask)
       setImageResource(icon)
+      // A phone dialer has no focus ring; focus here tinted Decline pale before any touch.
+      isFocusable = false
       scaleType = ImageView.ScaleType.CENTER_INSIDE
       setPadding(dp(22f), dp(22f), dp(22f), dp(22f))
       elevation = dp(4f).toFloat()
@@ -178,7 +190,10 @@ class IncomingCallActivity : Activity() {
       maxLines = 1
       ellipsize = TextUtils.TruncateAt.END
     }
-    subtitleView = text(TEXT_SECONDARY, 16f)
+    subtitleView = text(TEXT_SECONDARY, 16f).apply {
+      maxLines = 2
+      ellipsize = TextUtils.TruncateAt.END
+    }
 
     declineButton = roundButton(DANGER, R.drawable.ic_call_decline) { decline() }
     acceptButton = roundButton(SUCCESS, R.drawable.ic_call_accept) { accept() }
@@ -210,28 +225,47 @@ class IncomingCallActivity : Activity() {
     }
     // Edge to edge: the bars are transparent over the gradient, the content stays clear of them.
     root.setOnApplyWindowInsetsListener { v, insets ->
-      v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+      var left = insets.systemWindowInsetLeft
+      var top = insets.systemWindowInsetTop
+      var right = insets.systemWindowInsetRight
+      var bottom = insets.systemWindowInsetBottom
+      if (Build.VERSION.SDK_INT >= 28) {
+        insets.displayCutout?.let {
+          left = maxOf(left, it.safeInsetLeft)
+          top = maxOf(top, it.safeInsetTop)
+          right = maxOf(right, it.safeInsetRight)
+          bottom = maxOf(bottom, it.safeInsetBottom)
+        }
+      }
+      v.setPadding(left, top, right, bottom)
       insets
     }
     return root
   }
 
   private fun apply(intent: Intent) {
-    call = intent.getStringExtra(JarvisConnectedModule.EXTRA_CALL) ?: ""
+    val next = intent.getStringExtra(JarvisConnectedModule.EXTRA_CALL) ?: ""
+    // A different call replaces a pending accept; the same call keeps its state.
+    if (next != call) acting = false
+    call = next
     val title = intent.getStringExtra(EXTRA_TITLE) ?: ""
     val body = intent.getStringExtra(EXTRA_BODY) ?: ""
     val caller = intent.getStringExtra(EXTRA_CALLER) ?: ""
-    val shown = displayFor(title, body, caller)
+    val shown = CallText.display(title, body, caller)
     nameView.text = shown.first
     subtitleView.text = shown.second
     headerView.text = "Jarvis"
-    avatarView.text = initialOf(caller.ifEmpty { shown.first })
+    avatarView.text = CallText.initial(CallText.clean(caller).ifEmpty { shown.first })
+    root.layoutDirection = when (intent.getIntExtra(EXTRA_DIR, 0)) {
+      1 -> View.LAYOUT_DIRECTION_LTR
+      2 -> View.LAYOUT_DIRECTION_RTL
+      else -> View.LAYOUT_DIRECTION_LOCALE
+    }
     acceptLabel.text = intent.getStringExtra(EXTRA_ACCEPT) ?: ""
     declineLabel.text = intent.getStringExtra(EXTRA_DECLINE) ?: ""
     acceptButton.contentDescription = acceptLabel.text
     declineButton.contentDescription = declineLabel.text
-    // Re-enabled for a new ring that replaces a used screen.
-    setButtonsEnabled(true)
+    setButtonsEnabled(!acting)
     handler.removeCallbacks(timeout)
     if (hasEnded(call)) {
       // The ring ended before this screen finished starting.
@@ -247,14 +281,20 @@ class IncomingCallActivity : Activity() {
     val a = if (on) 1f else 0.5f
     acceptButton.alpha = a
     declineButton.alpha = a
+    // The nudge only invites a tap that can be made.
+    if (on) startNudge() else stopNudge()
   }
+
+  private var resumed = false
 
   override fun onResume() {
     super.onResume()
+    resumed = true
     startAnimations()
   }
 
   override fun onPause() {
+    resumed = false
     stopAnimations()
     super.onPause()
   }
@@ -279,33 +319,52 @@ class IncomingCallActivity : Activity() {
         },
       )
     }
-    animators.add(
-      ObjectAnimator.ofFloat(acceptButton, View.TRANSLATION_Y, 0f, -dp(8f).toFloat()).apply {
-        duration = 1200
-        repeatCount = ValueAnimator.INFINITE
-        repeatMode = ValueAnimator.REVERSE
-        start()
-      },
-    )
+    startNudge()
+  }
+
+  private var nudge: Animator? = null
+
+  private fun startNudge() {
+    if (nudge != null || !::acceptButton.isInitialized || !acceptButton.isEnabled || !resumed) return
+    val scale = Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+    if (scale == 0f) return
+    nudge = ObjectAnimator.ofFloat(acceptButton, View.TRANSLATION_Y, 0f, -dp(8f).toFloat()).apply {
+      duration = 1200
+      repeatCount = ValueAnimator.INFINITE
+      repeatMode = ValueAnimator.REVERSE
+      start()
+    }
+  }
+
+  private fun stopNudge() {
+    nudge?.cancel()
+    nudge = null
+    if (::acceptButton.isInitialized) acceptButton.translationY = 0f
   }
 
   private fun stopAnimations() {
     animators.forEach { it.cancel() }
     animators.clear()
     pulses.forEach { it.alpha = 0f }
-    if (::acceptButton.isInitialized) acceptButton.translationY = 0f
+    stopNudge()
   }
 
   private fun accept() {
-    // Each button acts once: both go dead on the first tap.
+    if (acting) return
+    // Each button acts once: both go dead on the first tap. The call is the one tapped.
+    acting = true
     setButtonsEnabled(false)
+    val id = call
     val open = {
-      startActivity(
-        JarvisConnectedModule.launchIntent(this)
-          .setAction(JarvisConnectedModule.ACTION_ACCEPT)
-          .putExtra(JarvisConnectedModule.EXTRA_CALL, call),
-      )
-      finish()
+      // A different ring may have replaced this screen while the keyguard bouncer was up.
+      if (id == call) {
+        startActivity(
+          JarvisConnectedModule.launchIntent(this)
+            .setAction(JarvisConnectedModule.ACTION_ACCEPT)
+            .putExtra(JarvisConnectedModule.EXTRA_CALL, id),
+        )
+        finish()
+      }
     }
     val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
     if (!keyguard.isKeyguardLocked) {
@@ -325,6 +384,8 @@ class IncomingCallActivity : Activity() {
         override fun onDismissError() = retry()
 
         private fun retry() {
+          if (id != call) return
+          acting = false
           setButtonsEnabled(true)
         }
       },
@@ -332,6 +393,8 @@ class IncomingCallActivity : Activity() {
   }
 
   private fun decline() {
+    if (acting) return
+    acting = true
     setButtonsEnabled(false)
     sendBroadcast(
       Intent().setComponent(ComponentName(this, CallActionReceiver::class.java))
@@ -345,6 +408,8 @@ class IncomingCallActivity : Activity() {
     const val EXTRA_TITLE = "title"
     const val EXTRA_BODY = "body"
     const val EXTRA_CALLER = "caller"
+    /** 0 unknown (system locale), 1 left-to-right, 2 right-to-left. */
+    const val EXTRA_DIR = "dir"
     const val EXTRA_ACCEPT = "acceptLabel"
     const val EXTRA_DECLINE = "declineLabel"
 
@@ -359,24 +424,12 @@ class IncomingCallActivity : Activity() {
     private const val SUCCESS = 0xFF3ECF8E.toInt()
     private const val DANGER = 0xFFFF6B6B.toInt()
 
-    private val LOGIN = Regex("^@(\\S+)\\s+(.*)$")
-
-    /** (big name, subtitle). A caller handed in by JS shows `title` (name or @login) over `body`.
-     *  A push only carries "Jarvis" and "@login is calling": the login is split off its text. */
-    fun displayFor(title: String, body: String, caller: String): Pair<String, String> {
-      if (caller.isNotEmpty()) return Pair(title, body)
-      val m = LOGIN.find(body.trim())
-      if (m != null) return Pair("@" + m.groupValues[1], m.groupValues[2])
-      return Pair(title, body)
-    }
-
-    /** First letter after any "@", uppercased. */
-    fun initialOf(name: String): String {
-      val t = name.trim().trimStart('@')
-      return if (t.isEmpty()) "?" else t.substring(0, t.offsetByCodePoints(0, 1)).uppercase()
-    }
-
     private val main = Handler(Looper.getMainLooper())
+
+    /** `call` rings (again): an earlier end of the same id no longer closes its screen. */
+    fun ringing(call: String) {
+      main.post { ended.remove(call) }
+    }
 
     // Main thread only.
     private var live: IncomingCallActivity? = null

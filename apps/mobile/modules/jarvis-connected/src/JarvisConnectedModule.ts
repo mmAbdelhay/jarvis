@@ -16,6 +16,7 @@ declare class JarvisConnectedNativeModule extends NativeModule<JarvisConnectedEv
     accept: string,
     decline: string,
     caller?: string,
+    rtl?: boolean,
   ): void;
   cancelCall(id: string): void;
   canUseFullScreenIntent(): boolean;

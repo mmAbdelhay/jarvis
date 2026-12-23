@@ -44,6 +44,8 @@ export type CallNote = {
   declineLabel: string;
   /** The caller's login, for the lock-screen call screen's avatar. */
   caller?: string;
+  /** The app language reads right to left. */
+  rtl?: boolean;
 };
 
 export type NotifySink = {
@@ -267,6 +269,7 @@ export function createConnectedNotifier(deps: NotifierDeps): Notifier {
           acceptLabel: t(lang(), "notify.accept"),
           declineLabel: t(lang(), "notify.decline"),
           caller: view.caller,
+          rtl: lang() === "ar",
         })
         .catch((e: unknown) => deps.log(`notify: call failed ${kind(e)}`));
       return;

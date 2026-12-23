@@ -35,6 +35,7 @@ export type CallNative = {
     accept: string,
     decline: string,
     caller?: string,
+    rtl?: boolean,
   ): void;
   cancelCall(id: string): void;
 };
@@ -109,6 +110,7 @@ export function buildLocalSink(deps: LocalSinkDeps): NotifySink {
           note.acceptLabel,
           note.declineLabel,
           note.caller,
+          note.rtl,
         );
     },
     async cancelCall(id: string): Promise<void> {

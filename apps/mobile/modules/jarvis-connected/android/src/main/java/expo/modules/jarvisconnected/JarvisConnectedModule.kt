@@ -69,8 +69,8 @@ class JarvisConnectedModule : Module() {
       }
     }
 
-    Function("showCall") { id: String, title: String, body: String, video: Boolean, accept: String, decline: String, caller: String? ->
-      showCall(context, id, title, body, video, accept, decline, caller)
+    Function("showCall") { id: String, title: String, body: String, video: Boolean, accept: String, decline: String, caller: String?, rtl: Boolean? ->
+      showCall(context, id, title, body, video, accept, decline, caller, rtl)
     }
 
     Function("cancelCall") { id: String -> cancelCallNotification(context, id) }
@@ -279,6 +279,7 @@ class JarvisConnectedModule : Module() {
       acceptLabel: String,
       declineLabel: String,
       caller: String? = null,
+      rtl: Boolean? = null,
     ) {
       val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
       val ring = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
@@ -312,6 +313,7 @@ class JarvisConnectedModule : Module() {
           .putExtra(IncomingCallActivity.EXTRA_TITLE, title)
           .putExtra(IncomingCallActivity.EXTRA_BODY, body)
           .putExtra(IncomingCallActivity.EXTRA_CALLER, caller ?: "")
+          .putExtra(IncomingCallActivity.EXTRA_DIR, if (rtl == null) 0 else if (rtl) 2 else 1)
           .putExtra(IncomingCallActivity.EXTRA_ACCEPT, acceptLabel)
           .putExtra(IncomingCallActivity.EXTRA_DECLINE, declineLabel),
         flags,
@@ -348,6 +350,7 @@ class JarvisConnectedModule : Module() {
       val notification = builder.build()
       // Rings until answered, declined or timed out.
       notification.flags = notification.flags or Notification.FLAG_INSISTENT
+      IncomingCallActivity.ringing(id)
       manager.notify(id, notificationId(id), notification)
     }
   }
