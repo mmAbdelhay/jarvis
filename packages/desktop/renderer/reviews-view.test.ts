@@ -277,6 +277,23 @@ describe("Reviews page — list", () => {
     expect(document.querySelector(".reviews-group--drafts .reviews-row")).toBeNull();
   });
 
+  it("a refresh keeps focus on the tab or the drafts header", async () => {
+    const list = [
+      item({ pr: { ...PR, number: 1, isDraft: true }, group: "drafts", attention: null }),
+      item({ pr: { ...PR, number: 2 }, group: "waiting" }),
+    ];
+    const { view } = await start(fakeApi({ list }));
+    const tab = document.querySelectorAll<HTMLElement>("#reviews-tabs [role=tab]")[1];
+    tab?.focus();
+    await view.refresh();
+    expect((document.activeElement as HTMLElement | null)?.dataset.role).toBe("mine");
+    const head = document.querySelector<HTMLElement>(".reviews-group--drafts .reviews-group-head");
+    head?.focus();
+    await view.refresh();
+    expect(document.activeElement?.classList.contains("reviews-group-head")).toBe(true);
+    expect(document.activeElement?.closest(".reviews-group--drafts")).not.toBeNull();
+  });
+
   it("a role tab filters the rows and marks itself selected", async () => {
     await start(
       fakeApi({

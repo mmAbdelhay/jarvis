@@ -135,6 +135,9 @@ export function createReviewPoller({
             await store.markNotified(key);
             onEvent({ kind: "review-requested", pr });
           }
+          // PRs you only reviewed are listed, not polled: their comments are not delivered
+          // anywhere, and `reviewed-by` can match every PR you ever touched.
+          if (pr.role === "reviewed") continue;
           const mine = pr.role === "mine";
           const cursor = usable(await store.cursor(key));
           const previousSince = cursor?.since ?? repoCursor?.since;

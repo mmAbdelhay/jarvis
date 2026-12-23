@@ -324,6 +324,14 @@ describe("review poller", () => {
       truncated: [],
     });
   });
+  it("a reviewed-only PR is listed but its comments are not polled", async () => {
+    const t = setup();
+    const reviewed = { ...pr, number: 9, role: "reviewed" as const };
+    vi.mocked(t.gh.listPrs).mockResolvedValue({ prs: [reviewed], truncated: false });
+    await t.poller.pollNow();
+    expect(t.gh.listComments).not.toHaveBeenCalled();
+    expect(t.events).toContainEqual({ kind: "prs", prs: [reviewed], truncated: [] });
+  });
   it("review-requested PR comments are stored as history, never queued, no comments event", async () => {
     const t = setup();
     const rr = { ...pr, number: 7, role: "review-requested" as const };

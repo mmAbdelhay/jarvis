@@ -1,9 +1,4 @@
-import {
-  REVIEW_GROUP_ORDER,
-  type DeliveryWait,
-  type LinkResult,
-  type QueuedComment,
-} from "@jarvis/core";
+import type { DeliveryWait, LinkResult, QueuedComment } from "@jarvis/core";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { fileIcon } from "./file-icons.js";
@@ -18,8 +13,6 @@ import { renderReviewBody } from "./review-markdown.js";
 
 /** core's REVIEW_MARKER (reviews/types.ts), which the renderer cannot import
  *  as a value; reviews-view.test.ts pins the two equal. */
-type RoleTab = "" | ReviewListItem["pr"]["role"];
-
 export const JARVIS_MARKER = "<!-- jarvis:auto -->";
 
 // The Reviews page (Task 11): every PR the poller knows on the left, the
@@ -223,6 +216,19 @@ function isTyping(node: Element | null): boolean {
       null
   );
 }
+
+type RoleTab = "" | ReviewListItem["pr"]["role"];
+
+/** Section order. The renderer cannot value-import `@jarvis/core`, so this copy is pinned equal
+ *  to core's `REVIEW_GROUP_ORDER` by src/review-group-order.test.ts. */
+export const REVIEW_GROUP_ORDER: readonly ReviewListItem["group"][] = [
+  "needs-review",
+  "changes-requested",
+  "approved",
+  "waiting",
+  "reviewed",
+  "drafts",
+];
 
 export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   const { api } = deps;
@@ -648,6 +654,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       const count = filtered(tab.role).length;
       const node = button(tab.label(count), "reviews-tab", () => selectTab(tab.role));
       node.setAttribute("role", "tab");
+      node.dataset.role = tab.role;
       node.setAttribute("aria-selected", String(tab.role === roleTab));
       node.tabIndex = tab.role === roleTab ? 0 : -1;
       node.addEventListener("keydown", (event) => {
@@ -662,7 +669,32 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     }
   }
 
+  /** Which tab or drafts header holds focus, so a rebuild can hand it back. */
+  function focusedChrome(): { tab?: string; drafts?: true } {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement)) return {};
+    if (active.closest("#reviews-tabs") !== null) {
+      return { tab: active.dataset.role ?? "" };
+    }
+    if (active.classList.contains("reviews-group-head")) return { drafts: true };
+    return {};
+  }
+
+  function restoreChrome(was: { tab?: string; drafts?: true }): void {
+    if (was.tab !== undefined) {
+      document.querySelector<HTMLElement>(`#reviews-tabs [data-role="${was.tab}"]`)?.focus();
+    } else if (was.drafts) {
+      document.querySelector<HTMLElement>(".reviews-group--drafts .reviews-group-head")?.focus();
+    }
+  }
+
   function renderList(): void {
+    const chrome = focusedChrome();
+    renderList0();
+    restoreChrome(chrome);
+  }
+
+  function renderList0(): void {
     renderRepoOptions();
     renderTabs();
     const list = $("reviews-list");
