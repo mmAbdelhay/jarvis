@@ -20,6 +20,7 @@
 // string fired before a language signal exists. It never overrides a
 // detected utterance — an Arabic sentence still gets an Arabic reply, and
 // Arabic session/project text still renders RTL via detectLanguage().
+import type { FirebaseErrorCode } from "./core/push-firebase.js";
 import type { PrerequisiteId } from "@jarvis/platform";
 import type {
   BindKind,
@@ -8886,11 +8887,143 @@ export const MESSAGES = {
     language === "ar"
       ? "أزال حاسوبك المحمول إعداد Firebase. يُشعرك جارفيس عندما يكون متصلاً."
       : "Your laptop removed its Firebase setup. Jarvis notifies while it is connected.",
+  // phone-push: Settings → Remote access → Phone push (Firebase).
+  firebaseText: (key: FirebaseTextKey, language: "ar" | "en"): string =>
+    FIREBASE_TEXT[key][language],
+  /** Error codes map one-to-one to these (FirebaseErrorCode, core/push-firebase.ts). */
+  firebaseReason: (code: FirebaseErrorCode, language: "ar" | "en"): string =>
+    FIREBASE_REASONS[code][language],
+  firebasePhonesRegistered: (count: number, language: "ar" | "en"): string =>
+    language === "ar"
+      ? arabicPhonesRegistered(count)
+      : `${count} ${count === 1 ? "phone" : "phones"} registered`,
+  firebaseTestSent: (count: number, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `أُرسل الاختبار إلى ${arabicPhonesCount(count)}`
+      : `Test sent to ${count} ${count === 1 ? "phone" : "phones"}`,
   callAccept: (language: "ar" | "en"): string => (language === "ar" ? "قبول" : "Accept"),
   callDecline: (language: "ar" | "en"): string => (language === "ar" ? "رفض" : "Decline"),
 };
 
 export type MessageKey = keyof typeof MESSAGES;
+
+// phone-push: the Phone push (Firebase) settings copy. `*Before`/`*After` wrap a link.
+const FIREBASE_TEXT = {
+  title: { en: "Phone push (Firebase)", ar: "إشعارات الهاتف (Firebase)" },
+  step1: {
+    en: "Open the Firebase console and create a project:",
+    ar: "افتح وحدة تحكم Firebase وأنشئ مشروعًا:",
+  },
+  consoleLink: { en: "console.firebase.google.com", ar: "console.firebase.google.com" },
+  step2: {
+    en: "Add an Android app with package dev.jarvis.mobile, then download google-services.json.",
+    ar: "أضف تطبيق Android بالحزمة dev.jarvis.mobile ثم نزّل ملف google-services.json.",
+  },
+  step3: {
+    en: "Go to Project settings → Service accounts → Generate new private key.",
+    ar: "اذهب إلى إعدادات المشروع ← حسابات الخدمة ← إنشاء مفتاح خاص جديد.",
+  },
+  step4: { en: "Load both files below and Save.", ar: "حمّل الملفين أدناه ثم اضغط حفظ." },
+  step5: {
+    en: "On the phone: Settings → Notifications on.",
+    ar: "على الهاتف: الإعدادات ← تشغيل الإشعارات.",
+  },
+  appConfigLabel: { en: "google-services.json", ar: "ملف google-services.json" },
+  keyLabel: { en: "Service-account key", ar: "مفتاح حساب الخدمة" },
+  choose: { en: "Choose file…", ar: "اختر ملفًا…" },
+  save: { en: "Save", ar: "حفظ" },
+  test: { en: "Send test notification", ar: "أرسل إشعارًا تجريبيًا" },
+  remove: { en: "Remove", ar: "إزالة" },
+  removeConfirm: {
+    en: "Phones registered to this laptop go back to connected mode.",
+    ar: "تعود الهواتف المسجّلة على هذا الحاسوب إلى وضع الاتصال.",
+  },
+  keyPlaceholder: {
+    en: "Paste the service-account key JSON",
+    ar: "الصق مفتاح حساب الخدمة (JSON)",
+  },
+  keyPlaceholderSaved: {
+    en: "Saved. Paste a new key to replace it.",
+    ar: "تم الحفظ. الصق مفتاحًا جديدًا لاستبداله.",
+  },
+  appConfigPlaceholder: {
+    en: "Paste the contents of google-services.json",
+    ar: "الصق محتوى google-services.json",
+  },
+  limits: {
+    en: "A force-stopped app, or one in Samsung's Sleeping apps, gets nothing until opened.",
+    ar: "التطبيق المُوقَف قسرًا، أو الموجود في «التطبيقات النائمة» في سامسونج، لا يصله شيء حتى يُفتح.",
+  },
+  statusOff: { en: "Not set up", ar: "غير مُعدّ" },
+  statusReady: { en: "Ready", ar: "جاهز" },
+  statusError: { en: "Error", ar: "خطأ" },
+  statusProject: { en: "project", ar: "المشروع" },
+  fileReadFailed: { en: "Could not read that file.", ar: "تعذّرت قراءة هذا الملف." },
+  failed: { en: "That did not work. Try again.", ar: "لم تنجح العملية. حاول مرة أخرى." },
+} as const satisfies Record<string, { en: string; ar: string }>;
+
+type FirebaseTextKey = keyof typeof FIREBASE_TEXT;
+
+export const FIREBASE_TEXT_KEYS = Object.keys(FIREBASE_TEXT) as FirebaseTextKey[];
+
+const FIREBASE_REASONS: Record<FirebaseErrorCode, { en: string; ar: string }> = {
+  "too-large": { en: "The file is too large.", ar: "الملف كبير جدًا." },
+  "not-json": { en: "The file is not valid JSON.", ar: "الملف ليس JSON صالحًا." },
+  "no-android-app": {
+    en: "google-services.json has no Android app with package dev.jarvis.mobile.",
+    ar: "لا يحتوي google-services.json على تطبيق Android بالحزمة dev.jarvis.mobile.",
+  },
+  "bad-field": {
+    en: "google-services.json is missing a field or has an invalid one.",
+    ar: "في google-services.json حقل ناقص أو غير صالح.",
+  },
+  "not-service-account": {
+    en: "That file is not a service-account key.",
+    ar: "هذا الملف ليس مفتاح حساب خدمة.",
+  },
+  "project-mismatch": {
+    en: "The key belongs to a different Firebase project than google-services.json.",
+    ar: "المفتاح من مشروع Firebase مختلف عن google-services.json.",
+  },
+  "bad-private-key": {
+    en: "The private key in the file is not usable.",
+    ar: "المفتاح الخاص في الملف غير صالح للاستخدام.",
+  },
+  "write-failed": {
+    en: "Could not save the setup on this laptop.",
+    ar: "تعذّر حفظ الإعداد على هذا الحاسوب.",
+  },
+  "not-set-up": { en: "Firebase is not set up.", ar: "Firebase غير مُعدّ." },
+  "oauth-refused": {
+    en: "Google refused the key. Generate a new one.",
+    ar: "رفضت Google المفتاح. أنشئ مفتاحًا جديدًا.",
+  },
+  "no-phones": {
+    en: "No phone is registered yet. On the phone: Settings → Notifications on.",
+    ar: "لا يوجد هاتف مسجّل بعد. على الهاتف: الإعدادات ← تشغيل الإشعارات.",
+  },
+  "push-off": {
+    en: "Phone notifications are switched off above.",
+    ar: "إشعارات الهاتف متوقفة في الأعلى.",
+  },
+};
+
+/** Standing alone, nominative (arabicSessionsCount's position). */
+function arabicPhonesCount(count: number): string {
+  if (count === 0) return "لا هواتف";
+  if (count === 1) return "هاتف واحد";
+  if (count === 2) return "هاتفين";
+  if (count <= 10) return `${count} هواتف`;
+  return `${count} هاتفًا`;
+}
+
+function arabicPhonesRegistered(count: number): string {
+  if (count === 0) return "لا هواتف مسجّلة";
+  if (count === 1) return "هاتف واحد مسجّل";
+  if (count === 2) return "هاتفان مسجّلان";
+  if (count <= 10) return `${count} هواتف مسجّلة`;
+  return `${count} هاتفًا مسجّلًا`;
+}
 
 // NOT the same table as arabicSessionsCount below, even though the two
 // started out identical (that copy-paste is exactly the bug this comment
