@@ -2465,6 +2465,7 @@
   .reviews-dock__comment--queued .reviews-dock__state { color: var(--warn); }
   .reviews-dock__body { margin: 0; font: 13px/1.5 var(--font-ui); color: var(--text-secondary);
     overflow-wrap: anywhere; }
+  .reviews-dock__hint { margin: 0; font-size: 11px; opacity: 0.75; }
   .reviews-dock__more { align-self: flex-start; border: 0; background: transparent; padding: 0;
     color: var(--accent-text); font: 12px var(--font-ui); cursor: pointer; }
   .reviews-dock__deliver { align-self: flex-start; height: 26px; padding: 0 var(--s3);

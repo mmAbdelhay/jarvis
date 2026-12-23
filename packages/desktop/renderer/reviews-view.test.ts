@@ -574,6 +574,19 @@ describe("Reviews page — thread", () => {
     expect(title).not.toContain("\u202E");
   });
 
+  it("an RLO in a branch name is stripped from the header and the link chip", async () => {
+    const evil = { ...PR, headRef: "feat/\u202Egpj.exe" };
+    const api = fakeApi({
+      list: [item({ pr: evil })],
+      thread: { pr: evil, link: LINKED, waitReason: null, pending: [], comments: [] },
+    });
+    const { view } = await start(api);
+    await view.open(KEY);
+    const header = document.querySelector(".reviews-thread-head")?.textContent ?? "";
+    expect(header).toContain("feat/gpj.exe");
+    expect(document.getElementById("reviews-thread")?.textContent).not.toContain("\u202E");
+  });
+
   it("offers Send to session on a first-run history comment", async () => {
     const api = fakeApi({
       thread: {

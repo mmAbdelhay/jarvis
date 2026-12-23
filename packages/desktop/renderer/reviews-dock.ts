@@ -159,7 +159,9 @@ export function createReviewsDock(deps: ReviewsDockDeps): ReviewsDock {
       case "own":
         return MESSAGES.reviewsDockStateOwn(language);
       default:
-        return MESSAGES.reviewsDockStateHistory(language);
+        return comment.held === true
+          ? MESSAGES.reviewsHeld(language)
+          : MESSAGES.reviewsDockStateHistory(language);
     }
   }
 
@@ -177,6 +179,9 @@ export function createReviewsDock(deps: ReviewsDockDeps): ReviewsDock {
     meta.append(el("span", "reviews-dock__spacer"));
     meta.append(el("span", "reviews-dock__state", stateLabel(entry)));
     row.append(meta);
+    if (entry.state === "history" && entry.held === true) {
+      row.append(el("p", "reviews-dock__hint", MESSAGES.reviewsHeldHint(language)));
+    }
     const expandKey = `${prKey}:${entry.comment.id}`;
     const expanded = expandedBodies.has(expandKey);
     const toggle = (): void => {

@@ -380,4 +380,27 @@ describe("dock keyboard and direction (Task 17)", () => {
     expect((dock.element.querySelector(".reviews-dock__body") as HTMLElement).dir).toBe("rtl");
     expect((dock.element.querySelector(".reviews-dock__author") as HTMLElement).dir).toBe("ltr");
   });
+
+  it("marks a held comment with the chip and the hint, like the page", async () => {
+    const a = api();
+    a.reviewsThread.mockResolvedValue({
+      ...thread,
+      comments: [
+        {
+          prKey: "me/jarvis#18",
+          comment: { id: "1", kind: "issue", author: "x", isBot: false, body: "hi", createdAt: 1 },
+          state: "history",
+          held: true,
+        },
+      ],
+    });
+    const dock = createReviewsDock({ api: a });
+    document.body.append(dock.element);
+    dock.open();
+    await dock.setItem(item());
+    expect(dock.element.querySelector(".reviews-dock__state")?.textContent).toBe(
+      MESSAGES.reviewsHeld("en"),
+    );
+    expect(dock.element.textContent).toContain(MESSAGES.reviewsHeldHint("en"));
+  });
 });

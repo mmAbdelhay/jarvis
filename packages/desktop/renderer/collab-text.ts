@@ -1,13 +1,22 @@
 // Small text helpers shared by the People, Inbox, Room and Editor-strip views. Everything that
 // reaches the screen from another person goes through cleanText first.
 
-const DROP_PATTERN = /[\u{061C}\u{200B}-\u{200F}\u{202A}-\u{202E}\u{2060}-\u{2069}\u{FEFF}]/gu;
+// core's INVISIBLE_PATTERN (reviews/message.ts), mirrored: the renderer imports no core values.
+// The same code points are asserted in both test files.
+const DROP_PATTERN =
+  // biome-ignore lint/suspicious/noMisleadingCharacterClass: variation selectors and tag characters are listed on purpose, to be stripped.
+  /[\p{Cf}\u00AD\u061C\u115F\u1160\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\u3164\uFE00-\uFE0F\uFEFF\uFFA0\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu;
+// Line breaks other than LF show as a break, not as joined text.
+const BREAK_PATTERN = /[\u0085\u2028\u2029]/g;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: deliberately matches control code points to strip them.
 const CONTROL_PATTERN = /[\x00-\x08\x0B-\x1F\x7F-\x9F]/g;
 
 /** Display-safe text: bidi/invisible marks and control characters (bar newline/tab) dropped. */
 export function cleanText(raw: string, max = Number.POSITIVE_INFINITY): string {
-  const cleaned = raw.replace(DROP_PATTERN, "").replace(CONTROL_PATTERN, "");
+  const cleaned = raw
+    .replace(BREAK_PATTERN, "\n")
+    .replace(DROP_PATTERN, "")
+    .replace(CONTROL_PATTERN, "");
   return Number.isFinite(max) ? [...cleaned].slice(0, max).join("") : cleaned;
 }
 

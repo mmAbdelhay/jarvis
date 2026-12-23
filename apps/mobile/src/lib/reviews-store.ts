@@ -197,7 +197,16 @@ function activity(value: unknown): value is number {
 /** core's cleanInvisible (reviews/message.ts), mirrored: the app does not import @jarvis/core
  *  values. Drops bidi controls and zero-width characters from text written by other people. */
 export function cleanInvisible(text: string): string {
-  return text.replace(/[\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, "");
+  return (
+    text
+      // NEL, U+2028 and U+2029 are line breaks: shown as one, never joined or dropped.
+      .replace(/[\u0085\u2028\u2029]/g, "\n")
+      .replace(
+        // biome-ignore lint/suspicious/noMisleadingCharacterClass: variation selectors and tag characters are listed on purpose, to be stripped.
+        /[\p{Cf}\u00AD\u061C\u115F\u1160\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\u3164\uFE00-\uFE0F\uFEFF\uFFA0\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu,
+        "",
+      )
+  );
 }
 
 function parsePr(value: unknown): ReviewPr | undefined {

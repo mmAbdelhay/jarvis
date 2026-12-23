@@ -7,6 +7,7 @@ import {
   parseReviewList,
   prKeyFromParam,
   parseReviewStatus,
+  cleanInvisible,
   parseReviewThread,
   safeGithubUrl,
   type ReviewsStatus,
@@ -947,5 +948,16 @@ describe("Task 11 fix round 1", () => {
       "reviews:pollNow": { ran: false, retryAt: 9000, retryInMs: 4000 },
     });
     expect(await store.pollNow()).toEqual({ ran: false, retryAt: 9000, retryInMs: 4000 });
+  });
+});
+
+describe("cleanInvisible mirrors core's invisible set", () => {
+  const HIDDEN = [
+    0x00ad, 0x061c, 0x115f, 0x1160, 0x180e, 0x200b, 0x200d, 0x200f, 0x202e, 0x2060, 0x2062, 0x2069,
+    0x3164, 0xfe00, 0xfe0f, 0xfeff, 0xffa0, 0xe0001, 0xe0041, 0xe007f, 0xe0100, 0xe01ef,
+  ].map((code) => String.fromCodePoint(code));
+  it("drops every code point of the shared list and breaks lines on U+2028/2029/0085", () => {
+    for (const char of HIDDEN) expect(cleanInvisible(`a${char}b`)).toBe("ab");
+    expect(cleanInvisible("a\u2028b\u2029c\u0085d")).toBe("a\nb\nc\nd");
   });
 });

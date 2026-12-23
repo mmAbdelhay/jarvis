@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import * as realFs from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { REVIEW_PRUNE_AFTER_MS, reviewCommentKey } from "@jarvis/core";
+import { REVIEW_PRUNE_AFTER_MS, reviewCommentKey, TRUSTED_ASSOCIATIONS } from "@jarvis/core";
 import type {
   PrKey,
   QueuedComment,
@@ -358,10 +358,19 @@ export function createReviewStore(
       } else {
         // An existing entry keeps its state and delivery fields; only the
         // content is refreshed, so an edited comment shows its latest body.
-        data.comments[key] =
-          existing === undefined
-            ? { prKey, comment, state, ...(held === true ? { held } : {}) }
-            : { ...existing, comment };
+        if (existing === undefined) {
+          data.comments[key] = { prKey, comment, state, ...(held === true ? { held } : {}) };
+        } else if (
+          (existing.state === "queued" || existing.state === "history") &&
+          existing.comment.body !== comment.body &&
+          !TRUSTED_ASSOCIATIONS.has(comment.association ?? "NONE")
+        ) {
+          // Not delivered yet and an outsider changed the text: whatever was approved is not
+          // what is there now. It goes back to held and needs a fresh Send to session.
+          data.comments[key] = { ...existing, comment, state: "history", held: true };
+        } else {
+          data.comments[key] = { ...existing, comment };
+        }
       }
     }
     return true;

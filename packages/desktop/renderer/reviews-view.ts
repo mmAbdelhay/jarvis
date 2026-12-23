@@ -132,7 +132,7 @@ function chipWithName(
   const node = el("span", className);
   const [before = "", after = ""] = message("\u0000").split("\u0000");
   const inner = document.createElement("bdi");
-  inner.textContent = name;
+  inner.textContent = cleanText(name);
   node.append(before, inner, after);
   return node;
 }
@@ -141,7 +141,7 @@ function chipWithName(
 function isolated(className: string, text: string): HTMLElement {
   const node = el("span", className);
   const inner = document.createElement("bdi");
-  inner.textContent = text;
+  inner.textContent = cleanText(text);
   node.append(inner);
   return node;
 }

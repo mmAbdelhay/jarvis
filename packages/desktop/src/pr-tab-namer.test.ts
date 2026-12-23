@@ -119,6 +119,9 @@ function world(
 }
 
 describe("prTabTitle", () => {
+  it("drops bidi controls, tag characters and line breaks from the title", () => {
+    expect(prTabTitle(42, "safe\u202Etxt\u{E0041}\u2028x")).toBe("PR #42 · safetxt x");
+  });
   it("names the PR number and title", () => {
     expect(prTabTitle(42, "Fix the header")).toBe("PR #42 · Fix the header");
   });

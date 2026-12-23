@@ -21,6 +21,7 @@ import {
   createPrUrlScanner,
   prKey,
   type PrRef,
+  sanitizeForPaste,
   type ReviewsConfig,
   type WorkspaceState,
 } from "@jarvis/core";
@@ -77,7 +78,10 @@ export type PrTabNamer = {
 
 export function prTabTitle(number: number, title: string | undefined): string {
   const head = `PR #${number}`;
-  const clean = title?.replace(/\s+/g, " ").trim() ?? "";
+  // The title is someone else's text: no bidi marks, tag characters or controls in a tab name.
+  const clean = sanitizeForPaste(title ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
   if (clean === "") return head;
   const full = `${head} · ${clean}`;
   return full.length <= PR_TAB_TITLE_MAX
