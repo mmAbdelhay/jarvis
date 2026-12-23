@@ -122,6 +122,7 @@ function fakeApi(opts: { status?: ReviewStatus; list?: ReviewListItem[]; thread?
     reviewsRequeue: vi.fn<ReviewsApi["reviewsRequeue"]>(async () => true),
     reviewsCancelInstruction: vi.fn<ReviewsApi["reviewsCancelInstruction"]>(async () => true),
     reviewsOpenOnGithub: vi.fn<ReviewsApi["reviewsOpenOnGithub"]>(async () => {}),
+    plansOpenLink: vi.fn<ReviewsApi["plansOpenLink"]>(async () => {}),
     onReviewsChanged: vi.fn<ReviewsApi["onReviewsChanged"]>((cb) => {
       onChanged = cb;
     }),
@@ -578,6 +579,70 @@ describe("Reviews page — thread", () => {
 
   it("matches core's marker", () => {
     expect(JARVIS_MARKER).toBe(REVIEW_MARKER);
+  });
+
+  it("a marker hidden in an HTML comment is still detected as skipped", async () => {
+    const api = fakeApi({
+      thread: {
+        pr: PR,
+        link: LINKED,
+        waitReason: null,
+        pending: [],
+        comments: [queued("history", { body: `ok ${JARVIS_MARKER}` })],
+      },
+    });
+    const { view } = await start(api);
+    await view.open(KEY);
+    expect(text("reviews-thread")).toContain(MESSAGES.reviewsCommentSkippedMarker("en"));
+    expect(document.querySelector(".reviews-body")?.textContent?.trim()).toBe("ok");
+    expect(
+      [...document.querySelectorAll("button")].some(
+        (b) => b.textContent === MESSAGES.reviewsSendToSession("en"),
+      ),
+    ).toBe(false);
+  });
+
+  it("renders markdown safely, collapses long and bot comments, and hides bots on request", async () => {
+    const api = fakeApi({
+      thread: {
+        pr: PR,
+        link: LINKED,
+        waitReason: null,
+        pending: [],
+        comments: [
+          queued("history", { id: "a", body: "**bold** <img src=x onerror=alert(1)>" }),
+          queued("history", { id: "b", body: "line\n".repeat(40) }),
+          queued("history", { id: "c", author: "ci-bot", isBot: true, body: "coverage 91%" }),
+        ],
+      },
+    });
+    const { view } = await start(api);
+    await view.open(KEY);
+    const thread = document.getElementById("reviews-thread") as HTMLElement;
+    expect(thread.querySelector("strong")?.textContent).toBe("bold");
+    expect(thread.querySelector("img")).toBeNull();
+    // The bot is one line, never hidden; its text is not shown.
+    expect(thread.textContent).toContain(MESSAGES.reviewsBotCollapsed("ci-bot", "en"));
+    expect(thread.textContent).not.toContain("coverage 91%");
+    const more = (): HTMLButtonElement[] =>
+      [...thread.querySelectorAll<HTMLButtonElement>("button")].filter(
+        (b) => b.textContent === MESSAGES.reviewsShowMore("en"),
+      );
+    expect(more()).toHaveLength(2);
+    more()[1]?.click();
+    expect(thread.textContent).toContain("coverage 91%");
+    // The long one expands and stays expanded across a re-render.
+    more()[0]?.click();
+    expect(thread.querySelectorAll(".reviews-comment:nth-child(2) .reviews-body br")).toHaveLength(
+      39,
+    );
+    const hide = [...thread.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === MESSAGES.reviewsHideBots("en"),
+    );
+    hide?.click();
+    expect(thread.textContent).not.toContain("coverage 91%");
+    expect(thread.querySelectorAll(".reviews-comment")).toHaveLength(2);
+    expect(thread.textContent).toContain(MESSAGES.reviewsShowLess("en"));
   });
 
   it("asks which pane to use for an ambiguous link", async () => {
@@ -1316,5 +1381,190 @@ describe("Reviews page — failures and stale data (Task 6)", () => {
     expect(errors.hidden).toBe(false);
     expect(errors.textContent).toContain(MESSAGES.reviewsTruncated("mm/jarvis", "en"));
     expect(errors.querySelector(".reviews-muted")).not.toBeNull();
+  });
+});
+
+function key(
+  k: string,
+  init: KeyboardEventInit = {},
+  target: EventTarget = document,
+): KeyboardEvent {
+  const event = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...init });
+  target.dispatchEvent(event);
+  return event;
+}
+
+describe("Reviews page — keyboard, listbox and right-to-left (Task 17)", () => {
+  const show = (): void => {
+    (document.getElementById("view-reviews") as HTMLElement).hidden = false; // the harness ships it hidden
+  };
+  const QUEUED_THREAD = {
+    pr: PR,
+    link: LINKED,
+    waitReason: null,
+    pending: [],
+    comments: [queued("queued", { id: "q1" })],
+  } satisfies ReviewThread;
+
+  it("j/k move, Enter opens, / searches, keys are ignored while typing", async () => {
+    const api = fakeApi({ list: [item(), item({ pr: { ...PR, number: 19 } })] });
+    show();
+    await start(api);
+    key("j");
+    expect(document.activeElement?.getAttribute("aria-selected")).toBe("true");
+    key("Enter");
+    await flush();
+    expect(api.reviewsThread).toHaveBeenCalled();
+    key("/");
+    expect(document.activeElement?.id).toBe("reviews-search");
+    key("j", {}, document.getElementById("reviews-search") as HTMLElement);
+    expect(document.activeElement?.id).toBe("reviews-search");
+  });
+
+  it("next and prev move the selection without opening anything", async () => {
+    const api = fakeApi({ list: [item(), item({ pr: { ...PR, number: 19 } })] });
+    show();
+    await start(api);
+    key("j");
+    key("ArrowDown");
+    const rows = [...document.querySelectorAll<HTMLElement>(".reviews-row")];
+    expect(document.activeElement).toBe(rows[1]);
+    expect(rows.map((r) => r.tabIndex)).toEqual([-1, 0]);
+    key("k");
+    expect(document.activeElement).toBe(rows[0]);
+    expect(api.reviewsThread).not.toHaveBeenCalled();
+  });
+
+  it("Enter on a row opens it once; Enter on another button is left alone", async () => {
+    const api = fakeApi({ list: [item()] });
+    show();
+    await start(api);
+    key("j");
+    const row = document.querySelector<HTMLElement>(".reviews-row") as HTMLElement;
+    const event = key("Enter", {}, row);
+    expect(event.defaultPrevented).toBe(true);
+    await flush();
+    expect(api.reviewsThread).toHaveBeenCalledTimes(1);
+    const other = document.getElementById("reviews-poll") as HTMLElement;
+    expect(key("Enter", {}, other).defaultPrevented).toBe(false);
+  });
+
+  it("keys do nothing while the page is hidden or a modifier is held", async () => {
+    const api = fakeApi({ list: [item()] });
+    await start(api); // hidden
+    key("j");
+    expect(document.activeElement?.classList.contains("reviews-row")).toBe(false);
+    show();
+    key("j", { metaKey: true });
+    expect(document.activeElement?.classList.contains("reviews-row")).toBe(false);
+  });
+
+  it("d delivers only with queued comments; o opens GitHub; r focuses the composer", async () => {
+    const api = fakeApi({ thread: QUEUED_THREAD });
+    show();
+    const { view } = await start(api);
+    key("d");
+    expect(api.reviewsDeliverNow).not.toHaveBeenCalled(); // nothing open yet
+    await view.open(KEY);
+    key("d");
+    expect(api.reviewsDeliverNow).toHaveBeenCalledWith(KEY);
+    key("o");
+    expect(api.reviewsOpenOnGithub).toHaveBeenCalledWith(KEY);
+    key("r");
+    expect(document.activeElement?.id).toBe("reviews-reply-input");
+    const idle = fakeApi({ thread: { ...QUEUED_THREAD, comments: [queued("history")] } });
+    document.body.innerHTML = `<div class="nav">${navButton()}</div>${region("<!-- Reviews view -->", "<!-- /Reviews view -->")}`;
+    show();
+    const second = await start(idle);
+    await second.view.open(KEY);
+    key("d");
+    expect(idle.reviewsDeliverNow).not.toHaveBeenCalled();
+  });
+
+  it("Escape cancels the reply target, then closes the picker, then blurs the composer", async () => {
+    const api = fakeApi({
+      thread: {
+        ...QUEUED_THREAD,
+        comments: [queued("history", { id: "100", kind: "review-inline", path: "a.ts" })],
+      },
+    });
+    show();
+    const { view } = await start(api);
+    await view.open(KEY);
+    const reply = [...document.querySelectorAll<HTMLButtonElement>(".reviews-comment button")].find(
+      (b) => b.textContent === MESSAGES.reviewsReply("en"),
+    );
+    reply?.click();
+    expect(text("reviews-thread")).toContain(MESSAGES.reviewsReplyingTo("colleague", "en"));
+    key("Escape", {}, composerField());
+    expect(text("reviews-thread")).not.toContain(MESSAGES.reviewsReplyingTo("colleague", "en"));
+    expect(document.activeElement).toBe(composerField());
+    key("Escape", {}, composerField());
+    expect(document.activeElement).not.toBe(composerField());
+  });
+
+  it("rows are a listbox with one selected option", async () => {
+    const { view } = await start(fakeApi({}));
+    await view.open(KEY);
+    const box = document.querySelector("#reviews-list [role=listbox]");
+    expect(box?.getAttribute("aria-label")).toBe(MESSAGES.reviewsListLabel("en"));
+    expect(document.querySelectorAll("[role=option][aria-selected=true]")).toHaveLength(1);
+    expect(document.querySelector(".reviews-row")?.tagName).toBe("BUTTON");
+  });
+
+  it("repo and branch are isolated with bdi", async () => {
+    await start(fakeApi({}));
+    expect(document.querySelector(".reviews-row bdi")?.textContent).toBe("jarvis");
+  });
+
+  it("the selected row marks its edge with a logical border, not a physical shadow", () => {
+    const css = readFileSync("packages/desktop/renderer/styles.css", "utf8");
+    expect(css).toMatch(
+      /\.reviews-row--on\s*{[^}]*border-inline-start:\s*2px solid var\(--accent\)/,
+    );
+    expect(css).not.toMatch(/\.reviews-row--on\s*{[^}]*inset 2px 0 0/);
+    expect(css).toMatch(/\.reviews-row:focus-visible\s*{[^}]*2px/);
+  });
+
+  it("focus stays on the row after Enter and after a refresh", async () => {
+    const api = fakeApi({ list: [item(), item({ pr: { ...PR, number: 19 } })] });
+    show();
+    const { view } = await start(api);
+    key("j");
+    key("Enter", {}, document.activeElement as HTMLElement);
+    await flush();
+    expect(document.activeElement?.classList.contains("reviews-row")).toBe(true);
+    key("Enter", {}, document.activeElement as HTMLElement);
+    await flush();
+    expect(api.reviewsThread).toHaveBeenCalledTimes(2);
+    await view.refresh();
+    await flush();
+    expect(document.activeElement?.classList.contains("reviews-row")).toBe(true);
+    expect(document.activeElement?.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("the opened PR keeps its highlight while the cursor moves; handled keys are skipped", async () => {
+    const api = fakeApi({ list: [item(), item({ pr: { ...PR, number: 19 } })] });
+    show();
+    const { view } = await start(api);
+    await view.open(KEY);
+    key("j");
+    key("j");
+    const rows = [...document.querySelectorAll<HTMLElement>(".reviews-row")];
+    expect(rows[0]?.classList.contains("reviews-row--on")).toBe(true);
+    expect(rows[1]?.classList.contains("reviews-row--on")).toBe(false);
+    expect(rows[1]?.getAttribute("aria-selected")).toBe("true");
+    const before = document.activeElement;
+    const event = new KeyboardEvent("keydown", { key: "k", bubbles: true, cancelable: true });
+    event.preventDefault();
+    document.dispatchEvent(event);
+    expect(document.activeElement).toBe(before);
+  });
+
+  it("a chip isolates only the name, not the whole message", async () => {
+    await start(fakeApi({}));
+    const chip = document.querySelector(".reviews-chip--linked");
+    expect(chip?.querySelector("bdi")?.textContent).toBe("jarvis-reviews — Terminal");
+    expect((chip?.textContent ?? "").length).toBeGreaterThan("jarvis-reviews — Terminal".length);
   });
 });

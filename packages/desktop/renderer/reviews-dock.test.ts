@@ -105,6 +105,39 @@ describe("linkedItemFor", () => {
 });
 
 describe("the reviews dock", () => {
+  it("renders a comment as safe markdown with a Show more toggle", async () => {
+    const fake = api();
+    fake.reviewsThread.mockResolvedValue({
+      ...thread,
+      comments: [
+        {
+          prKey: "acme/web#18",
+          comment: {
+            id: "9",
+            kind: "issue",
+            author: "x",
+            isBot: false,
+            body: `**bold** [bad](javascript:alert(1))\n${"more\n".repeat(40)}`,
+            createdAt: 1,
+          },
+          state: "history",
+        },
+      ],
+    });
+    const dock = createReviewsDock({ api: fake });
+    document.body.append(dock.element);
+    dock.open();
+    await dock.setItem(item());
+    expect(dock.element.querySelector("strong")?.textContent).toBe("bold");
+    expect(dock.element.querySelector("a[href^='javascript']")).toBeNull();
+    const more = dock.element.querySelector<HTMLButtonElement>(".reviews-dock__more");
+    expect(more?.textContent).toBe(MESSAGES.reviewsShowMore("en"));
+    more?.click();
+    expect(dock.element.querySelector(".reviews-dock__more")?.textContent).toBe(
+      MESSAGES.reviewsShowLess("en"),
+    );
+  });
+
   it("renders delivered and queued comments, bodies as text only", async () => {
     const fake = api();
     const dock = createReviewsDock({ api: fake });
@@ -297,3 +330,54 @@ it.each(["en", "ar"] as const)(
     );
   },
 );
+
+describe("dock keyboard and direction (Task 17)", () => {
+  it("the chip menu moves with arrow keys, Home and End", async () => {
+    const chip = createLinkChip({ api: api(), paneKey: "tab-1" });
+    document.body.append(chip.element);
+    chip.update(item(), [item()]);
+    chip.element.querySelector<HTMLButtonElement>(".reviews-chip")?.click();
+    await settle();
+    const menu = chip.element.querySelector("[role=menu]") as HTMLElement;
+    const items = [...menu.querySelectorAll<HTMLElement>("[role=menuitem]")];
+    expect(document.activeElement).toBe(items[0]);
+    menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(document.activeElement).toBe(items[1]);
+    items[0]?.focus();
+    menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    expect(document.activeElement).toBe(items.at(-1));
+    menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(document.activeElement).toBe(items[0]);
+    menu.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    expect(document.activeElement).toBe(items.at(-1));
+    menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+    expect(document.activeElement).toBe(items[0]);
+  });
+
+  it("an Arabic body in the dock reads RTL, and so does an Arabic author line", async () => {
+    const a = api();
+    a.reviewsThread.mockResolvedValue({
+      ...thread,
+      comments: [
+        {
+          prKey: "me/jarvis#18",
+          comment: {
+            id: "1",
+            kind: "issue",
+            author: "x",
+            isBot: false,
+            body: "مرحبا بك",
+            createdAt: 1,
+          },
+          state: "history",
+        },
+      ],
+    });
+    const dock = createReviewsDock({ api: a });
+    document.body.append(dock.element);
+    dock.open();
+    await dock.setItem(item());
+    expect((dock.element.querySelector(".reviews-dock__body") as HTMLElement).dir).toBe("rtl");
+    expect((dock.element.querySelector(".reviews-dock__author") as HTMLElement).dir).toBe("ltr");
+  });
+});

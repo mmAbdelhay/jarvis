@@ -7,7 +7,9 @@ import {
   type ReviewListItem,
   type ReviewsHomeModel,
   type ReviewsState,
+  isolate,
   reviewAge,
+  reviewCardA11yLabel,
   reviewCardModel,
   reviewsFreshness,
   sortReviewItems,
@@ -39,7 +41,13 @@ export function ReviewChip(props: { label: string; tone: ChipTone; outlined?: bo
 }
 
 export function StatusDot(props: { tone: ReviewCardModel["tone"] }) {
-  return <View style={[styles.dot, { backgroundColor: DOT_COLOR[props.tone] }]} />;
+  return (
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no"
+      style={[styles.dot, { backgroundColor: DOT_COLOR[props.tone] }]}
+    />
+  );
 }
 
 function chipFor(language: Language, chip: ReviewCardChip): { label: string; tone: ChipTone } {
@@ -55,13 +63,14 @@ function chipFor(language: Language, chip: ReviewCardChip): { label: string; ton
 }
 
 function cardSubtitle(language: Language, item: ReviewListItem, model: ReviewCardModel): string {
-  const parts = [model.repoName];
+  const name = (text: string): string => (language === "ar" ? isolate(text) : text);
+  const parts = [name(model.repoName)];
   if (item.pr.role === "review-requested") {
     parts.push(t(language, "reviews.by", { author: item.pr.author }));
   }
   if (item.pr.isDraft) parts.push(t(language, "reviews.draft"));
   if (model.needsTerminal) {
-    parts.push(t(language, "reviews.openTerminalOn", { branch: item.pr.headRef }));
+    parts.push(t(language, "reviews.openTerminalOn", { branch: name(item.pr.headRef) }));
   }
   return parts.join(" · ");
 }
@@ -92,7 +101,7 @@ export function ReviewCard(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={title}
+      accessibilityLabel={reviewCardA11yLabel(language, item)}
       onPress={props.onPress}
       style={[styles.card, props.compact && styles.cardCompact]}
     >

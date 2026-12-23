@@ -6,6 +6,7 @@
 // `unknown` (plans-store.ts's store pattern, wire/push.ts's parse
 // discipline): a malformed item is dropped, never thrown on, and any extra
 // key on the wire is left behind.
+import { type Language, t } from "./i18n";
 import type { RpcClient, RpcResult } from "./rpc-client";
 
 export type PrKey = string;
@@ -457,6 +458,26 @@ export function reviewCardModel(item: ReviewListItem): ReviewCardModel {
     return { tone: "success", linked, chip: { kind: "delivered" }, repoName, needsTerminal: false };
   }
   return { tone: "muted", linked, chip: { kind: "none" }, repoName, needsTerminal: false };
+}
+
+/** First-strong isolate: a Latin repo or branch name cannot reorder Arabic text around it. */
+export function isolate(text: string): string {
+  return `\u2068${text}\u2069`;
+}
+
+/** What the card says to a screen reader: the state and the link, not only the title. */
+export function reviewCardA11yLabel(language: Language, item: ReviewListItem): string {
+  const model = reviewCardModel(item);
+  const repo = language === "ar" ? isolate(model.repoName) : model.repoName;
+  const parts = [`#${item.pr.number} ${item.pr.title}`, repo];
+  if (item.pr.isDraft) parts.push(t(language, "reviews.draft"));
+  if (model.chip.kind === "queued") {
+    parts.push(t(language, "reviews.queued", { count: model.chip.count }));
+  } else if (model.chip.kind === "waiting") {
+    parts.push(t(language, "reviews.waiting", { count: model.chip.count }));
+  } else if (model.chip.kind === "delivered") parts.push(t(language, "reviews.delivered"));
+  if (model.linked) parts.push(t(language, "reviews.linked"));
+  return parts.join(", ");
 }
 
 /** "now", "5m", "2h", "3d" — Latin digits in both languages, like format.ts. */

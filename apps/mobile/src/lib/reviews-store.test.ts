@@ -15,6 +15,8 @@ import {
   reviewRoute,
   reviewsFreshness,
   reviewThreadEntries,
+  isolate,
+  reviewCardA11yLabel,
 } from "./reviews-store";
 
 function ok(value: unknown): RpcResult {
@@ -621,5 +623,31 @@ describe("Home truth (B6, PH-1)", () => {
     expect(client.call).toHaveBeenCalledWith("reviews:status", []);
     expect(client.call).toHaveBeenCalledWith("reviews:list", []);
     expect(store.state.statusUnsupported).toBe(true);
+  });
+});
+
+describe("card accessibility label and bidi isolation (Task 17)", () => {
+  it("the card label speaks the state, not only the title", () => {
+    const stuck = parseReviewList([
+      {
+        ...item,
+        link: { kind: "none" },
+        queued: 2,
+        waitReason: "no-link",
+        pr: { ...pr, isDraft: true },
+      },
+    ])[0];
+    expect(stuck && reviewCardA11yLabel("en", stuck)).toBe(
+      "#18 PR comment listener, jarvis, draft, 2 waiting",
+    );
+    const linked = parseReviewList([{ ...item, queued: 0, delivered: 0 }])[0];
+    expect(linked && reviewCardA11yLabel("en", linked)).toBe(
+      "#18 PR comment listener, jarvis, linked",
+    );
+    expect(stuck && reviewCardA11yLabel("ar", stuck)).toContain("\u2068jarvis\u2069");
+  });
+
+  it("isolate wraps a name in first-strong isolates", () => {
+    expect(isolate("feat/x")).toBe("\u2068feat/x\u2069");
   });
 });

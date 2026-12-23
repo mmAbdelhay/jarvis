@@ -8,15 +8,18 @@
 //
 // Comment bodies, authors, paths and PR titles are other people's text:
 // every one of them lands through textContent, never markup. There is no
-// innerHTML anywhere in this file.
+// HTML-string assignment anywhere in this file.
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { detectLanguage } from "./format.js";
+import { renderReviewBody } from "./review-markdown.js";
 import type { ReviewListItem, ReviewThread, ReviewWaitReason } from "../src/review-service.js";
 
 export type ReviewsDockApi = Pick<
   RendererApi,
   "reviewsList" | "reviewsThread" | "reviewsLink" | "reviewsPause" | "reviewsDeliverNow"
->;
+> &
+  Partial<Pick<RendererApi, "plansOpenLink">>;
 
 type QueuedComment = ReviewThread["comments"][number];
 
@@ -50,8 +53,16 @@ function el<K extends keyof HTMLElementTagNameMap>(
 ): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   node.className = className;
-  if (text !== undefined) node.textContent = text;
+  if (text !== undefined) setText(node, text);
   return node;
+}
+
+/** Text and direction together, so an Arabic author, path or comment reads RTL. */
+function setText(node: HTMLElement, text: string): void {
+  const language = detectLanguage(text);
+  node.dir = language === "ar" ? "rtl" : "ltr";
+  node.classList.toggle("arabic", language === "ar");
+  node.textContent = text;
 }
 
 // ------------------------------------------------------------------ dock
@@ -85,6 +96,7 @@ export function createReviewsDock(deps: ReviewsDockDeps): ReviewsDock {
   root.setAttribute("aria-label", MESSAGES.reviewsDockToggleText(language));
 
   let item: ReviewListItem | undefined;
+  const expandedBodies = new Set<string>();
   let thread: ReviewThread | undefined;
   /** A Deliver-now refusal, shown until the next successful read. */
   let refusal: ReviewWaitReason | "failed" | undefined;
@@ -161,7 +173,48 @@ export function createReviewsDock(deps: ReviewsDockDeps): ReviewsDock {
     }
     meta.append(el("span", "reviews-dock__spacer"));
     meta.append(el("span", "reviews-dock__state", stateLabel(entry)));
-    row.append(meta, el("p", "reviews-dock__body", entry.comment.body));
+    row.append(meta);
+    const expandKey = `${prKey}:${entry.comment.id}`;
+    const expanded = expandedBodies.has(expandKey);
+    const toggle = (): void => {
+      if (expandedBodies.has(expandKey)) expandedBodies.delete(expandKey);
+      else expandedBodies.add(expandKey);
+      render();
+    };
+    const rendered = renderReviewBody(entry.comment.body, {
+      onLink: (href) => {
+        deps.api.plansOpenLink?.(href).catch(() => undefined);
+      },
+      expanded,
+      isBot: entry.comment.isBot,
+      language,
+    });
+    const toggleButton = (label: string): HTMLButtonElement => {
+      const more = el("button", "reviews-dock__more", label);
+      more.type = "button";
+      more.addEventListener("click", toggle);
+      return more;
+    };
+    if (entry.comment.isBot && !expanded) {
+      row.append(
+        el("p", "reviews-dock__body", MESSAGES.reviewsBotCollapsed(entry.comment.author, language)),
+        toggleButton(MESSAGES.reviewsShowMore(language)),
+      );
+    } else {
+      const body = el("div", "reviews-dock__body");
+      const bodyLanguage = detectLanguage(entry.comment.body);
+      body.dir = bodyLanguage === "ar" ? "rtl" : "ltr";
+      body.classList.toggle("arabic", bodyLanguage === "ar");
+      body.append(rendered.node);
+      row.append(body);
+      if (rendered.collapsible) {
+        row.append(
+          toggleButton(
+            expanded ? MESSAGES.reviewsShowLess(language) : MESSAGES.reviewsShowMore(language),
+          ),
+        );
+      }
+    }
     if (entry.state === "queued") {
       const button = el(
         "button",
@@ -315,6 +368,25 @@ export function createLinkChip(deps: LinkChipDeps): LinkChip {
     button.focus();
   }
 
+  const menuItems = (): HTMLElement[] => [...menu.querySelectorAll<HTMLElement>("[role=menuitem]")];
+  function focusItem(index: number): void {
+    menuItems()[index]?.focus();
+  }
+  menu.addEventListener("keydown", (event) => {
+    const items = menuItems();
+    if (items.length === 0) return;
+    const at = items.findIndex((entry) => entry === document.activeElement);
+    let next: number;
+    if (event.key === "ArrowDown") next = at < 0 ? 0 : (at + 1) % items.length;
+    else if (event.key === "ArrowUp")
+      next = at < 0 ? items.length - 1 : (at - 1 + items.length) % items.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = items.length - 1;
+    else return;
+    event.preventDefault();
+    focusItem(next);
+  });
+
   function menuItem(text: string, onClick: () => void, extra = ""): HTMLButtonElement {
     const entry = el("button", `reviews-chip__item${extra === "" ? "" : ` ${extra}`}`, text);
     entry.type = "button";
@@ -340,7 +412,10 @@ export function createLinkChip(deps: LinkChipDeps): LinkChip {
         "reviews-chip__how",
         MESSAGES.reviewsDockChipHow(current.link.how, current.pr.number, language),
       ),
-      menuItem(MESSAGES.reviewsDockChipLinkOther(language), renderPicker),
+      menuItem(MESSAGES.reviewsDockChipLinkOther(language), () => {
+        renderPicker();
+        focusItem(0);
+      }),
       menuItem(MESSAGES.reviewsDockChipPause(paused(), language), () =>
         act(() => deps.api.reviewsPause(deps.paneKey, !paused())),
       ),
@@ -387,6 +462,7 @@ export function createLinkChip(deps: LinkChipDeps): LinkChip {
     }
     renderMain();
     menu.hidden = false;
+    focusItem(0);
     button.setAttribute("aria-expanded", "true");
     document.addEventListener("mousedown", onOutside, true);
     document.addEventListener("keydown", onKey, true);

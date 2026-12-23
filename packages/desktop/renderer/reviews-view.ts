@@ -9,6 +9,7 @@ import type {
   ReviewThread,
 } from "../src/review-service.js";
 import { detectLanguage, formatAgo } from "./format.js";
+import { renderReviewBody } from "./review-markdown.js";
 
 /** core's REVIEW_MARKER (reviews/types.ts), which the renderer cannot import
  *  as a value; reviews-view.test.ts pins the two equal. */
@@ -17,7 +18,7 @@ export const JARVIS_MARKER = "<!-- jarvis:auto -->";
 // The Reviews page (Task 11): every PR the poller knows on the left, the
 // selected one's comments on the right, with its link to a Terminal pane
 // and the actions that paste into it. Comment bodies, diff hunks, titles
-// and logins all come from GitHub and are untrusted: no innerHTML anywhere
+// and logins all come from GitHub and are untrusted: no HTML-string assignment anywhere
 // in this file — every string goes in through textContent.
 
 export type ReviewsApi = Pick<
@@ -34,6 +35,7 @@ export type ReviewsApi = Pick<
   | "reviewsRequeue"
   | "reviewsCancelInstruction"
   | "reviewsOpenOnGithub"
+  | "plansOpenLink"
   | "onReviewsChanged"
 >;
 
@@ -115,6 +117,29 @@ function setText(node: HTMLElement, text: string): void {
   node.textContent = text;
 }
 
+/** A chip whose message carries one outside name: only that name is isolated. */
+function chipWithName(
+  className: string,
+  message: (name: string) => string,
+  name: string,
+): HTMLElement {
+  const node = el("span", className);
+  const [before = "", after = ""] = message("\u0000").split("\u0000");
+  const inner = document.createElement("bdi");
+  inner.textContent = name;
+  node.append(before, inner, after);
+  return node;
+}
+
+/** A name from outside (repo, branch, tab) isolated, so right-to-left text cannot reorder its neighbours. */
+function isolated(className: string, text: string): HTMLElement {
+  const node = el("span", className);
+  const inner = document.createElement("bdi");
+  inner.textContent = text;
+  node.append(inner);
+  return node;
+}
+
 function button(text: string, className: string, onClick: () => void): HTMLButtonElement {
   const node = el("button", className, text);
   node.type = "button";
@@ -174,6 +199,34 @@ export async function listTerminalPanes(
   return result;
 }
 
+/** The page's keys (R20). They act only on the visible page, never while typing
+ *  (except Escape), and never with Ctrl, Meta or Alt held. */
+export const REVIEWS_KEYMAP: Readonly<
+  Record<string, "next" | "prev" | "open" | "reply" | "deliver" | "github" | "search" | "escape">
+> = {
+  j: "next",
+  ArrowDown: "next",
+  k: "prev",
+  ArrowUp: "prev",
+  Enter: "open",
+  r: "reply",
+  d: "deliver",
+  o: "github",
+  "/": "search",
+  Escape: "escape",
+};
+
+/** The page is built once; a second `initReviews` (tests) replaces its key listener. */
+let detachKeys: (() => void) | undefined;
+
+function isTyping(node: Element | null): boolean {
+  return (
+    node !== null &&
+    node.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !==
+      null
+  );
+}
+
 export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   const { api } = deps;
   const now = deps.now ?? (() => Date.now());
@@ -181,6 +234,8 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   let status: ReviewStatus | undefined;
   let items: ReviewListItem[] = [];
   let selected: string | undefined;
+  /** The row the keyboard is on; opening a PR moves it there too. */
+  let cursor: string | undefined;
   let thread: ReviewThread | undefined;
   let paneLabels = new Map<string, string>();
   /** When the renderer last loaded the list successfully (the banner's "data from"). */
@@ -198,6 +253,9 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   const drafts = new Map<string, string>();
   /** Change link picker open for the selected PR. */
   let picking = false;
+  /** Comments the reader expanded (`prKey:id`), kept across renders; bots hidden outright. */
+  const expandedBodies = new Set<string>();
+  let hideBots = false;
   let notice: { text: string; bad: boolean } | undefined;
   /** Bumped by every refresh (list, status, badge); an answer that is no longer
    *  the newest request is dropped, so a slow old read never overwrites. */
@@ -412,6 +470,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       threadError = undefined;
     }
     selected = prKey;
+    cursor = prKey;
     renderList();
     await loadThread(prKey);
   }
@@ -556,17 +615,17 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
 
   function linkChip(item: ReviewListItem): HTMLElement {
     if (item.pr.role === "review-requested") {
-      return el(
-        "span",
+      return chipWithName(
         "reviews-chip reviews-chip--linked",
-        MESSAGES.reviewsChipRequested(item.pr.author, L),
+        (name) => MESSAGES.reviewsChipRequested(name, L),
+        item.pr.author,
       );
     }
     if (item.link.kind === "linked") {
-      return el(
-        "span",
+      return chipWithName(
         "reviews-chip reviews-chip--linked",
-        MESSAGES.reviewsChipLinked(paneLabel(item.link.paneKey), L),
+        (name) => MESSAGES.reviewsChipLinked(name, L),
+        paneLabel(item.link.paneKey),
       );
     }
     if (item.link.kind === "ambiguous") {
@@ -578,6 +637,8 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   function renderList(): void {
     renderRepoOptions();
     const list = $("reviews-list");
+    // Rebuilding the rows destroys the focused one: put focus back on its successor.
+    const hadFocus = document.activeElement?.closest("#reviews-list .reviews-row") != null;
     list.replaceChildren();
     const head = el("div", "reviews-grid reviews-head");
     head.append(
@@ -597,11 +658,16 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       );
       return;
     }
+    const box = el("div", "reviews-rows");
+    box.setAttribute("role", "listbox");
+    box.setAttribute("aria-label", MESSAGES.reviewsListLabel(L));
+    list.append(box);
     for (const item of rows) {
       const key = keyOf(item);
       const row = el("button", "reviews-grid reviews-row");
       row.type = "button";
-      row.classList.toggle("reviews-row--on", key === selected);
+      row.dataset.key = key;
+      row.setAttribute("role", "option");
       row.addEventListener("click", () => void open(key));
 
       const main = el("span", "reviews-row-main");
@@ -611,7 +677,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
         el("span", undefined, item.pr.title),
       );
       const chips = el("span", "reviews-chips");
-      chips.append(el("span", "reviews-repo mono", repoName(item.pr.repo)), linkChip(item));
+      chips.append(isolated("reviews-repo mono", repoName(item.pr.repo)), linkChip(item));
       main.append(title, chips);
 
       const state = stateOf(item);
@@ -624,9 +690,119 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
         item.lastActivity === 0 ? "—" : formatAgo(item.lastActivity, now(), L),
       );
       row.append(main, stateCell, last);
-      list.append(row);
+      box.append(row);
+    }
+    syncRows(hadFocus);
+  }
+
+  /** The row the keyboard is on, if it is still in the visible list. */
+  function rowKeys(): string[] {
+    return [...document.querySelectorAll<HTMLElement>("#reviews-list .reviews-row")].map(
+      (row) => row.dataset.key ?? "",
+    );
+  }
+
+  /** Selected state, the one tab stop and (optionally) focus, in place. */
+  function syncRows(focus: boolean): void {
+    const keys = rowKeys();
+    const current =
+      cursor !== undefined && keys.includes(cursor)
+        ? cursor
+        : selected !== undefined && keys.includes(selected)
+          ? selected
+          : undefined;
+    const stop = current ?? keys[0];
+    for (const row of document.querySelectorAll<HTMLElement>("#reviews-list .reviews-row")) {
+      const key = row.dataset.key;
+      row.setAttribute("aria-selected", String(key === current));
+      row.classList.toggle("reviews-row--on", key === selected);
+      row.tabIndex = key === stop ? 0 : -1;
+      if (focus && key === current) row.focus();
     }
   }
+
+  function moveCursor(delta: 1 | -1): void {
+    const keys = rowKeys();
+    if (keys.length === 0) return;
+    const at = cursor !== undefined && keys.includes(cursor) ? keys.indexOf(cursor) : -1;
+    const base = at >= 0 ? at : selected !== undefined ? keys.indexOf(selected) : -1;
+    const next = base < 0 ? (delta === 1 ? 0 : keys.length - 1) : base + delta;
+    cursor = keys[Math.min(keys.length - 1, Math.max(0, next))];
+    syncRows(true);
+  }
+
+  function openOnGithub(prKey: string): void {
+    void api
+      .reviewsOpenOnGithub(prKey)
+      .catch(() => showNotice(MESSAGES.reviewsOpenGithubFailed(L), true));
+  }
+
+  function onKeydown(event: KeyboardEvent): void {
+    const action = REVIEWS_KEYMAP[event.key];
+    if (action === undefined || event.defaultPrevented) return;
+    const page = document.getElementById("view-reviews");
+    if (page === null || page.hidden) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const target = event.target instanceof Element ? event.target : document.activeElement;
+    const composer = document.getElementById("reviews-reply-input");
+    if (action === "escape") {
+      if (replyTo !== undefined) {
+        replyTo = undefined;
+        renderThread();
+      } else if (picking) {
+        picking = false;
+        renderThread();
+      } else if (composer !== null && document.activeElement === composer) {
+        composer.blur();
+      } else return;
+      event.preventDefault();
+      return;
+    }
+    if (isTyping(target) || isTyping(document.activeElement)) return;
+    switch (action) {
+      case "next":
+      case "prev":
+        event.preventDefault();
+        moveCursor(action === "next" ? 1 : -1);
+        return;
+      case "open": {
+        // Only a row: Enter on Reply or Approve keeps its own activation.
+        const row = target?.closest<HTMLElement>(".reviews-row") ?? null;
+        if (row?.dataset.key === undefined) return;
+        event.preventDefault();
+        void open(row.dataset.key);
+        return;
+      }
+      case "reply":
+        if (composer === null || selected === undefined) return;
+        event.preventDefault();
+        if (replyTo !== undefined) {
+          replyTo = undefined;
+          renderThread();
+        }
+        document.getElementById("reviews-reply-input")?.focus();
+        return;
+      case "deliver": {
+        const prKey = selected;
+        if (prKey === undefined || !thread?.comments.some((c) => c.state === "queued")) return;
+        event.preventDefault();
+        void deliver(() => api.reviewsDeliverNow(prKey));
+        return;
+      }
+      case "github":
+        if (selected === undefined) return;
+        event.preventDefault();
+        openOnGithub(selected);
+        return;
+      case "search":
+        event.preventDefault();
+        search.focus();
+        return;
+    }
+  }
+  detachKeys?.();
+  document.addEventListener("keydown", onKeydown);
+  detachKeys = () => document.removeEventListener("keydown", onKeydown);
 
   function showNotice(text: string, bad: boolean): void {
     notice = { text, bad };
@@ -704,9 +880,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     const bar = el("div", "reviews-linkbar");
     const linkResult: LinkResult = current.link;
     if (linkResult.kind === "linked") {
-      bar.append(
-        el("span", "reviews-chip reviews-chip--linked mono", paneLabel(linkResult.paneKey)),
-      );
+      bar.append(isolated("reviews-chip reviews-chip--linked mono", paneLabel(linkResult.paneKey)));
       bar.append(
         el(
           "span",
@@ -901,7 +1075,44 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       }
       article.append(hunk);
     }
-    article.append(el("p", "reviews-body", comment.body));
+    const expandKey = `${prKey}:${comment.id}`;
+    const expanded = expandedBodies.has(expandKey);
+    const toggle = (): void => {
+      if (expandedBodies.has(expandKey)) expandedBodies.delete(expandKey);
+      else expandedBodies.add(expandKey);
+      renderThread();
+    };
+    const rendered = renderReviewBody(comment.body, {
+      onLink: (href) => {
+        api.plansOpenLink(href).catch(() => showNotice(MESSAGES.reviewsActionFailed(L), true));
+      },
+      expanded,
+      isBot: comment.isBot,
+    });
+    if (comment.isBot && !expanded) {
+      const line = el("div", "reviews-bot-line");
+      line.append(
+        el("span", "reviews-muted", MESSAGES.reviewsBotCollapsed(comment.author, L)),
+        button(MESSAGES.reviewsShowMore(L), "reviews-link", toggle),
+      );
+      article.append(line);
+      return article;
+    }
+    const body = el("div", "reviews-body");
+    const bodyLanguage = detectLanguage(comment.body);
+    body.dir = bodyLanguage === "ar" ? "rtl" : "ltr";
+    body.classList.toggle("arabic", bodyLanguage === "ar");
+    body.append(rendered.node);
+    article.append(body);
+    if (rendered.collapsible) {
+      article.append(
+        button(
+          expanded ? MESSAGES.reviewsShowLess(L) : MESSAGES.reviewsShowMore(L),
+          "reviews-link",
+          toggle,
+        ),
+      );
+    }
     return article;
   }
 
@@ -1062,7 +1273,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     );
     head.append(
       title,
-      el("span", "mono reviews-muted", current.pr.headRef),
+      isolated("mono reviews-muted", current.pr.headRef),
       el("span", "reviews-spacer"),
     );
     if (current.pr.role === "review-requested" && current.link.kind === "linked") {
@@ -1073,15 +1284,18 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
         }),
       );
     }
+    const bots = button(MESSAGES.reviewsHideBots(L), "reviews-btn reviews-btn--small", () => {
+      hideBots = !hideBots;
+      renderThread();
+    });
+    bots.setAttribute("aria-pressed", String(hideBots));
+    bots.classList.toggle("reviews-btn--on", hideBots);
     head.append(
+      bots,
       button(MESSAGES.reviewsPostSummary(L), "reviews-btn", () => {
         void deliver(() => api.reviewsPostSummary(prKey), true);
       }),
-      button(MESSAGES.reviewsOpenGithub(L), "reviews-btn", () => {
-        void api
-          .reviewsOpenOnGithub(prKey)
-          .catch(() => showNotice(MESSAGES.reviewsOpenGithubFailed(L), true));
-      }),
+      button(MESSAGES.reviewsOpenGithub(L), "reviews-btn", () => openOnGithub(prKey)),
     );
 
     const oldForm = renderedPr === prKey ? pane.querySelector<HTMLElement>("#reviews-reply") : null;
@@ -1099,7 +1313,9 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       setText(noticeNode, notice.text);
     }
 
-    const rows = current.comments.map((entry) => commentNode(prKey, entry, current.comments));
+    const rows = current.comments
+      .filter((entry) => !(hideBots && entry.comment.isBot))
+      .map((entry) => commentNode(prKey, entry, current.comments));
     const oldList = oldForm === null ? null : pane.querySelector<HTMLElement>(".reviews-comments");
     const comments = oldList ?? el("div", "reviews-comments");
     const scrollTop = comments.scrollTop;
