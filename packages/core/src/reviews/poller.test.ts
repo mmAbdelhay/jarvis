@@ -290,8 +290,28 @@ describe("review poller", () => {
     await t.poller.pollNow();
     await t.poller.pollNow();
     expect(t.events.filter((e) => e.kind === "review-requested")).toHaveLength(1);
-    expect(t.gh.listComments).not.toHaveBeenCalled();
     expect(t.events).toContainEqual({ kind: "prs", prs: [{ ...pr, role: "review-requested" }] });
+  });
+  it("review-requested PR comments are stored as history, never queued, no comments event", async () => {
+    const t = setup();
+    const rr = { ...pr, number: 7, role: "review-requested" as const };
+    t.cursors.set("Acme/Repo#7", { since: 1_000 });
+    vi.mocked(t.gh.listPrs).mockResolvedValue([rr]);
+    vi.mocked(t.gh.listComments).mockResolvedValue({
+      kind: "ok",
+      comments: [comment("1", 5_000, "alice"), comment("2", 6_000, "me")],
+      etag: "v1",
+    });
+    await t.poller.pollNow();
+    expect(t.gh.listComments).toHaveBeenCalledTimes(1);
+    expect(await t.store.listQueued()).toEqual([]);
+    expect((await t.store.thread("Acme/Repo#7")).map((q) => [q.comment.id, q.state])).toEqual([
+      ["1", "history"],
+      ["2", "own"],
+    ]);
+    expect(t.events.some((e) => e.kind === "comments")).toBe(false);
+    expect(t.store.upsertComments).toHaveBeenCalledTimes(1);
+    expect(t.cursors.get("Acme/Repo#7")).toEqual({ since: 6_000, etag: "v1" });
   });
   it("doubles the scheduled interval below 0.1 and cancels on stop", async () => {
     const t = setup();
