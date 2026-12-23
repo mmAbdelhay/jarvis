@@ -192,6 +192,13 @@ export function ReviewCard(props: {
         {signals.stale && (
           <ReviewChip label={t(language, "reviews.staleRequest")} tone="warning" outlined />
         )}
+        {item.prThread !== undefined && (
+          <ReviewChip
+            label={t(language, `reviews.prThread.${item.prThread.turn}`)}
+            tone={item.prThread.turn === "me" ? "warning" : "accent"}
+            outlined
+          />
+        )}
         {showLinked && <ReviewChip label={t(language, "reviews.linked")} tone="accent" outlined />}
         {model.chip.kind !== "none" && <ReviewChip label={chip.label} tone={chip.tone} />}
         {showAge && ageAt !== undefined && (

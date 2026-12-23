@@ -56,6 +56,8 @@ export function reviewAttention(i: {
   queued: number;
   linked: boolean;
   waitReason: DeliveryWait | null;
+  /** Whose turn the PR's tracked people thread says it is; "me" needs you. */
+  prThreadTurn?: "me" | "them" | "none";
 }): ReviewAttention {
   if (i.queued > 0 && (!i.linked || (i.waitReason !== null && STUCK_WAITS.has(i.waitReason)))) {
     return "stuck";
@@ -63,6 +65,7 @@ export function reviewAttention(i: {
   const group = reviewGroup(i.pr);
   if (group === "needs-review") return "needs-review";
   if (group === "changes-requested") return "changes-requested";
+  if (i.prThreadTurn === "me") return "needs-review";
   return null;
 }
 

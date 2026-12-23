@@ -686,6 +686,9 @@ function wireNav(): void {
         document.getElementById("nav-settings")?.click();
         document.getElementById("settings-nav-reviews")?.click();
       },
+      openPrThread: (conv, root) => {
+        window.dispatchEvent(new CustomEvent("jarvis:open-pr-thread", { detail: { conv, root } }));
+      },
     });
     void reviews.refresh();
   } catch {
@@ -704,6 +707,17 @@ function wireNav(): void {
     releaseVoice();
     showView("reviews");
     void reviews?.open(prKey);
+  });
+  // Reviews → "Open PR thread": the People route on that conversation, the thread panel open.
+  window.addEventListener("jarvis:open-pr-thread", (event) => {
+    const detail = (event as CustomEvent<unknown>).detail as
+      | { conv?: unknown; root?: unknown }
+      | null
+      | undefined;
+    if (typeof detail?.conv !== "string" || typeof detail.root !== "string") return;
+    releaseVoice();
+    showView("people");
+    people?.openThread(detail.conv, detail.root);
   });
   // The Tracker route (PR Tracker port, Task 11). Guarded like Reviews: a minimal harness may
   // lay down none of its markup. It reads once now, then on every tracker:changed push and its

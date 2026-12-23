@@ -1078,3 +1078,18 @@ describe("row signals (T13)", () => {
     expect(label).toContain("Review request is stale");
   });
 });
+
+describe("parseReviewList prThread", () => {
+  it("parses prThread and drops a malformed one", () => {
+    expect(
+      parseReviewList([{ ...item, prThread: { conv: "c", root: "r", status: "x", turn: "me" } }])[0]
+        ?.prThread,
+    ).toEqual({ conv: "c", root: "r", status: "x", turn: "me" });
+    expect(parseReviewList([{ ...item, prThread: { conv: 1 } }])[0]?.prThread).toBeUndefined();
+    expect(
+      parseReviewList([
+        { ...item, prThread: { conv: "c", root: "r", status: "x", turn: "bogus" } },
+      ])[0]?.prThread,
+    ).toBeUndefined();
+  });
+});

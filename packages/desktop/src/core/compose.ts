@@ -1535,6 +1535,16 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   const tracker = await openTrackerService({ platform, home: homedir() });
   const reviewStore = createReviewStore(join(homedir(), ".config/jarvis/reviews.json"));
   const reviews = createReviewService({
+    prThreads: () =>
+      (peoplePrs?.list("all") ?? []).map(({ conv, root, view }) => ({
+        conv,
+        root,
+        repo: view.repo,
+        number: view.number,
+        status: view.status ?? "none",
+        turn: view.turn,
+        fixRoom: view.fixRoom && { team: view.fixRoom.team, state: view.fixRoom.state },
+      })),
     shells,
     screenText: (paneKey) => paneScreens.screenText(paneKey),
     terminal,
