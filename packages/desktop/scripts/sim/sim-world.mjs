@@ -186,7 +186,10 @@ async function roomTool(url, token, name, args) {
 /** The address the phone dials: the one the user's Wi-Fi gave this laptop, when it still has it. */
 function bridgeAddress() {
   const wanted = "192.168.100.188";
-  const all = Object.values(networkInterfaces()).flat().filter(Boolean);
+  // Virtual-machine bridges (OrbStack, Docker, VMware) come first on some Macs; a phone cannot reach them.
+  const all = Object.entries(networkInterfaces())
+    .filter(([name]) => !/^(bridge|vmnet|utun|docker|veth)/.test(name))
+    .flatMap(([, list]) => list ?? []);
   if (all.some((i) => i.family === "IPv4" && i.address === wanted)) return wanted;
   const lan = all.find(
     (i) =>
