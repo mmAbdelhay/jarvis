@@ -79,23 +79,30 @@ function tabRow(tab: WorkspaceTab, agents: readonly AgentRow[]): TabRow {
 
 export function buildTree(input: {
   tabs: readonly WorkspaceTab[];
+  /** Every project's place, open or not. One missing from it goes last. The
+   *  tabs cannot say: they are one list for all projects, so a project would
+   *  move whenever its first tab was closed or opened again. */
+  order: readonly string[];
   selected: string;
   activity: OfficeActivity;
   collapsed: ReadonlySet<string>;
 }): ProjectRow[] {
   const agents = agentsByTab(input.activity.panes);
   // A Map, not an object: a project may be named anything, "__proto__" included.
-  const projects = new Map<string, TabRow[]>();
+  const projects = new Map<string, TabRow[]>(input.order.map((project) => [project, []]));
   for (const tab of input.tabs) {
     const rows = projects.get(tab.project) ?? [];
     projects.set(tab.project, rows);
     rows.push(tabRow(tab, agents.get(tab.id) ?? []));
   }
+  if (input.selected !== "" && !projects.has(input.selected)) projects.set(input.selected, []);
   // The selected project is listed even with no tabs, or there would be no
   // row to open its first one from.
-  if (input.selected !== "" && !projects.has(input.selected)) projects.set(input.selected, []);
+  const listed = [...projects].filter(
+    ([project, tabs]) => tabs.length > 0 || project === input.selected,
+  );
 
-  return [...projects].map(([project, tabs]) => {
+  return listed.map(([project, tabs]) => {
     const status = mostUrgent(tabs.flatMap((row) => row.status ?? []));
     return {
       project,

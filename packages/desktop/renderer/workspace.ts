@@ -534,8 +534,11 @@ function shownTabId(): string | undefined {
 /** Nothing in the horizontal layout, which has no tree. */
 function renderTree(): void {
   if (tree === undefined) return;
+  const { options } = $("workspace-project") as HTMLSelectElement;
   const rows = buildTree({
     tabs: latest.tabs,
+    // The switcher stands right above the tree: both list projects one way.
+    order: [...options].map((option) => option.value),
     selected: selectedProject(),
     activity,
     collapsed: collapsedProjects,
