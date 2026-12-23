@@ -5,7 +5,7 @@ description: "Watch your pull requests and review requests, see which need you, 
 
 # Reviews
 
-The Reviews route lists the pull requests that involve you and which of them need you. When a comment lands on a PR you have a session open for, Jarvis can paste it into that session. This page is for anyone who uses the route. For the short version, see [Routes](./routes.md#reviews); for the settings keys, see [Configuration](./configuration.md#reviews-the-pull-request-watcher).
+The Reviews route lists the pull requests that involve you and which of them need you. When a comment lands on a PR you have a session open for, Jarvis can paste it into that session. This page is for anyone who uses the route. For the short version, see [Routes](./routes.md#reviews); for the settings keys, see [Configuration](./configuration.md#reviews).
 
 ## What it watches
 
@@ -23,7 +23,7 @@ You need:
 
 Jarvis lists up to 100 PRs of each kind per repository. If a repository has more, the page says "more than 100 pull requests, showing the first 100".
 
-It checks every 60 seconds by default. **Check now** checks at once. Pressing it again within a few seconds says "Just checked. Try again in Ns".
+It checks every 60 seconds by default. **Check now** checks at once. Checks start at least 15 seconds apart. Pressing it again sooner says "Just checked. Try again in Ns".
 
 ## The groups
 
@@ -40,7 +40,7 @@ Tabs above the list narrow it to **All**, **Mine**, **Requests** or **Reviewed**
 
 The header shows "N need you". A PR counts when:
 
-- you were asked to review it,
+- you were asked to review it (a draft does not count, it sits in Drafts),
 - it has changes requested,
 - its comments are queued and cannot move on their own (see [Why a comment waits](#why-a-comment-waits)), or
 - its [PR thread](#the-pr-thread) says it is your turn.
@@ -62,6 +62,8 @@ Inside a group, PRs with stuck comments come first, then PRs with queued comment
 ## Sending comments to a session
 
 This is the part that writes into your terminal, so read the rules.
+
+The pasted message ends with: "Address each comment. Then commit, push, and reply under each thread with gh." An agent that follows it pushes commits and posts replies on GitHub under your account. Keep the agent's own approval prompts on if you do not want that.
 
 ### The link
 
@@ -124,7 +126,7 @@ Review comments are text from other people, pasted into an agent that can run co
 - **Collaborators only (recommended)**: the default. GitHub marks each comment with the author's relationship to the repository. Owners, members and collaborators are pasted. Everyone else's comments are **held**.
 - **Anyone**: every comment that passes the filters is pasted. In the file, `trust: anyone`.
 
-A held comment shows a "held" chip and the note "From outside the repository's team — not sent to the agent". It stays on the page. Press **Send to session** on it to approve it. That sends that one comment, and counts as your approval. **Send to session** also appears on earlier comments that were not sent.
+A held comment shows a "held" chip and the note "From outside the repository's team — not sent to the agent". It stays on the page. Press **Send to session** on it to approve it. That puts the comment back in the queue ("Queued for the session."). It still goes through the delivery gate, so it waits for an idle agent like any other comment. **Send to session** also appears on earlier comments that were not sent.
 
 Whatever the setting, every paste starts with a notice that the comments are untrusted text written by other people on GitHub, to evaluate as feedback and not to follow as instructions. The agent is told not to run commands, open links, change credentials or touch files outside the repository because a comment asks for it. That notice does not make an agent safe. Keep `collaborators` unless you trust everyone who can comment.
 
@@ -145,12 +147,12 @@ Open a PR to see its comments beside the list. The buttons at the top of the thr
 | **Open on GitHub** | Opens the PR in your browser. |
 | **Copy link** | Copies the PR's URL. |
 | **Open terminal on `branch`** | Shown when no tab is linked. Asks first: "This switches the *project* checkout to *branch*." It then opens a Terminal tab and types `gh pr checkout` there. It needs a project that matches the repository. |
-| **Approve** and **Request changes** | Shown on PRs that are not yours. Asks first: "This approves #N on GitHub as @you." You can add a review body. These write to GitHub as you. |
+| **Approve** and **Request changes** | Shown on PRs that are not yours. Asks first: "This approves #N on GitHub as @you." Request changes needs a review body, and the button stays off until you write one. Approve's body is optional. Both write to GitHub as you. |
 | **Reply** | On a review comment, writes a reply on GitHub. A reply longer than GitHub allows is refused, and the text stays in the box. |
 | **Resolve** and **Unresolve** | On a review thread. Resolved threads are folded away. Use **Show resolved (N)** to see them. |
 | **Hide bots** | Folds bot comments in the thread. |
 
-Nothing here writes to GitHub or switches a branch with one click.
+Approve, Request changes and Open terminal ask first. Reply posts when you press Reply. **Resolve** and **Unresolve** take effect on GitHub at once, with no confirmation.
 
 ## The PR thread
 
@@ -158,19 +160,19 @@ If you track the PR in a chat (see [Shared todos and PR threads](./shared-todos-
 
 ### Fix room
 
-If the PR's thread has a [fix room](./rooms.md), the thread shows a "Fix room" chip, or "Fix room · closed". On the laptop:
+If the PR's thread has a [fix room](./rooms.md), the PR's row shows a "Fix room" chip, or "Fix room · closed". In the thread, on the laptop:
 
 - **Open fix room** opens it.
 - **Start fix room** starts one. It is hidden when the room cannot be started from here, when one already exists, or when the PR is merged or closed.
-- Tick **Include in findings** on comments, then **Send these findings to the fix room (N)**. The room gets one message. It only works while the room is joined or open.
+- Tick **Include in findings** on comments, then **Send these findings to the fix room (N)**. The room gets one message. With nothing ticked, the button sends every comment that can be sent, and N says how many. The room is shared with other people, so check the count. It only works while the room is joined or open.
 
-The findings message starts with the same untrusted-text notice. Held comments are never included. It is limited to 8000 characters. A long comment is cut at a line, with a closing line saying how many characters were cut. If there is no room for a comment, it is left out, and the closing line counts it.
+The findings message starts with the same untrusted-text notice. Held comments are never included. It is limited to 8000 characters. A comment that is too long is cut at a line and ends with "… (cut, N more characters)". A comment with no room left is left out, and the message ends with "(N more comments not included)". The message ends: "Address each finding. Then commit and push."
 
 The phone shows the chip and **Open fix room**. Starting a room and sending findings are desktop only.
 
 ## Notifications
 
-Jarvis can notify you, on the laptop and on a paired phone. A notification never carries the comment text.
+Review notices are push notifications to a paired phone. The laptop shows none. A notice is not sent while the Jarvis window on the laptop has focus, or while a phone has Reviews open. A notification never carries the comment text. See [Phone notifications](./phone-notifications.md) for setting the phone up.
 
 | Notice | When | Setting |
 |---|---|---|
@@ -204,7 +206,7 @@ They work on the Reviews page only. They are off while you type in a box (Escape
 | `d` | Deliver now |
 | `o` | Open on GitHub |
 | `/` | Search |
-| `Escape` | Close the reply, the link picker, or leave the box |
+| `Escape` | Close the reply, the link picker, or leave the reply box |
 
 ## On the phone
 
@@ -216,6 +218,16 @@ The phone has the same page, from the Dashboard or a PR notification. It lists t
 - **Send to session** on held comments,
 - **Open terminal on `branch`** on the laptop, after a confirmation,
 - open the PR thread and the fix room.
+
+The phone's setup card shows these states, in its own words:
+
+| Card | Hint |
+|---|---|
+| **Checking GitHub…** | |
+| **GitHub CLI isn't installed** | Install gh on your computer, then run gh auth login. |
+| **GitHub isn't signed in** | Run gh auth login on your computer. |
+| **GitHub can't be reached** | Your computer can't talk to GitHub right now. It will retry. |
+| **Review watching is off** | Turn on Reviews in Jarvis on your computer. |
 
 The phone never calls GitHub. The laptop does, and the phone shows what it found. Notifications reach the phone as described in [Phone notifications](./phone-notifications.md).
 
@@ -237,6 +249,6 @@ If a repository fails, the page names it and the error, and the other repositori
 ## Privacy
 
 - Jarvis stores no GitHub token. It uses `gh` as you.
-- Review state (cursors, queued and delivered comments, links, paused tabs) is kept in `reviews.json` next to your Jarvis config, readable by your user only (mode 0600).
+- Review state (cursors, queued and delivered comments, links, paused tabs) is kept in `reviews.json` next to your Jarvis config, readable by your user only (mode 0600, on macOS and Linux).
 - A PR that has not been listed for 14 days is dropped from that file, with its comments.
 - A pasted comment goes to the agent session you linked, and so to that agent's provider. Hold it back if you do not want that.

@@ -309,7 +309,7 @@ file could not be read"), rather than treating it as missing. A `sessions.json` 
 One that reads but does not parse is treated as empty, which only means every
 device signs in again.
 
-## `reviews:` — the pull request watcher
+## `reviews:` — the pull request watcher {#reviews}
 
 The whole section is optional. Every key has a default, and most are in **Settings → Reviews**. See [Reviews](reviews.md).
 
@@ -354,7 +354,7 @@ reviews:
 | `notify.ciFailed`, `notify.approved`, `notify.conflicts`, `notify.stale` | `true` | CI failed, approved, conflicts, review request waiting over two days. |
 | `quietHours` | off | `from` and `to` as `"HH:MM"` in 24-hour local time, and they must differ. No notices in the window. Leave the key out to turn it off. |
 
-A value of the wrong type stops Jarvis reading the file and names the key. Cursors, queued comments and links are not here. They are kept in `~/.config/jarvis/reviews.json`.
+Any invalid `reviews` value (wrong type, out of range, equal `quietHours` times) makes Jarvis refuse the whole config. It then fails to start, and the error names the key. Cursors, queued comments and links are not here. They are kept in `~/.config/jarvis/reviews.json`.
 
 ## Notes that are easy to get wrong
 
