@@ -56,6 +56,18 @@ describe("apps/mobile carries no exp.host and no expo-server-sdk (rule 11)", () 
     expect(offenders, `'exp.host' found in: ${offenders.join(", ")}`).toEqual([]);
   });
 
+  it("no file under app/ or src/ contains the FCM or OAuth host (the laptop alone talks to Google)", () => {
+    const hosts = [
+      ["fcm", "googleapis", "com"].join("."),
+      ["oauth2", "googleapis", "com"].join("."),
+    ];
+    const offenders = scan()
+      .filter(({ text }) => hosts.some((h) => text.includes(h)))
+      .map(({ file }) => file);
+
+    expect(offenders, `Google push host found in: ${offenders.join(", ")}`).toEqual([]);
+  });
+
   it("no file under app/ or src/ references 'expo-server-sdk'", () => {
     const offenders = scan()
       .filter(({ text }) => text.includes("expo-server-sdk"))

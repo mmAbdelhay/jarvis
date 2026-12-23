@@ -172,3 +172,24 @@ export type {
   SidecarRegistry,
   SidecarTarget,
 } from "./sidecar-registry.js";
+export {
+  buildFcmBody,
+  classifyFcmResponse,
+  createFcmSender,
+  FCM_DATA_MAX_BYTES,
+  FCM_JWT_LIFETIME_S,
+  FCM_OAUTH_URL,
+  FCM_SCOPE,
+  FCM_SEND_HOST,
+  FCM_TOKEN_EARLY_REFRESH_MS,
+  fcmSendUrl,
+  jwtSigningInput,
+} from "./fcm.js";
+export type {
+  FcmCredentials,
+  FcmMessage,
+  FcmOutcome,
+  FcmSender,
+  Rs256Sign,
+  SealedPush,
+} from "./fcm.js";

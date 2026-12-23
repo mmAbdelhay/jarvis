@@ -237,6 +237,22 @@ describe("@jarvis/remote's import direction", () => {
     expect(pushSource.match(new RegExp(host, "g"))).toHaveLength(2);
     expect(pushSource).not.toMatch(/undici|@jarvis\/platform/);
   });
+
+  it("keeps the FCM and OAuth hosts in fcm.ts constants only", () => {
+    const fcmHost = ["fcm", "googleapis", "com"].join(".");
+    const oauthHost = ["oauth2", "googleapis", "com"].join(".");
+    const files = sourceFiles(ROOT).map((path) => ({ path, source: readFileSync(path, "utf8") }));
+    for (const host of [fcmHost, oauthHost]) {
+      const matching = files.filter(({ source }) => source.includes(host)).map(({ path }) => path);
+      expect(matching).toEqual([`${ROOT}fcm.ts`]);
+      const fcmSource = files.find(({ path }) => path === `${ROOT}fcm.ts`)?.source ?? "";
+      expect(fcmSource.match(new RegExp(host, "g"))).toHaveLength(1);
+    }
+  });
+
+  it("keeps node:* out of fcm.ts", () => {
+    expect(readFileSync(`${ROOT}fcm.ts`, "utf8")).not.toContain(`from ${Q}node:`);
+  });
 });
 
 /**
