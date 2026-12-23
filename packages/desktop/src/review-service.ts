@@ -694,8 +694,12 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         // with it; a repo that failed this tick keeps them.
         for (const item of [...pending.values()]) {
           const repo = lower(item.prKey.slice(0, item.prKey.lastIndexOf("#")));
-          if (!next.has(lower(item.prKey)) && !erroredRepos.has(repo)) {
-            void exclusive(() => dropInstruction(item));
+          // Only a repo that listed this tick (polled, no error) can say it is gone.
+          if (!next.has(lower(item.prKey)) && !erroredRepos.has(repo) && lastPolled.has(repo)) {
+            void exclusive(async () => {
+              // Not a newer request that took this one's place.
+              if (pending.get(item.id) === item) await dropInstruction(item);
+            });
           }
         }
         // The pushes follow the evaluation that reads the new map, and only
@@ -856,6 +860,13 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
     // to a pane that is gone must not follow its key to a new pane.
     void exclusive(async () => {
       await deps.store.forgetPanes((key) => key === paneKey);
+      for (const item of [...pending.values()]) {
+        if (item.paneKey !== paneKey) continue;
+        const { paneKey: _gone, ...unpinned } = item;
+        pending.set(item.id, unpinned);
+        await deps.store.putInstruction(unpinned);
+        changed(item.prKey);
+      }
       changed(null);
     });
     void requestEvaluation();
@@ -875,7 +886,13 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
   // Instructions that were still waiting when the app last closed.
   const instructionsLoaded = exclusive(async () => {
     try {
-      for (const item of await deps.store.instructions()) pending.set(item.id, item);
+      for (const stored of await deps.store.instructions()) {
+        // Pane keys are reused across launches: a pinned request follows the
+        // unpinned rule instead of landing in whatever has that key now.
+        const { paneKey: _gone, ...item } = stored;
+        pending.set(item.id, item);
+        if (stored.paneKey !== undefined) await deps.store.putInstruction(item);
+      }
     } catch (error) {
       console.error(
         `reviews: could not read waiting instructions: ${error instanceof Error ? error.message : String(error)}`,
@@ -910,6 +927,10 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
       const key = lower(prKey);
       const id = instructionId(kind, prKey);
       // One per kind per PR: a repeat changes nothing and says so.
+      const waiting = pending.get(id);
+      if (waiting !== undefined && deps.now() - waiting.at > REVIEW_INSTRUCTION_TTL_MS) {
+        await dropInstruction(waiting);
+      }
       if (pending.has(id)) {
         return {
           sent: false,

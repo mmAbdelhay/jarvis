@@ -102,8 +102,8 @@ function isFileShape(value: unknown): value is FileShape {
     Object.values(value.manualLinks).every((link) => link === null || typeof link === "string") &&
     isStringArray(value.paused) &&
     isStringArray(value.notified) &&
-    (value.instructions === undefined ||
-      (Array.isArray(value.instructions) && value.instructions.every(isInstruction)))
+    // Entries are filtered on read: one bad instruction must not cost the file.
+    (value.instructions === undefined || Array.isArray(value.instructions))
   );
 }
 
@@ -167,7 +167,12 @@ export function createReviewStore(filePath: string, now: () => number = Date.now
     } catch {
       parsed = undefined;
     }
-    if (isFileShape(parsed)) return parsed;
+    if (isFileShape(parsed)) {
+      if (parsed.instructions !== undefined) {
+        parsed.instructions = (parsed.instructions as unknown[]).filter(isInstruction);
+      }
+      return parsed;
+    }
     await moveAside();
     return emptyFile();
   }

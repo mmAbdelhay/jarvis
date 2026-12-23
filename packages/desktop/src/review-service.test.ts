@@ -1117,6 +1117,7 @@ describe("review service pending instructions", () => {
   it("a PR gone from a clean listing drops its instructions; an errored repo keeps them", async () => {
     const h = harness();
     h.setAgents([]);
+    h.pollRepos();
     h.emit({ kind: "prs", prs: [PR] });
     await h.service.postSummary(PR_KEY);
     h.emit({ kind: "repo-error", repo: "Acme/App", message: "x" });
@@ -1152,5 +1153,78 @@ describe("review service pending instructions", () => {
     expect(await h.service.postSummary(PR_KEY)).toMatchObject({ duplicate: true });
     expect(await h.store.instructions()).toHaveLength(1);
     expect(h.writes).toHaveLength(0);
+  });
+
+  it("keeps an instruction whose repo was not polled that tick", async () => {
+    const h = harness();
+    h.setAgents([]);
+    const other: PullRequest = {
+      ...PR,
+      repo: "Other/Repo",
+      url: "https://github.com/Other/Repo/pull/18",
+    };
+    h.emit({ kind: "prs", prs: [other] });
+    await h.service.postSummary("Other/Repo#18");
+    h.pollRepos(); // polls acme/app only
+    h.emit({ kind: "prs", prs: [] });
+    await h.service.whenIdle();
+    expect(await h.store.instructions()).toHaveLength(1);
+  });
+
+  it("an expired request does not answer already waiting", async () => {
+    const h = harness();
+    h.setAgents([]);
+    h.emit({ kind: "prs", prs: [PR] });
+    await h.service.postSummary(PR_KEY);
+    // The last safety pass fires exactly at the limit (not expired); the
+    // clock then ends 2 s past it, before the next pass.
+    await h.advance(86_400_000 + 2_000);
+    expect(await h.service.postSummary(PR_KEY)).toMatchObject({ sent: false, duplicate: false });
+    expect((await h.store.instructions())[0]?.at).toBe(h.now);
+  });
+
+  it("a cancel then a new request is not undone by a late drop of the old one", async () => {
+    const h = harness();
+    h.setAgents([]);
+    h.pollRepos();
+    h.emit({ kind: "prs", prs: [PR] });
+    await h.service.postSummary(PR_KEY);
+    h.emit({ kind: "prs", prs: [] }); // schedules a drop of the old request
+    await h.service.cancelInstruction(PR_KEY, "summary:acme/app#18");
+    h.emit({ kind: "prs", prs: [PR] });
+    await h.service.postSummary(PR_KEY);
+    await h.service.whenIdle();
+    expect(await h.store.instructions()).toHaveLength(1);
+    expect((await h.service.thread(PR_KEY))?.pending).toHaveLength(1);
+  });
+
+  it("strips the pane from a pinned request when that pane exits, so a reused key gets nothing", async () => {
+    const h = harness();
+    h.config.autoLink = false;
+    h.setAgents([]);
+    h.emit({ kind: "prs", prs: [PR] });
+    await h.service.sendReview(PR_KEY, PANE);
+    h.exit(PANE);
+    await h.service.whenIdle();
+    expect((await h.service.thread(PR_KEY))?.pending[0]?.paneKey).toBeUndefined();
+    expect((await h.store.instructions())[0]?.paneKey).toBeUndefined();
+    // A new pane reuses the key and runs an unrelated agent.
+    for (const pane of h.panes) pane.exited = false;
+    h.setAgents([agentIn(PANE)]);
+    await h.advance(10_000);
+    expect(h.writes).toHaveLength(0);
+  });
+
+  it("loads a pinned request from the store unpinned", async () => {
+    const h = harness();
+    h.config.autoLink = false;
+    h.setAgents([]);
+    h.emit({ kind: "prs", prs: [PR] });
+    await h.service.sendReview(PR_KEY, PANE);
+    const h2 = restart(h);
+    h2.config.autoLink = false;
+    h2.emit({ kind: "prs", prs: [PR] });
+    expect((await h2.service.thread(PR_KEY))?.pending[0]?.paneKey).toBeUndefined();
+    expect((await h2.store.instructions())[0]?.paneKey).toBeUndefined();
   });
 });

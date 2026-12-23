@@ -343,8 +343,9 @@ describe("createReviewStore", () => {
     expect(await createReviewStore(file).instructions()).toEqual([]);
   });
 
-  it("treats a malformed instruction as a corrupt file", async () => {
+  it("skips one malformed instruction without moving the file aside", async () => {
     const file = await tempFile();
+    const good = { id: "review:a/b#1", prKey: "a/b#1", kind: "review", at: 1 };
     await writeFile(
       file,
       JSON.stringify({
@@ -355,10 +356,10 @@ describe("createReviewStore", () => {
         manualLinks: {},
         paused: [],
         notified: [],
-        instructions: [{ id: 3 }],
+        instructions: [{ id: 3 }, good],
       }),
     );
-    expect(await createReviewStore(file).instructions()).toEqual([]);
-    expect((await readdir(dirname(file))).some((f) => f.includes(".bad-"))).toBe(true);
+    expect(await createReviewStore(file).instructions()).toEqual([good]);
+    expect((await readdir(dirname(file))).some((f) => f.includes(".bad-"))).toBe(false);
   });
 });
