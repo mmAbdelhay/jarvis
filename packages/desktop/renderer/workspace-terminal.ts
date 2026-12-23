@@ -321,6 +321,95 @@ function savePlanPanelWidth(tabId: string, width: number): void {
   }
 }
 
+// ------------------------------------------------------------ File sidebar
+
+const EXPLORER_WIDTH_KEY = "jarvis.explorerWidth";
+const EXPLORER_DEFAULT_PX = 220;
+
+/** The file sidebar's width: 140px…60% of the container, less what the other
+ *  panels and a usable terminal need. */
+function clampExplorerWidth(width: number, containerWidth: number, otherPanelWidth = 0): number {
+  const max =
+    containerWidth > 0
+      ? Math.max(0, Math.min(containerWidth * 0.6, containerWidth - otherPanelWidth - MIN_PANE_PX))
+      : Number.POSITIVE_INFINITY;
+  return Math.min(max, Math.max(140, width));
+}
+
+function loadExplorerWidth(): number {
+  try {
+    const value = Number(window.localStorage.getItem(EXPLORER_WIDTH_KEY));
+    return Number.isFinite(value) && value > 0 ? value : EXPLORER_DEFAULT_PX;
+  } catch {
+    return EXPLORER_DEFAULT_PX;
+  }
+}
+
+/** The width asked for, one for every tab. What a tab draws is this, as far
+ *  as its own room allows. */
+let explorerWidth = loadExplorerWidth();
+
+function saveExplorerWidth(): void {
+  try {
+    if (explorerWidth === EXPLORER_DEFAULT_PX) window.localStorage.removeItem(EXPLORER_WIDTH_KEY);
+    else window.localStorage.setItem(EXPLORER_WIDTH_KEY, String(explorerWidth));
+  } catch {
+    // Same as the plan panel: not remembering is fine.
+  }
+}
+
+function applyExplorerWidth(pane: Pane): void {
+  const side = pane.explorer.element;
+  const width = Math.round(
+    clampExplorerWidth(
+      explorerWidth,
+      pane.element.clientWidth,
+      otherPanelWidth(side, pane.element),
+    ),
+  );
+  if (side.style.width === `${width}px`) return;
+  side.style.width = `${width}px`;
+  // A tab off screen has no size to fit; showing it fits it.
+  if (side.hidden || pane.element.hidden) return;
+  for (const leaf of pane.tree.panes()) leaf.refit();
+}
+
+/** Drags the sidebar's edge. By how far the pointer moved rather than where
+ *  it is, so it works from either side of the row (right-to-left). */
+function wireExplorerHandle(handle: HTMLElement, side: HTMLElement, container: HTMLElement): void {
+  handle.addEventListener("mousedown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const from = event.clientX;
+    const start = side.getBoundingClientRect().width;
+    const direction = getComputedStyle(container).direction === "rtl" ? -1 : 1;
+    let moved = false;
+    const onMove = (move: MouseEvent): void => {
+      moved = true;
+      explorerWidth = Math.round(
+        clampExplorerWidth(
+          start + (move.clientX - from) * direction,
+          container.getBoundingClientRect().width,
+          otherPanelWidth(side, container),
+        ),
+      );
+      for (const pane of panes.values()) applyExplorerWidth(pane);
+    };
+    const onUp = (): void => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      if (moved) saveExplorerWidth();
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  });
+  handle.addEventListener("dblclick", () => {
+    explorerWidth = EXPLORER_DEFAULT_PX;
+    saveExplorerWidth();
+    for (const pane of panes.values()) applyExplorerWidth(pane);
+  });
+}
+
 // ----------------------------------------------------------- Reviews dock
 
 /** The reviews dock's width: 280px…60% of the container, the same "no
@@ -697,6 +786,9 @@ const handlePlanPanelWindowResize = (openedPanel?: HTMLElement): void => {
       side.style.width = `${clamped}px`;
       for (const leaf of pane.tree.panes()) leaf.refit();
     }
+    // Last, so that the panels give way first; a panel just opened has
+    // already fitted itself beside the sidebar.
+    if (openedPanel === undefined) applyExplorerWidth(pane);
   }
 };
 const reassertPlanPanelWidths = (): void => handlePlanPanelWindowResize();
@@ -1030,6 +1122,8 @@ export function renderWorkspaceTerminals(
   if (pane === undefined) return;
   // The host was hidden until a moment ago, so this is the first point at
   // which the panes have a real size to be laid out at.
+  // Its side panels too: the sidebar's width may have changed in another tab.
+  if (wasShowing !== showing) handlePlanPanelWindowResize();
   for (const leaf of pane.tree.panes()) leaf.refit();
   if (!treeKeepsKeys(wasShowing === showing)) pane.tree.focused().focus();
   // fit() above only calls back into resize() on a genuine change of a
@@ -1200,8 +1294,12 @@ function ensurePane(
   // What the sidebar is meant to be, directory or not: only a difference from
   // it is the user's doing, so one that takes effect late is not reported.
   let reportedExplorer = true;
+  const explorerHandle = document.createElement("div");
+  explorerHandle.className = "terminal-explorer-handle";
+  explorerHandle.hidden = true;
   const explorer = createTerminalExplorer(element, terminalSettings.home, {
     onVisibility: (open, canToggle) => {
+      explorerHandle.hidden = !open;
       explorerToggle.setAttribute("aria-pressed", String(open));
       explorerToggle.disabled = !canToggle;
       // Only a sidebar that has a directory has a state worth keeping.
@@ -1262,6 +1360,9 @@ function ensurePane(
       t: planPanelT,
     },
   });
+
+  element.append(explorerHandle);
+  wireExplorerHandle(explorerHandle, explorer.element, element);
 
   /** Where each pane's shell last said it was. Read on a focus change:
    *  the sidebar follows the newly focused pane, and that pane's prompt
@@ -1509,6 +1610,7 @@ function ensurePane(
     linkChips: new Map(),
   };
   panes.set(tabId, pane);
+  applyExplorerWidth(pane);
   // Where the shell started is known from the tab itself, so the sidebar has
   // a root and its switch works before the shell has said anything: a shell
   // that runs a program ahead of its first prompt (a resumed Claude) never

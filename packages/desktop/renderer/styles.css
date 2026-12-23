@@ -116,7 +116,6 @@
   /* Kept as aliases so the many rules below that predate this block still
      resolve while they are restated. */
   --panel: var(--surface);
-  --accent-soft: var(--accent-quiet);
 
   /* A 4px rhythm, replacing an accumulated mixture of 4, 6, 8 and 10. */
   --s1: 4px;
@@ -164,6 +163,8 @@
   --measure: 1180px;
   /* Chat zoom (chat-zoom.ts): 0.9 to 1.5, written on the chat column. */
   --chat-scale: 1;
+  /* Todos size (todos-zoom.ts): the same steps, written on the root. */
+  --todos-scale: 1;
   /* The terminal's font zoom (terminal-font.ts), which the agent chat follows. */
   --terminal-font-scale: 1;
 
@@ -227,7 +228,7 @@
   }
 
   a { color: var(--accent); }
-  a:hover { color: var(--accent-soft); }
+  a:hover { color: var(--accent-text); }
 
   .mono { font-family: var(--font-mono); }
 
@@ -2070,9 +2071,14 @@
   /* The tab's file tree, beside its panes — one for the whole tab, rooted
      at whichever pane has the focus. Monospace and quiet: it sits next to
      a terminal and must not shout over it. */
-  .terminal-explorer { flex: 0 0 220px; overflow: auto; border-right: 1px solid var(--border);
+  .terminal-explorer { flex: 0 0 auto; width: 220px; overflow: auto;
     padding: 8px; font: 12px/1.6 var(--font-mono); }
   .terminal-explorer[hidden] { display: none; }
+  /* Its edge, dragged to resize it: the line is on the sidebar's side. */
+  .terminal-explorer-handle { flex: 0 0 5px; cursor: col-resize; background: var(--ground);
+    border-inline-start: 1px solid var(--border); }
+  .terminal-explorer-handle:hover { background: var(--border); }
+  .terminal-explorer-handle[hidden] { display: none; }
 
   /* The current root, $HOME collapsed to ~ by the same logic the chip row
      uses (terminal-chips.ts's formatCwd) — nothing else says which
@@ -4593,7 +4599,7 @@
   text-decoration: underline;
   cursor: pointer;
 }
-.settings-link-button:hover { color: var(--accent-soft); }
+.settings-link-button:hover { color: var(--accent-text); }
 
 
 .settings-voice-pick { display: flex; align-items: center; gap: var(--s2); flex-grow: 1; }
@@ -10006,6 +10012,12 @@ body:not(.platform-darwin) ::-webkit-scrollbar-thumb:hover { background-color: v
 .todos-title { margin: 0; font-size: 26px; font-weight: 700; }
 .todos-sub { color: var(--text-muted); font-size: 13.5px; }
 .todos-spacer { flex: 1 1 0; }
+/* Widths dragged or fixed in screen pixels are divided by the scale where they are used. */
+.todos-rail, .todos-centre, .todos-detail, .todos-dlg { zoom: var(--todos-scale); }
+.todos-zoom { position: relative; align-self: center; margin-inline-start: auto; zoom: calc(1 / var(--todos-scale)); }
+.todos-zoom-menu { position: absolute; inset-block-start: calc(100% + 6px); inset-inline-end: 0; z-index: 5; }
+.todos-zoom-menu[hidden] { display: none; }
+/* .todos-zoom undoes the scale, so neither the button nor its menu moves under the pointer. */
 .todos-seg { margin: 0; border: 0; min-inline-size: 0; display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--surface-alt); font-size: 12.5px; }
 .todos-seg[hidden] { display: none; }
 .todos-seg-btn { border: 0; border-radius: 7px; padding: 5px 10px; background: none; color: var(--text-muted); font: inherit; cursor: pointer; }
@@ -10077,8 +10089,9 @@ body:not(.platform-darwin) ::-webkit-scrollbar-thumb:hover { background-color: v
 .todos-detail .todos-lbl { margin: 0; }
 .todos-textarea { min-width: 0; width: 100%; box-sizing: border-box; overflow-wrap: anywhere; padding: var(--s2) 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-alt); color: var(--text); font: inherit; font-size: 13px; resize: vertical; }
 .todos-subtasks { display: flex; flex-direction: column; gap: var(--s1); }
-.todos-subtask { display: flex; align-items: center; min-width: 0; gap: 10px; padding: 3px 0; }
-.todos-subtask-title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; white-space: normal; border: 0; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: start; cursor: pointer; }
+.todos-subtask { display: flex; align-items: center; min-width: 0; gap: 12px; padding: 6px 0; }
+.todos-subtask .todos-check { width: 18px; height: 18px; }
+.todos-subtask-title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; white-space: normal; border: 0; background: none; color: var(--text); font: inherit; font-size: 14px; text-align: start; cursor: pointer; }
 .todos-subtask--done .todos-subtask-title { color: var(--text-dim); text-decoration: line-through; }
 .todos-sessions { display: flex; flex-direction: column; gap: var(--s1); }
 .todos-comments { display: flex; flex-direction: column; gap: var(--s2); }
@@ -10176,11 +10189,11 @@ button.todos-tw:hover { color: var(--text); }
 .todos-resizing { user-select: none; cursor: col-resize; }
 @media (min-width: 900px) {
   .main--todos { flex-wrap: nowrap; }
-  .todos-centre { flex: 1 1 0; min-width: 240px; }
+  .todos-centre { flex: 1 1 0; min-width: calc(240px / var(--todos-scale)); }
   .todos-resize { flex: 0 0 9px; display: flex; align-items: center; justify-content: center; border-inline-start: 1px solid var(--hairline); background: var(--surface-dim); cursor: col-resize; touch-action: none; }
   .todos-resize:hover, .todos-resize:focus-visible, .todos-resizing .todos-resize { background: var(--accent-quiet); outline: none; }
   .todos-resize-grip { width: 3px; height: 40px; border-radius: 2px; background: var(--border); }
-  .todos-detail { flex: 0 1 var(--todos-detail-w, 420px); max-width: none; min-width: 320px; }
+  .todos-detail { flex: 0 1 calc(var(--todos-detail-w, 420px) / var(--todos-scale)); max-width: none; min-width: calc(320px / var(--todos-scale)); }
 }
 @media (max-width: 899px) {
   #todos-widen { display: none; }
@@ -10212,7 +10225,7 @@ button.todos-tw:hover { color: var(--text); }
 .todos-tline-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .todos-private-hint { color: var(--text-dim); font-size: 11.5px; }
 .todos-dlg-scrim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: var(--scrim); }
-.todos-dlg { display: flex; flex-direction: column; gap: var(--s3); width: min(460px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; padding: var(--s5); border-radius: 12px; border: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow-modal); }
+.todos-dlg { display: flex; flex-direction: column; gap: var(--s3); width: min(460px, calc((100vw - 32px) / var(--todos-scale))); max-height: calc((100vh - 48px) / var(--todos-scale)); overflow: auto; padding: var(--s5); border-radius: 12px; border: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow-modal); }
 .todos-dlg-title { margin: 0; font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
 .todos-dlg-sub { margin-top: calc(-1 * var(--s2)); color: var(--text-muted); font-size: 12.5px; }
 .todos-dlg-convs { display: flex; flex-direction: column; gap: var(--s1); }

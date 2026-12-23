@@ -12,6 +12,7 @@ import type {
 } from "../src/todo-service.js";
 import { formatAgo } from "./format.js";
 import { refusalOf } from "./task-refusal.js";
+import { mountTodosZoom } from "./todos-zoom.js";
 
 // The Todos page: a rail of lists on the left, the grouped points in the
 // middle, the selected point on the right. Titles, notes and comments are
@@ -2463,6 +2464,8 @@ export function initTodos(deps: {
     applyWidth();
   });
   window.addEventListener("resize", applyWidth);
+  // The rail is a new width at each size, and the panel's room is what it leaves.
+  mountTodosZoom(page, $("todos-zoom"), applyWidth);
   applyWidth();
 
   return {

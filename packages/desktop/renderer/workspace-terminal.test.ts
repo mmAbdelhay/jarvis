@@ -2023,6 +2023,7 @@ describe("the terminal tab's plan panel", () => {
     const classNames = Array.from(tabPane()?.children ?? []).map((el) => el.className);
     expect(classNames).toEqual([
       "terminal-explorer",
+      "terminal-explorer-handle",
       "terminal-split",
       "plan-panel-handle",
       "plan-panel",
@@ -2839,6 +2840,71 @@ describe("the terminal tab's reviews dock", () => {
     runSidebarAction();
     expect(explorer.hidden).toBe(false);
     expect(planPanel()?.style.width).toBe("290px");
+  });
+
+  describe("the file sidebar's width", () => {
+    const sidebar = () => document.querySelector<HTMLElement>(".terminal-explorer")!;
+    const edge = () => document.querySelector<HTMLElement>(".terminal-explorer-handle")!;
+    async function opened() {
+      const { renderWorkspaceTerminals } = await tabWithDock();
+      renderWorkspaceTerminals([tab({ cwd: "/proj" })], "tab-1", "acme");
+      await settle();
+      tabPane()!.getBoundingClientRect = () => rect(1000, 1000);
+      Object.defineProperty(tabPane()!, "clientWidth", { configurable: true, value: 1000 });
+      sidebar().getBoundingClientRect = () => {
+        const width = Number.parseFloat(sidebar().style.width) || 220;
+        return rect(width, width);
+      };
+    }
+    function drag(from: number, to: number): void {
+      edge().dispatchEvent(new MouseEvent("mousedown", { clientX: from, bubbles: true }));
+      window.dispatchEvent(new MouseEvent("mousemove", { clientX: to, bubbles: true }));
+      window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    }
+    afterEach(() => window.localStorage.removeItem("jarvis.explorerWidth"));
+
+    it("follows its edge and is remembered for every tab", async () => {
+      await opened();
+      drag(220, 350);
+      expect(sidebar().style.width).toBe("350px");
+      expect(window.localStorage.getItem("jarvis.explorerWidth")).toBe("350");
+    });
+
+    it("stops at a usable width and leaves the terminal room", async () => {
+      await opened();
+      drag(220, 0);
+      expect(sidebar().style.width).toBe("140px");
+      drag(140, 5000);
+      expect(sidebar().style.width).toBe("600px");
+    });
+
+    it("goes back to the normal width on a double-click", async () => {
+      await opened();
+      drag(220, 350);
+      edge().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      expect(sidebar().style.width).toBe("220px");
+      expect(window.localStorage.getItem("jarvis.explorerWidth")).toBeNull();
+    });
+
+    it("gives way to a narrow window, and comes back with a wide one", async () => {
+      await opened();
+      drag(220, 500);
+      const resize = (value: number) => {
+        Object.defineProperty(tabPane()!, "clientWidth", { configurable: true, value });
+        window.dispatchEvent(new Event("resize"));
+      };
+      resize(500);
+      expect(sidebar().style.width).toBe("300px");
+      resize(1000);
+      expect(sidebar().style.width).toBe("500px");
+    });
+
+    it("has no edge to drag while the sidebar is closed", async () => {
+      await opened();
+      expect(edge().hidden).toBe(false);
+      document.querySelector<HTMLButtonElement>(".explorer-toggle")?.click();
+      expect(edge().hidden).toBe(true);
+    });
   });
 
   it("uses persisted pause status even while the linked PR is waiting on a busy agent", async () => {

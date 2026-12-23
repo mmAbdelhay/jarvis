@@ -19,6 +19,7 @@ import {
   wireDiffModes,
   wireSyncBar,
 } from "./changes.js";
+import { restoreFocusOnReturn } from "./view-focus.js";
 import { currentView, onViewChange, setMachineShown, showView, syncHostedView } from "./views.js";
 import { initReviews, listTerminalPanes, type ReviewsView } from "./reviews-view.js";
 import { initTracker, type TrackerView } from "./tracker-view.js";
@@ -84,6 +85,7 @@ import {
   runningTerminalTabs,
   stageTerminalCarry,
   terminalCarry,
+  focusVisibleTerminal,
 } from "./workspace-terminal.js";
 import { focusPopped, initMainPopouts, viewingKeys } from "./popout-main.js";
 import { isPopped, onPoppedChange } from "./popped.js";
@@ -754,6 +756,7 @@ function wireNav(): void {
     showView("todos");
     void todos?.open(pointId);
   });
+  restoreFocusOnReturn(() => void focusVisibleTerminal());
   document.getElementById("nav-workspace")?.addEventListener("click", () => {
     releaseVoice();
     showView("workspace");
