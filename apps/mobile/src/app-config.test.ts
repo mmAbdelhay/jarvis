@@ -284,6 +284,12 @@ describe("connected mode (notifications without Firebase)", () => {
     expect(source).toContain("START_NOT_STICKY");
   });
 
+  test("lists the push plugin and still bakes no google-services.json without the file", () => {
+    expect(config.plugins).toContain("./plugins/android-push.cjs");
+    const hasFile = existsSync(fileURLToPath(new URL("../google-services.json", import.meta.url)));
+    expect(config.android?.googleServicesFile !== undefined).toBe(hasFile);
+  });
+
   test("google-services.json is read only when the file exists", () => {
     const hasFile = existsSync(fileURLToPath(new URL("../google-services.json", import.meta.url)));
     expect(config.android?.googleServicesFile !== undefined).toBe(hasFile);

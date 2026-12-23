@@ -12,6 +12,21 @@
   <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
   <application>
+    <!-- Initialises Firebase from the stored options at process start (a cold push needs it). -->
+    <provider
+      android:name="expo.modules.jarvisconnected.PushInitProvider"
+      android:authorities="${applicationId}.jarvispush-init"
+      android:exported="false"
+      android:initOrder="99" />
+    <!-- Ahead of Firebase's base service (-500); expo-notifications' own is removed by
+         plugins/android-push.cjs, this one extends it for any non-Jarvis message. -->
+    <service
+      android:name="expo.modules.jarvisconnected.JarvisMessagingService"
+      android:exported="false">
+      <intent-filter android:priority="100">
+        <action android:name="com.google.firebase.MESSAGING_EVENT" />
+      </intent-filter>
+    </service>
     <service
       android:name="expo.modules.jarvisconnected.ConnectedService"
       android:exported="false"

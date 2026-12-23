@@ -13,6 +13,8 @@ import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import com.google.firebase.messaging.FirebaseMessaging
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
@@ -28,12 +30,22 @@ class JarvisConnectedModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("JarvisConnected")
 
-    Events("onCallAction")
+    Events("onCallAction", "onPushToken")
 
     OnCreate { emitter = { name, body -> sendEvent(name, body) } }
     OnDestroy { emitter = null }
 
-    OnNewIntent { intent -> acceptFromIntent(intent) }
+    OnNewIntent { intent ->
+      acceptFromIntent(intent)
+      tapFromIntent(intent)
+    }
+
+    // A frozen JS thread must never leave "the feed is on screen" set, so backgrounding clears
+    // it natively. Foregrounding does not set it: only JS knows what is on screen.
+    OnActivityEntersBackground {
+      PushPoster.live = false
+      PushPoster.openConv = null
+    }
 
     /** Starts the foreground service. False when Android refuses (e.g. started from the background). */
     Function("startService") { title: String, text: String ->
@@ -76,6 +88,59 @@ class JarvisConnectedModule : Module() {
       }
     }
 
+    /** Stores the user's Firebase options and initialises Firebase now. */
+    Function("pushInit") { apiKey: String, appId: String, projectId: String, senderId: String, owner: String ->
+      try {
+        PushStore.saveOptions(context, apiKey, appId, projectId, senderId, owner)
+        PushStore.initFromStore(context)
+      } catch (e: Exception) {
+        false
+      }
+    }
+
+    AsyncFunction("pushToken") { promise: Promise ->
+      try {
+        FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+          val token = if (task.isSuccessful) task.result else null
+          if (token != null) promise.resolve(token) else promise.reject("ERR_PUSH_TOKEN", "no token", task.exception)
+        }
+      } catch (e: Exception) {
+        promise.reject("ERR_PUSH_TOKEN", "firebase not initialised", e)
+      }
+    }
+
+    AsyncFunction("pushDeleteToken") { promise: Promise ->
+      try {
+        FirebaseMessaging.getInstance().deleteToken().addOnCompleteListener {
+          PushStore.wipe(context)
+          promise.resolve(null)
+        }
+      } catch (e: Exception) {
+        // Firebase never came up: still forget what is stored.
+        PushStore.wipe(context)
+        promise.resolve(null)
+      }
+    }
+
+    Function("pushKey") { PushStore.pushKey(context) }
+    Function("pushOwner") { PushStore.owner(context) }
+    Function("pushProject") { PushStore.project(context) }
+
+    Function("setAppState") { live: Boolean, openConv: String? ->
+      PushPoster.live = live
+      PushPoster.openConv = openConv
+    }
+
+    Function("setPushFallback") { title: String, body: String -> PushStore.saveFallback(context, title, body) }
+
+    /** The data of the push notification that opened the app, once (cold start or onNewIntent). */
+    Function("takePendingTap") {
+      tapFromIntent(appContext.currentActivity?.intent)
+      val tap = pendingTap
+      pendingTap = null
+      tap
+    }
+
     /** An Accept/Decline that happened while JS was not listening (cold start), once. */
     Function("takePendingAction") {
       acceptFromIntent(appContext.currentActivity?.intent)
@@ -96,6 +161,26 @@ class JarvisConnectedModule : Module() {
 
     @Volatile private var emitter: ((String, Map<String, Any?>) -> Unit)? = null
     @Volatile private var pendingAction: Pair<String, String>? = null
+    @Volatile private var pendingTap: Map<String, String>? = null
+
+    /** A new FCM token was issued: tell JS (when it is up) to register it again. */
+    fun emitPushToken() {
+      emitter?.invoke("onPushToken", emptyMap())
+    }
+
+    /** Takes the push-tap extra off a launch intent (consumed, so a rotation cannot repeat it). */
+    fun tapFromIntent(intent: Intent?) {
+      val raw = intent?.getStringExtra(PushPoster.EXTRA_TAP) ?: return
+      intent.removeExtra(PushPoster.EXTRA_TAP)
+      try {
+        val json = org.json.JSONObject(raw)
+        val out = HashMap<String, String>()
+        for (k in json.keys()) out[k] = json.optString(k)
+        pendingTap = out
+      } catch (e: Exception) {
+        // A malformed tap is ignored.
+      }
+    }
 
     /** Hands an action to JS, or keeps it for `takePendingAction` when JS is not up. */
     fun deliver(action: String, call: String) {
@@ -123,7 +208,7 @@ class JarvisConnectedModule : Module() {
       manager.cancel(call, notificationId(call))
     }
 
-    private fun launchIntent(context: Context): Intent =
+    fun launchIntent(context: Context): Intent =
       (context.packageManager.getLaunchIntentForPackage(context.packageName) ?: Intent())
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
 
