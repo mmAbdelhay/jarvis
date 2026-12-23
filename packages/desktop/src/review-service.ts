@@ -1440,7 +1440,9 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
           ? commentIds
           : defaultFindingIds(
               stored,
-              stored.some((q) => q.comment.kind === "review-inline") ? await threadsOf(pr) : undefined,
+              stored.some((q) => q.comment.kind === "review-inline")
+                ? await threadsOf(pr)
+                : undefined,
             ),
       );
       const comments = stored

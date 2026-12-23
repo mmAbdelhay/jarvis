@@ -354,7 +354,7 @@ reviews:
 | `notify.ciFailed`, `notify.approved`, `notify.conflicts`, `notify.stale` | `true` | CI failed, approved, conflicts, review request waiting over two days. |
 | `quietHours` | off | `from` and `to` as `"HH:MM"` in 24-hour local time, and they must differ. No notices in the window. Leave the key out to turn it off. |
 
-Any invalid `reviews` value (wrong type, out of range, equal `quietHours` times) makes Jarvis refuse the whole config. It then fails to start, and the error names the key. Cursors, queued comments and links are not here. They are kept in `~/.config/jarvis/reviews.json`.
+Any invalid `reviews` value (wrong type, out of range, equal `quietHours` times) makes Jarvis refuse the whole config, and the error names the key. At start that means Jarvis does not start. If you edit the file while Jarvis is running, the change is not applied: you get a reload error, and the settings in use stay as they were. Cursors, queued comments and links are not here. They are kept in `~/.config/jarvis/reviews.json`.
 
 ## Notes that are easy to get wrong
 

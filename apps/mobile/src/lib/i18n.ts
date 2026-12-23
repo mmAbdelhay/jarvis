@@ -2552,6 +2552,18 @@ export const STRINGS = {
     en: "Queued — will send when the agent is idle",
     ar: "في الانتظار — سيُرسل عندما يتوقف الوكيل",
   },
+  "reviews.error.ownPr": {
+    en: "You can't review your own pull request.",
+    ar: "لا يمكنك مراجعة طلب السحب الخاص بك.",
+  },
+  "reviews.error.unknownThread": {
+    en: "That thread is no longer on the pull request.",
+    ar: "لم تعد هذه المحادثة ضمن طلب السحب.",
+  },
+  "reviews.error.unknownPr": {
+    en: "That pull request is no longer listed.",
+    ar: "لم يعد طلب السحب هذا في القائمة.",
+  },
   "reviews.error.actionFailed": {
     en: "Couldn't do that. Check the laptop and try again.",
     ar: "تعذّر تنفيذ ذلك. تحقق من الحاسوب وحاول مجددًا.",

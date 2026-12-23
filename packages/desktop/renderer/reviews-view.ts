@@ -1494,8 +1494,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   ): Promise<void> {
     try {
       const outcome = await api.reviewsResolveThread(prKey, info.id, !info.resolved);
-      if (!outcome.ok)
-        showFailure(outcome.error);
+      if (!outcome.ok) showFailure(outcome.error);
     } catch {
       showNotice(MESSAGES.reviewsActionFailed(L), true);
     }
@@ -1645,10 +1644,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
 
   /** What Send findings will post: the ticked comments (`ids`), or with none ticked the service's
    *  default set (`ids` empty: the service picks it again, so the count here is what it sends). */
-  function findingPlan(
-    prKey: string,
-    current: ReviewThread,
-  ): { ids: string[]; count: number } {
+  function findingPlan(prKey: string, current: ReviewThread): { ids: string[]; count: number } {
     const ticked = pickedFindings?.prKey === prKey ? pickedFindings.ids : undefined;
     const chosen = current.comments
       .filter((e) => sendableFinding(e) && ticked?.has(e.comment.id) === true)

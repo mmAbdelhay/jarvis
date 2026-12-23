@@ -29,7 +29,6 @@ import {
   createReviewsStore,
   isolate,
   paneLabelOf,
-  clearSentDraft,
   prKeyFromParam,
   REVIEW_REPLY_MAX,
   reviewDraft,
@@ -46,6 +45,14 @@ import {
   reviewThreadSections,
   type ReviewThreadSectionEntry,
   threadActions,
+  type PrKey,
+  beginReplySend,
+  confirmStillValid,
+  endReplySend,
+  knownRefusalKey,
+  refusalDetailLine,
+  replyInFlight,
+  subscribeReplySend,
 } from "@/lib/reviews-store";
 import { useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
@@ -84,6 +91,12 @@ type Confirm = "approve" | "request-changes" | "checkout";
 export default function ReviewThreadRoute() {
   // The param may come back still percent-encoded, or as an array.
   const key = prKeyFromParam(useLocalSearchParams().pr);
+  // One mounted screen per PR: the box, the reply target and any open sheet never outlive the
+  // PR they were made for (the wide layout keeps this route mounted when the PR changes).
+  return <ReviewThreadScreen key={key ?? ""} prKey={key} />;
+}
+
+function ReviewThreadScreen({ prKey: key }: { prKey: PrKey | undefined }) {
   const language = useLanguage();
   const router = useRouter();
   const client = useRpcClient();
@@ -94,8 +107,8 @@ export default function ReviewThreadRoute() {
   const [state, setState] = useState<ReviewsState>({ ...store.state });
   // The unsent reply is kept per PR for the app session, so leaving the thread keeps it.
   const [draft, setDraftText] = useState(() => (key === undefined ? "" : reviewDraft(key)));
-  const keyNow = useRef(key);
-  keyNow.current = key;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const setDraft = (text: string) => {
     setDraftText(text);
     if (key !== undefined) setReviewDraft(key, text);
@@ -104,16 +117,21 @@ export default function ReviewThreadRoute() {
   // "Now" for the relative times: refreshed every 30 s while the screen is focused.
   const [clock, setClock] = useState(() => Date.now());
   const [target, setTarget] = useState<ReplyTarget | undefined>(undefined);
-  // The wide layout may keep this screen mounted when the PR changes: the box then
-  // follows the PR (its own draft, no reply target), never carrying one PR's text to another.
-  const shownKey = useRef(key);
-  useEffect(() => {
-    if (shownKey.current === key) return;
-    shownKey.current = key;
-    setDraftText(key === undefined ? "" : reviewDraft(key));
-    setTarget(undefined);
-    setTooLong(false);
-  }, [key]);
+  // A reply to this PR may already be posting (the screen was left and opened again): Send
+  // stays disabled until it lands, then the box clears if it still holds what was sent.
+  const [replySending, setReplySending] = useState(() => key !== undefined && replyInFlight(key));
+  useEffect(
+    () =>
+      subscribeReplySend((sentKey, landed) => {
+        if (sentKey !== key) return;
+        setReplySending(replyInFlight(sentKey));
+        if (landed !== undefined && draftRef.current === landed) {
+          setDraftText("");
+          setTarget(undefined);
+        }
+      }),
+    [key],
+  );
   const [busy, setBusy] = useState(false);
   const [hideBots, setHideBots] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -121,6 +139,12 @@ export default function ReviewThreadRoute() {
   const [showDescription, setShowDescription] = useState(false);
   const [paneSheet, setPaneSheet] = useState<PaneSheet | undefined>(undefined);
   const [confirm, setConfirm] = useState<Confirm | undefined>(undefined);
+  // The PR the sheet was opened for: it may write only there.
+  const confirmKey = useRef<PrKey | undefined>(undefined);
+  const openConfirm = (kind: Confirm) => {
+    confirmKey.current = key;
+    setConfirm(kind);
+  };
   const [reviewBody, setReviewBody] = useState("");
   const [copied, setCopied] = useState(false);
   const [noProject, setNoProject] = useState(false);
@@ -141,27 +165,23 @@ export default function ReviewThreadRoute() {
     }, [store, key]),
   );
   const thread = state.thread;
+  const composerBusy = busy || replySending;
   const title = thread === undefined ? t(language, "reviews.title") : threadTitle(thread);
   useWidePanelTitle(thread === undefined ? undefined : title);
   const send = async () => {
-    if (busy || draft.trim().length === 0) return;
+    if (key === undefined || busy || replyInFlight(key) || draft.trim().length === 0) return;
     // Refused here, before the RPC: the laptop would refuse it too.
     if (draft.length > REVIEW_REPLY_MAX) {
       setTooLong(true);
       return;
     }
-    setBusy(true);
-    const sentKey = key;
     const sentText = draft;
-    const ok = await store.reply(draft, target?.id);
-    setBusy(false);
-    if (ok) {
-      if (sentKey !== undefined) clearSentDraft(sentKey, sentText);
-      // Only clear the box if it still shows the PR the reply went to.
-      if (keyNow.current === sentKey) {
-        setDraftText("");
-        setTarget(undefined);
-      }
+    beginReplySend(key, sentText);
+    let ok = false;
+    try {
+      ok = await store.reply(sentText, target?.id);
+    } finally {
+      endReplySend(key, sentText, ok);
     }
   };
   const deliver = async () => {
@@ -184,6 +204,10 @@ export default function ReviewThreadRoute() {
   const submitConfirm = () => {
     const kind = confirm;
     if (kind === undefined) return;
+    if (!confirmStillValid(confirmKey.current, key, thread?.key)) {
+      closeConfirm();
+      return;
+    }
     setNoProject(false);
     const body = reviewBody;
     closeConfirm();
@@ -371,7 +395,7 @@ export default function ReviewThreadRoute() {
                         <Pressable
                           accessibilityRole="button"
                           disabled={busy}
-                          onPress={() => setConfirm("approve")}
+                          onPress={() => openConfirm("approve")}
                           style={[styles.action, busy && styles.sendDisabled]}
                         >
                           <Text style={styles.actionText}>{t(language, "reviews.approve")}</Text>
@@ -379,7 +403,7 @@ export default function ReviewThreadRoute() {
                         <Pressable
                           accessibilityRole="button"
                           disabled={busy}
-                          onPress={() => setConfirm("request-changes")}
+                          onPress={() => openConfirm("request-changes")}
                           style={[styles.action, busy && styles.sendDisabled]}
                         >
                           <Text style={styles.actionText}>
@@ -397,7 +421,7 @@ export default function ReviewThreadRoute() {
                             setNoProject(true);
                             return;
                           }
-                          setConfirm("checkout");
+                          openConfirm("checkout");
                         }}
                         style={[styles.action, busy && styles.sendDisabled]}
                       >
@@ -533,18 +557,24 @@ export default function ReviewThreadRoute() {
               <Text style={styles.error}>{t(language, "reviews.noProject")}</Text>
             )}
             {actionError !== undefined && state.error?.detail !== "no-project" && !noProject && (
-              <Text style={styles.error}>
-                {t(
-                  language,
-                  actionError === "replyFailed"
-                    ? "reviews.error.replyFailed"
-                    : actionError === "cancelFailed"
-                      ? "reviews.error.cancelFailed"
-                      : actionError === "actionFailed"
-                        ? "reviews.error.actionFailed"
-                        : "reviews.error.deliverFailed",
+              <>
+                <Text style={styles.error}>
+                  {t(
+                    language,
+                    knownRefusalKey(state.error?.detail) ??
+                      (actionError === "replyFailed"
+                        ? "reviews.error.replyFailed"
+                        : actionError === "cancelFailed"
+                          ? "reviews.error.cancelFailed"
+                          : actionError === "actionFailed"
+                            ? "reviews.error.actionFailed"
+                            : "reviews.error.deliverFailed"),
+                  )}
+                </Text>
+                {refusalDetailLine(state.error?.detail) !== undefined && (
+                  <Text style={styles.errorDetail}>{refusalDetailLine(state.error?.detail)}</Text>
                 )}
-              </Text>
+              </>
             )}
           </ScrollView>
           {thread !== undefined && (
@@ -577,13 +607,16 @@ export default function ReviewThreadRoute() {
                   style={styles.input}
                   multiline
                   maxLength={REVIEW_REPLY_MAX}
-                  editable={!busy}
+                  editable={!composerBusy}
                 />
                 <Pressable
                   accessibilityRole="button"
-                  disabled={busy || draft.trim().length === 0}
+                  disabled={composerBusy || draft.trim().length === 0}
                   onPress={() => void send()}
-                  style={[styles.send, (busy || draft.trim().length === 0) && styles.sendDisabled]}
+                  style={[
+                    styles.send,
+                    (composerBusy || draft.trim().length === 0) && styles.sendDisabled,
+                  ]}
                 >
                   <Text style={styles.sendText}>{t(language, "reviews.send")}</Text>
                 </Pressable>
@@ -989,6 +1022,7 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 24, gap: 12 },
   empty: { ...theme.type.body, color: theme.colors.textMuted },
   error: { ...theme.type.body, color: theme.colors.danger },
+  errorDetail: { ...theme.type.meta, color: theme.colors.textDim },
   card: {
     gap: 8,
     paddingVertical: 14,

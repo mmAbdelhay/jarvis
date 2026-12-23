@@ -1087,6 +1087,39 @@ function refusal(value: unknown): string | undefined {
   return str(raw.reason) ? raw.reason : "refused";
 }
 
+/** A confirm sheet may write only to the PR it was opened for: the screen and the loaded thread
+ *  must both still be that PR. */
+export function confirmStillValid(
+  sheetKey: PrKey | undefined,
+  screenKey: PrKey | undefined,
+  threadKey: PrKey | undefined,
+): boolean {
+  return sheetKey !== undefined && sheetKey === screenKey && sheetKey === threadKey;
+}
+
+/** The i18n key for a refusal the laptop words in English ("Unknown thread", …); undefined for
+ *  anything else, which reads as the generic "couldn't do that". */
+export function knownRefusalKey(
+  detail: string | undefined,
+): "reviews.error.ownPr" | "reviews.error.unknownThread" | "reviews.error.unknownPr" | undefined {
+  const text = (detail ?? "").trim().toLowerCase();
+  if (text === "cannot review your own pull request") return "reviews.error.ownPr";
+  if (text === "unknown thread") return "reviews.error.unknownThread";
+  if (text === "unknown pr" || text.startsWith("unknown pull request")) {
+    return "reviews.error.unknownPr";
+  }
+  return undefined;
+}
+
+/** gh's or the laptop's own words, as a secondary line: cleaned, capped at 300, and absent when
+ *  the text is a known refusal or only a reason code ("failed", "no-project"). */
+export function refusalDetailLine(detail: string | undefined): string | undefined {
+  if (detail === undefined || knownRefusalKey(detail) !== undefined) return undefined;
+  const text = cleanInvisible(detail).trim();
+  if (text === "" || /^[a-z-]{1,24}$/.test(text)) return undefined;
+  return text.slice(0, 300);
+}
+
 /** An instruction outcome saying one of that kind was already waiting. */
 function duplicateOf(value: unknown): boolean {
   return record(value)?.duplicate === true;
@@ -1146,6 +1179,32 @@ export function reviewDraft(key: PrKey): string {
 export function setReviewDraft(key: PrKey, text: string): void {
   if (text === "") replyDrafts.delete(key);
   else replyDrafts.set(key, text);
+}
+
+// A reply that is posting, per PR, for the app session: a screen opened again for the same PR
+// mid-post sees it, shows Send disabled, and clears its box when the post lands.
+const replySending = new Map<string, string>();
+const replySendListeners = new Set<(key: PrKey, landed: string | undefined) => void>();
+/** True while a reply to this PR is posting. */
+export function replyInFlight(key: PrKey): boolean {
+  return replySending.has(key);
+}
+export function beginReplySend(key: PrKey, sentText: string): void {
+  replySending.set(key, sentText);
+  for (const listener of [...replySendListeners]) listener(key, undefined);
+}
+/** The post finished. On success the stored draft goes if it still holds the sent text, and
+ *  listeners hear `landed` (the sent text) so a mounted box can clear itself the same way. */
+export function endReplySend(key: PrKey, sentText: string, ok: boolean): void {
+  replySending.delete(key);
+  if (ok) clearSentDraft(key, sentText);
+  for (const listener of [...replySendListeners]) listener(key, ok ? sentText : undefined);
+}
+export function subscribeReplySend(
+  listener: (key: PrKey, landed: string | undefined) => void,
+): () => void {
+  replySendListeners.add(listener);
+  return () => replySendListeners.delete(listener);
 }
 
 export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {

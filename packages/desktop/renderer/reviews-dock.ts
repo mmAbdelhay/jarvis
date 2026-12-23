@@ -444,7 +444,7 @@ export function createLinkChip(deps: LinkChipDeps): LinkChip {
   menu.addEventListener("keydown", (event) => {
     const items = menuItems();
     if (items.length === 0) return;
-    const at = items.findIndex((entry) => entry === document.activeElement);
+    const at = items.indexOf(document.activeElement as HTMLElement);
     let next: number;
     if (event.key === "ArrowDown") next = at < 0 ? 0 : (at + 1) % items.length;
     else if (event.key === "ArrowUp")

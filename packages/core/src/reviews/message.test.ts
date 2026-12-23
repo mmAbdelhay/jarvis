@@ -278,7 +278,7 @@ describe("buildFixRoomFindings length guarantee", () => {
     [
       "many with paths",
       Array.from({ length: 80 }, (_, i) =>
-        at(String(i), { path: "p/".repeat(400) + "f.ts", body: "x".repeat(300) }),
+        at(String(i), { path: `${"p/".repeat(400)}f.ts`, body: "x".repeat(300) }),
       ),
     ],
   ];
@@ -355,7 +355,7 @@ describe("buildFixRoomFindings greedy pass", () => {
         while (body.length < len) body += pieces[rnd(pieces.length)] ?? "x";
         return at(String(i), {
           kind: rnd(2) === 0 ? "issue" : "review-inline",
-          path: rnd(3) === 0 ? "p/".repeat(rnd(2600)) + "f.ts" : "src/a.ts",
+          path: rnd(3) === 0 ? `${"p/".repeat(rnd(2600))}f.ts` : "src/a.ts",
           author: "u".repeat(1 + rnd(80)),
           body,
         });

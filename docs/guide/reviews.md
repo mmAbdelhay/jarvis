@@ -63,7 +63,7 @@ Inside a group, PRs with stuck comments come first, then PRs with queued comment
 
 This is the part that writes into your terminal, so read the rules.
 
-The pasted message ends with: "Address each comment. Then commit, push, and reply under each thread with gh." An agent that follows it pushes commits and posts replies on GitHub under your account. Keep the agent's own approval prompts on if you do not want that.
+The pasted message ends with: "Address each comment. Then commit, push, and reply under each thread with gh, ending each reply with `<!-- jarvis:auto -->`." The marker is how Jarvis knows a reply is its own and does not send it back. An agent that follows it pushes commits and posts replies on GitHub under your account. Keep the agent's own approval prompts on if you do not want that.
 
 ### The link
 
@@ -164,7 +164,7 @@ If the PR's thread has a [fix room](./rooms.md), the PR's row shows a "Fix room"
 
 - **Open fix room** opens it.
 - **Start fix room** starts one. It is hidden when the room cannot be started from here, when one already exists, or when the PR is merged or closed.
-- Tick **Include in findings** on comments, then **Send these findings to the fix room (N)**. The room gets one message. With nothing ticked, the button sends every comment that can be sent, and N says how many. The room is shared with other people, so check the count. It only works while the room is joined or open.
+- Tick **Include in findings** on comments, then **Send these findings to the fix room (N)**. The room gets one message. With nothing ticked, the button sends only the comments that are safe to send without asking: from people the [trust setting](#trust) accepts, not held, not from a bot, not in a resolved or outdated thread, and not Jarvis's own. N says how many. To include anything else, such as an outsider's comment, tick it: that counts as your approval, and it goes in framed as untrusted text. The room is shared with other people, so check the count. It only works while the room is joined or open.
 
 The findings message starts with the same untrusted-text notice. Held comments are never included. It is limited to 8000 characters. A comment that is too long is cut at a line and ends with "… (cut, N more characters)". A comment with no room left is left out, and the message ends with "(N more comments not included)". The message ends: "Address each finding. Then commit and push."
 
@@ -172,7 +172,7 @@ The phone shows the chip and **Open fix room**. Starting a room and sending find
 
 ## Notifications
 
-Review notices are push notifications to a paired phone. The laptop shows none. A notice is not sent while the Jarvis window on the laptop has focus, or while a phone has Reviews open. A notification never carries the comment text. See [Phone notifications](./phone-notifications.md) for setting the phone up.
+Review notices are push notifications to a paired phone. The laptop shows none. A notice is not sent to a phone while the Jarvis window on the laptop has focus, or while that phone has Reviews or its Dashboard open. Each phone is judged on its own: another paired phone still gets the notice. A notification never carries the comment text. See [Phone notifications](./phone-notifications.md) for setting the phone up.
 
 | Notice | When | Setting |
 |---|---|---|

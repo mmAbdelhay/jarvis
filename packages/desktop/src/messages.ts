@@ -8974,10 +8974,16 @@ export const MESSAGES = {
       );
     }
     if (text === "cannot review your own pull request") {
-      return pick("You cannot review your own pull request.", "لا يمكنك مراجعة طلب السحب الخاص بك.");
+      return pick(
+        "You cannot review your own pull request.",
+        "لا يمكنك مراجعة طلب السحب الخاص بك.",
+      );
     }
     if (text === "unknown thread") {
-      return pick("That thread is no longer on the pull request.", "لم تعد هذه المحادثة ضمن طلب السحب.");
+      return pick(
+        "That thread is no longer on the pull request.",
+        "لم تعد هذه المحادثة ضمن طلب السحب.",
+      );
     }
     return undefined;
   },

@@ -2102,7 +2102,9 @@ describe("Reviews page — fix rooms", () => {
     const notice = document.getElementById("reviews-notice");
     // The top line is ours; the raw text is only the muted detail line underneath.
     expect(notice?.firstChild?.textContent).toBe(MESSAGES.reviewsActionFailed("en"));
-    expect(notice?.querySelector(".reviews-notice-detail")?.textContent).toBe("The host is offline");
+    expect(notice?.querySelector(".reviews-notice-detail")?.textContent).toBe(
+      "The host is offline",
+    );
   });
 
   it("a known refusal is worded in the page language, with no raw line", async () => {
@@ -2141,7 +2143,10 @@ describe("Reviews page — fix rooms", () => {
         defaultFindings: ["101"],
       },
     });
-    api.reviewsSendFindings.mockResolvedValueOnce({ ok: false, error: `x\u202e${"e".repeat(400)}` });
+    api.reviewsSendFindings.mockResolvedValueOnce({
+      ok: false,
+      error: `x\u202e${"e".repeat(400)}`,
+    });
     const view = initReviews({ api, panes: async () => [], openPane: vi.fn() });
     await view.open(KEY);
     buttonNamed(MESSAGES.reviewsSendFindings(1, "en"))?.click();
@@ -2531,7 +2536,9 @@ describe("Reviews page — reply in flight across a PR switch", () => {
     await view.open(KEY);
     await flush();
     // Mid-post the rebuilt composer must not take a second send.
-    const submit = document.querySelector("#reviews-reply button[type=submit]") as HTMLButtonElement;
+    const submit = document.querySelector(
+      "#reviews-reply button[type=submit]",
+    ) as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
     finish();
     await flush();

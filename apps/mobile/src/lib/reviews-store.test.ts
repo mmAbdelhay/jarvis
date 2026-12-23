@@ -37,6 +37,13 @@ import {
   reviewsDataFrom,
   reviewsRepoFilter,
   clearSentDraft,
+  beginReplySend,
+  endReplySend,
+  replyInFlight,
+  subscribeReplySend,
+  knownRefusalKey,
+  confirmStillValid,
+  refusalDetailLine,
 } from "./reviews-store";
 
 function ok(value: unknown): RpcResult {
@@ -1322,5 +1329,62 @@ describe("saved repo filter and draft settling", () => {
     clearSentDraft("a/b#1", "sent text");
     expect(reviewDraft("a/b#1")).toBe("sent text plus more");
     setReviewDraft("a/b#1", "");
+  });
+});
+
+describe("a reply in flight, per PR", () => {
+  it("is visible to a screen opened again, and a landed send clears the draft that still holds it", () => {
+    const heard: [string, string | undefined][] = [];
+    const stop = subscribeReplySend((k, landed) => heard.push([k, landed]));
+    setReviewDraft("a/b#2", "hello");
+    beginReplySend("a/b#2", "hello");
+    expect(replyInFlight("a/b#2")).toBe(true);
+    expect(replyInFlight("a/b#3")).toBe(false);
+    endReplySend("a/b#2", "hello", true);
+    expect(replyInFlight("a/b#2")).toBe(false);
+    expect(reviewDraft("a/b#2")).toBe("");
+    expect(heard.at(-1)).toEqual(["a/b#2", "hello"]);
+    stop();
+  });
+  it("a failed send keeps the draft and says nothing landed; newer text survives a landed one", () => {
+    setReviewDraft("a/b#4", "hello");
+    beginReplySend("a/b#4", "hello");
+    endReplySend("a/b#4", "hello", false);
+    expect(reviewDraft("a/b#4")).toBe("hello");
+    beginReplySend("a/b#4", "hello");
+    setReviewDraft("a/b#4", "hello and more");
+    endReplySend("a/b#4", "hello", true);
+    expect(reviewDraft("a/b#4")).toBe("hello and more");
+    setReviewDraft("a/b#4", "");
+  });
+});
+
+describe("refusal words", () => {
+  it("maps the laptop's known refusals to a string key, never the raw text", () => {
+    expect(knownRefusalKey("Cannot review your own pull request")).toBe("reviews.error.ownPr");
+    expect(knownRefusalKey("Unknown thread")).toBe("reviews.error.unknownThread");
+    expect(knownRefusalKey("Unknown pull request")).toBe("reviews.error.unknownPr");
+    expect(knownRefusalKey("unknown PR")).toBe("reviews.error.unknownPr");
+    expect(knownRefusalKey("GraphQL: Resource not accessible")).toBeUndefined();
+    expect(knownRefusalKey(undefined)).toBeUndefined();
+  });
+  it("shows gh's own words only as a cleaned line capped at 300", () => {
+    expect(refusalDetailLine("GraphQL: nope")).toBe("GraphQL: nope");
+    expect(refusalDetailLine(`a\u202eb${"x".repeat(400)}`)?.length).toBe(300);
+    expect(refusalDetailLine(`a\u202eb c`)).toBe("ab c");
+    expect(refusalDetailLine("Unknown thread")).toBeUndefined();
+    expect(refusalDetailLine("no-project")).toBeUndefined();
+    expect(refusalDetailLine("refused")).toBeUndefined();
+    expect(refusalDetailLine(undefined)).toBeUndefined();
+  });
+});
+
+describe("confirmStillValid", () => {
+  it("only when the sheet, the screen and the loaded thread are one PR", () => {
+    expect(confirmStillValid("a/b#1", "a/b#1", "a/b#1")).toBe(true);
+    expect(confirmStillValid("a/b#1", "a/b#2", "a/b#2")).toBe(false);
+    expect(confirmStillValid("a/b#1", "a/b#1", undefined)).toBe(false);
+    expect(confirmStillValid("a/b#1", "a/b#1", "a/b#2")).toBe(false);
+    expect(confirmStillValid(undefined, undefined, undefined)).toBe(false);
   });
 });

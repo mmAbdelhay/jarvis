@@ -1907,7 +1907,15 @@ describe("review service fix rooms", () => {
       const text = vi.mocked(h.deps.postToFixRoom!).mock.calls[0]?.[1] ?? "";
       expect(text).toContain("finding 1");
       expect(text).toContain("finding l1");
-      for (const out of ["outsider", "finding 3", "finding 4", "finding 5", "finding r1", "finding r2", "finding o1"]) {
+      for (const out of [
+        "outsider",
+        "finding 3",
+        "finding 4",
+        "finding 5",
+        "finding r1",
+        "finding r2",
+        "finding o1",
+      ]) {
         expect(text).not.toContain(out);
       }
     });
