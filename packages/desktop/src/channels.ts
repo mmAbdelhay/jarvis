@@ -381,6 +381,9 @@ export const INVOKE_CHANNELS = {
   reviewsPanes: "reviews:panes",
   reviewsRequeue: "reviews:requeue",
   reviewsCancelInstruction: "reviews:cancelInstruction",
+  reviewsSubmitReview: "reviews:submitReview",
+  reviewsResolveThread: "reviews:resolveThread",
+  reviewsCheckout: "reviews:checkout",
   // Desktop-only: opens the PR in the laptop's own browser.
   reviewsOpenOnGithub: "reviews:openOnGithub",
   // Todos: the todo service's surface. Policy per channel in remote-policy.ts;

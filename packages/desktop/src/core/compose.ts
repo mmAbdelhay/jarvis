@@ -1560,6 +1560,11 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     agents: () => registry.list(),
     config: () => config.reviews ?? DEFAULT_REVIEWS_CONFIG,
     projectDirs: () => Object.values(config.projects),
+    projects: () => config.projects,
+    openTerminal: (project) => {
+      const opened = terminal.open(project);
+      return opened.ok ? { ok: true, value: opened.value } : { ok: false };
+    },
     createPoller: (options) => createReviewPoller({ ...options, gate: ghGate }),
     now: () => Date.now(),
     schedule: (fn, ms) => {

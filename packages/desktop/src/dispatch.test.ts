@@ -310,6 +310,9 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
       sendReview: vi.fn(async () => ({ sent: true as const })),
       postSummary: vi.fn(async () => ({ sent: true as const })),
       cancelInstruction: vi.fn(async () => false),
+      submitReview: vi.fn(async () => ({ ok: true as const })),
+      resolveThread: vi.fn(async () => ({ ok: true as const })),
+      checkout: vi.fn(async () => ({ ok: true as const, paneKey: "tab-1" })),
       pollNow: vi.fn(async () => ({ ran: true as const })),
     },
     todos: {

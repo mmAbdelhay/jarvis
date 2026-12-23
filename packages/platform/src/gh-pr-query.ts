@@ -1,4 +1,9 @@
-import { GhAuthError, GhRateLimitError, type PullRequest } from "@jarvis/core";
+import {
+  GhAuthError,
+  GhRateLimitError,
+  type PullRequest,
+  type ReviewThreadInfo,
+} from "@jarvis/core";
 
 // Core owns the class so the poller can recognise it; re-exported for callers of this module.
 export { GhAuthError };
@@ -128,4 +133,112 @@ export function parsePrSearch(stdout: string, repo: string, _login: string): PrS
     ...(num(rate?.limit) === undefined ? {} : { limit: rate?.limit }),
     ...(resetAt !== undefined && Number.isFinite(resetAt) ? { resetAt } : {}),
   };
+}
+
+/** A GraphQL node id (a review thread's): letters, digits, `_`, `=`, `-`. */
+export const THREAD_ID = /^[A-Za-z0-9_=-]{1,100}$/;
+
+function checkRepo(repo: string): [string, string] {
+  if (typeof repo !== "string" || !REPO.test(repo)) throw new Error("Invalid repository");
+  const [owner = "", name = ""] = repo.split("/");
+  return [owner, name];
+}
+
+/** The review threads of one PR. `pullRequest(number:)` is an `Int!`, which `-f` would send as a
+ *  string, so the validated number is written into the query text; owner and name stay `-f`. */
+export function reviewThreadsQuery(number: number): string {
+  if (!Number.isSafeInteger(number) || number < 1) throw new Error("Invalid PR number");
+  return `query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: ${number}) {
+      reviewThreads(first: 100) {
+        nodes { id isResolved isOutdated path comments(first: 1) { nodes { databaseId } } }
+      }
+    }
+  }
+}`;
+}
+
+export function reviewThreadsArgs(repo: string, number: number): string[] {
+  const [owner, name] = checkRepo(repo);
+  return [
+    "api",
+    "graphql",
+    "-f",
+    `query=${reviewThreadsQuery(number)}`,
+    "-f",
+    `owner=${owner}`,
+    "-f",
+    `name=${name}`,
+  ];
+}
+
+export const RESOLVE_MUTATION = `mutation($id: ID!) {
+  resolveReviewThread(input: { threadId: $id }) { thread { id isResolved } }
+}`;
+export const UNRESOLVE_MUTATION = `mutation($id: ID!) {
+  unresolveReviewThread(input: { threadId: $id }) { thread { id isResolved } }
+}`;
+
+export function resolveThreadArgs(threadId: string, resolved: boolean): string[] {
+  if (typeof threadId !== "string" || !THREAD_ID.test(threadId)) {
+    throw new Error("Invalid thread ID");
+  }
+  return [
+    "api",
+    "graphql",
+    "-f",
+    `query=${resolved ? RESOLVE_MUTATION : UNRESOLVE_MUTATION}`,
+    "-f",
+    `id=${threadId}`,
+  ];
+}
+
+type ThreadNode = {
+  id?: unknown;
+  isResolved?: unknown;
+  isOutdated?: unknown;
+  path?: unknown;
+  comments?: { nodes?: ({ databaseId?: unknown } | null)[] | null } | null;
+};
+
+/** Reads the threads answer; a GraphQL error is thrown, a malformed node is skipped. */
+export function parseReviewThreads(stdout: string): ReviewThreadInfo[] {
+  let answer: {
+    data?: {
+      repository?: {
+        pullRequest?: { reviewThreads?: { nodes?: (ThreadNode | null)[] | null } | null } | null;
+      } | null;
+    } | null;
+    errors?: { message?: string }[];
+  };
+  try {
+    answer = JSON.parse(stdout);
+  } catch {
+    throw new Error("gh returned unreadable review threads");
+  }
+  if (answer.errors !== undefined && answer.errors.length > 0) {
+    throw new Error(answer.errors[0]?.message ?? "GitHub returned an error");
+  }
+  const out: ReviewThreadInfo[] = [];
+  for (const node of answer.data?.repository?.pullRequest?.reviewThreads?.nodes ?? []) {
+    const root = node?.comments?.nodes?.[0]?.databaseId;
+    if (
+      !node ||
+      typeof node.id !== "string" ||
+      !THREAD_ID.test(node.id) ||
+      typeof root !== "number" ||
+      !Number.isSafeInteger(root)
+    ) {
+      continue;
+    }
+    out.push({
+      id: node.id,
+      resolved: node.isResolved === true,
+      outdated: node.isOutdated === true,
+      ...(typeof node.path === "string" ? { path: node.path } : {}),
+      rootCommentId: String(root),
+    });
+  }
+  return out;
 }

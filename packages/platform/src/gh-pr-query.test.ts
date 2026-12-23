@@ -1,7 +1,14 @@
 import { readFileSync } from "node:fs";
 import { GhRateLimitError } from "@jarvis/core";
 import { describe, expect, it } from "vitest";
-import { PR_SEARCH_FIRST, PR_SEARCH_QUERY, parsePrSearch, prSearchArgs } from "./gh-pr-query.js";
+import {
+  PR_SEARCH_FIRST,
+  PR_SEARCH_QUERY,
+  parsePrSearch,
+  parseReviewThreads,
+  prSearchArgs,
+  reviewThreadsArgs,
+} from "./gh-pr-query.js";
 
 const fixture = (): string =>
   readFileSync(new URL("./__fixtures__/gh-pr-search.json", import.meta.url), "utf8");
@@ -72,5 +79,65 @@ describe("gh PR search", () => {
     expect(() =>
       parsePrSearch(JSON.stringify({ errors: [{ message: "boom" }] }), "a/b", "me"),
     ).toThrow("boom");
+  });
+});
+
+describe("review threads", () => {
+  it("parses review threads", () => {
+    expect(
+      parseReviewThreads(
+        JSON.stringify({
+          data: {
+            repository: {
+              pullRequest: {
+                reviewThreads: {
+                  nodes: [
+                    {
+                      id: "PRRT_1",
+                      isResolved: true,
+                      isOutdated: false,
+                      path: "a.ts",
+                      comments: { nodes: [{ databaseId: 100 }] },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        }),
+      ),
+    ).toEqual([
+      { id: "PRRT_1", resolved: true, outdated: false, path: "a.ts", rootCommentId: "100" },
+    ]);
+  });
+
+  it("skips malformed nodes and throws on a GraphQL error", () => {
+    const bad = {
+      data: {
+        repository: {
+          pullRequest: {
+            reviewThreads: {
+              nodes: [
+                null,
+                { id: "x y", isResolved: true, comments: { nodes: [{ databaseId: 1 }] } },
+              ],
+            },
+          },
+        },
+      },
+    };
+    expect(parseReviewThreads(JSON.stringify(bad))).toEqual([]);
+    expect(() => parseReviewThreads(JSON.stringify({ errors: [{ message: "boom" }] }))).toThrow(
+      "boom",
+    );
+  });
+
+  it("interpolates only the validated number; strings go through -f", () => {
+    const args = reviewThreadsArgs("mm/jarvis", 18);
+    expect(args).not.toContain("-F");
+    expect(args).toEqual(expect.arrayContaining(["owner=mm", "name=jarvis"]));
+    expect(args.find((a) => a.startsWith("query="))).toContain("pullRequest(number: 18)");
+    expect(() => reviewThreadsArgs("mm/jarvis", 1.5)).toThrow("Invalid PR number");
+    expect(() => reviewThreadsArgs("mm jarvis", 1)).toThrow("Invalid repository");
   });
 });

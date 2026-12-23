@@ -122,6 +122,16 @@ function fakeApi(opts: { status?: ReviewStatus; list?: ReviewListItem[]; thread?
     reviewsRequeue: vi.fn<ReviewsApi["reviewsRequeue"]>(async () => true),
     reviewsCancelInstruction: vi.fn<ReviewsApi["reviewsCancelInstruction"]>(async () => true),
     reviewsOpenOnGithub: vi.fn<ReviewsApi["reviewsOpenOnGithub"]>(async () => {}),
+    reviewsSubmitReview: vi.fn<ReviewsApi["reviewsSubmitReview"]>(async () => ({
+      ok: true as const,
+    })),
+    reviewsResolveThread: vi.fn<ReviewsApi["reviewsResolveThread"]>(async () => ({
+      ok: true as const,
+    })),
+    reviewsCheckout: vi.fn<ReviewsApi["reviewsCheckout"]>(async () => ({
+      ok: true as const,
+      paneKey: "tab-9",
+    })),
     plansOpenLink: vi.fn<ReviewsApi["plansOpenLink"]>(async () => {}),
     onReviewsChanged: vi.fn<ReviewsApi["onReviewsChanged"]>((cb) => {
       onChanged = cb;
@@ -1579,5 +1589,175 @@ describe("Reviews page — keyboard, listbox and right-to-left (Task 17)", () =>
     const chip = document.querySelector(".reviews-chip--linked");
     expect(chip?.querySelector("bdi")?.textContent).toBe("jarvis-reviews — Terminal");
     expect((chip?.textContent ?? "").length).toBeGreaterThan("jarvis-reviews — Terminal".length);
+  });
+});
+
+describe("Reviews page — quick actions", () => {
+  const find = (label: string) =>
+    [...document.querySelectorAll("button")].find((b) => b.textContent === label);
+  const requested = { ...PR, number: 21, role: "review-requested" as const };
+  const theirs = (over: Partial<ReviewThread> = {}) =>
+    fakeApi({
+      list: [item({ pr: requested })],
+      thread: { pr: requested, link: LINKED, waitReason: null, pending: [], comments: [], ...over },
+    });
+
+  it("Approve asks first and never shows on my own PR", async () => {
+    const mine = fakeApi({
+      thread: { pr: PR, link: LINKED, waitReason: null, pending: [], comments: [] },
+    });
+    const a = await start(mine);
+    await a.view.open(KEY);
+    expect(find(MESSAGES.reviewsApprove("en"))).toBeUndefined();
+    expect(find(MESSAGES.reviewsRequestChanges("en"))).toBeUndefined();
+    const api = theirs();
+    document.body.innerHTML = `<div class="nav">${navButton()}</div>${region("<!-- Reviews view -->", "<!-- /Reviews view -->")}`;
+    const b = await start(api);
+    await b.view.open("mm/jarvis#21");
+    find(MESSAGES.reviewsApprove("en"))?.click();
+    expect(api.reviewsSubmitReview).not.toHaveBeenCalled();
+    expect(text("reviews-thread")).toContain(
+      MESSAGES.reviewsConfirmApprove(21, "mmAbdelhay", "en"),
+    );
+    find(MESSAGES.reviewsSubmitOnGithub("approve", "en"))?.click();
+    await flush();
+    expect(api.reviewsSubmitReview).toHaveBeenCalledWith("mm/jarvis#21", "approve", "");
+  });
+
+  it("Request changes needs a body and Cancel sends nothing", async () => {
+    const api = theirs();
+    const { view } = await start(api);
+    await view.open("mm/jarvis#21");
+    find(MESSAGES.reviewsRequestChanges("en"))?.click();
+    const submit = find(
+      MESSAGES.reviewsSubmitOnGithub("request-changes", "en"),
+    ) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    const field = document.getElementById("reviews-confirm-body") as HTMLTextAreaElement;
+    field.value = "  ";
+    field.dispatchEvent(new Event("input"));
+    expect(
+      (find(MESSAGES.reviewsSubmitOnGithub("request-changes", "en")) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    field.value = "please fix";
+    field.dispatchEvent(new Event("input"));
+    find(MESSAGES.reviewsCancel("en"))?.click();
+    expect(api.reviewsSubmitReview).not.toHaveBeenCalled();
+    expect(document.getElementById("reviews-confirm-body")).toBeNull();
+    find(MESSAGES.reviewsRequestChanges("en"))?.click();
+    (document.getElementById("reviews-confirm-body") as HTMLTextAreaElement).value = "ok";
+    (document.getElementById("reviews-confirm-body") as HTMLTextAreaElement).dispatchEvent(
+      new Event("input"),
+    );
+    find(MESSAGES.reviewsSubmitOnGithub("request-changes", "en"))?.click();
+    await flush();
+    expect(api.reviewsSubmitReview).toHaveBeenCalledWith("mm/jarvis#21", "request-changes", "ok");
+  });
+
+  it("Resolve is one click on a top-level inline comment, and flips to Unresolve", async () => {
+    const inline = comment({ id: "100", kind: "review-inline", path: "a.ts", line: 3 });
+    const reply = comment({ id: "101", kind: "review-inline", path: "a.ts", inReplyTo: "100" });
+    const base = {
+      comments: [
+        { prKey: KEY, comment: inline, state: "history" as const },
+        { prKey: KEY, comment: reply, state: "history" as const },
+      ],
+    };
+    const api = fakeApi({
+      thread: {
+        pr: PR,
+        link: LINKED,
+        waitReason: null,
+        pending: [],
+        ...base,
+        threads: [{ id: "PRRT_1", resolved: false, outdated: false, rootCommentId: "100" }],
+      } as ReviewThread,
+    });
+    const { view } = await start(api);
+    await view.open(KEY);
+    expect(
+      [...document.querySelectorAll("button")].filter(
+        (b) => b.textContent === MESSAGES.reviewsResolve("en"),
+      ),
+    ).toHaveLength(1);
+    api.reviewsThread.mockResolvedValue({
+      pr: PR,
+      link: LINKED,
+      waitReason: null,
+      pending: [],
+      ...base,
+      threads: [{ id: "PRRT_1", resolved: true, outdated: false, rootCommentId: "100" }],
+    } as ReviewThread);
+    find(MESSAGES.reviewsResolve("en"))?.click();
+    await flush();
+    expect(api.reviewsResolveThread).toHaveBeenCalledWith(KEY, "PRRT_1", true);
+    expect(find(MESSAGES.reviewsUnresolve("en"))).toBeDefined();
+  });
+
+  it("Check out confirms with the project and branch, then opens the pane; no project says so", async () => {
+    const unlinked = { kind: "none" } as LinkResult;
+    const api = fakeApi({
+      thread: {
+        pr: PR,
+        link: unlinked,
+        waitReason: null,
+        pending: [],
+        comments: [],
+        checkoutProject: "jarvis",
+      },
+    });
+    const { view, openPane } = await start(api);
+    await view.open(KEY);
+    find(MESSAGES.reviewsCheckout("feat/reviews", "en"))?.click();
+    expect(api.reviewsCheckout).not.toHaveBeenCalled();
+    expect(text("reviews-thread")).toContain(
+      MESSAGES.reviewsConfirmCheckout("jarvis", "feat/reviews", "en"),
+    );
+    const go = [...document.querySelectorAll(".reviews-confirm button")].find(
+      (b) => b.textContent === MESSAGES.reviewsCheckout("feat/reviews", "en"),
+    ) as HTMLButtonElement;
+    go.click();
+    await flush();
+    expect(api.reviewsCheckout).toHaveBeenCalledWith(KEY);
+    expect(openPane).toHaveBeenCalledWith("tab-9");
+
+    const none = fakeApi({
+      thread: { pr: PR, link: unlinked, waitReason: null, pending: [], comments: [] },
+    });
+    document.body.innerHTML = `<div class="nav">${navButton()}</div>${region("<!-- Reviews view -->", "<!-- /Reviews view -->")}`;
+    const second = await start(none);
+    await second.view.open(KEY);
+    find(MESSAGES.reviewsCheckout("feat/reviews", "en"))?.click();
+    await flush();
+    expect(none.reviewsCheckout).not.toHaveBeenCalled();
+    expect(text("reviews-notice")).toBe(MESSAGES.reviewsNoProject("en"));
+  });
+
+  it("Copy link copies only a github.com https URL", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const api = fakeApi({
+      thread: { pr: PR, link: LINKED, waitReason: null, pending: [], comments: [] },
+    });
+    const { view } = await start(api);
+    await view.open(KEY);
+    find(MESSAGES.reviewsCopyLink("en"))?.click();
+    await flush();
+    expect(writeText).toHaveBeenCalledWith(PR.url);
+    expect(text("reviews-notice")).toBe(MESSAGES.reviewsCopied("en"));
+
+    writeText.mockClear();
+    const evil = { ...PR, url: "https://github.com.evil.io/a/b/pull/1" };
+    api.reviewsThread.mockResolvedValue({
+      pr: evil,
+      link: LINKED,
+      waitReason: null,
+      pending: [],
+      comments: [],
+    });
+    await view.open(KEY);
+    find(MESSAGES.reviewsCopyLink("en"))?.click();
+    await flush();
+    expect(writeText).not.toHaveBeenCalled();
   });
 });

@@ -574,4 +574,78 @@ describe("createGhPrState", () => {
     const bad = createGhPrState({ gh: async () => ({ code: 1, stdout: "", stderr: "denied" }) });
     expect(await bad.submitReview(ref, "approve", "x")).toEqual({ ok: false, error: "denied" });
   });
+
+  it("submitReview sends the body on stdin, never argv", async () => {
+    const stdinGh = vi.fn(async () => ({ code: 0, stdout: "", stderr: "" }));
+    const api = createGhReviews({ gh: async () => response(200), stdinGh });
+    await api.submitReview(pr, "request-changes", "please fix\n--admin");
+    expect(stdinGh).toHaveBeenCalledWith(
+      ["pr", "review", "42", "--repo", "owner/project", "--request-changes", "--body-file", "-"],
+      expect.any(String),
+      "please fix\n--admin",
+    );
+    await api.submitReview(pr, "approve", "");
+    expect((stdinGh.mock.calls[1] as unknown as [string[]])[0]).toContain("--approve");
+  });
+
+  it("submitReview throws gh's stderr and refuses a bad PR", async () => {
+    const stdinGh = vi.fn(async () => ({ code: 1, stdout: "", stderr: "not allowed" }));
+    const api = createGhReviews({ gh: async () => response(200), stdinGh });
+    await expect(api.submitReview(pr, "approve", "")).rejects.toThrow("not allowed");
+    await expect(api.submitReview({ ...pr, repo: "a b/c" }, "approve", "")).rejects.toThrow(
+      "Invalid",
+    );
+  });
+
+  it("resolveThread refuses a bad node id", async () => {
+    const gh = vi.fn(async () => ({ code: 0, stdout: "{}", stderr: "" }));
+    const api = createGhReviews({ gh, stdinGh: async () => response(201, raw) });
+    await expect(api.resolveThread(pr, "x y", true)).rejects.toThrow("Invalid thread ID");
+    expect(gh).not.toHaveBeenCalled();
+  });
+
+  it("resolveThread passes the id as a -f variable, never -F or query text", async () => {
+    const gh = vi.fn(async () => ({
+      code: 0,
+      stdout: JSON.stringify({ data: { x: 1 } }),
+      stderr: "",
+    }));
+    const api = createGhReviews({ gh, stdinGh: async () => response(201, raw) });
+    await api.resolveThread(pr, "PRRT_abc=", false);
+    const args = (gh.mock.calls[0] as unknown as [string[]])[0];
+    expect(args).toContain("id=PRRT_abc=");
+    expect(args).not.toContain("-F");
+    expect(args.find((a) => a.startsWith("query="))).toContain("unresolveReviewThread");
+    expect(args.find((a) => a.startsWith("query="))).not.toContain("PRRT_abc");
+  });
+
+  it("reviewThreads reads the threads of one PR", async () => {
+    const stdout = JSON.stringify({
+      data: {
+        repository: {
+          pullRequest: {
+            reviewThreads: {
+              nodes: [
+                {
+                  id: "PRRT_1",
+                  isResolved: false,
+                  isOutdated: true,
+                  path: "a.ts",
+                  comments: { nodes: [{ databaseId: 100 }] },
+                },
+              ],
+            },
+          },
+        },
+      },
+    });
+    const gh = vi.fn(async () => ({ code: 0, stdout, stderr: "" }));
+    const api = createGhReviews({ gh, stdinGh: async () => response(201, raw) });
+    expect(await api.reviewThreads(pr)).toEqual([
+      { id: "PRRT_1", resolved: false, outdated: true, path: "a.ts", rootCommentId: "100" },
+    ]);
+    const args = (gh.mock.calls[0] as unknown as [string[]])[0];
+    expect(args).toEqual(expect.arrayContaining(["owner=owner", "name=project"]));
+    expect(args.find((a) => a.startsWith("query="))).toContain("pullRequest(number: 42)");
+  });
 });

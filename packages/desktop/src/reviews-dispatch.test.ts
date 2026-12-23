@@ -265,6 +265,71 @@ describe("reviews:cancelInstruction", () => {
   });
 });
 
+describe("reviews quick actions", () => {
+  it("are remote-mutate channels", () => {
+    for (const channel of ["reviews:submitReview", "reviews:resolveThread", "reviews:checkout"]) {
+      expect(CHANNEL_POLICY[channel as keyof typeof CHANNEL_POLICY]).toBe("remote");
+      expect(REMOTE_EFFECT[channel as keyof typeof REMOTE_EFFECT]).toBe("mutate");
+    }
+  });
+
+  it("request-changes needs a body; approve may be empty", async () => {
+    const deps = withReviews({});
+    const table = createDispatchTable(deps);
+    await expect(
+      callAs(table, REMOTE_ORIGIN, "reviews:submitReview", PR, "request-changes", "  "),
+    ).rejects.toThrow("reviews:submitReview: invalid body");
+    await expect(
+      callAs(
+        table,
+        REMOTE_ORIGIN,
+        "reviews:submitReview",
+        PR,
+        "approve",
+        "x".repeat(MAX_REVIEW_BODY_CHARS + 1),
+      ),
+    ).rejects.toThrow("reviews:submitReview: invalid body");
+    await expect(
+      callAs(table, REMOTE_ORIGIN, "reviews:submitReview", PR, "merge", ""),
+    ).rejects.toThrow("reviews:submitReview: invalid kind");
+    await expect(
+      callAs(table, REMOTE_ORIGIN, "reviews:submitReview", "nope", "approve", ""),
+    ).rejects.toThrow("reviews:submitReview: invalid prKey");
+    expect(deps.reviews.submitReview).not.toHaveBeenCalled();
+    await callAs(table, REMOTE_ORIGIN, "reviews:submitReview", PR, "approve", "");
+    expect(deps.reviews.submitReview).toHaveBeenCalledWith(PR, "approve", "");
+  });
+
+  it("resolveThread checks the node id and the flag", async () => {
+    const deps = withReviews({});
+    const table = createDispatchTable(deps);
+    for (const id of ["x y", "", 7, "a".repeat(101), "PRRT;rm"]) {
+      await expect(
+        callAs(table, REMOTE_ORIGIN, "reviews:resolveThread", PR, id, true),
+      ).rejects.toThrow("reviews:resolveThread: invalid threadId");
+    }
+    await expect(
+      callAs(table, REMOTE_ORIGIN, "reviews:resolveThread", PR, "PRRT_1", "yes"),
+    ).rejects.toThrow("reviews:resolveThread: invalid resolved");
+    expect(deps.reviews.resolveThread).not.toHaveBeenCalled();
+    await callAs(table, REMOTE_ORIGIN, "reviews:resolveThread", PR, "PRRT_kw=1-a", false);
+    expect(deps.reviews.resolveThread).toHaveBeenCalledWith(PR, "PRRT_kw=1-a", false);
+  });
+
+  it("checkout checks the prKey, then routes", async () => {
+    const deps = withReviews({});
+    const table = createDispatchTable(deps);
+    await expect(callAs(table, REMOTE_ORIGIN, "reviews:checkout", "../x#1")).rejects.toThrow(
+      "reviews:checkout: invalid prKey",
+    );
+    expect(await callAs(table, REMOTE_ORIGIN, "reviews:checkout", PR)).toEqual({
+      ok: true,
+      paneKey: "tab-1",
+    });
+    expect(deps.reviews.checkout).toHaveBeenCalledWith(PR);
+  });
+});
+
 describe("reviews:panes", () => {
   it("is remote-readable", () => {
     expect(CHANNEL_POLICY["reviews:panes"]).toBe("remote");

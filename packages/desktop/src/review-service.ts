@@ -33,6 +33,7 @@ import {
   type ReviewInstruction,
   type ReviewsConfig,
   type ReviewsGh,
+  type ReviewThreadInfo,
   type ReviewsGhStatus,
   type ReviewsStore,
 } from "@jarvis/core";
@@ -53,6 +54,10 @@ export const REVIEW_TAIL_LINES = 400;
 export const REVIEW_PASTE_HOLD_MS = 60_000;
 /** How long a pane directory's branch is reused before git is asked again. */
 const BRANCH_TTL_MS = 10_000;
+/** How long a PR's review threads (resolved state) are reused before gh is asked again. */
+export const REVIEW_THREADS_TTL_MS = 60_000;
+/** How long Check out waits for the new pane's first output before typing anyway. */
+export const REVIEW_CHECKOUT_DELAY_MS = 1_500;
 /** How long a directory with no repository is remembered before gh is asked again. */
 const REPO_MISS_TTL_MS = 60_000;
 
@@ -114,7 +119,13 @@ export type ReviewThread = {
   comments: QueuedComment[];
   /** Instructions waiting to be pasted for this PR, oldest first. */
   pending: { id: string; kind: "review" | "summary"; at: number; paneKey?: string }[];
+  /** GitHub's review threads, read when the PR has inline comments; absent when that failed. */
+  threads?: ReviewThreadInfo[];
+  /** The first configured project whose repository is this PR's; absent when none is. */
+  checkoutProject?: string;
 };
+
+export type ReviewActionOutcome = { ok: true } | { ok: false; error: string };
 
 export type ReviewStatus = {
   paused: string[];
@@ -165,6 +176,10 @@ export type ReviewServiceDeps = {
   schedule(fn: () => void, ms: number): () => void;
   /** Comment time in the pasted message; local HH:MM by default. */
   fmtTime?(ms: number): string;
+  /** Opens a Terminal tab in a configured project; `value` is the new tab id, its first paneKey. */
+  openTerminal(project: string): { ok: true; value: string } | { ok: false };
+  /** Configured projects, name → directory, in config order. */
+  projects(): Readonly<Record<string, string>>;
 };
 
 export type ReviewService = {
@@ -184,6 +199,17 @@ export type ReviewService = {
   postSummary(prKey: PrKey): Promise<InstructionOutcome>;
   /** Drops a waiting instruction; false when it is not waiting any more. */
   cancelInstruction(prKey: PrKey, id: string): Promise<boolean>;
+  /** Approves or requests changes on GitHub as the user. Never on the user's own PR. */
+  submitReview(
+    prKey: PrKey,
+    kind: "approve" | "request-changes",
+    body: string,
+  ): Promise<ReviewActionOutcome>;
+  resolveThread(prKey: PrKey, threadId: string, resolved: boolean): Promise<ReviewActionOutcome>;
+  /** Opens a Terminal tab on the PR's project, types `gh pr checkout N` and links the pane. */
+  checkout(
+    prKey: PrKey,
+  ): Promise<{ ok: true; paneKey: string } | { ok: false; reason: "no-project" | "failed" }>;
   /** `manual` (the page's Check now) is held back within the poller's minimum gap. */
   pollNow(opts?: { manual?: boolean }): Promise<PollOutcome>;
   /** Adds a repository to the poll set — one a pane's output named (a PR an
@@ -887,8 +913,21 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
     onEvent: onPollerEvent,
   });
 
+  /** Checkouts waiting for a new pane's first output, by paneKey. */
+  const outputWaiters = new Map<string, () => void>();
+  /** Review threads per PR, with when they were read; a promise so concurrent reads share one call. */
+  const threadCache = new Map<
+    string,
+    { at: number; value: Promise<ReviewThreadInfo[] | undefined> }
+  >();
+
   const stopOutput = deps.shells.onOutput(({ paneKey }) => {
     if (disposed) return;
+    const waiter = outputWaiters.get(paneKey);
+    if (waiter !== undefined) {
+      outputWaiters.delete(paneKey);
+      waiter();
+    }
     lastOutput.set(paneKey, deps.now());
     awaitingOutput.delete(paneKey);
     if (!seenPanes.has(paneKey)) {
@@ -966,6 +1005,42 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
     if (!disposed && missedByPoll()) await poller.pollNow().catch(() => {});
   });
 
+  /** The first configured project (config order) whose repository is the PR's, case-insensitive. */
+  async function projectFor(pr: PullRequest): Promise<string | undefined> {
+    for (const [name, dir] of Object.entries(deps.projects())) {
+      if ((await repoOf(dir))?.toLowerCase() === pr.repo.toLowerCase()) return name;
+    }
+    return undefined;
+  }
+
+  function threadsOf(pr: PullRequest): Promise<ReviewThreadInfo[] | undefined> {
+    const key = lower(makePrKey(pr.repo, pr.number));
+    const hit = threadCache.get(key);
+    if (hit !== undefined && deps.now() - hit.at < REVIEW_THREADS_TTL_MS) return hit.value;
+    const entry = { at: deps.now(), value: deps.gh.reviewThreads(pr).catch(() => undefined) };
+    threadCache.set(key, entry);
+    // A failed read is not kept for the minute: the next open asks again.
+    void entry.value.then((value) => {
+      if (value === undefined && threadCache.get(key) === entry) threadCache.delete(key);
+    });
+    return entry.value;
+  }
+
+  const failure = (error: unknown): { ok: false; error: string } => ({
+    ok: false,
+    error:
+      (error instanceof Error ? error.message : String(error)).trim().slice(0, 300) || "failed",
+  });
+
+  async function setLink(prKey: PrKey, paneKey: string | null): Promise<void> {
+    const pr = prs.get(lower(prKey));
+    await exclusive(() =>
+      deps.store.setManualLink(pr === undefined ? prKey : makePrKey(pr.repo, pr.number), paneKey),
+    );
+    changed(prKey);
+    await requestEvaluation();
+  }
+
   function prOrThrow(prKey: PrKey): PullRequest {
     const pr = prs.get(lower(prKey));
     if (pr === undefined) throw new Error(`Unknown pull request: ${prKey}`);
@@ -1037,11 +1112,19 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
       const key = lower(prKey);
       const pr = prs.get(key);
       if (pr === undefined) return undefined;
+      const comments = await deps.store.thread(makePrKey(pr.repo, pr.number));
+      // Thread state only matters where there are inline comments to resolve.
+      const threads = comments.some((q) => q.comment.kind === "review-inline")
+        ? await threadsOf(pr)
+        : undefined;
+      const checkoutProject = await projectFor(pr);
       return {
         pr,
         link: links.get(key) ?? { kind: "none" },
         waitReason: waits.get(key) ?? null,
-        comments: await deps.store.thread(makePrKey(pr.repo, pr.number)),
+        comments,
+        ...(threads === undefined ? {} : { threads }),
+        ...(checkoutProject === undefined ? {} : { checkoutProject }),
         pending: instructionsOf(key).map(({ id, kind, at, paneKey }) => ({
           id,
           kind,
@@ -1073,14 +1156,7 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
     // Link and pause are written through the same queue as a pane exit's
     // forget, so one set on a quickly restarted pane (same key) lands after
     // the old shell's forget instead of being wiped by it.
-    async link(prKey, paneKey) {
-      const pr = prs.get(lower(prKey));
-      await exclusive(() =>
-        deps.store.setManualLink(pr === undefined ? prKey : makePrKey(pr.repo, pr.number), paneKey),
-      );
-      changed(prKey);
-      await requestEvaluation();
-    },
+    link: setLink,
 
     async pause(paneKey, paused) {
       await exclusive(() => deps.store.setPaused(paneKey, paused));
@@ -1129,6 +1205,62 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         if (item === undefined || lower(item.prKey) !== lower(prKey)) return false;
         return dropInstruction(item);
       });
+    },
+
+    async submitReview(prKey, kind, body) {
+      const pr = prs.get(lower(prKey));
+      if (pr === undefined) return failure(new Error("Unknown pull request"));
+      // GitHub refuses a review of one's own PR; the button is never offered, and neither is the call.
+      if (pr.role === "mine") return failure(new Error("Cannot review your own pull request"));
+      try {
+        await deps.gh.submitReview(pr, kind, body);
+      } catch (error) {
+        return failure(error);
+      }
+      // Not a manual check: the row's decision updates without spending the user's Check now.
+      await poller.pollNow().catch(() => {});
+      return { ok: true };
+    },
+
+    async resolveThread(prKey, threadId, resolved) {
+      const pr = prs.get(lower(prKey));
+      if (pr === undefined) return failure(new Error("Unknown pull request"));
+      try {
+        await deps.gh.resolveThread(pr, threadId, resolved);
+      } catch (error) {
+        return failure(error);
+      }
+      threadCache.delete(lower(makePrKey(pr.repo, pr.number)));
+      changed(makePrKey(pr.repo, pr.number));
+      await poller.pollNow().catch(() => {});
+      return { ok: true };
+    },
+
+    async checkout(prKey) {
+      const pr = prs.get(lower(prKey));
+      if (pr === undefined) return { ok: false, reason: "failed" };
+      const project = await projectFor(pr);
+      if (project === undefined) return { ok: false, reason: "no-project" };
+      const opened = deps.openTerminal(project);
+      if (!opened.ok) return { ok: false, reason: "failed" };
+      const paneKey = opened.value;
+      // Wait for the shell's first output (its prompt), or a fixed delay, whichever is first.
+      await new Promise<void>((resolve) => {
+        let cancel = () => {};
+        const done = () => {
+          cancel();
+          outputWaiters.delete(paneKey);
+          resolve();
+        };
+        outputWaiters.set(paneKey, done);
+        cancel = deps.schedule(done, REVIEW_CHECKOUT_DELAY_MS);
+      });
+      if (disposed) return { ok: false, reason: "failed" };
+      // Typed into a visible user pane (shell input, not a gh child process); number is an integer.
+      deps.shells.write(paneKey, `gh pr checkout ${Number(pr.number)}\r`);
+      notePaste(paneKey);
+      await setLink(prKey, paneKey);
+      return { ok: true, paneKey };
     },
 
     async pollNow(opts) {

@@ -151,6 +151,20 @@ export type ReviewsGh = {
   >;
   postComment(pr: PullRequest, body: string): Promise<ReviewComment>;
   replyToReviewComment(pr: PullRequest, commentId: string, body: string): Promise<ReviewComment>;
+  /** Approves or requests changes on the PR as the signed-in user (a write to GitHub). */
+  submitReview(pr: PullRequest, kind: "approve" | "request-changes", body: string): Promise<void>;
+  /** The PR's review threads (resolved state and the root inline comment of each). */
+  reviewThreads(pr: PullRequest): Promise<ReviewThreadInfo[]>;
+  resolveThread(pr: PullRequest, threadId: string, resolved: boolean): Promise<void>;
+};
+
+/** One GitHub review thread: `rootCommentId` is the databaseId of its first inline comment. */
+export type ReviewThreadInfo = {
+  id: string;
+  resolved: boolean;
+  outdated: boolean;
+  path?: string;
+  rootCommentId: string;
 };
 
 /** A request to paste an instruction into an agent ("Ask agent to review",

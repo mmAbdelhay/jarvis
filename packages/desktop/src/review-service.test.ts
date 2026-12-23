@@ -17,6 +17,8 @@ import {
 import type { ExternalAgentProcess, ShellOutput } from "@jarvis/platform";
 import {
   createReviewService,
+  REVIEW_CHECKOUT_DELAY_MS,
+  REVIEW_THREADS_TTL_MS,
   type ReviewNotify,
   type ReviewPollerEvent,
   type ReviewPollerOptions,
@@ -194,6 +196,7 @@ function harness(
     start?: number;
     panes?: { paneKey: string; exited: boolean }[];
     repoOf?: ReviewsGh["repoOf"];
+    projects?: Record<string, string>;
   } = {},
 ) {
   let now = opts.start ?? 1_000_000;
@@ -225,7 +228,11 @@ function harness(
     listComments: async () => ({ kind: "unchanged" }),
     postComment: async (_pr, body) => comment("own-1", now, body),
     replyToReviewComment: async (_pr, _id, body) => comment("own-2", now, body),
+    submitReview: vi.fn(async () => {}),
+    reviewThreads: vi.fn(async () => []),
+    resolveThread: vi.fn(async () => {}),
   };
+  const openTerminal = vi.fn((_project: string) => ({ ok: true as const, value: "tab-7" }));
 
   const deps: ReviewServiceDeps = {
     shells: {
@@ -259,6 +266,8 @@ function harness(
     agents: () => AGENTS,
     config: () => config,
     projectDirs: () => projectDirs,
+    projects: () => opts.projects ?? { app: "/p/app" },
+    openTerminal,
     createPoller: (options) => {
       pollerOptions = options;
       return {
@@ -289,6 +298,7 @@ function harness(
     service,
     store,
     writes,
+    openTerminal,
     logs,
     screens,
     panes,
@@ -1430,6 +1440,115 @@ describe("review service pending instructions", () => {
       await h.service.whenIdle();
       expect(h.store.prune).toHaveBeenCalledTimes(1);
       expect((await h.service.list()).map((i) => i.pr.number)).toEqual([18]);
+    });
+  });
+
+  describe("quick actions", () => {
+    const OTHERS: PullRequest = { ...PR, role: "review-requested", author: "bob" };
+
+    it("checkout opens a tab in the matching project, types the command, links the pane", async () => {
+      const h = harness({
+        projects: { other: "/p/other", app: "/p/app" },
+        repoOf: async (cwd) => (cwd === "/p/app" ? "ACME/app" : "x/y"),
+      });
+      h.emit({ kind: "prs", prs: [PR] });
+      const result = h.service.checkout(PR_KEY);
+      await vi.waitFor(() => expect(h.openTerminal).toHaveBeenCalled());
+      await h.advance(REVIEW_CHECKOUT_DELAY_MS);
+      expect(await result).toEqual({ ok: true, paneKey: "tab-7" });
+      expect(h.openTerminal).toHaveBeenCalledWith("app");
+      expect(h.writes).toEqual([{ paneKey: "tab-7", data: "gh pr checkout 18\r" }]);
+      expect((await h.store.manualLinks()).get(PR_KEY)).toBe("tab-7");
+    });
+
+    it("checkout types as soon as the pane prints", async () => {
+      const h = harness();
+      h.emit({ kind: "prs", prs: [PR] });
+      const result = h.service.checkout(PR_KEY);
+      await vi.waitFor(() => expect(h.openTerminal).toHaveBeenCalled());
+      await h.advance(100);
+      expect(h.writes).toEqual([]);
+      h.output("tab-7", "$ ");
+      expect(await result).toEqual({ ok: true, paneKey: "tab-7" });
+      expect(h.writes).toHaveLength(1);
+    });
+
+    it("checkout with no matching project says so and opens nothing", async () => {
+      const h = harness({ projects: {} });
+      h.emit({ kind: "prs", prs: [PR] });
+      expect(await h.service.checkout(PR_KEY)).toEqual({ ok: false, reason: "no-project" });
+      expect(h.openTerminal).not.toHaveBeenCalled();
+    });
+
+    it("checkout fails for an unknown PR or a terminal that would not open", async () => {
+      const h = harness();
+      expect(await h.service.checkout(PR_KEY)).toEqual({ ok: false, reason: "failed" });
+      h.emit({ kind: "prs", prs: [PR] });
+      h.openTerminal.mockReturnValueOnce({ ok: false } as never);
+      expect(await h.service.checkout(PR_KEY)).toEqual({ ok: false, reason: "failed" });
+      expect(h.writes).toEqual([]);
+    });
+
+    it("submitReview writes to GitHub, refreshes the list, and never on my own PR", async () => {
+      const h = harness();
+      h.emit({ kind: "prs", prs: [OTHERS] });
+      const before = h.pollNows;
+      expect(await h.service.submitReview(PR_KEY, "approve", "lgtm")).toEqual({ ok: true });
+      expect(h.gh.submitReview).toHaveBeenCalledWith(OTHERS, "approve", "lgtm");
+      expect(h.pollNows).toBe(before + 1);
+      expect(h.pollArgs.at(-1)?.manual).toBeUndefined();
+
+      h.emit({ kind: "prs", prs: [PR] });
+      const own = await h.service.submitReview(PR_KEY, "approve", "");
+      expect(own.ok).toBe(false);
+      expect(h.gh.submitReview).toHaveBeenCalledTimes(1);
+    });
+
+    it("submitReview answers gh's failure instead of throwing", async () => {
+      const h = harness();
+      h.emit({ kind: "prs", prs: [OTHERS] });
+      vi.mocked(h.gh.submitReview).mockRejectedValueOnce(
+        new Error("Can not approve your own pull request"),
+      );
+      expect(await h.service.submitReview(PR_KEY, "approve", "")).toEqual({
+        ok: false,
+        error: "Can not approve your own pull request",
+      });
+    });
+
+    it("thread carries the review threads, cached for a minute; a failure leaves them out", async () => {
+      const h = harness();
+      h.emit({ kind: "prs", prs: [PR] });
+      await h.store.upsertComments(
+        PR_KEY,
+        [{ ...comment("100", h.now - 60_000), kind: "review-inline", path: "a.ts" }],
+        "history",
+      );
+      const info = { id: "PRRT_1", resolved: false, outdated: false, rootCommentId: "100" };
+      vi.mocked(h.gh.reviewThreads).mockResolvedValue([info]);
+      expect((await h.service.thread(PR_KEY))?.threads).toEqual([info]);
+      await h.service.thread(PR_KEY);
+      expect(h.gh.reviewThreads).toHaveBeenCalledTimes(1);
+      await h.advance(REVIEW_THREADS_TTL_MS + 1);
+      await h.service.thread(PR_KEY);
+      expect(h.gh.reviewThreads).toHaveBeenCalledTimes(2);
+      await h.advance(REVIEW_THREADS_TTL_MS + 1);
+      vi.mocked(h.gh.reviewThreads).mockRejectedValue(new Error("down"));
+      expect((await h.service.thread(PR_KEY))?.threads).toBeUndefined();
+    });
+
+    it("resolveThread resolves, forgets the cached threads and refreshes", async () => {
+      const h = harness();
+      h.emit({ kind: "prs", prs: [PR] });
+      const before = h.pollNows;
+      expect(await h.service.resolveThread(PR_KEY, "PRRT_1", true)).toEqual({ ok: true });
+      expect(h.gh.resolveThread).toHaveBeenCalledWith(PR, "PRRT_1", true);
+      expect(h.pollNows).toBe(before + 1);
+      vi.mocked(h.gh.resolveThread).mockRejectedValueOnce(new Error("nope"));
+      expect(await h.service.resolveThread(PR_KEY, "PRRT_1", false)).toEqual({
+        ok: false,
+        error: "nope",
+      });
     });
   });
 });

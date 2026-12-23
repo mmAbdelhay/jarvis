@@ -8,6 +8,7 @@ import {
   prKeyFromParam,
   parseReviewStatus,
   parseReviewThread,
+  safeGithubUrl,
   type ReviewsStatus,
   reviewsHomeModel,
   reviewAge,
@@ -474,6 +475,83 @@ describe("createReviewsStore", () => {
     expect(await store.requeue("c1")).toBe(false);
   });
 
+  it("submitReview, resolveThread and checkout call the laptop with the open thread's key", async () => {
+    const thread = { pr, link: { kind: "none" }, comments: [] };
+    const client = fakeClient([
+      ok(thread),
+      ok({ ok: true }),
+      ok(thread),
+      ok({ ok: true }),
+      ok(thread),
+      ok({ ok: true, paneKey: "tab-9" }),
+      ok(thread),
+    ]);
+    const store = createReviewsStore({ client: client as never });
+    await store.openThread("owner/jarvis#18");
+    expect(await store.submitReview("request-changes", "fix it")).toBe(true);
+    expect(await store.resolveThread("PRRT_1", true)).toBe(true);
+    expect(await store.checkout()).toBe(true);
+    expect(client.call).toHaveBeenCalledWith("reviews:submitReview", [
+      "owner/jarvis#18",
+      "request-changes",
+      "fix it",
+    ]);
+    expect(client.call).toHaveBeenCalledWith("reviews:resolveThread", [
+      "owner/jarvis#18",
+      "PRRT_1",
+      true,
+    ]);
+    expect(client.call).toHaveBeenCalledWith("reviews:checkout", ["owner/jarvis#18"]);
+  });
+
+  it("a refused review carries GitHub's message; checkout without a project says no-project", async () => {
+    const thread = { pr, link: { kind: "none" }, comments: [] };
+    const client = fakeClient([
+      ok(thread),
+      ok({ ok: false, error: "Can not approve your own pull request" }),
+      ok({ ok: false, reason: "no-project" }),
+    ]);
+    const store = createReviewsStore({ client: client as never });
+    await store.openThread("owner/jarvis#18");
+    expect(await store.submitReview("approve", "")).toBe(false);
+    expect(store.state.error).toEqual({
+      code: "actionFailed",
+      detail: "Can not approve your own pull request",
+    });
+    expect(await store.checkout()).toBe(false);
+    expect(store.state.error?.detail).toBe("no-project");
+  });
+
+  it("parses the review threads and the checkout project of a thread", () => {
+    const parsed = parseReviewThread({
+      pr,
+      link: { kind: "none" },
+      comments: [],
+      threads: [
+        { id: "PRRT_1", resolved: true, outdated: false, rootCommentId: "100" },
+        { id: "bad id", resolved: true, outdated: false, rootCommentId: "100" },
+        7,
+      ],
+      checkoutProject: "jarvis",
+    });
+    expect(parsed?.threads).toEqual([
+      { id: "PRRT_1", resolved: true, outdated: false, rootCommentId: "100" },
+    ]);
+    expect(parsed?.checkoutProject).toBe("jarvis");
+  });
+
+  it("safeGithubUrl only passes github.com https URLs", () => {
+    expect(safeGithubUrl("https://github.com/a/b/pull/1")).toBe("https://github.com/a/b/pull/1");
+    for (const u of [
+      "http://github.com/a",
+      "https://github.com.evil.io/a",
+      "https://user:pw@github.com/a",
+      "javascript:alert(1)",
+    ]) {
+      expect(safeGithubUrl(u)).toBeUndefined();
+    }
+  });
+
   it("cancels a pending instruction and re-reads the thread", async () => {
     const waiting = {
       ...{ pr, link: { kind: "none" }, comments: [] },
@@ -750,6 +828,8 @@ describe("threadActions", () => {
       pause: "resume",
       changeLink: true,
       unlink: true,
+      review: true,
+      checkout: false,
     });
     expect(threadActions(t, STATUS).pause).toBe("pause");
     expect(threadActions({ ...THREAD, link: { kind: "none" } }, STATUS)).toEqual({
@@ -758,6 +838,8 @@ describe("threadActions", () => {
       pause: null,
       changeLink: true,
       unlink: false,
+      review: false,
+      checkout: true,
     });
     expect(threadActions(t, undefined).pause).toBe("pause");
   });

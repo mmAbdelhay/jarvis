@@ -36,6 +36,9 @@ export type ReviewsApi = Pick<
   | "reviewsRequeue"
   | "reviewsCancelInstruction"
   | "reviewsOpenOnGithub"
+  | "reviewsSubmitReview"
+  | "reviewsResolveThread"
+  | "reviewsCheckout"
   | "plansOpenLink"
   | "onReviewsChanged"
 >;
@@ -141,6 +144,21 @@ function isolated(className: string, text: string): HTMLElement {
   inner.textContent = text;
   node.append(inner);
   return node;
+}
+
+/** A link Copy link may put on the clipboard: https and exactly github.com, no credentials. */
+function safeGithubUrl(url: string): string | undefined {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" &&
+      parsed.host === "github.com" &&
+      parsed.username === "" &&
+      parsed.password === ""
+      ? url
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function button(text: string, className: string, onClick: () => void): HTMLButtonElement {
@@ -250,6 +268,10 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   const expandedBodies = new Set<string>();
   let hideBots = false;
   let notice: { text: string; bad: boolean } | undefined;
+  /** The inline confirm step (approve / request changes / check out) open for one PR. */
+  let confirming: { kind: "approve" | "request-changes" | "checkout"; prKey: string } | undefined;
+  let confirmBody = "";
+  let actionBusy = false;
   /** Bumped by every refresh (list, status, badge); an answer that is no longer
    *  the newest request is dropped, so a slow old read never overwrites. */
   let listSeq = 0;
@@ -458,6 +480,8 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     if (selected !== prKey) {
       replyTo = undefined;
       picking = false;
+      confirming = undefined;
+      confirmBody = "";
       notice = undefined;
       thread = undefined;
       threadError = undefined;
@@ -953,7 +977,157 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     return bar;
   }
 
-  function commentNode(prKey: string, entry: QueuedComment, all: QueuedComment[]): HTMLElement {
+  function loginOf(): string {
+    return status?.gh?.kind === "ok" ? status.gh.login : "";
+  }
+
+  function openConfirm(kind: "approve" | "request-changes" | "checkout", prKey: string): void {
+    confirming = { kind, prKey };
+    confirmBody = "";
+    renderThread();
+    document.getElementById("reviews-confirm-body")?.focus();
+  }
+
+  function closeConfirm(): void {
+    confirming = undefined;
+    confirmBody = "";
+    renderThread();
+  }
+
+  /** The inline step before a GitHub write or a branch switch: never one click. */
+  function confirmPanel(prKey: string, current: ReviewThread): HTMLElement | null {
+    if (confirming?.prKey !== prKey) return null;
+    const kind = confirming.kind;
+    const panel = el("div", "reviews-confirm");
+    panel.setAttribute("role", "group");
+    const { pr } = current;
+    let primary: HTMLButtonElement;
+    if (kind === "checkout") {
+      panel.append(
+        el(
+          "div",
+          "reviews-confirm-text",
+          MESSAGES.reviewsConfirmCheckout(current.checkoutProject ?? "", pr.headRef, L),
+        ),
+      );
+      primary = button(
+        MESSAGES.reviewsCheckout(pr.headRef, L),
+        "reviews-btn reviews-btn--accent",
+        () => {
+          void runCheckout(prKey);
+        },
+      );
+    } else {
+      panel.append(
+        el(
+          "div",
+          "reviews-confirm-text",
+          kind === "approve"
+            ? MESSAGES.reviewsConfirmApprove(pr.number, loginOf(), L)
+            : MESSAGES.reviewsConfirmRequestChanges(pr.number, loginOf(), L),
+        ),
+      );
+      const field = el("textarea", "reviews-confirm-body mono");
+      field.id = "reviews-confirm-body";
+      field.rows = 4;
+      field.maxLength = 65_536;
+      field.placeholder = MESSAGES.reviewsReviewBody(L);
+      field.setAttribute("aria-label", MESSAGES.reviewsReviewBody(L));
+      field.value = confirmBody;
+      panel.append(field);
+      primary = button(
+        MESSAGES.reviewsSubmitOnGithub(kind, L),
+        "reviews-btn reviews-btn--accent",
+        () => void submitReview(prKey, kind),
+      );
+      const sync = (): void => {
+        confirmBody = field.value;
+        primary.disabled = actionBusy || (kind === "request-changes" && field.value.trim() === "");
+      };
+      field.addEventListener("input", sync);
+      sync();
+    }
+    if (kind === "checkout") primary.disabled = actionBusy;
+    panel.append(primary, button(MESSAGES.reviewsCancel(L), "reviews-btn", closeConfirm));
+    return panel;
+  }
+
+  async function submitReview(prKey: string, kind: "approve" | "request-changes"): Promise<void> {
+    if (actionBusy) return;
+    const body = confirmBody;
+    actionBusy = true;
+    try {
+      const outcome = await api.reviewsSubmitReview(prKey, kind, body);
+      if (outcome.ok) {
+        confirming = undefined;
+        confirmBody = "";
+        showNotice(MESSAGES.reviewsReviewSubmitted(L), false);
+      } else {
+        showNotice(outcome.error === "" ? MESSAGES.reviewsActionFailed(L) : outcome.error, true);
+      }
+    } catch {
+      showNotice(MESSAGES.reviewsActionFailed(L), true);
+    }
+    actionBusy = false;
+    await refresh(prKey);
+  }
+
+  async function runCheckout(prKey: string): Promise<void> {
+    if (actionBusy) return;
+    actionBusy = true;
+    confirming = undefined;
+    try {
+      const outcome = await api.reviewsCheckout(prKey);
+      if (outcome.ok) deps.openPane(outcome.paneKey);
+      else {
+        showNotice(
+          outcome.reason === "no-project"
+            ? MESSAGES.reviewsNoProject(L)
+            : MESSAGES.reviewsActionFailed(L),
+          true,
+        );
+      }
+    } catch {
+      showNotice(MESSAGES.reviewsActionFailed(L), true);
+    }
+    actionBusy = false;
+    await refresh(prKey, { panes: true });
+  }
+
+  async function resolveThread(
+    prKey: string,
+    info: { id: string; resolved: boolean },
+  ): Promise<void> {
+    try {
+      const outcome = await api.reviewsResolveThread(prKey, info.id, !info.resolved);
+      if (!outcome.ok)
+        showNotice(outcome.error === "" ? MESSAGES.reviewsActionFailed(L) : outcome.error, true);
+    } catch {
+      showNotice(MESSAGES.reviewsActionFailed(L), true);
+    }
+    await refresh(prKey);
+  }
+
+  async function copyLink(url: string): Promise<void> {
+    const safe = safeGithubUrl(url);
+    if (safe === undefined) {
+      showNotice(MESSAGES.reviewsActionFailed(L), true);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(safe);
+      showNotice(MESSAGES.reviewsCopied(L), false);
+    } catch {
+      showNotice(MESSAGES.reviewsActionFailed(L), true);
+    }
+  }
+
+  function commentNode(
+    prKey: string,
+    entry: QueuedComment,
+    all: QueuedComment[],
+    threadInfos: readonly { id: string; resolved: boolean; rootCommentId: string }[],
+  ): HTMLElement {
     const { comment, state } = entry;
     const article = el("article", `reviews-comment reviews-comment--${state}`);
     if (comment.inReplyTo !== undefined) article.classList.add("reviews-comment--reply");
@@ -1057,6 +1231,19 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
           renderThread();
           document.getElementById("reviews-reply-input")?.focus();
         }),
+      );
+    }
+    const info =
+      comment.kind === "review-inline" && comment.inReplyTo === undefined
+        ? threadInfos.find((t) => t.rootCommentId === comment.id)
+        : undefined;
+    if (!own && info !== undefined) {
+      head.append(
+        button(
+          info.resolved ? MESSAGES.reviewsUnresolve(L) : MESSAGES.reviewsResolve(L),
+          "reviews-btn reviews-btn--small",
+          () => void resolveThread(prKey, info),
+        ),
       );
     }
     article.append(head);
@@ -1298,13 +1485,39 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
         void deliver(() => api.reviewsPostSummary(prKey), true);
       }),
       button(MESSAGES.reviewsOpenGithub(L), "reviews-btn", () => openOnGithub(prKey)),
+      button(MESSAGES.reviewsCopyLink(L), "reviews-btn", () => void copyLink(current.pr.url)),
     );
+    if (current.link.kind !== "linked") {
+      head.append(
+        button(MESSAGES.reviewsCheckout(current.pr.headRef, L), "reviews-btn", () => {
+          if (current.checkoutProject === undefined) {
+            showNotice(MESSAGES.reviewsNoProject(L), true);
+            return;
+          }
+          openConfirm("checkout", prKey);
+        }),
+      );
+    }
+    // Reviewing someone else's PR writes to GitHub: only ever offered on a PR that is not mine.
+    if (current.pr.role !== "mine") {
+      head.append(
+        button(MESSAGES.reviewsApprove(L), "reviews-btn", () => openConfirm("approve", prKey)),
+        button(MESSAGES.reviewsRequestChanges(L), "reviews-btn", () =>
+          openConfirm("request-changes", prKey),
+        ),
+      );
+    }
 
     const oldForm = renderedPr === prKey ? pane.querySelector<HTMLElement>("#reviews-reply") : null;
     const oldPicker = pane.querySelector<HTMLSelectElement>("select.reviews-picker");
     const picked = oldPicker?.value;
     const pickerFocused = oldPicker !== null && document.activeElement === oldPicker;
     const bar = linkBar(prKey, current);
+    const confirmNode = confirmPanel(prKey, current);
+    const bodyField = document.getElementById("reviews-confirm-body") as HTMLTextAreaElement | null;
+    const bodyFocused = bodyField !== null && document.activeElement === bodyField;
+    const bodyCaret = bodyField?.selectionStart ?? 0;
+    const barParts = confirmNode === null ? [bar] : [bar, confirmNode];
 
     const noticeNode = el("div", "reviews-notice");
     noticeNode.id = "reviews-notice";
@@ -1317,7 +1530,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
 
     const rows = current.comments
       .filter((entry) => !(hideBots && entry.comment.isBot))
-      .map((entry) => commentNode(prKey, entry, current.comments));
+      .map((entry) => commentNode(prKey, entry, current.comments, current.threads ?? []));
     const oldList = oldForm === null ? null : pane.querySelector<HTMLElement>(".reviews-comments");
     const comments = oldList ?? el("div", "reviews-comments");
     const scrollTop = comments.scrollTop;
@@ -1331,18 +1544,23 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     }
 
     if (oldForm === null) {
-      pane.replaceChildren(head, bar, noticeNode, comments, composer(prKey));
+      pane.replaceChildren(head, ...barParts, noticeNode, comments, composer(prKey));
     } else {
       // Everything but the form and the comment list is swapped; the form is
       // never detached, so focus, caret and selection stay put.
       for (const child of [...pane.children]) {
         if (child !== oldForm && child !== comments) child.remove();
       }
-      oldForm.before(head, bar, noticeNode, comments);
+      oldForm.before(head, ...barParts, noticeNode, comments);
       syncComposer(oldForm);
       comments.scrollTop = scrollTop;
     }
     if (pickerFocused) newPicker?.focus();
+    if (bodyFocused) {
+      const next = document.getElementById("reviews-confirm-body") as HTMLTextAreaElement | null;
+      next?.focus();
+      next?.setSelectionRange(bodyCaret, bodyCaret);
+    }
     renderedPr = prKey;
   }
 

@@ -1,3 +1,4 @@
+import * as Clipboard from "expo-clipboard";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import {
@@ -11,6 +12,7 @@ import {
   View,
 } from "react-native";
 import { ActionSheet } from "@/components/ActionSheet";
+import { Sheet } from "@/components/Sheet";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { type ChipTone, ReviewChip, StatusDot } from "@/components/ReviewsSection";
 import { MarkdownText } from "@/components/MarkdownText";
@@ -27,9 +29,11 @@ import {
   isolate,
   paneLabelOf,
   prKeyFromParam,
+  safeGithubUrl,
   type ReviewCardModel,
   type ReviewsPaneOption,
   type ReviewThread,
+  type ReviewThreadInfo,
   type ReviewThreadComment,
   type ReviewThreadEntry,
   type ReviewWaitReason,
@@ -65,6 +69,8 @@ const STATE_CHIP: Record<ReviewThreadComment["state"], { key: MessageKey; tone: 
 type ReplyTarget = { id: string; author: string };
 /** What the pane sheet is choosing a terminal for. */
 type PaneSheet = "link" | "askReview";
+/** The confirm sheet before a GitHub write or a branch switch: never one tap. */
+type Confirm = "approve" | "request-changes" | "checkout";
 
 // One PR's comments: which terminal they go to and why they are waiting,
 // each comment with its state (Deliver now on queued ones), and a reply
@@ -86,6 +92,10 @@ export default function ReviewThreadRoute() {
   const [hideBots, setHideBots] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [paneSheet, setPaneSheet] = useState<PaneSheet | undefined>(undefined);
+  const [confirm, setConfirm] = useState<Confirm | undefined>(undefined);
+  const [reviewBody, setReviewBody] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [noProject, setNoProject] = useState(false);
   useFocusEffect(
     useCallback(() => {
       const unsubscribe = store.subscribe(() => setState({ ...store.state }));
@@ -121,6 +131,26 @@ export default function ReviewThreadRoute() {
     setBusy(true);
     await action();
     setBusy(false);
+  };
+  const login = state.status?.gh.kind === "ok" ? state.status.gh.login : "";
+  const closeConfirm = () => {
+    setConfirm(undefined);
+    setReviewBody("");
+  };
+  const submitConfirm = () => {
+    const kind = confirm;
+    if (kind === undefined) return;
+    setNoProject(false);
+    const body = reviewBody;
+    closeConfirm();
+    void run(() => (kind === "checkout" ? store.checkout() : store.submitReview(kind, body)));
+  };
+  const copyLink = () => {
+    const url = thread === undefined ? undefined : safeGithubUrl(thread.pr.url);
+    if (url === undefined) return;
+    Clipboard.setStringAsync(url)
+      .then(() => setCopied(true))
+      .catch(() => {});
   };
   const actions = thread === undefined ? undefined : threadActions(thread, state.status);
   const panes = state.panes ?? [];
@@ -208,6 +238,54 @@ export default function ReviewThreadRoute() {
                         <Text style={styles.actionText}>{t(language, "reviews.askReview")}</Text>
                       </Pressable>
                     )}
+                    {actions.review && (
+                      <>
+                        <Pressable
+                          accessibilityRole="button"
+                          disabled={busy}
+                          onPress={() => setConfirm("approve")}
+                          style={[styles.action, busy && styles.sendDisabled]}
+                        >
+                          <Text style={styles.actionText}>{t(language, "reviews.approve")}</Text>
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
+                          disabled={busy}
+                          onPress={() => setConfirm("request-changes")}
+                          style={[styles.action, busy && styles.sendDisabled]}
+                        >
+                          <Text style={styles.actionText}>
+                            {t(language, "reviews.requestChanges")}
+                          </Text>
+                        </Pressable>
+                      </>
+                    )}
+                    {actions.checkout && (
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={busy}
+                        onPress={() => {
+                          if (thread.checkoutProject === undefined) {
+                            setNoProject(true);
+                            return;
+                          }
+                          setConfirm("checkout");
+                        }}
+                        style={[styles.action, busy && styles.sendDisabled]}
+                      >
+                        <Text style={styles.actionText}>
+                          {t(language, "reviews.checkout", {
+                            branch:
+                              language === "ar" ? isolate(thread.pr.headRef) : thread.pr.headRef,
+                          })}
+                        </Text>
+                      </Pressable>
+                    )}
+                    <Pressable accessibilityRole="button" onPress={copyLink} style={styles.action}>
+                      <Text style={styles.actionText}>
+                        {t(language, copied ? "reviews.copied" : "reviews.copyLink")}
+                      </Text>
+                    </Pressable>
                     {actions.postSummary && (
                       <Pressable
                         accessibilityRole="button"
@@ -283,6 +361,15 @@ export default function ReviewThreadRoute() {
                       busy={busy}
                       onDeliver={() => void deliver()}
                       onRequeue={() => void run(() => store.requeue(entry.comment.id))}
+                      threadInfo={
+                        entry.comment.kind === "review-inline" &&
+                        entry.comment.inReplyTo === undefined
+                          ? thread.threads?.find((info) => info.rootCommentId === entry.comment.id)
+                          : undefined
+                      }
+                      onResolve={(info) =>
+                        void run(() => store.resolveThread(info.id, !info.resolved))
+                      }
                       onReply={() =>
                         setTarget({ id: entry.comment.id, author: entry.comment.author })
                       }
@@ -295,7 +382,11 @@ export default function ReviewThreadRoute() {
                 {t(language, WAIT_KEY[state.error.wait], { branch: thread?.pr.headRef ?? "" })}
               </Text>
             )}
-            {actionError !== undefined && (
+            {(noProject ||
+              (actionError === "actionFailed" && state.error?.detail === "no-project")) && (
+              <Text style={styles.error}>{t(language, "reviews.noProject")}</Text>
+            )}
+            {actionError !== undefined && state.error?.detail !== "no-project" && !noProject && (
               <Text style={styles.error}>
                 {t(
                   language,
@@ -351,6 +442,68 @@ export default function ReviewThreadRoute() {
               </View>
             </View>
           )}
+          <Sheet
+            visible={confirm !== undefined}
+            onClose={closeConfirm}
+            title={
+              confirm === "approve"
+                ? t(language, "reviews.approve")
+                : confirm === "request-changes"
+                  ? t(language, "reviews.requestChanges")
+                  : t(language, "reviews.checkout", { branch: thread?.pr.headRef ?? "" })
+            }
+          >
+            <View style={styles.confirm} accessibilityViewIsModal>
+              <Text style={styles.confirmText}>
+                {thread === undefined || confirm === undefined
+                  ? ""
+                  : confirm === "checkout"
+                    ? t(language, "reviews.confirmCheckout", {
+                        project: thread.checkoutProject ?? "",
+                        branch: thread.pr.headRef,
+                      })
+                    : t(
+                        language,
+                        confirm === "approve"
+                          ? "reviews.confirmApprove"
+                          : "reviews.confirmRequestChanges",
+                        { n: String(thread.pr.number), login },
+                      )}
+              </Text>
+              {confirm !== undefined && confirm !== "checkout" && (
+                <TextInput
+                  value={reviewBody}
+                  onChangeText={setReviewBody}
+                  placeholder={t(language, "reviews.reviewBody")}
+                  placeholderTextColor={theme.colors.textDim}
+                  accessibilityLabel={t(language, "reviews.reviewBody")}
+                  style={styles.input}
+                  multiline
+                />
+              )}
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy || (confirm === "request-changes" && reviewBody.trim() === "")}
+                onPress={submitConfirm}
+                style={[
+                  styles.send,
+                  (busy || (confirm === "request-changes" && reviewBody.trim() === "")) &&
+                    styles.sendDisabled,
+                ]}
+              >
+                <Text style={styles.sendText}>
+                  {confirm === "approve"
+                    ? t(language, "reviews.submitApprove")
+                    : confirm === "request-changes"
+                      ? t(language, "reviews.submitRequestChanges")
+                      : t(language, "reviews.checkout", { branch: thread?.pr.headRef ?? "" })}
+                </Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" onPress={closeConfirm} style={styles.action}>
+                <Text style={styles.actionText}>{t(language, "reviews.confirmCancel")}</Text>
+              </Pressable>
+            </View>
+          </Sheet>
           <ActionSheet
             visible={paneSheet !== undefined}
             title={t(language, "reviews.pickPane")}
@@ -445,6 +598,8 @@ function CommentCard(props: {
   onDeliver(): void;
   onReply(): void;
   onRequeue(): void;
+  threadInfo: ReviewThreadInfo | undefined;
+  onResolve(info: ReviewThreadInfo): void;
 }) {
   const { language, entry } = props;
   const { comment } = entry;
@@ -525,6 +680,18 @@ function CommentCard(props: {
             style={[styles.action, props.busy && styles.sendDisabled]}
           >
             <Text style={styles.actionText}>{t(language, "reviews.sendToSession")}</Text>
+          </Pressable>
+        )}
+        {props.threadInfo !== undefined && entry.state !== "own" && (
+          <Pressable
+            accessibilityRole="button"
+            disabled={props.busy}
+            onPress={() => props.threadInfo !== undefined && props.onResolve(props.threadInfo)}
+            style={[styles.action, props.busy && styles.sendDisabled]}
+          >
+            <Text style={styles.actionText}>
+              {t(language, props.threadInfo.resolved ? "reviews.unresolve" : "reviews.resolve")}
+            </Text>
           </Pressable>
         )}
         {comment.kind === "review-inline" && entry.state !== "own" && (
@@ -629,5 +796,7 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.accent,
   },
   sendDisabled: { opacity: 0.5 },
+  confirm: { padding: 16, gap: 12 },
+  confirmText: { ...theme.type.body, color: theme.colors.text },
   sendText: { ...theme.type.button, color: theme.colors.primaryText },
 });

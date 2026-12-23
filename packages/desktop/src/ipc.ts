@@ -208,6 +208,7 @@ import type {
   DeliveryOutcome,
   InstructionOutcome,
   PollOutcome,
+  ReviewActionOutcome,
   ReviewListItem,
   ReviewStatus,
   ReviewThread,
@@ -1825,6 +1826,22 @@ export type RendererApi = {
   /** Drops a waiting "Ask agent to review" / "Post summary"; false when it is
    *  not waiting any more. */
   reviewsCancelInstruction(prKey: string, id: string): Promise<boolean>;
+  /** Approves or requests changes on GitHub as the user (the page confirms first). */
+  reviewsSubmitReview(
+    prKey: string,
+    kind: "approve" | "request-changes",
+    body: string,
+  ): Promise<ReviewActionOutcome>;
+  /** Resolves or reopens one review thread on GitHub. */
+  reviewsResolveThread(
+    prKey: string,
+    threadId: string,
+    resolved: boolean,
+  ): Promise<ReviewActionOutcome>;
+  /** Opens a Terminal tab on the PR's project and types `gh pr checkout N`. */
+  reviewsCheckout(
+    prKey: string,
+  ): Promise<{ ok: true; paneKey: string } | { ok: false; reason: "no-project" | "failed" }>;
   /** Desktop-only: the PR in the laptop's own browser. */
   reviewsOpenOnGithub(prKey: string): Promise<void>;
   /** A PR's review state changed (`null`: possibly any PR's). Re-read with

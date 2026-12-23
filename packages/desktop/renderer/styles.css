@@ -11032,3 +11032,22 @@ button.todos-tw:hover { color: var(--text); }
 .tracker-deleted-branch-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s3); overflow-wrap: anywhere; }
 .tracker-deleted-branch-sha { color: var(--text); }
 .tracker-deleted-branch-command { display: block; margin-block-start: var(--s1); padding: 2px var(--s2); border-radius: 4px; background: var(--surface-alt); color: var(--text); font-family: var(--font-mono); font-size: 12px; }
+
+.reviews-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+  border: 1px solid var(--border, #444);
+  border-radius: 6px;
+  margin: 6px 12px;
+}
+.reviews-confirm-text {
+  flex: 1 1 100%;
+}
+.reviews-confirm-body {
+  flex: 1 1 100%;
+  min-height: 72px;
+  resize: vertical;
+}

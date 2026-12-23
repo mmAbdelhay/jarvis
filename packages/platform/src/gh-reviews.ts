@@ -11,7 +11,13 @@ import {
   type ReviewsGhStatus,
   validPrRef,
 } from "@jarvis/core";
-import { parsePrSearch, prSearchArgs } from "./gh-pr-query.js";
+import {
+  parsePrSearch,
+  parseReviewThreads,
+  prSearchArgs,
+  resolveThreadArgs,
+  reviewThreadsArgs,
+} from "./gh-pr-query.js";
 import type { GhRunner } from "./git.js";
 
 type GhComment = {
@@ -309,6 +315,39 @@ export function createGhReviews({
         body,
         "review-inline",
       );
+    },
+    async submitReview(pr, kind, body) {
+      validatePr(pr);
+      // The body goes on stdin (--body-file -), never argv: a body starting with `--` is text.
+      checked(
+        await stdinGh(
+          [
+            "pr",
+            "review",
+            String(pr.number),
+            "--repo",
+            pr.repo,
+            kind === "approve" ? "--approve" : "--request-changes",
+            "--body-file",
+            "-",
+          ],
+          cwd,
+          body,
+        ),
+      );
+    },
+    async reviewThreads(pr) {
+      validatePr(pr);
+      return parseReviewThreads(checked(await gh(reviewThreadsArgs(pr.repo, pr.number), cwd)));
+    },
+    async resolveThread(pr, threadId, resolved) {
+      validatePr(pr);
+      const result = await gh(resolveThreadArgs(threadId, resolved), cwd);
+      const out = checked(result);
+      const errors = (JSON.parse(out) as { errors?: { message?: string }[] }).errors;
+      if (errors !== undefined && errors.length > 0) {
+        throw new Error(errors[0]?.message ?? "GitHub returned an error");
+      }
     },
   };
 }

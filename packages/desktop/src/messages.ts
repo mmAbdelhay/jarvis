@@ -8738,6 +8738,45 @@ export const MESSAGES = {
   reviewsReplyingTo: (author: string, language: "ar" | "en"): string =>
     language === "ar" ? `رد على @${author}` : `Replying to @${author}`,
   reviewsCancel: (language: "ar" | "en"): string => (language === "ar" ? "إلغاء" : "Cancel"),
+  reviewsApprove: (language: "ar" | "en"): string => (language === "ar" ? "اعتمد" : "Approve"),
+  reviewsRequestChanges: (language: "ar" | "en"): string =>
+    language === "ar" ? "اطلب تعديلات" : "Request changes",
+  reviewsConfirmApprove: (n: number, login: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `ستعتمد طلب الدمج #${n} على GitHub باسم @${login}.`
+      : `This approves #${n} on GitHub as @${login}.`,
+  reviewsConfirmRequestChanges: (n: number, login: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `ستطلب تعديلات على طلب الدمج #${n} على GitHub باسم @${login}.`
+      : `This requests changes on #${n} on GitHub as @${login}.`,
+  reviewsSubmitOnGithub: (kind: "approve" | "request-changes", language: "ar" | "en"): string =>
+    kind === "approve"
+      ? language === "ar"
+        ? "اعتمد على GitHub"
+        : "Approve on GitHub"
+      : language === "ar"
+        ? "اطلب تعديلات على GitHub"
+        : "Request changes on GitHub",
+  reviewsReviewBody: (language: "ar" | "en"): string =>
+    language === "ar" ? "نص المراجعة" : "Review body",
+  reviewsResolve: (language: "ar" | "en"): string => (language === "ar" ? "حُلّ" : "Resolve"),
+  reviewsUnresolve: (language: "ar" | "en"): string =>
+    language === "ar" ? "أعد الفتح" : "Unresolve",
+  reviewsCheckout: (branch: string, language: "ar" | "en"): string =>
+    language === "ar" ? `افتح طرفية على ${branch}` : `Open terminal on ${branch}`,
+  reviewsConfirmCheckout: (project: string, branch: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `سيُبدَّل فرع المشروع ${project} إلى ${branch}.`
+      : `This switches the ${project} checkout to ${branch}.`,
+  reviewsCopyLink: (language: "ar" | "en"): string =>
+    language === "ar" ? "انسخ الرابط" : "Copy link",
+  reviewsCopied: (language: "ar" | "en"): string => (language === "ar" ? "تم النسخ" : "Copied"),
+  reviewsNoProject: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لا يوجد مشروع مُعدّ لهذا المستودع."
+      : "No configured project matches this repository.",
+  reviewsReviewSubmitted: (language: "ar" | "en"): string =>
+    language === "ar" ? "أُرسلت المراجعة إلى GitHub." : "Review sent to GitHub.",
   reviewsReplyFailed: (language: "ar" | "en"): string =>
     language === "ar" ? "لم يُنشر الرد." : "The reply was not posted.",
   reviewsReplyTooLong: (max: number, language: "ar" | "en"): string =>

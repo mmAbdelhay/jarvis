@@ -101,6 +101,9 @@ function setup(repos = ["acme/repo", "ACME/REPO"], over: { now?: () => number } 
     listComments: vi.fn(async () => ({ kind: "ok" as const, comments: [comment()], etag: "v1" })),
     postComment: async () => comment(),
     replyToReviewComment: async () => comment(),
+    submitReview: async () => {},
+    reviewThreads: async () => [],
+    resolveThread: async () => {},
   };
   const events: ReviewEvent[] = [];
   const jobs: { fn: () => void; ms: number; cancel: ReturnType<typeof vi.fn> }[] = [];

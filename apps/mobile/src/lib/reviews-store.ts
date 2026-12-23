@@ -121,7 +121,53 @@ export type ReviewThread = {
   comments: ReviewThreadComment[];
   /** Waiting instructions; none from a laptop that does not keep them. */
   pending: ReviewPending[];
+  /** GitHub's review threads; absent from a laptop without them or when it could not read them. */
+  threads?: ReviewThreadInfo[];
+  /** The laptop project Check out would open a terminal in; absent when none matches. */
+  checkoutProject?: string;
 };
+
+/** One GitHub review thread: Resolve acts on `id`, shown on the comment `rootCommentId`. */
+export type ReviewThreadInfo = {
+  id: string;
+  resolved: boolean;
+  outdated: boolean;
+  rootCommentId: string;
+};
+
+const THREAD_ID = /^[A-Za-z0-9_=-]{1,100}$/;
+
+function parseThreads(value: unknown): ReviewThreadInfo[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: ReviewThreadInfo[] = [];
+  for (const entry of value) {
+    const raw = record(entry);
+    if (raw === undefined) continue;
+    if (!str(raw.id) || !THREAD_ID.test(raw.id) || !str(raw.rootCommentId)) continue;
+    out.push({
+      id: raw.id,
+      resolved: raw.resolved === true,
+      outdated: raw.outdated === true,
+      rootCommentId: raw.rootCommentId,
+    });
+  }
+  return out;
+}
+
+/** A URL Copy link may put on the clipboard: https, host exactly github.com, no credentials. */
+export function safeGithubUrl(url: string): string | undefined {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" &&
+      parsed.host === "github.com" &&
+      parsed.username === "" &&
+      parsed.password === ""
+      ? url
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 type Raw = Record<string, unknown>;
 
@@ -299,6 +345,7 @@ export function parseReviewThread(value: unknown): ReviewThread | undefined {
     }
   }
   const waitReason = parseWait(raw.waitReason);
+  const threads = parseThreads(raw.threads);
   return {
     key: `${pr.repo}#${pr.number}`,
     pr,
@@ -306,6 +353,10 @@ export function parseReviewThread(value: unknown): ReviewThread | undefined {
     ...(waitReason === undefined ? {} : { waitReason }),
     comments,
     pending: parsePending(raw.pending),
+    ...(threads === undefined ? {} : { threads }),
+    ...(str(raw.checkoutProject) && raw.checkoutProject !== ""
+      ? { checkoutProject: raw.checkoutProject }
+      : {}),
   };
 }
 
@@ -593,6 +644,10 @@ export type ReviewThreadActions = {
   pause: "pause" | "resume" | null;
   changeLink: boolean;
   unlink: boolean;
+  /** Approve / Request changes: only on a PR that is not mine. */
+  review: boolean;
+  /** Open a terminal on the branch: for a PR with no linked pane. */
+  checkout: boolean;
 };
 
 /** Which thread actions the screen offers (the desktop page's rule). */
@@ -609,6 +664,8 @@ export function threadActions(
       paneKey === undefined ? null : status?.paused.includes(paneKey) === true ? "resume" : "pause",
     changeLink: true,
     unlink: linked,
+    review: thread.pr.role !== "mine",
+    checkout: !linked,
   };
 }
 
@@ -676,6 +733,11 @@ export type ReviewsStore = {
   postSummary(): Promise<boolean>;
   /** "Send to session": an earlier comment becomes a queued one. */
   requeue(commentId: string): Promise<boolean>;
+  /** Approve or request changes on GitHub for the open thread (the screen confirms first). */
+  submitReview(kind: "approve" | "request-changes", body: string): Promise<boolean>;
+  resolveThread(threadId: string, resolved: boolean): Promise<boolean>;
+  /** Opens a terminal on the laptop, on the open PR's branch. */
+  checkout(): Promise<boolean>;
   clearError(): void;
   subscribe(cb: () => void): () => void;
 };
@@ -693,6 +755,8 @@ function rpcError(result: RpcResult, code: ReviewsErrorCode): ReviewsError {
 function refusal(value: unknown): string | undefined {
   const raw = record(value);
   if (raw === undefined || raw.ok !== false) return undefined;
+  // A GitHub write answers `error` (gh's message), the rest `reason`.
+  if (str(raw.error) && raw.error !== "") return raw.error;
   return str(raw.reason) ? raw.reason : "refused";
 }
 
@@ -902,6 +966,22 @@ export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
     return mutate("reviews:requeue", [threadKey, commentId], "actionFailed", false, true);
   }
 
+  async function submitReview(kind: "approve" | "request-changes", body: string): Promise<boolean> {
+    if (threadKey === undefined) return false;
+    if (kind === "request-changes" && body.trim() === "") return false;
+    return mutate("reviews:submitReview", [threadKey, kind, body], "actionFailed");
+  }
+
+  async function resolveThread(threadId: string, resolved: boolean): Promise<boolean> {
+    if (threadKey === undefined || !THREAD_ID.test(threadId)) return false;
+    return mutate("reviews:resolveThread", [threadKey, threadId, resolved], "actionFailed");
+  }
+
+  async function checkout(): Promise<boolean> {
+    if (threadKey === undefined) return false;
+    return mutate("reviews:checkout", [threadKey], "actionFailed");
+  }
+
   function clearError(): void {
     if (state.error === undefined && state.notice === undefined) return;
     state.error = undefined;
@@ -958,6 +1038,9 @@ export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
     sendReview,
     postSummary,
     requeue,
+    submitReview,
+    resolveThread,
+    checkout,
     clearError,
     subscribe,
   };
