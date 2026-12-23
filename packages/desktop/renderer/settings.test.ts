@@ -3970,6 +3970,19 @@ describe("reviews section", () => {
     expect(order.slice(-2)).toEqual(["reviewsPollNow", "reviewsStatus"]);
   });
 
+  it("Check again inside the cooldown says so instead of doing nothing", async () => {
+    withReviewsDom();
+    await openSettings();
+    await flush();
+    (window as unknown as { jarvis: Record<string, unknown> }).jarvis["reviewsPollNow"] = () =>
+      Promise.resolve({ ran: false, retryAt: Date.now() + 10_000 });
+    document.getElementById("settings-reviews-check")?.click();
+    await flush();
+    expect(document.getElementById("settings-reviews-check-note")?.textContent).toMatch(
+      /Just checked/,
+    );
+  });
+
   it("Run gh auth login opens a Terminal tab with the command typed but not run", async () => {
     const calls = withReviewsDom();
     await openSettings();

@@ -176,9 +176,9 @@ export function createGhReviews({
       }
       if (result.code !== 0) {
         if (RATE_LIMIT_TEXT.test(result.stderr)) {
-          throw new GhRateLimitError(Date.now() + 60_000);
+          throw new GhRateLimitError(parsed?.resetAt ?? Date.now() + 60_000);
         }
-        if (/HTTP 401|Bad credentials/i.test(result.stderr)) throw new GhAuthError();
+        if (LOGGED_OUT.test(result.stderr)) throw new GhAuthError();
         throw new Error(result.stderr || `gh exited with code ${result.code}`);
       }
       if (parsed === undefined) throw new Error("gh returned an unreadable PR listing");

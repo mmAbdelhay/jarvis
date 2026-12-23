@@ -130,7 +130,13 @@ export function createReviewPoller({
         const repoKey = `repo:${normalized}`;
         const repoCursor = usable(await store.cursor(repoKey));
         let repoSince = repoCursor?.since ?? 0;
-        const { prs: listed, truncated: cut } = await gh.listPrs(repo, status.login);
+        const {
+          prs: listed,
+          truncated: cut,
+          remainingRatio: listRatio,
+        } = await gh.listPrs(repo, status.login);
+        // The GraphQL quota is the listing's budget: low means poll half as often.
+        if (listRatio !== undefined && listRatio < 0.1) lowQuota = true;
         lastPrs.set(normalized, listed);
         if (cut) {
           lastTruncated.add(normalized);
@@ -237,7 +243,7 @@ export function createReviewPoller({
         onEvent({
           kind: "repo-error",
           repo,
-          message: error instanceof Error ? error.message : String(error),
+          message: (error instanceof Error ? error.message : String(error)).slice(0, 300),
         });
       }
     }

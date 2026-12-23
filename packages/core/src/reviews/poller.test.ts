@@ -416,6 +416,24 @@ describe("review poller", () => {
     t.poller.stop();
     expect(t.jobs.at(-1)?.cancel).toHaveBeenCalledOnce();
   });
+  it("a low GraphQL quota from listPrs doubles the next scheduled tick", async () => {
+    const t = setup();
+    vi.mocked(t.gh.listPrs).mockResolvedValue({
+      prs: [pr],
+      truncated: false,
+      remainingRatio: 0.05,
+    });
+    t.poller.start();
+    await t.poller.pollNow();
+    expect(t.jobs.at(-1)?.ms).toBe(120000);
+  });
+  it("caps a repo-error message at 300 characters", async () => {
+    const t = setup();
+    vi.mocked(t.gh.listPrs).mockRejectedValue(new Error("x".repeat(900)));
+    await t.poller.pollNow();
+    const error = t.events.find((e) => e.kind === "repo-error");
+    expect(error?.kind === "repo-error" && error.message.length).toBe(300);
+  });
   it("skips disabled repositories case insensitively and disabled polling", async () => {
     const t = setup();
     t.cfg.repos["ACME/REPO"] = false;

@@ -192,6 +192,28 @@ describe("createGhReviews", () => {
     await expect(client(gh).listPrs(pr.repo, "alice")).rejects.toBeInstanceOf(GhAuthError);
   });
 
+  it("a signed-out gh (gh auth login in stderr) is a GhAuthError", async () => {
+    const gh = vi.fn<GhRunner>(async () => ({
+      code: 4,
+      stdout: "",
+      stderr: "To get started with GitHub CLI, please run:  gh auth login",
+    }));
+    await expect(client(gh).listPrs(pr.repo, "alice")).rejects.toBeInstanceOf(GhAuthError);
+  });
+
+  it("the stderr rate-limit path uses the answer's resetAt when it has one", async () => {
+    const gh = vi.fn<GhRunner>(async () => ({
+      code: 1,
+      stdout: listing(),
+      stderr: "API rate limit exceeded",
+    }));
+    const error = await client(gh)
+      .listPrs(pr.repo, "alice")
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(GhRateLimitError);
+    expect((error as GhRateLimitError).retryAt).toBe(Date.parse("2026-12-23T10:00:00Z"));
+  });
+
   it("a RATE_LIMITED answer on a failed exit is a GhRateLimitError", async () => {
     const gh = vi.fn<GhRunner>(async () => ({
       code: 1,

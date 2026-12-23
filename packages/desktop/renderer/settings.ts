@@ -663,10 +663,22 @@ function renderReviews(): void {
   check.addEventListener("click", () => {
     void Promise.resolve()
       .then(() => window.jarvis.reviewsPollNow())
+      .then((outcome) => {
+        // Inside the cooldown nothing was checked: say so rather than do nothing.
+        checkNote.textContent =
+          outcome?.ran === false
+            ? MESSAGES.reviewsCheckCooldown(
+                Math.max(1, Math.ceil((outcome.retryAt - Date.now()) / 1000)),
+                language,
+              )
+            : "";
+      })
       .catch(() => {})
       .then(() => loadReviewsStatus());
   });
-  gh.append(ghState, login, check);
+  const checkNote = document.createElement("span");
+  checkNote.id = "settings-reviews-check-note";
+  gh.append(ghState, login, check, checkNote);
 
   const enabledState = document.createElement("span");
   enabledState.textContent = MESSAGES.reviewsSettingsOnOff(cfg.enabled, language);
