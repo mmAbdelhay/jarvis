@@ -4385,6 +4385,28 @@ describe("the vertical layout", () => {
     expect(select.value).toBe("acme");
   });
 
+  it("keeps the projects in the switcher's order as last tabs close and open again", () => {
+    const names = () => all(".workspace-tree-name").map((name) => name.textContent);
+    const [acme, storefront] = [tab(), tab({ id: "tab-3", project: "storefront" })];
+    renderWorkspace({ tabs: [acme, storefront], activeTabId: "tab-3" });
+    expect(names()).toEqual(["acme", "storefront"]);
+
+    // Closed while another project is on screen, then opened again: the store
+    // puts the new tab after every other one.
+    renderWorkspace({ tabs: [storefront], activeTabId: "tab-3" });
+    expect(names()).toEqual(["storefront"]);
+    const reopened = tab({ id: "tab-4" });
+    renderWorkspace({ tabs: [storefront, reopened], activeTabId: "tab-4" });
+    expect(names()).toEqual(["acme", "storefront"]);
+
+    // Its last tab closed and the project chosen again, with none to show.
+    renderWorkspace({ tabs: [storefront], activeTabId: "tab-3" });
+    const select = $("workspace-project") as HTMLSelectElement;
+    select.value = "acme";
+    select.dispatchEvent(new Event("change"));
+    expect(names()).toEqual(["acme", "storefront"]);
+  });
+
   it("asks for the menu of the last + pressed, however slow the first answers", async () => {
     let answer: (roots: string[]) => void = () => {};
     jarvis["editorRoots"] = (project: string) =>

@@ -36,7 +36,8 @@ at the bottom. The strip and the row of tool buttons above it are gone.
 ### The tree
 
 The tree lists every project that has an open tab, and the selected project even
-when it has none.
+when it has none. Projects keep the order they have in Settings, whichever tabs
+you open or close.
 
 - A project's **arrow** expands or collapses it without changing the tab you are
   on. A collapsed project shows how many tabs it has.
