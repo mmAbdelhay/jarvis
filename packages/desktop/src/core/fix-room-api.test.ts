@@ -18,7 +18,9 @@ function harness(over: { room?: boolean; endpoint?: boolean } = {}) {
   const deps: FixRoomApiDeps = {
     store: {
       fixRoom: (team: string) =>
-        over.room === false || team !== TEAM ? undefined : ({ team, roomId: ROOM_ID } as never),
+        over.room === false || team !== TEAM
+          ? undefined
+          : ({ team, roomId: ROOM_ID, conv: "c1", root: "r1" } as never),
       putFixRoom: vi.fn(),
       contacts: () => [{ login: "sara", displayLogin: "Sara" }] as never,
     },
@@ -29,6 +31,16 @@ function harness(over: { room?: boolean; endpoint?: boolean } = {}) {
       join: vi.fn(),
       decline: vi.fn(),
       fixEndpoint,
+      viewFor: vi.fn((conv: string, root: string) =>
+        conv === "c1" && root === "r1"
+          ? {
+              title: "Fix · you/fixroom-sim#9",
+              state: "open",
+              host: "you",
+              members: ["you", "sim-gaber"],
+            }
+          : undefined,
+      ),
     } as never,
     sessions: { options: vi.fn(), connect: vi.fn(), disconnect: vi.fn() } as never,
     push: { pending: () => [], decide: vi.fn() },
@@ -45,6 +57,19 @@ describe("fix room api", () => {
     expect(h.read).toHaveBeenCalledWith("http://127.0.0.1:9/view", "tok-view", ROOM_ID, 3);
     expect(out).toMatchObject({ stale: false, status: "ready" });
     expect(out.people).toEqual([{ name: "sara-user", login: "Sara", kind: "user" }]);
+  });
+
+  it("carries the room's title, state and members (host first, once) for the phone", async () => {
+    const h = harness();
+    const msgs = await h.api.messages({ team: TEAM });
+    expect(msgs.fix).toEqual({
+      title: "Fix · you/fixroom-sim#9",
+      state: "open",
+      host: "you",
+      members: ["you", "sim-gaber"],
+    });
+    expect((await h.api.tasks({ team: TEAM })).fix?.members).toEqual(["you", "sim-gaber"]);
+    expect(JSON.stringify(msgs.fix)).not.toMatch(/tok-|http/);
   });
 
   it("posts as the person through the user endpoint", async () => {
@@ -256,7 +281,10 @@ describe("payload rule", () => {
           putFixRoom: () => undefined,
           contacts: () => [],
         },
-        rooms: { fixEndpoint: async () => ({ url: SENTINELS[4], bearer: SENTINELS[0] }) } as never,
+        rooms: {
+          fixEndpoint: async () => ({ url: SENTINELS[4], bearer: SENTINELS[0] }),
+          viewFor: () => undefined,
+        } as never,
         sessions: {
           options: async () => ({
             sessions: [{ id: "s", label: "one", owner: "jarvis", state: "idle", agoMs: 1 }],

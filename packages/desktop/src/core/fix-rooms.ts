@@ -277,6 +277,7 @@ function shownName(raw: string, hostLogin: string): string {
 }
 
 const isDone = (s: RoomTask["status"]): boolean => s === "done" || s === "confirmed";
+const LIFECYCLE: RoomTask["status"][] = ["open", "claimed", "done", "confirmed"];
 
 function planTasks(
   prev: readonly TaskSnap[],
@@ -298,7 +299,8 @@ function planTasks(
 
   const filed = new Map<string, number[]>();
   for (const t of sorted) {
-    if (old.has(t.number)) continue;
+    // A task someone waits for is a human decision (a blocker/reason), never a filed finding.
+    if (old.has(t.number) || reasons.has(t.number)) continue;
     const by = name(t.createdBy);
     filed.set(by, [...(filed.get(by) ?? []), t.number]);
   }
@@ -316,17 +318,29 @@ function planTasks(
   const base = (t: RoomTask): TaskSnap =>
     old.get(t.number) ?? { n: t.number, status: "open", blocked: false };
   const changes: { n: number; to: TaskTo; by: string; status: RoomTask["status"] }[] = [];
+  const byFor = (t: RoomTask, to: TaskTo): string =>
+    to === "claimed" || to === "done"
+      ? name(t.holder)
+      : to === "confirmed" || to === "reopened"
+        ? name(t.createdBy)
+        : "someone";
   for (const t of sorted) {
+    // A blocker/reason task we never announced stays quiet until it changes after that.
+    if (reasons.has(t.number) && !old.has(t.number)) continue;
     const was = base(t);
     if (was.status === t.status) continue;
+    const from = LIFECYCLE.indexOf(was.status);
+    const upTo = LIFECYCLE.indexOf(t.status);
+    if (upTo > from) {
+      // The pump only sees the board as it is now: a task that moved on twice between two reads
+      // (claimed → done → confirmed) still shows every step, in order.
+      for (const to of LIFECYCLE.slice(from + 1, upTo + 1)) {
+        changes.push({ n: t.number, to, by: byFor(t, to), status: to });
+      }
+      continue;
+    }
     const to: TaskTo = isDone(was.status) && t.status === "open" ? "reopened" : t.status;
-    const by =
-      to === "claimed" || to === "done"
-        ? name(t.holder)
-        : to === "confirmed" || to === "reopened"
-          ? name(t.createdBy)
-          : "someone";
-    changes.push({ n: t.number, to, by, status: t.status });
+    changes.push({ n: t.number, to, by: byFor(t, to), status: t.status });
   }
   for (let i = 0; i < changes.length; i += CHANGES_MAX) {
     const chunk = changes.slice(i, i + CHANGES_MAX);
@@ -936,6 +950,12 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       }
       step.apply(snap, meta);
       if (step.quiet) openWindow(team);
+    }
+    // A blocker/reason task is remembered without a `filed` line, so it is never announced later.
+    for (const t of read.value) {
+      if (reasons.has(t.number) && !snap.has(t.number)) {
+        snap.set(t.number, { n: t.number, status: t.status, blocked: t.blocked });
+      }
     }
     // Bookkeeping without a marker: a task that is no longer blocked, and a re-block of a task
     // that already raised its one `human`.

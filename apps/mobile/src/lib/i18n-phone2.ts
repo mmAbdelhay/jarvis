@@ -335,6 +335,12 @@ export const PHONE2_STRINGS = {
   },
   "fix.room.private": { en: "private fix room", ar: "غرفة إصلاح خاصة" },
   "fix.room.title": { en: "Fix room", ar: "غرفة إصلاح" },
+  // Same wording as the desktop's closedLine / hostChip (messages.ts).
+  "fix.room.closed": {
+    en: "Fix room closed: read-only, history kept",
+    ar: "أُغلقت غرفة الإصلاح: للقراءة فقط والسجل محفوظ",
+  },
+  "fix.room.hostTag": { en: "host", ar: "مضيف" },
   "fix.push.kind": { en: "Fix room push request", ar: "طلب دفع من غرفة إصلاح" },
   "fix.push.wants": {
     en: "{agent} wants to push {n} commits to {branch}{fixes}",

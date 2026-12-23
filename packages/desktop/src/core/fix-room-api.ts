@@ -8,7 +8,7 @@
 import type { CollabStore } from "@jarvis/platform";
 import type { FixPush, PushRequest } from "./fix-push.js";
 import { type FixHistory, historyJson, mergeMessages, readHistory } from "./fix-history.js";
-import type { FixRoomsService } from "./fix-rooms.js";
+import type { FixRoomsService, FixRoomView } from "./fix-rooms.js";
 import type { FixSessions } from "./fix-sessions.js";
 import { checkPostText, type RoomsApi, type RoomTask } from "./rooms-api.js";
 import { memberName } from "./rooms-host.js";
@@ -21,6 +21,17 @@ export type FixRoomUpdate = {
   connect?: { sessionId: string; error?: string };
 };
 
+/** What a phone needs to draw a fix room's header and members the way the desktop does (the same
+ *  `FixRoomView`): its title, whether it is closed, the host and the people (logins only). */
+export type FixRoomMeta = {
+  title: string;
+  state: FixRoomView["state"];
+  host: string;
+  /** The host first, then the other members, each once. */
+  members: string[];
+};
+export type FixRoomNote = { fix?: FixRoomMeta };
+
 export type FixRoomApi = {
   openOptions: FixRoomsService["openOptions"];
   open: FixRoomsService["open"];
@@ -32,8 +43,8 @@ export type FixRoomApi = {
   disconnect: FixSessions["disconnect"];
   pending: FixPush["pending"];
   decidePush: FixPush["decide"];
-  messages(input: { team: string; since?: number }): Promise<RoomMessagesResult>;
-  tasks(input: { team: string }): Promise<RoomTasksResult>;
+  messages(input: { team: string; since?: number }): Promise<RoomMessagesResult & FixRoomNote>;
+  tasks(input: { team: string }): Promise<RoomTasksResult & FixRoomNote>;
   post(input: { team: string; text: string }): Promise<{ seq: number }>;
 };
 
@@ -41,7 +52,14 @@ export type FixRoomApiDeps = {
   store: Pick<CollabStore, "fixRoom" | "putFixRoom" | "contacts">;
   rooms: Pick<
     FixRoomsService,
-    "openOptions" | "open" | "setMembers" | "join" | "decline" | "fixEndpoint" | "reasons"
+    | "openOptions"
+    | "open"
+    | "setMembers"
+    | "join"
+    | "decline"
+    | "fixEndpoint"
+    | "reasons"
+    | "viewFor"
   >;
   /** Milliseconds, for when a kept copy was taken (default `Date.now`). */
   now?: () => number;
@@ -90,6 +108,23 @@ export function createFixRoomApi(deps: FixRoomApiDeps): FixRoomApi {
   }
 
   const now = deps.now ?? Date.now;
+
+  /** The room's own view (title, state, members), from the one source the desktop reads. */
+  function note(team: string): FixRoomNote {
+    const room = store.fixRoom(team);
+    if (room === undefined) return {};
+    const view = deps.rooms.viewFor(room.conv, room.root);
+    if (view === undefined) return {};
+    const members = [view.host, ...view.members.filter((m) => m !== view.host)];
+    return {
+      fix: {
+        title: view.title,
+        state: view.state,
+        host: view.host,
+        members: [...new Set(members)],
+      },
+    };
+  }
 
   /** A member's kept copy of a room the host closed (their access is gone; the copy stays). */
   function keptHistory(team: string): { history: FixHistory | undefined } | undefined {
@@ -144,6 +179,7 @@ export function createFixRoomApi(deps: FixRoomApiDeps): FixRoomApi {
           status: "ready",
           closed: true as const,
           ...(h === undefined ? { notKept: true as const } : { asOf: h.savedAt }),
+          ...note(team),
         };
       }
       const ep = await deps.rooms.fixEndpoint(team, "view");
@@ -157,6 +193,7 @@ export function createFixRoomApi(deps: FixRoomApiDeps): FixRoomApi {
           people: people(out.value.map((m) => m.from)),
           stale: false,
           status: "ready",
+          ...note(team),
         };
       }
       return {
@@ -181,6 +218,7 @@ export function createFixRoomApi(deps: FixRoomApiDeps): FixRoomApi {
           ...(kept.history === undefined
             ? { notKept: true as const }
             : { asOf: kept.history.savedAt }),
+          ...note(team),
         };
       }
       const ep = await deps.rooms.fixEndpoint(team, "view");
@@ -194,6 +232,7 @@ export function createFixRoomApi(deps: FixRoomApiDeps): FixRoomApi {
           people: people(tasks.flatMap((t) => [t.holder, t.createdBy])),
           stale: false,
           status: "ready",
+          ...note(team),
         };
       }
       return {

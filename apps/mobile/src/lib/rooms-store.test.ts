@@ -488,6 +488,33 @@ describe("fix rooms", () => {
     expect(await done).toBe(true);
   });
 
+  it("reads the room's own title, state and members, and refuses a malformed one", () => {
+    const base = { messages: [], people: [], stale: false, status: "ready" };
+    const fix = {
+      title: "Fix · you/fixroom-sim#9",
+      state: "open",
+      host: "you",
+      members: ["you", "sim-gaber"],
+    };
+    expect(parseMessagesResult({ ...base, fix })).toMatchObject({ fix });
+    expect(parseMessagesResult({ ...base, fix: { ...fix, state: "weird" } })?.fix).toBeUndefined();
+    expect(
+      parseMessagesResult({ ...base, fix: { ...fix, members: ["a b"] } })?.fix,
+    ).toBeUndefined();
+    expect(parseMessagesResult({ ...base, fix: "x" })?.fix).toBeUndefined();
+  });
+
+  it("keeps the fix room's meta in state and clears it when another room opens", async () => {
+    const { store, socket } = await openLoaded();
+    store.select(fixSelection("j-0123456789ab", "Fix room"));
+    await flush();
+    const fix = { title: "Fix · you/r#9", state: "closed", host: "you", members: ["you"] };
+    await answer(socket, "rooms:messages", { ...messages([]), fix });
+    expect(store.get().fix).toEqual(fix);
+    store.select(undefined);
+    expect(store.get().fix).toBeUndefined();
+  });
+
   it("only a well-formed team names a fix room", () => {
     expect(fixSelection(undefined, "x")).toBeUndefined();
     expect(fixSelection("../etc", "x")).toBeUndefined();

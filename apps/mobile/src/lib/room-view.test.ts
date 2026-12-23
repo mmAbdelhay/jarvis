@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { ProjectRooms, RoomPerson } from "./rooms-store";
 import {
   canPost,
+  fixHeadTitle,
+  fixMemberRows,
+  fixRoomClosed,
+  findingCount,
   isAgentSender,
   roomMembers,
   routeRoom,
@@ -92,5 +96,59 @@ describe("room-view", () => {
     expect(routeRoom({ project: "k", room: "r1", host: "eve" }, rooms)).toBeUndefined();
     expect(routeRoom({ project: "k", room: "nope" }, rooms)).toBeUndefined();
     expect(routeRoom({}, rooms)).toBeUndefined();
+  });
+
+  it("the Tasks count is findings only: a blocker/reason task is not one", () => {
+    const task = (number: number, human?: true) => ({
+      number,
+      status: "open" as const,
+      blocked: false,
+      title: `t${number}`,
+      ...(human === undefined ? {} : { human }),
+    });
+    expect(findingCount([task(1), task(2), task(3), task(4, true)])).toBe(3);
+    expect(findingCount([])).toBe(0);
+  });
+
+  it("a fix room's header shows the room's own name, else the fallback", () => {
+    const fix = {
+      title: "Fix · you/fixroom-sim#9",
+      state: "open" as const,
+      host: "you",
+      members: [],
+    };
+    expect(fixHeadTitle(fix, "Fix room")).toBe("Fix · you/fixroom-sim#9");
+    expect(fixHeadTitle(undefined, "Fix room")).toBe("Fix room");
+    expect(fixHeadTitle({ ...fix, title: "" }, "Fix room")).toBe("Fix room");
+  });
+
+  it("fix members are the host (marked) then the others, agents flagged, never the board", () => {
+    const fix = {
+      title: "t",
+      state: "open" as const,
+      host: "you",
+      members: ["you", "sim-gaber"],
+    };
+    const ppl: RoomPerson[] = [
+      { name: "sim-gaber-agent", login: "sim-gaber", kind: "agent" },
+      { name: "sim-gaber", login: "sim-gaber", kind: "user" },
+    ];
+    const rows = fixMemberRows(fix, ppl);
+    expect(rows).toEqual([
+      { login: "you", host: true, agent: false },
+      { login: "sim-gaber", host: false, agent: false },
+      { login: "sim-gaber", host: false, agent: true, name: "sim-gaber-agent" },
+    ]);
+    // The host posting adds a sender ("host.user", "board") but never a row.
+    expect(fixMemberRows(fix, ppl)).toHaveLength(3);
+    expect(fixMemberRows(undefined, ppl)).toEqual([]);
+  });
+
+  it("a fix room is closed when the host says so or the route said so", () => {
+    expect(fixRoomClosed({ state: "closed" }, false, false)).toBe(true);
+    expect(fixRoomClosed({ state: "open" }, false, false)).toBe(false);
+    expect(fixRoomClosed(undefined, true, false)).toBe(true);
+    expect(fixRoomClosed(undefined, false, true)).toBe(true);
+    expect(fixRoomClosed(undefined, false, false)).toBe(false);
   });
 });

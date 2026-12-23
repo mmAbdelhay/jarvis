@@ -10,6 +10,8 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AppState,
+  KeyboardAvoidingView,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -35,8 +37,14 @@ import {
   type RoomTask,
   type Selected,
 } from "@/lib/rooms-store";
+import { keyboardAvoidingBehavior, keyboardBottomPadding } from "@/lib/keyboard-offset";
+import { useKeyboardHeight } from "@/lib/use-keyboard-height";
 import {
   canPost,
+  findingCount,
+  fixHeadTitle,
+  fixMemberRows,
+  fixRoomClosed,
   isAgentSender,
   roomMembers,
   routeRoom,
@@ -84,6 +92,7 @@ function RoomsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const wide = useLayoutClass().kind === "wide";
+  const keyboardHeight = useKeyboardHeight();
   const top = wide ? undefined : { paddingTop: insets.top };
 
   useFocusEffect(
@@ -239,15 +248,35 @@ function RoomsScreen() {
     displayName(sender, sel.host, remoteMe, me, view.people, agent, (login) =>
       t(language, "rooms.hostAgent", { login }),
     );
-  const title = sel.title === "" ? t(language, "rooms.untitled") : sel.title;
+  const title =
+    sel.fix !== undefined
+      ? fixHeadTitle(view.fix, sel.title)
+      : sel.title === ""
+        ? t(language, "rooms.untitled")
+        : sel.title;
   const draft = view.draft;
-  const readOnly = view.status !== "ready";
-  const postable = canPost(view.status, view.posting, draft);
-  const members = roomMembers(view.people, view.messages);
+  // A fix room that closes while this screen is open is read-only at once (the host's state is
+  // read on every poll), whether or not the route said so.
+  const fixClosed =
+    sel.fix !== undefined &&
+    fixRoomClosed(view.fix, params.closed === "1", view.historyClosed === true);
+  const readOnly = view.status !== "ready" || fixClosed;
+  const postable = canPost(view.status, view.posting, draft) && !fixClosed;
+  const fixRows = fixMemberRows(view.fix, view.people);
+  const members = sel.fix !== undefined ? [] : roomMembers(view.people, view.messages);
+  const memberCount = sel.fix !== undefined ? fixRows.length : members.length;
+  const taskCount = sel.fix !== undefined ? findingCount(view.tasks) : view.tasks.length;
   const cols = taskColumns(view.tasks);
 
   return (
-    <View style={[styles.container, top]}>
+    <KeyboardAvoidingView
+      style={[
+        styles.container,
+        top,
+        { paddingBottom: keyboardBottomPadding(Platform.OS, keyboardHeight, insets.bottom) },
+      ]}
+      behavior={keyboardAvoidingBehavior(Platform.OS)}
+    >
       <View style={styles.head}>
         <TouchableOpacity
           style={styles.iconButton}
@@ -292,8 +321,8 @@ function RoomsScreen() {
         {(
           [
             ["stream", t(language, "rooms.seg.stream")],
-            ["tasks", t(language, "rooms.seg.tasks", { count: String(view.tasks.length) })],
-            ["members", t(language, "rooms.seg.members", { count: String(members.length) })],
+            ["tasks", t(language, "rooms.seg.tasks", { count: String(taskCount) })],
+            ["members", t(language, "rooms.seg.members", { count: String(memberCount) })],
           ] as const
         ).map(([key, label]) => (
           <TouchableOpacity
@@ -310,6 +339,9 @@ function RoomsScreen() {
 
       {view.status === "host-offline" && (
         <Text style={[styles.readOnly, styles.banner]}>{t(language, "rooms.banner.offline")}</Text>
+      )}
+      {fixClosed && (
+        <Text style={[styles.readOnly, styles.banner]}>{t(language, "fix.room.closed")}</Text>
       )}
       {view.status === "not-allowed" && (
         <Text style={[styles.readOnly, styles.bannerBad]}>
@@ -398,6 +430,19 @@ function RoomsScreen() {
           </>
         )}
         {segment === "members" &&
+          sel.fix !== undefined &&
+          fixRows.map((row) => (
+            <View key={`${row.name ?? row.login}\n${row.agent}`} style={styles.memberRow}>
+              <Avatar login={row.login} size={32} />
+              <Text style={[styles.body, styles.grow]} numberOfLines={1}>
+                {row.name === undefined ? `@${row.login}` : name(row.name)}
+              </Text>
+              {row.host && <Text style={styles.tag}>{t(language, "fix.room.hostTag")}</Text>}
+              {row.agent && <Text style={styles.tag}>{t(language, "rooms.tag.agent")}</Text>}
+            </View>
+          ))}
+        {segment === "members" &&
+          sel.fix === undefined &&
           members.map((member) => (
             <View key={member} style={styles.memberRow}>
               <Avatar login={senderLogin(member, sel.host, view.people)} size={32} />
@@ -414,8 +459,8 @@ function RoomsScreen() {
       {sel.fix !== undefined && (
         <Text style={[styles.meta, styles.pad]}>{t(language, "fix.room.onLaptop")}</Text>
       )}
-      {!(sel.fix !== undefined && (params.closed === "1" || view.historyClosed === true)) && (
-        <View style={styles.composer}>
+      {!fixClosed && (
+        <View style={[styles.composer, keyboardHeight > 0 && styles.composerKeyboard]}>
           <Text style={styles.chipOn}>{t(language, "rooms.postAsMe")}</Text>
           {view.postError !== undefined && (
             <Text selectable style={styles.error}>
@@ -449,7 +494,7 @@ function RoomsScreen() {
           </View>
         </View>
       )}
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -649,6 +694,7 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surface,
     gap: 8,
   },
+  composerKeyboard: { paddingBottom: 8 },
   chipOn: {
     alignSelf: "flex-start",
     color: theme.colors.text,

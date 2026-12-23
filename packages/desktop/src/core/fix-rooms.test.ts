@@ -969,6 +969,62 @@ describe("fix rooms, progress lines", () => {
     expect(markers()).toHaveLength(1);
   });
 
+  it("a blocker task posts no filed line, now or when it later changes", async () => {
+    const { h, team, markers } = await opened();
+    h.setBoard([task(1), task(2), task(3)]);
+    await h.svc.pump(team);
+    h.sent.length = 0;
+    // `fixroom block` files #4 as the reason and #1 waits for it.
+    h.setBoard([task(1, { blocked: true }), task(2), task(3), task(4)]);
+    h.setWaits([4]);
+    await h.svc.pump(team);
+    expect(markers().filter((m) => m.kind === "filed")).toEqual([]);
+    expect(h.store.fixRoom(team)).toMatchObject({ confirmed: 0, total: 3 });
+    await h.svc.pump(team);
+    expect(markers().filter((m) => m.kind === "filed")).toEqual([]);
+  });
+
+  it("diffTasks: a reason task is not filed and not counted in the filed total", () => {
+    const out = diffTasks([], [task(1), task(2), task(3, { createdBy: "host.user" })], {
+      team: "j-0123456789ab",
+      hostLogin: "me",
+      reasons: new Set([3]),
+    });
+    expect(out).toMatchObject([{ kind: "filed", by: "gaber-agent", tasks: [1, 2], total: 2 }]);
+  });
+
+  it("diffTasks: claimed then confirmed between two reads shows done too, in order", () => {
+    const out = diffTasks(
+      [{ n: 1, status: "claimed", blocked: false }],
+      [task(1, { status: "confirmed", holder: "gaber-agent" })],
+      { team: "j-0123456789ab", hostLogin: "me", doneSent: true },
+    );
+    expect(out).toMatchObject([
+      {
+        kind: "task",
+        changes: [
+          { n: 1, to: "done", by: "gaber-agent" },
+          { n: 1, to: "confirmed", by: "gaber-agent" },
+        ],
+      },
+    ]);
+  });
+
+  it("claimed, done and confirmed on #1 all reach the thread when the pump sees them late", async () => {
+    const { h, team, markers } = await opened();
+    h.setBoard([task(1), task(2)]);
+    await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
+    h.sent.length = 0;
+    h.setBoard([task(1, { status: "claimed", holder: "gaber-agent" }), task(2)]);
+    await h.svc.pump(team);
+    h.setBoard([task(1, { status: "confirmed", holder: "gaber-agent" }), task(2)]);
+    await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
+    const seq = markers().flatMap((m) => (m.kind === "task" ? m.changes.map((c) => c.to) : []));
+    expect(seq).toEqual(["claimed", "done", "confirmed"]);
+  });
+
   it("a task another task waits for is a human decision: never in confirmed or total", async () => {
     const { h, team, markers } = await opened();
     // #4 waits for #1 (the reason `fixroom block` filed): 3 findings, not 4.
@@ -1727,6 +1783,7 @@ describe("fix rooms, receiving markers", () => {
         fixEndpoint: async (team: string) =>
           r.store.fixRoom(team)?.state === "joined" ? { url: "u", bearer: "b" } : undefined,
         reasons: async () => [],
+        viewFor: (conv: string, root: string) => r.svc.viewFor(conv, root),
       } as never,
       sessions: {} as never,
       push: {} as never,
@@ -1755,6 +1812,11 @@ describe("fix rooms, receiving markers", () => {
     expect(reads.n).toBe(before);
     expect(msgs).toMatchObject({ stale: false, status: "ready", asOf: 777 });
     expect(msgs.messages.map((m) => m.text)).toEqual(["all fixed"]);
+    // The phone reads the closed state (and the room's title) from the same read.
+    expect(msgs.fix).toMatchObject({
+      state: "closed",
+      title: expect.stringContaining("acme/api#7"),
+    });
     expect((await api.tasks({ team: TEAM })).tasks.map((t) => t.status)).toEqual(["confirmed"]);
     await expect(api.post({ team: TEAM, text: "late" })).rejects.toThrow("closed");
   });
