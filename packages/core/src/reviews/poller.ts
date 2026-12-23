@@ -171,6 +171,8 @@ export function createReviewPoller({
           retryAt.set(normalized, error.retryAt);
           gate?.block(error.retryAt);
           limitedUntil = Math.max(limitedUntil, error.retryAt);
+          // Keep the repo's last PRs on the board, as the retryAt skip above does.
+          prs.push(...(lastPrs.get(normalized) ?? []));
           continue;
         }
         onEvent({

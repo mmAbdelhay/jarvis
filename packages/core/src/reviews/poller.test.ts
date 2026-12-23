@@ -248,8 +248,11 @@ describe("review poller", () => {
       schedule: () => () => {},
       gate,
     });
+    await p.pollNow();
+    events.length = 0;
     vi.mocked(t.gh.listPrs).mockRejectedValue(new GhRateLimitError(700));
     await p.pollNow();
+    expect(events).toContainEqual({ kind: "prs", prs: [pr] });
     expect(gate.block).toHaveBeenCalledWith(700);
     expect(events.some((e) => e.kind === "repo-error")).toBe(false);
     expect(events.at(-1)).toEqual({ kind: "rate-limited", until: 700 });
