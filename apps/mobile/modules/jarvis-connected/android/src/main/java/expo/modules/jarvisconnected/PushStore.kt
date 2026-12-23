@@ -34,6 +34,9 @@ object PushStore {
   private const val K_PUSH_KEY = "pushKey"
   private const val K_FALLBACK_TITLE = "fallbackTitle"
   private const val K_FALLBACK_BODY = "fallbackBody"
+  private const val K_BOOT_ON = "bootNote"
+  private const val K_BOOT_TITLE = "bootTitle"
+  private const val K_BOOT_BODY = "bootBody"
 
   private fun prefs(c: Context) = c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -102,6 +105,19 @@ object PushStore {
 
   fun fallbackTitle(c: Context): String? = get(c, K_FALLBACK_TITLE)
   fun fallbackBody(c: Context): String? = get(c, K_FALLBACK_BODY)
+
+  class BootPolicy(val on: Boolean, val title: String, val body: String)
+
+  fun saveBootPolicy(c: Context, on: Boolean, title: String, body: String) =
+    put(c, K_BOOT_ON to on.toString(), K_BOOT_TITLE to title, K_BOOT_BODY to body)
+
+  /** What the boot receiver posts, or null when JS never stored a policy (or it is unreadable). */
+  fun bootPolicy(c: Context): BootPolicy? {
+    val on = get(c, K_BOOT_ON) ?: return null
+    val title = get(c, K_BOOT_TITLE) ?: return null
+    val body = get(c, K_BOOT_BODY) ?: return null
+    return BootPolicy(on == "true", title, body)
+  }
 
   /** Forgets the Firebase options, the owner and the push key (the fallback note stays). */
   @Synchronized

@@ -33,6 +33,10 @@ declare class JarvisConnectedNativeModule extends NativeModule<JarvisConnectedEv
   pushProject(): string | null;
   setAppState(live: boolean, openConv: string | null): void;
   setPushFallback(title: string, body: string): void;
+  setBootPolicy(reconnectNote: boolean, title: string, body: string): void;
+  isIgnoringBatteryOptimizations(): boolean;
+  requestIgnoreBatteryOptimizations(): void;
+  openSleepingAppsSettings(): boolean;
   takePendingTap(): Record<string, string> | null;
   takePendingAction(): { action: "accept" | "decline" | "open"; call: string } | null;
 }

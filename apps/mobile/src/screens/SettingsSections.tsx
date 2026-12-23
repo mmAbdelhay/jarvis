@@ -4,7 +4,15 @@ import { connectedService } from "@/lib/connected-service";
 import { ChatPrefsSection } from "./ChatPrefsSection";
 import { LaptopSettingsSection } from "./LaptopSettingsSection";
 import { UpdatesSection } from "./UpdatesSection";
-import { Linking, Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import {
+  AppState,
+  Linking,
+  Platform,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
 import { PasskeyRegisterForm } from "@/components/PasskeyRegisterForm";
 import { SETTINGS_CARD, SETTINGS_CARD_TITLE } from "@/components/SettingsCard";
 import type { ClientPlatform } from "@/lib/client-platform";
@@ -18,7 +26,13 @@ import {
   showsNotificationsSetting,
 } from "@/lib/push-screen";
 import { machineStore } from "@/lib/machine-store-instance";
-import { type SettingsScope, modeHelp, modeLine, sectionScope } from "@/lib/settings-sections";
+import {
+  type SettingsScope,
+  modeHelp,
+  modeLine,
+  notificationRows,
+  sectionScope,
+} from "@/lib/settings-sections";
 import { connectionStateKey, type SettingsStore, type SettingsView } from "@/lib/settings-store";
 import { theme } from "@/lib/theme";
 import { textDirection } from "@/lib/voice-screen";
@@ -51,6 +65,22 @@ type Props = {
 export function SettingsSections(props: Props): React.JSX.Element {
   // Names of the held laptops, only to say which one push comes from.
   const [laptopNames, setLaptopNames] = useState<ReadonlyMap<string, string>>(new Map());
+  // The battery exemption is changed in a system page: read it again on coming back.
+  const [batteryTick, setBatteryTick] = useState(0);
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (s) => {
+      if (s === "active") setBatteryTick((n) => n + 1);
+    });
+    return () => sub.remove();
+  }, []);
+  void batteryTick;
+  const battery = connectedService.battery();
+  const batteryRows = notificationRows({
+    platform: Platform.OS,
+    moduleAvailable: battery !== undefined,
+    ignoring: battery?.ignoring ?? true,
+    manufacturer: (Platform.constants as { Manufacturer?: unknown } | undefined)?.Manufacturer,
+  });
   const elsewhere = props.view.notifications.firebase?.mode === "elsewhere";
   useEffect(() => {
     if (!elsewhere) return;
@@ -243,6 +273,33 @@ export function SettingsSections(props: Props): React.JSX.Element {
                       </TouchableOpacity>
                     </>
                   )}
+                {batteryRows.includes("battery") && battery !== undefined && (
+                  <>
+                    <Text style={styles.cardLine}>
+                      {t(props.language, "settings.battery.hint")}
+                    </Text>
+                    <TouchableOpacity
+                      style={styles.button}
+                      accessibilityRole="button"
+                      onPress={() => battery.request()}
+                    >
+                      <Text style={styles.buttonText}>
+                        {t(props.language, "settings.battery.allow")}
+                      </Text>
+                    </TouchableOpacity>
+                  </>
+                )}
+                {batteryRows.includes("samsung") && battery !== undefined && (
+                  <TouchableOpacity
+                    style={styles.button}
+                    accessibilityRole="button"
+                    onPress={() => battery.openSleepingApps()}
+                  >
+                    <Text style={styles.buttonText}>
+                      {t(props.language, "settings.battery.samsung")}
+                    </Text>
+                  </TouchableOpacity>
+                )}
                 <View style={styles.switchRow}>
                   <Text style={styles.switchHint}>
                     {t(props.language, "settings.notificationPreviews")}

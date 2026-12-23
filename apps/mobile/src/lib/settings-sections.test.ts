@@ -6,6 +6,8 @@ import {
   settingsSections,
   modeHelp,
   modeLine,
+  notificationRows,
+  isSamsung,
   settingsWideLayout,
 } from "./settings-sections";
 
@@ -129,5 +131,32 @@ describe("modeLine", () => {
     expect(modeLine({ ...base, connected: true }, names, "en")).toBe("Connected mode");
     expect(modeLine({ ...base, connected: true }, names, "ar")).toBe("وضع الاتصال");
     expect(modeHelp({ ...base, connected: true }, "en")).toBeUndefined();
+  });
+});
+
+describe("notificationRows", () => {
+  const base = {
+    platform: "android",
+    moduleAvailable: true,
+    ignoring: false,
+    manufacturer: "Google",
+  };
+  it("battery row shows until exempt", () => {
+    expect(notificationRows(base)).toEqual(["battery"]);
+    expect(notificationRows({ ...base, ignoring: true })).toEqual([]);
+  });
+  it("Samsung row only on a Samsung phone, in either battery state", () => {
+    expect(notificationRows({ ...base, manufacturer: "samsung" })).toEqual(["battery", "samsung"]);
+    expect(notificationRows({ ...base, ignoring: true, manufacturer: "SAMSUNG" })).toEqual([
+      "samsung",
+    ]);
+    expect(isSamsung(undefined)).toBe(false);
+  });
+  it("nothing off Android or without the module", () => {
+    expect(notificationRows({ ...base, platform: "ios" })).toEqual([]);
+    expect(notificationRows({ ...base, platform: "web" })).toEqual([]);
+    expect(notificationRows({ ...base, moduleAvailable: false, manufacturer: "samsung" })).toEqual(
+      [],
+    );
   });
 });

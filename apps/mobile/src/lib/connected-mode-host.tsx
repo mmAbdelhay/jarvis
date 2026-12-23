@@ -17,7 +17,12 @@ import { useLanguage } from "./language-context";
 import { acceptRoute } from "./local-tap";
 import { createNativeLocalSink } from "./local-notifications";
 import type { PushRegistration, PushView } from "./push-registration";
-import { appStateFlags, connectedModeGate, foregroundSink } from "./connected-mode-gate";
+import {
+  appStateFlags,
+  bootPolicy,
+  connectedModeGate,
+  foregroundSink,
+} from "./connected-mode-gate";
 import { effectiveKeepConnected } from "./connected-prefs";
 import { pushNative } from "./push-native";
 import { useMachineId, useRpcClient } from "./rpc-context";
@@ -166,6 +171,17 @@ export function ConnectedModeHost(props: { registration: PushRegistration }): nu
     if (!started) console.log("connected: the foreground service could not start");
     return () => connectedService.stop();
   }, [service]);
+
+  // After a restart the boot receiver posts "Jarvis is not connected" only when the service is
+  // wanted and no push will wake the app. It never starts the service itself.
+  const boot = bootPolicy({ service, push: pushActive });
+  useEffect(() => {
+    connectedService.setBootPolicy(
+      boot,
+      t(language, "notify.bootTitle"),
+      t(language, "notify.bootBody"),
+    );
+  }, [boot, language]);
 
   // Accept and Decline on the incoming-call notification.
   const handled = useMemo(() => new Set<string>(), []);

@@ -223,6 +223,24 @@ export const PHONE2_STRINGS = {
     en: 'Stay connected in the background (shows a quiet "Jarvis is connected" notification)',
     ar: "البقاء متصلًا في الخلفية (يعرض إشعارًا هادئًا «Jarvis متصل»)",
   },
+  // ---- Boot note and battery (Android) ----
+  "notify.bootTitle": { en: "Jarvis is not connected", ar: "Jarvis غير متصل" },
+  "notify.bootBody": {
+    en: "Tap to reconnect to your laptop",
+    ar: "اضغط لإعادة الاتصال بالكمبيوتر",
+  },
+  "settings.battery.hint": {
+    en: "Android may put Jarvis to sleep in the background, which delays notifications.",
+    ar: "قد يضع أندرويد Jarvis في وضع السكون في الخلفية، مما يؤخر الإشعارات.",
+  },
+  "settings.battery.allow": {
+    en: "Allow unrestricted battery",
+    ar: "السماح باستخدام البطارية دون قيود",
+  },
+  "settings.battery.samsung": {
+    en: "Samsung: remove Jarvis from Sleeping apps",
+    ar: "سامسونج: أزل Jarvis من التطبيقات النائمة",
+  },
   "settings.timeFormat": { en: "Time format", ar: "تنسيق الوقت" },
   "settings.timeFormat.auto": { en: "Automatic (system)", ar: "تلقائي (النظام)" },
   "settings.timeFormat.12h": { en: "12-hour", ar: "12 ساعة" },

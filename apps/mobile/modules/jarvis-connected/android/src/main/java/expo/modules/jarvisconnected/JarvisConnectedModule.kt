@@ -12,6 +12,7 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import com.google.firebase.messaging.FirebaseMessaging
 import expo.modules.kotlin.Promise
@@ -86,6 +87,58 @@ class JarvisConnectedModule : Module() {
           .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
       }
+    }
+
+    /** What the boot receiver posts after a restart; the app is open now, so any old note goes. */
+    Function("setBootPolicy") { reconnectNote: Boolean, title: String, body: String ->
+      PushStore.saveBootPolicy(context, reconnectNote, title, body)
+      BootReceiver.cancel(context)
+    }
+
+    Function("isIgnoringBatteryOptimizations") {
+      val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+      power.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    Function("requestIgnoreBatteryOptimizations") {
+      try {
+        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+          .setData(Uri.parse("package:" + context.packageName))
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+      } catch (e: Exception) {
+        // No such screen on this device: nothing to open.
+      }
+    }
+
+    /** Samsung's Sleeping apps page when this is a Samsung phone and it opens, else the system list. */
+    Function("openSleepingAppsSettings") {
+      var opened = false
+      if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) {
+        for (pkg in listOf("com.samsung.android.lool", "com.samsung.android.sm_cn")) {
+          try {
+            val intent = Intent()
+              .setComponent(ComponentName(pkg, "com.samsung.android.sm.ui.battery.BatteryActivity"))
+              .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            opened = true
+            break
+          } catch (e: Exception) {
+            // Try the next package, then the system page.
+          }
+        }
+      }
+      if (!opened) {
+        try {
+          context.startActivity(
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+          )
+          opened = true
+        } catch (e: Exception) {
+          // Nothing opened.
+        }
+      }
+      opened
     }
 
     /** Stores the user's Firebase options and initialises Firebase now. */

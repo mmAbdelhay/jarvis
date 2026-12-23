@@ -23,6 +23,12 @@ export function connectedModeGate(input: {
   };
 }
 
+/** Whether the boot receiver should post "Jarvis is not connected" after a restart: only in
+ *  connected mode with the service wanted. With push active FCM wakes the app, so no note. */
+export function bootPolicy(input: { service: boolean; push: boolean }): boolean {
+  return input.service && !input.push;
+}
+
 /** The flags the native push service reads: `live` is the owner laptop's feed being on screen
  *  and the socket up, so a push for laptop A still posts while the user views laptop B or A's
  *  socket is down. The conversation is only named when it is the one on screen. */

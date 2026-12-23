@@ -10,6 +10,11 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+  <!-- RECEIVE_BOOT_COMPLETED: after a restart BootReceiver posts "Jarvis is not connected".
+       REQUEST_IGNORE_BATTERY_OPTIMIZATIONS: the Settings button asks Android to stop restricting
+       Jarvis in the background (the user confirms in a system dialog). -->
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
   <application>
     <!-- Initialises Firebase from the stored options at process start (a cold push needs it). -->
@@ -31,6 +36,14 @@
       android:name="expo.modules.jarvisconnected.ConnectedService"
       android:exported="false"
       android:foregroundServiceType="remoteMessaging" />
+    <!-- Not exported: the system delivers BOOT_COMPLETED regardless; no app can address it. -->
+    <receiver
+      android:name="expo.modules.jarvisconnected.BootReceiver"
+      android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+      </intent-filter>
+    </receiver>
     <receiver
       android:name="expo.modules.jarvisconnected.CallActionReceiver"
       android:exported="false" />

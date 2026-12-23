@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { appStateFlags, connectedModeGate, foregroundSink } from "./connected-mode-gate";
+import {
+  appStateFlags,
+  bootPolicy,
+  connectedModeGate,
+  foregroundSink,
+} from "./connected-mode-gate";
 import type { MachineId } from "./machine-index";
 
 const base = {
@@ -88,5 +93,13 @@ describe("foregroundSink", () => {
     active = true;
     await sink.show({} as never);
     expect(calls).toEqual(["cancel", "cancelCall", "show"]);
+  });
+});
+
+describe("bootPolicy", () => {
+  it("boot note only in connected mode with the service on", () => {
+    expect(bootPolicy({ service: true, push: false })).toBe(true);
+    expect(bootPolicy({ service: true, push: true })).toBe(false);
+    expect(bootPolicy({ service: false, push: false })).toBe(false);
   });
 });

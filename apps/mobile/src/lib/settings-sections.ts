@@ -91,3 +91,23 @@ export function modeLine(
 export function modeHelp(view: PushView, language: Language): string | undefined {
   return view.via === "firebase" ? t(language, "settings.mode.pushHelp") : undefined;
 }
+
+/** True for a Samsung device (`Platform.constants.Manufacturer`; case differs between builds). */
+export function isSamsung(manufacturer: unknown): boolean {
+  return typeof manufacturer === "string" && manufacturer.toLowerCase() === "samsung";
+}
+
+/** Which battery rows Settings → Notifications shows under the switch, Android only and only
+ *  with the native module: "battery" until Jarvis is exempt, "samsung" on a Samsung phone. */
+export function notificationRows(view: {
+  platform: string;
+  moduleAvailable: boolean;
+  ignoring: boolean;
+  manufacturer: unknown;
+}): string[] {
+  if (view.platform !== "android" || !view.moduleAvailable) return [];
+  const rows: string[] = [];
+  if (!view.ignoring) rows.push("battery");
+  if (isSamsung(view.manufacturer)) rows.push("samsung");
+  return rows;
+}
