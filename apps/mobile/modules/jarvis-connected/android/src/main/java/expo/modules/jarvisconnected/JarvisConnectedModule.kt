@@ -69,8 +69,8 @@ class JarvisConnectedModule : Module() {
       }
     }
 
-    Function("showCall") { id: String, title: String, body: String, video: Boolean, accept: String, decline: String ->
-      showCall(context, id, title, body, video, accept, decline)
+    Function("showCall") { id: String, title: String, body: String, video: Boolean, accept: String, decline: String, caller: String? ->
+      showCall(context, id, title, body, video, accept, decline, caller)
     }
 
     Function("cancelCall") { id: String -> cancelCallNotification(context, id) }
@@ -278,6 +278,7 @@ class JarvisConnectedModule : Module() {
       video: Boolean,
       acceptLabel: String,
       declineLabel: String,
+      caller: String? = null,
     ) {
       val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
       val ring = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
@@ -310,6 +311,7 @@ class JarvisConnectedModule : Module() {
           .putExtra(EXTRA_CALL, id)
           .putExtra(IncomingCallActivity.EXTRA_TITLE, title)
           .putExtra(IncomingCallActivity.EXTRA_BODY, body)
+          .putExtra(IncomingCallActivity.EXTRA_CALLER, caller ?: "")
           .putExtra(IncomingCallActivity.EXTRA_ACCEPT, acceptLabel)
           .putExtra(IncomingCallActivity.EXTRA_DECLINE, declineLabel),
         flags,
@@ -337,8 +339,8 @@ class JarvisConnectedModule : Module() {
         .setFullScreenIntent(fullScreen, true)
         .setVisibility(Notification.VISIBILITY_PUBLIC)
       if (Build.VERSION.SDK_INT >= 31) {
-        val caller = Person.Builder().setName(title).setImportant(true).build()
-        builder.setStyle(Notification.CallStyle.forIncomingCall(caller, decline, accept))
+        val person = Person.Builder().setName(title).setImportant(true).build()
+        builder.setStyle(Notification.CallStyle.forIncomingCall(person, decline, accept))
       } else {
         builder.addAction(Notification.Action.Builder(null, declineLabel, decline).build())
         builder.addAction(Notification.Action.Builder(null, acceptLabel, accept).build())

@@ -15,6 +15,7 @@ declare class JarvisConnectedNativeModule extends NativeModule<JarvisConnectedEv
     video: boolean,
     accept: string,
     decline: string,
+    caller?: string,
   ): void;
   cancelCall(id: string): void;
   canUseFullScreenIntent(): boolean;

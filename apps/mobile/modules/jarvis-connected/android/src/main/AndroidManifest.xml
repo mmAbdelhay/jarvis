@@ -54,7 +54,7 @@
       android:noHistory="true"
       android:launchMode="singleInstance"
       android:taskAffinity="${applicationId}.call"
-      android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+      android:theme="@style/JarvisCallTheme" />
     <receiver
       android:name="expo.modules.jarvisconnected.CallActionReceiver"
       android:exported="false" />

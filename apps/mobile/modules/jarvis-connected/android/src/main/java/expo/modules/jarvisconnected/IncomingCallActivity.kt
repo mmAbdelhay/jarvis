@@ -1,11 +1,18 @@
 package expo.modules.jarvisconnected
 
+import android.animation.Animator
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
@@ -15,7 +22,12 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.Button
+import android.provider.Settings
+import android.text.TextUtils
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -28,10 +40,17 @@ class IncomingCallActivity : Activity() {
   private var call: String = ""
   private val handler = Handler(Looper.getMainLooper())
   private val timeout = Runnable { finish() }
-  private lateinit var titleView: TextView
-  private lateinit var bodyView: TextView
-  private lateinit var acceptButton: Button
-  private lateinit var declineButton: Button
+  private lateinit var root: LinearLayout
+  private lateinit var headerView: TextView
+  private lateinit var avatarView: TextView
+  private lateinit var nameView: TextView
+  private lateinit var subtitleView: TextView
+  private lateinit var acceptButton: ImageButton
+  private lateinit var declineButton: ImageButton
+  private lateinit var acceptLabel: TextView
+  private lateinit var declineLabel: TextView
+  private val pulses = ArrayList<View>()
+  private val animators = ArrayList<Animator>()
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -45,6 +64,14 @@ class IncomingCallActivity : Activity() {
       )
     }
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    // Edge to edge, light status/navigation icons on the dark background.
+    window.setBackgroundDrawable(ColorDrawable(BG_TOP))
+    window.statusBarColor = Color.TRANSPARENT
+    window.navigationBarColor = Color.TRANSPARENT
+    @Suppress("DEPRECATION")
+    window.decorView.systemUiVisibility =
+      View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+        View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
     setContentView(buildViews())
     apply(intent)
     live = this
@@ -57,6 +84,7 @@ class IncomingCallActivity : Activity() {
   }
 
   override fun onDestroy() {
+    stopAnimations()
     handler.removeCallbacks(timeout)
     if (live === this) live = null
     super.onDestroy()
@@ -68,48 +96,142 @@ class IncomingCallActivity : Activity() {
     finish()
   }
 
+  private fun dp(v: Float): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
+
+  private fun oval(color: Int, ring: Int? = null): GradientDrawable =
+    GradientDrawable().apply {
+      shape = GradientDrawable.OVAL
+      setColor(color)
+      if (ring != null) setStroke(dp(1.5f), ring)
+    }
+
+  private fun roundButton(fill: Int, icon: Int, onClick: () -> Unit): ImageButton =
+    ImageButton(this).apply {
+      val base = oval(fill)
+      val mask = oval(Color.WHITE)
+      background = RippleDrawable(ColorStateList.valueOf(0x55FFFFFF), base, mask)
+      setImageResource(icon)
+      scaleType = ImageView.ScaleType.CENTER_INSIDE
+      setPadding(dp(22f), dp(22f), dp(22f), dp(22f))
+      elevation = dp(4f).toFloat()
+      setOnClickListener { onClick() }
+    }
+
+  private fun column(button: ImageButton, label: TextView): LinearLayout =
+    LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      gravity = Gravity.CENTER_HORIZONTAL
+      clipChildren = false
+      addView(button, LinearLayout.LayoutParams(dp(76f), dp(76f)))
+      addView(
+        label,
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+          .apply { topMargin = dp(12f) },
+      )
+    }
+
+  private fun text(color: Int, size: Float, bold: Boolean = false): TextView =
+    TextView(this).apply {
+      setTextColor(color)
+      textSize = size
+      gravity = Gravity.CENTER
+      typeface = if (bold) Typeface.create("sans-serif-medium", Typeface.BOLD) else Typeface.create("sans-serif", Typeface.NORMAL)
+    }
+
   private fun buildViews(): ViewGroup {
-    val pad = (24 * resources.displayMetrics.density).toInt()
-    titleView = TextView(this).apply {
-      setTextColor(Color.WHITE)
-      textSize = 32f
-      setTypeface(typeface, Typeface.BOLD)
-      gravity = Gravity.CENTER
+    // Header: the app's small icon in accent, then "Jarvis".
+    val header = LinearLayout(this).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
     }
-    bodyView = TextView(this).apply {
-      setTextColor(Color.LTGRAY)
-      textSize = 18f
-      gravity = Gravity.CENTER
+    try {
+      val icon = ImageView(this)
+      val drawable = getDrawable(ConnectedService.smallIcon(this))?.mutate()
+      drawable?.setTint(ACCENT)
+      icon.setImageDrawable(drawable)
+      header.addView(icon, LinearLayout.LayoutParams(dp(16f), dp(16f)).apply { marginEnd = dp(6f) })
+    } catch (e: Exception) {
+      // No icon: the text alone.
     }
-    acceptButton = Button(this).apply { setOnClickListener { accept() } }
-    declineButton = Button(this).apply { setOnClickListener { decline() } }
+    headerView = text(TEXT_MUTED, 14f, bold = true)
+    header.addView(headerView)
+
+    // Avatar with two pulse rings behind it.
+    val avatarSize = dp(128f)
+    val frame = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
+    val frameSize = dp(220f)
+    val centered = { FrameLayout.LayoutParams(avatarSize, avatarSize, Gravity.CENTER) }
+    for (i in 0..1) {
+      val ring = View(this).apply {
+        background = oval(0x00000000, ACCENT)
+        alpha = 0f
+      }
+      pulses.add(ring)
+      frame.addView(ring, centered())
+    }
+    avatarView = text(ACCENT_TEXT, 52f, bold = true).apply {
+      background = oval(ACCENT_SOFT, (0x66 shl 24) or (ACCENT and 0xFFFFFF))
+    }
+    frame.addView(avatarView, centered())
+
+    nameView = text(TEXT, 30f, bold = true).apply {
+      maxLines = 1
+      ellipsize = TextUtils.TruncateAt.END
+    }
+    subtitleView = text(TEXT_SECONDARY, 16f)
+
+    declineButton = roundButton(DANGER, R.drawable.ic_call_decline) { decline() }
+    acceptButton = roundButton(SUCCESS, R.drawable.ic_call_accept) { accept() }
+    declineLabel = text(TEXT_SECONDARY, 14f)
+    acceptLabel = text(TEXT_SECONDARY, 14f)
+    // Start-to-end, so Arabic mirrors with Decline on the start side.
     val buttons = LinearLayout(this).apply {
       orientation = LinearLayout.HORIZONTAL
-      gravity = Gravity.CENTER
-      val params = { LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(pad / 2, 0, pad / 2, 0) } }
-      addView(declineButton, params())
-      addView(acceptButton, params())
+      clipChildren = false
+      val cell = { LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+      addView(column(declineButton, declineLabel), cell())
+      addView(column(acceptButton, acceptLabel), cell())
     }
-    return LinearLayout(this).apply {
+
+    val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+    val match = ViewGroup.LayoutParams.MATCH_PARENT
+    root = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
-      gravity = Gravity.CENTER
-      setBackgroundColor(Color.BLACK)
-      setPadding(pad, pad, pad, pad)
-      addView(titleView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-      addView(bodyView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, pad / 2, 0, pad * 2) })
-      addView(buttons, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+      gravity = Gravity.CENTER_HORIZONTAL
+      clipChildren = false
+      background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(BG_TOP, BG_BOTTOM))
+      addView(header, LinearLayout.LayoutParams(wrap, wrap).apply { topMargin = dp(48f) })
+      addView(View(this@IncomingCallActivity), LinearLayout.LayoutParams(0, 0, 1f))
+      addView(frame, LinearLayout.LayoutParams(frameSize, frameSize))
+      addView(nameView, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(24f); marginStart = dp(24f); marginEnd = dp(24f) })
+      addView(subtitleView, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(8f); marginStart = dp(24f); marginEnd = dp(24f) })
+      addView(View(this@IncomingCallActivity), LinearLayout.LayoutParams(0, 0, 1.3f))
+      addView(buttons, LinearLayout.LayoutParams(match, wrap).apply { bottomMargin = dp(72f) })
     }
+    // Edge to edge: the bars are transparent over the gradient, the content stays clear of them.
+    root.setOnApplyWindowInsetsListener { v, insets ->
+      v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+      insets
+    }
+    return root
   }
 
   private fun apply(intent: Intent) {
     call = intent.getStringExtra(JarvisConnectedModule.EXTRA_CALL) ?: ""
-    titleView.text = intent.getStringExtra(EXTRA_TITLE) ?: ""
-    bodyView.text = intent.getStringExtra(EXTRA_BODY) ?: ""
-    acceptButton.text = intent.getStringExtra(EXTRA_ACCEPT) ?: ""
-    declineButton.text = intent.getStringExtra(EXTRA_DECLINE) ?: ""
+    val title = intent.getStringExtra(EXTRA_TITLE) ?: ""
+    val body = intent.getStringExtra(EXTRA_BODY) ?: ""
+    val caller = intent.getStringExtra(EXTRA_CALLER) ?: ""
+    val shown = displayFor(title, body, caller)
+    nameView.text = shown.first
+    subtitleView.text = shown.second
+    headerView.text = "Jarvis"
+    avatarView.text = initialOf(caller.ifEmpty { shown.first })
+    acceptLabel.text = intent.getStringExtra(EXTRA_ACCEPT) ?: ""
+    declineLabel.text = intent.getStringExtra(EXTRA_DECLINE) ?: ""
+    acceptButton.contentDescription = acceptLabel.text
+    declineButton.contentDescription = declineLabel.text
     // Re-enabled for a new ring that replaces a used screen.
-    acceptButton.isEnabled = true
-    declineButton.isEnabled = true
+    setButtonsEnabled(true)
     handler.removeCallbacks(timeout)
     if (hasEnded(call)) {
       // The ring ended before this screen finished starting.
@@ -119,10 +241,64 @@ class IncomingCallActivity : Activity() {
     handler.postDelayed(timeout, JarvisConnectedModule.RING_TIMEOUT_MS)
   }
 
+  private fun setButtonsEnabled(on: Boolean) {
+    acceptButton.isEnabled = on
+    declineButton.isEnabled = on
+    val a = if (on) 1f else 0.5f
+    acceptButton.alpha = a
+    declineButton.alpha = a
+  }
+
+  override fun onResume() {
+    super.onResume()
+    startAnimations()
+  }
+
+  override fun onPause() {
+    stopAnimations()
+    super.onPause()
+  }
+
+  private fun startAnimations() {
+    stopAnimations()
+    val scale = Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+    if (scale == 0f) return
+    pulses.forEachIndexed { i, ring ->
+      animators.add(
+        ValueAnimator.ofFloat(0f, 1f).apply {
+          duration = 1800
+          startDelay = 900L * i
+          repeatCount = ValueAnimator.INFINITE
+          addUpdateListener {
+            val f = it.animatedValue as Float
+            ring.scaleX = 1f + 0.6f * f
+            ring.scaleY = 1f + 0.6f * f
+            ring.alpha = 0.25f * (1f - f)
+          }
+          start()
+        },
+      )
+    }
+    animators.add(
+      ObjectAnimator.ofFloat(acceptButton, View.TRANSLATION_Y, 0f, -dp(8f).toFloat()).apply {
+        duration = 1200
+        repeatCount = ValueAnimator.INFINITE
+        repeatMode = ValueAnimator.REVERSE
+        start()
+      },
+    )
+  }
+
+  private fun stopAnimations() {
+    animators.forEach { it.cancel() }
+    animators.clear()
+    pulses.forEach { it.alpha = 0f }
+    if (::acceptButton.isInitialized) acceptButton.translationY = 0f
+  }
+
   private fun accept() {
     // Each button acts once: both go dead on the first tap.
-    acceptButton.isEnabled = false
-    declineButton.isEnabled = false
+    setButtonsEnabled(false)
     val open = {
       startActivity(
         JarvisConnectedModule.launchIntent(this)
@@ -149,16 +325,14 @@ class IncomingCallActivity : Activity() {
         override fun onDismissError() = retry()
 
         private fun retry() {
-          acceptButton.isEnabled = true
-          declineButton.isEnabled = true
+          setButtonsEnabled(true)
         }
       },
     )
   }
 
   private fun decline() {
-    acceptButton.isEnabled = false
-    declineButton.isEnabled = false
+    setButtonsEnabled(false)
     sendBroadcast(
       Intent().setComponent(ComponentName(this, CallActionReceiver::class.java))
         .putExtra(JarvisConnectedModule.EXTRA_CALL, call)
@@ -170,8 +344,37 @@ class IncomingCallActivity : Activity() {
   companion object {
     const val EXTRA_TITLE = "title"
     const val EXTRA_BODY = "body"
+    const val EXTRA_CALLER = "caller"
     const val EXTRA_ACCEPT = "acceptLabel"
     const val EXTRA_DECLINE = "declineLabel"
+
+    private const val BG_TOP = 0xFF0B0D12.toInt()
+    private const val BG_BOTTOM = 0xFF10131B.toInt()
+    private const val TEXT = 0xFFF4F5F7.toInt()
+    private const val TEXT_SECONDARY = 0xFFC9D0E0.toInt()
+    private const val TEXT_MUTED = 0xFF9AA1B2.toInt()
+    private const val ACCENT = 0xFF5CA3FF.toInt()
+    private const val ACCENT_SOFT = 0xFF14203A.toInt()
+    private const val ACCENT_TEXT = 0xFF8CBEFF.toInt()
+    private const val SUCCESS = 0xFF3ECF8E.toInt()
+    private const val DANGER = 0xFFFF6B6B.toInt()
+
+    private val LOGIN = Regex("^@(\\S+)\\s+(.*)$")
+
+    /** (big name, subtitle). A caller handed in by JS shows `title` (name or @login) over `body`.
+     *  A push only carries "Jarvis" and "@login is calling": the login is split off its text. */
+    fun displayFor(title: String, body: String, caller: String): Pair<String, String> {
+      if (caller.isNotEmpty()) return Pair(title, body)
+      val m = LOGIN.find(body.trim())
+      if (m != null) return Pair("@" + m.groupValues[1], m.groupValues[2])
+      return Pair(title, body)
+    }
+
+    /** First letter after any "@", uppercased. */
+    fun initialOf(name: String): String {
+      val t = name.trim().trimStart('@')
+      return if (t.isEmpty()) "?" else t.substring(0, t.offsetByCodePoints(0, 1)).uppercase()
+    }
 
     private val main = Handler(Looper.getMainLooper())
 

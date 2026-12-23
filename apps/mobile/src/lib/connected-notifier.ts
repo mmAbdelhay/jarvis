@@ -42,6 +42,8 @@ export type CallNote = {
   video: boolean;
   acceptLabel: string;
   declineLabel: string;
+  /** The caller's login, for the lock-screen call screen's avatar. */
+  caller?: string;
 };
 
 export type NotifySink = {
@@ -264,6 +266,7 @@ export function createConnectedNotifier(deps: NotifierDeps): Notifier {
           video,
           acceptLabel: t(lang(), "notify.accept"),
           declineLabel: t(lang(), "notify.decline"),
+          caller: view.caller,
         })
         .catch((e: unknown) => deps.log(`notify: call failed ${kind(e)}`));
       return;
