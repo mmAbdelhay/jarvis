@@ -324,13 +324,25 @@ describe("review poller", () => {
       truncated: [],
     });
   });
-  it("a reviewed-only PR is listed but its comments are not polled", async () => {
+  it("reviewed PR comments are stored as history or own, never queued, no comments event", async () => {
     const t = setup();
-    const reviewed = { ...pr, number: 9, role: "reviewed" as const };
-    vi.mocked(t.gh.listPrs).mockResolvedValue({ prs: [reviewed], truncated: false });
+    const rv = { ...pr, number: 9, role: "reviewed" as const };
+    t.cursors.set("Acme/Repo#9", { since: 1_000 });
+    vi.mocked(t.gh.listPrs).mockResolvedValue({ prs: [rv], truncated: false });
+    vi.mocked(t.gh.listComments).mockResolvedValue({
+      kind: "ok",
+      comments: [comment("1", 5_000, "alice"), comment("2", 6_000, "me")],
+      etag: "v1",
+    });
     await t.poller.pollNow();
-    expect(t.gh.listComments).not.toHaveBeenCalled();
-    expect(t.events).toContainEqual({ kind: "prs", prs: [reviewed], truncated: [] });
+    expect(t.gh.listComments).toHaveBeenCalledTimes(1);
+    expect(await t.store.listQueued()).toEqual([]);
+    expect((await t.store.thread("Acme/Repo#9")).map((q) => [q.comment.id, q.state])).toEqual([
+      ["1", "history"],
+      ["2", "own"],
+    ]);
+    expect(t.events.some((e) => e.kind === "comments")).toBe(false);
+    expect(t.events.some((e) => e.kind === "review-requested")).toBe(false);
   });
   it("review-requested PR comments are stored as history, never queued, no comments event", async () => {
     const t = setup();
