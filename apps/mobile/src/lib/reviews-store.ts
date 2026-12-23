@@ -496,6 +496,8 @@ export type ReviewsState = {
 export type ReviewsStore = {
   state: ReviewsState;
   load(): Promise<void>;
+  /** Re-reads only `reviews:status` (the screen does this every 30 s while focused). */
+  refreshStatus(): Promise<void>;
   openThread(key: string): Promise<void>;
   reply(body: string, inReplyTo?: string): Promise<boolean>;
   deliverNow(): Promise<boolean>;
@@ -525,6 +527,9 @@ function heldBack(value: unknown): ReviewWaitReason | undefined {
   return raw !== undefined && raw.sent === false ? (parseWait(raw.wait) ?? "nothing") : undefined;
 }
 
+/** While focused, the status is re-read this often (the poller's last good tick). */
+export const REVIEWS_STATUS_POLL_MS = 30_000;
+
 /** A reviews:changed push waits this long, so a burst becomes one load. */
 export const REVIEWS_PUSH_DEBOUNCE_MS = 150;
 
@@ -535,12 +540,24 @@ export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
   let threadKey: PrKey | undefined;
   let threadSequence = 0;
   let loadSequence = 0;
+  /** Its own counter: a status-only read never discards a list load, nor the reverse. */
+  let statusSequence = 0;
   /** Pushes waiting out the debounce: `null` (any PR) wins over a key. */
   let pushed: { key: unknown } | undefined;
   let pushTimer: ReturnType<typeof setTimeout> | undefined;
 
   function emit(): void {
     for (const listener of [...listeners]) listener();
+  }
+
+  async function refreshStatus(): Promise<void> {
+    const sequence = ++statusSequence;
+    const result = await deps.client.call("reviews:status", []);
+    if (sequence !== statusSequence || !result.ok) return;
+    const status = parseReviewStatus(result.value);
+    if (status === undefined) return;
+    state.status = status;
+    emit();
   }
 
   async function load(): Promise<void> {
@@ -676,5 +693,5 @@ export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
     };
   }
 
-  return { state, load, openThread, reply, deliverNow, clearError, subscribe };
+  return { state, load, refreshStatus, openThread, reply, deliverNow, clearError, subscribe };
 }

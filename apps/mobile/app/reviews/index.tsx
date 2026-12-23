@@ -10,6 +10,7 @@ import { t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import {
   createReviewsStore,
+  REVIEWS_STATUS_POLL_MS,
   reviewsHomeModel,
   type ReviewsState,
   reviewRoute,
@@ -36,7 +37,12 @@ export default function ReviewsRoute() {
     useCallback(() => {
       const unsubscribe = store.subscribe(() => setState({ ...store.state }));
       void store.load();
-      return unsubscribe;
+      // The laptop's last good tick is only known by asking again.
+      const timer = setInterval(() => void store.refreshStatus(), REVIEWS_STATUS_POLL_MS);
+      return () => {
+        clearInterval(timer);
+        unsubscribe();
+      };
     }, [store]),
   );
   const refresh = useCallback(() => {

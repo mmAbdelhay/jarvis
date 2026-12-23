@@ -262,6 +262,23 @@ describe("createReviewsStore", () => {
     expect(store.state.error).toBeUndefined();
   });
 
+  it("refreshStatus re-reads only the status", async () => {
+    const client = fakeClient([
+      ok({
+        gh: { kind: "ok", login: "mm" },
+        enabled: true,
+        paused: [],
+        repoErrors: {},
+        lastOkAt: 5,
+      }),
+    ]);
+    const store = createReviewsStore({ client: client as never });
+    await store.refreshStatus();
+    expect(client.call).toHaveBeenCalledTimes(1);
+    expect(client.call).toHaveBeenCalledWith("reviews:status", []);
+    expect(store.state.status?.lastOkAt).toBe(5);
+  });
+
   it("records a load failure", async () => {
     const client = fakeClient([
       ok(undefined),
