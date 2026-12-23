@@ -16,6 +16,7 @@ import {
   parseConfig,
   parseCollabSection,
   parseDaemon,
+  parseRemotePushFirebase,
   parseRemoteTailnet,
 } from "./config.js";
 
@@ -190,7 +191,7 @@ export function toRawConfig(config: JarvisConfig): unknown {
 export async function writeSettingsFile(
   path: string,
   draft: JarvisConfig,
-  options: { writesTailnet?: boolean; writesCollab?: boolean } = {},
+  options: { writesTailnet?: boolean; writesCollab?: boolean; writesFirebase?: boolean } = {},
 ): Promise<SettingsWriteResult> {
   const validated = validateDraft(draft);
   if (!validated.ok) return validated;
@@ -215,9 +216,15 @@ export async function writeSettingsFile(
   // the same reason, and worse if lost: a draft read before the switch moved
   // would turn access back on with none of the enable's checks. Only a write
   // that read this file inside the queue may set it (`writesTailnet`).
-  const remote = options.writesTailnet
+  const remoteBase = options.writesTailnet
     ? validated.value.remote
     : { ...validated.value.remote, tailnet: tailnetInFile(current) };
+  // `remote.push.firebase` is the Firebase store's (core/push-firebase.ts), which writes it
+  // beside the secret key: a draft read before a Save or Remove must not put the old summary
+  // back or drop the new one, while the two push switches beside it still save.
+  const remote = options.writesFirebase
+    ? remoteBase
+    : { ...remoteBase, push: withFirebase(remoteBase.push, firebaseInFile(current)) };
   // `collab:` belongs to Settings → Collaboration, which writes it only through an updater that
   // read this file inside the queue (relay setup, the connection method, the GitHub app). A
   // draft read before such a write would otherwise put the old relay back on the next save.
@@ -239,6 +246,27 @@ function tailnetInFile(text: string | undefined): RemoteConfig["tailnet"] {
     return parseRemoteTailnet(remote?.tailnet);
   } catch {
     return { ...DEFAULT_REMOTE.tailnet };
+  }
+}
+
+/** `push` with its Firebase summary set to `firebase`, or removed when there is none. */
+function withFirebase(
+  push: RemoteConfig["push"],
+  firebase: RemoteConfig["push"]["firebase"],
+): RemoteConfig["push"] {
+  const { firebase: _drop, ...rest } = push;
+  return firebase === undefined ? rest : { ...rest, firebase };
+}
+
+/** The `remote.push.firebase` summary of the file as it is now; none when there is no file, no
+ *  summary, or one that does not parse. */
+function firebaseInFile(text: string | undefined): RemoteConfig["push"]["firebase"] {
+  if (text === undefined) return undefined;
+  try {
+    const remote = (parse(text) as { remote?: { push?: { firebase?: unknown } } } | null)?.remote;
+    return parseRemotePushFirebase(remote?.push?.firebase);
+  } catch {
+    return undefined;
   }
 }
 

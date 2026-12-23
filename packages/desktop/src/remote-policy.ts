@@ -504,6 +504,17 @@ export const CHANNEL_POLICY = {
   // never lets one paired phone touch another's registration.
   "remote:registerPush": "remote",
   "remote:unregisterPush": "remote",
+  // phone-push: a phone asks how to push (the client config of the user's Firebase project,
+  // never the service account) and registers its own token and push key. Like registerPush,
+  // dispatch.ts acts on `origin.deviceId` alone and refuses a desktop origin.
+  "remote:pushFirebase": "remote",
+  "remote:registerFcm": "remote",
+  // phone-push: the laptop's own Firebase settings — they hold or touch the service-account
+  // key, which no phone may ever read, replace or remove.
+  "remote:firebaseInfo": "desktop-only",
+  "remote:firebaseSave": "desktop-only",
+  "remote:firebaseTest": "desktop-only",
+  "remote:firebaseRemove": "desktop-only",
   // Desktop-only: runs `tailscale cert` on the laptop and writes
   // jarvis.yaml (remote.tls.certPath/keyPath, remote.sidecarProxy) —
   // exactly the class of persistent, laptop-controlled-tool config change
@@ -856,6 +867,8 @@ export const REMOTE_EFFECT = {
   "projects:list": "read",
   "remote:registerPush": "mutate",
   "remote:unregisterPush": "mutate",
+  "remote:pushFirebase": "read",
+  "remote:registerFcm": "mutate",
   // Collaboration (C0b Task 7): a phone acts through its paired laptop.
   // Reads are never audited; approve/decline/acceptInvite change who may
   // reach this laptop, so each is `mutate` and always audited.

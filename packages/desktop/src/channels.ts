@@ -55,6 +55,9 @@ export type PushChannels = IpcChannels & {
   // classifies this channel "desktop-only", so it never reaches
   // remotePushPolicies() for a phone to subscribe to in the first place.
   "remote:update": RemoteStatus;
+  // phone-push: the Firebase setup changed (Save, Remove, or Google refusing the key). Carries
+  // nothing: Settings and a phone ask again. Forwarded to phones (reliable).
+  "remote:pushFirebaseChanged": null;
   // Task 5 (plan panel): a plan file main.ts is watching changed on disk.
   // The payload is the file's own path, never its contents — the same
   // "push says look again" contract turn:new and workspace:update already
@@ -339,6 +342,14 @@ export const INVOKE_CHANNELS = {
   // authenticated device, never a device id in the arguments.
   registerPush: "remote:registerPush",
   unregisterPush: "remote:unregisterPush",
+  // phone-push: the phone's Firebase announce and registration (remote-legal, origin-bound),
+  // and the laptop's own Firebase settings (desktop-only: they touch the service-account key).
+  pushFirebase: "remote:pushFirebase",
+  registerFcm: "remote:registerFcm",
+  firebaseInfo: "remote:firebaseInfo",
+  firebaseSave: "remote:firebaseSave",
+  firebaseTest: "remote:firebaseTest",
+  firebaseRemove: "remote:firebaseRemove",
   // Desktop-only: finds Tailscale, reads this machine's own MagicDNS name,
   // and runs `tailscale cert` for it — then writes remote.tls.certPath/
   // keyPath and turns remote.sidecarProxy on, through the same serialized
@@ -732,6 +743,7 @@ export const PUSH_CHANNELS = {
   onChatTyping: "chat:typingUpdate",
   onCollabAlert: "collab:alert",
   onCollabActivity: "collab:activityUpdate",
+  onPushFirebaseChanged: "remote:pushFirebaseChanged",
   onChatOpen: "chat:openTarget",
   onTrayOpen: "tray:open",
   onCallNotificationAction: "call:notificationAction",

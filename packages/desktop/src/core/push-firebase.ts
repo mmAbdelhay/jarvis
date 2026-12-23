@@ -4,6 +4,7 @@
 // code, and caught exceptions are discarded unread.
 import { createPrivateKey } from "node:crypto";
 import type { SecretStore } from "@jarvis/platform/tracker";
+import { PUSH_REQUEST_TIMEOUT_MS } from "@jarvis/remote";
 import {
   FIREBASE_API_KEY_PATTERN,
   FIREBASE_APP_ID_PATTERN,
@@ -11,6 +12,7 @@ import {
   FIREBASE_SENDER_ID_PATTERN,
   type FirebaseClientOptions,
 } from "@jarvis/wire";
+import type { RemoteAccess } from "../remote-access.js";
 import type { SettingsWriteResult } from "../settings-io.js";
 
 export const FIREBASE_PACKAGE = "dev.jarvis.mobile";
@@ -227,5 +229,101 @@ export function createFirebaseStore(deps: {
       await deps.writeSummary(undefined);
     },
     account: () => current,
+  };
+}
+
+export type PushFirebaseSettings = {
+  info(): Promise<FirebaseInfo>;
+  save(
+    input: unknown,
+  ): Promise<{ ok: true; info: FirebaseInfo } | { ok: false; code: FirebaseErrorCode }>;
+  test(): Promise<{ ok: true; sent: number } | { ok: false; code: FirebaseErrorCode }>;
+  remove(): Promise<{ ok: true; info: FirebaseInfo }>;
+};
+
+type SettingsTimers = {
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+};
+
+/** Remove waits this long for the phones' "push is off" notes before it deletes the key. */
+export const FIREBASE_REMOVE_WAIT_MS = PUSH_REQUEST_TIMEOUT_MS * 3;
+
+/**
+ * What Settings → Phone push does with Firebase. Every answer is a bare code or a count: the
+ * service-account key is read only by the sender (through RemoteAccess.setFirebase) and never
+ * passes through anything this returns, logs or announces.
+ */
+export function createPushFirebaseSettings(deps: {
+  store: FirebaseStore;
+  remote: Pick<
+    RemoteAccess,
+    "setFirebase" | "sendFirebaseControl" | "pushTargets" | "pushSettings" | "clearAllFcm"
+  >;
+  /** Tells the windows and the connected phones that the Firebase setup changed. */
+  changed(): void;
+  /** Whether Google last refused this account's credentials. */
+  lastAuthFailed(): boolean;
+  timers?: SettingsTimers;
+}): PushFirebaseSettings {
+  const timers: SettingsTimers = deps.timers ?? {
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  };
+  const phones = (): number =>
+    deps.remote.pushTargets().filter((target) => target.service === "fcm").length;
+
+  async function info(): Promise<FirebaseInfo> {
+    const account = deps.store.account();
+    if (account === undefined) return { state: "off" };
+    const base = {
+      projectId: account.projectId,
+      clientEmail: account.clientEmail,
+      phones: phones(),
+    };
+    return deps.lastAuthFailed()
+      ? { state: "error", ...base, reason: "oauth-refused" }
+      : { state: "ready", ...base };
+  }
+
+  /** Resolves with the count, or 0 once `ms` has passed: a stuck Google must not hold Remove. */
+  function bounded(work: Promise<number>, ms: number): Promise<number> {
+    return new Promise((resolve) => {
+      const handle = timers.setTimeout(() => resolve(0), ms);
+      const done = (n: number): void => {
+        timers.clearTimeout(handle);
+        resolve(n);
+      };
+      work.then(done, () => done(0));
+    });
+  }
+
+  return {
+    info,
+    async save(input) {
+      const saved = await deps.store.save(input);
+      if (!saved.ok) return saved;
+      deps.remote.setFirebase(deps.store.account(), saved.summary);
+      deps.changed();
+      return { ok: true, info: await info() };
+    },
+    async test() {
+      if (deps.store.account() === undefined) return { ok: false, code: "not-set-up" };
+      if (!deps.remote.pushSettings().enabled) return { ok: false, code: "push-off" };
+      if (phones() === 0) return { ok: false, code: "no-phones" };
+      const sent = await deps.remote.sendFirebaseControl("test");
+      if (deps.lastAuthFailed()) return { ok: false, code: "oauth-refused" };
+      if (sent === 0) return { ok: false, code: "no-phones" };
+      return { ok: true, sent };
+    },
+    async remove() {
+      // The phones hear of it first: once the key is gone nothing can reach them.
+      await bounded(deps.remote.sendFirebaseControl("unregister"), FIREBASE_REMOVE_WAIT_MS);
+      await deps.store.remove();
+      await deps.remote.clearAllFcm();
+      deps.remote.setFirebase(undefined, undefined);
+      deps.changed();
+      return { ok: true, info: await info() };
+    },
   };
 }

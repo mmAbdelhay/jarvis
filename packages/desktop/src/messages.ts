@@ -8873,6 +8873,21 @@ export const MESSAGES = {
     language === "ar"
       ? "تعذّر تسجيل هذا الجهاز لتلقّي الإشعارات"
       : "This device could not be registered for notifications",
+
+  // phone-push: the two control notes a laptop sends through the user's own Firebase
+  // project, and the labels a ringing push carries (the phone shows them without Jarvis running).
+  pushTestTitle: (language: "ar" | "en"): string =>
+    language === "ar" ? "إشعارات جارفيس تعمل" : "Jarvis push works",
+  pushTestBody: (language: "ar" | "en"): string =>
+    language === "ar" ? "هذا اختبار من حاسوبك المحمول." : "This is a test from your laptop.",
+  pushOffTitle: (language: "ar" | "en"): string =>
+    language === "ar" ? "إشعارات الهاتف متوقفة" : "Phone push is off",
+  pushOffBody: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "أزال حاسوبك المحمول إعداد Firebase. يُشعرك جارفيس عندما يكون متصلاً."
+      : "Your laptop removed its Firebase setup. Jarvis notifies while it is connected.",
+  callAccept: (language: "ar" | "en"): string => (language === "ar" ? "قبول" : "Accept"),
+  callDecline: (language: "ar" | "en"): string => (language === "ar" ? "رفض" : "Decline"),
 };
 
 export type MessageKey = keyof typeof MESSAGES;

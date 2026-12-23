@@ -125,11 +125,14 @@ import type { ActivityEntry, ActivityFilter } from "./core/collab-activity.js";
 import type { PrManualState } from "@jarvis/core";
 import type { GifSearchResult } from "./core/giphy.js";
 import type { CollabAlert } from "./core/collab-alerts.js";
+import type { FirebaseErrorCode, FirebaseInfo } from "./core/push-firebase.js";
 import type { BindChoice, OwnerStatus, RemoteStatus, SetOwnerPasswordResult } from "@jarvis/remote";
 import type {
   AttachUploadResult,
   ClaudeAnswerResult,
   ClaudeView,
+  FcmRegistration,
+  PushFirebaseOffer,
   PushRegisterResult,
   PushRegistration,
   TailnetPeers,
@@ -1685,6 +1688,8 @@ export type RendererApi = {
   onChatTyping(cb: (update: ChatTyping) => void): void;
   onCollabAlert(cb: (alert: CollabAlert) => void): void;
   onCollabActivity(cb: (update: { unread: number; extra: number }) => void): void;
+  /** The Firebase setup changed (Save, Remove, or Google refusing the key): ask firebaseInfo again. */
+  onPushFirebaseChanged(cb: () => void): void;
   onChatOpen(cb: (target: { conv?: string; login?: string; thread?: string }) => void): void;
   onTrayOpen(cb: (a: { target: TrayTarget }) => void): void;
   onCallNotificationAction(cb: (a: { call: string; action: "accept" | "decline" }) => void): void;
@@ -1696,6 +1701,20 @@ export type RendererApi = {
   registerPush(registration: PushRegistration): Promise<PushRegisterResult>;
   /** Clears this device's own registration; ignored either way. */
   unregisterPush(): Promise<void>;
+  /** A phone asks how to push: the client options of the laptop's Firebase project, or none.
+   *  Remote-legal; never the service account. */
+  pushFirebase(): Promise<PushFirebaseOffer>;
+  /** Registers this device's Firebase token and push key — remote-legal, acting only on the
+   *  calling device, like registerPush. */
+  registerFcm(registration: FcmRegistration): Promise<PushRegisterResult>;
+  /** Settings → Phone push (desktop-only): the Firebase project's state, never the key. */
+  firebaseInfo(): Promise<FirebaseInfo>;
+  firebaseSave(input: {
+    appConfig: string;
+    serviceAccount: string;
+  }): Promise<{ ok: true; info: FirebaseInfo } | { ok: false; code: FirebaseErrorCode }>;
+  firebaseTest(): Promise<{ ok: true; sent: number } | { ok: false; code: FirebaseErrorCode }>;
+  firebaseRemove(): Promise<{ ok: true; info: FirebaseInfo }>;
   /** Finds Tailscale, reads this machine's own MagicDNS name, and runs
    *  `tailscale cert` for it (tailscale-cert.ts) — then writes
    *  `remote.tls.certPath`/`keyPath` and turns `remote.sidecarProxy` on,

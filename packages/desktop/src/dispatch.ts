@@ -78,11 +78,14 @@ import {
   type AttachUploadResult,
   type ClaudeAnswerResult,
   type ClaudeView,
+  type FcmRegistration,
   GITHUB_LOGIN_PATTERN,
   isFileId,
   isPrKey,
   isSubscriptionKey,
+  parseFcmRegistration,
   parsePushRegistration,
+  type PushFirebaseOffer,
   type PushRegisterResult,
   type PushRegistration,
   type TerminalPaneInfo,
@@ -135,6 +138,7 @@ import type { Notifier } from "./notify.js";
 import { historyPage, parseHistoryPageRequest } from "./history-page.js";
 import { remoteWebUrl } from "./remote-web.js";
 import type { SettingsWriteResult } from "./settings-io.js";
+import type { PushFirebaseSettings } from "./core/push-firebase.js";
 import { createTailnetSwitch, type TailnetSwitchControls } from "./tailnet-switch.js";
 import type { TailscaleCertResult } from "./tailscale-cert.js";
 import { createTerminalFitOverrides, type TerminalFitOverrides } from "./terminal-fit-overrides.js";
@@ -217,6 +221,10 @@ export type RemoteControls = {
   /** Clears this device's own registration; ignored either way (unregister
    *  is not a thing a phone can fail at from where it stands). */
   unregisterPush(deviceId: string): Promise<void>;
+  /** phone-push: a phone's own Firebase registration, and what it is told about the laptop's
+   *  Firebase project (the client options only). */
+  registerFcm(deviceId: string, registration: FcmRegistration): Promise<PushRegisterResult>;
+  pushFirebaseOffer(): PushFirebaseOffer;
 };
 
 /** Task 4: how a remote origin's `editor:open`/`database:open`/
@@ -485,6 +493,8 @@ export type DispatchDeps = {
   // notify.ts's own commandFinished — terminal:commandFinished's only
   // consumer. Narrowed to the one method this channel needs.
   notifier: Pick<Notifier, "commandFinished">;
+  /** Settings → Phone push: the user's Firebase project (desktop-only channels). */
+  pushFirebase: PushFirebaseSettings;
   // tailscale-cert.ts's obtainCertificate, bound to main.ts's real
   // exec/fs/homedir/platform — the one call remote:tailscaleCert needs
   // before it writes anything.
@@ -2889,6 +2899,51 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "remote:unregisterPush": (_args, origin) => {
       if (origin.kind !== "remote") return undefined;
       return deps.remote.unregisterPush(origin.deviceId);
+    },
+    // phone-push: a phone asks how to push. Remote only; the answer is the client options of
+    // the laptop's Firebase project (or none) — the service account never leaves the laptop.
+    "remote:pushFirebase": (_args, origin) => {
+      if (origin.kind !== "remote") return { kind: "none" as const };
+      return deps.remote.pushFirebaseOffer();
+    },
+    // The phone's own Firebase token and push key. Same rules as registerPush: the
+    // authenticated origin's deviceId alone, and every field checked against the wire
+    // patterns first (a bad value would make the devices file unparseable on the next load).
+    "remote:registerFcm": ([registration], origin) => {
+      if (origin.kind !== "remote") {
+        return {
+          registered: false as const,
+          text: MESSAGES.invalidArgument(deps.language),
+          language: deps.language,
+        };
+      }
+      const parsed = parseFcmRegistration(registration);
+      if (parsed === undefined) {
+        return {
+          registered: false as const,
+          text: MESSAGES.pushRegisterInvalid(deps.language),
+          language: deps.language,
+        };
+      }
+      return deps.remote.registerFcm(origin.deviceId, parsed);
+    },
+    // Desktop-only (remote-policy.ts), refused again here: they read or change the
+    // service-account key's home, which no phone may touch.
+    "remote:firebaseInfo": (_args, origin) => {
+      if (origin.kind === "remote") return undefined;
+      return deps.pushFirebase.info();
+    },
+    "remote:firebaseSave": ([input], origin) => {
+      if (origin.kind === "remote") return undefined;
+      return deps.pushFirebase.save(input);
+    },
+    "remote:firebaseTest": (_args, origin) => {
+      if (origin.kind === "remote") return undefined;
+      return deps.pushFirebase.test();
+    },
+    "remote:firebaseRemove": (_args, origin) => {
+      if (origin.kind === "remote") return undefined;
+      return deps.pushFirebase.remove();
     },
     // Desktop-only (remote-policy.ts); refused again here, belt and braces.
     // Carries no command text — only the duration and exit status the

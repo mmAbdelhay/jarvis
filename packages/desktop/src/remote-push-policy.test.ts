@@ -330,3 +330,10 @@ describe("remotePushPayload", () => {
     });
   });
 });
+
+describe("phone-push: remote:pushFirebaseChanged", () => {
+  it("is a reliable push with a null payload", () => {
+    expect(REMOTE_PUSH_POLICY["remote:pushFirebaseChanged"]).toEqual({ kind: "reliable" });
+    expect(remotePushPayload("remote:pushFirebaseChanged", null)).toBeNull();
+  });
+});

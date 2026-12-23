@@ -68,6 +68,7 @@ describe("the channel table", () => {
       "popout:focusPane",
       "popout:handover",
       "providers:update",
+      "remote:pushFirebaseChanged",
       "remote:update",
       "reviews:changed",
       "rooms:update",

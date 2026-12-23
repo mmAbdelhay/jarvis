@@ -23,24 +23,38 @@
 // and removed the moment it is not — including on `stop()`, the M1
 // carry-over that keeps a restart from ever double-sending a push.
 import {
+  createFcmSender,
   createPushSender,
+  createRs256Signer,
+  FCM_SEND_HOST,
+  sealPush,
   type AuthenticatedDevice,
   type Bridge,
   type BridgeConfig,
   type BridgeDeps,
   type ExpoPushMessage,
+  type FcmCredentials,
+  type FcmSender,
   type FetchLike,
   type OwnerStatus,
   type PairingResult,
+  type PushEnvelope,
   type PushSender,
   type RemoteStatus,
   type RequestHandler,
   type SetOwnerPasswordResult,
 } from "@jarvis/remote";
-import type { PushRegisterResult, PushRegistration } from "@jarvis/wire";
+import type {
+  FcmKind,
+  FcmRegistration,
+  PushFirebaseOffer,
+  PushRegisterResult,
+  PushRegistration,
+} from "@jarvis/wire";
 import type { Broadcaster } from "./broadcast.js";
 import { effectiveWebPort, type RemoteConfig } from "./config.js";
 import type { DispatchTable, Handler, RemoteControls, SidecarPublisher } from "./dispatch.js";
+import type { FirebaseSummary, ServiceAccount } from "./core/push-firebase.js";
 import { MESSAGES } from "./messages.js";
 import type { PushTarget } from "./notify.js";
 import { blobLimitOf, type BlobTable } from "./remote-blob.js";
@@ -181,6 +195,44 @@ export type RemoteAccessDeps = {
   fetch: FetchLike;
 };
 
+/** What a send adds beyond the Expo message: only Firebase phones ever see it. */
+export type PushExtras = { kind?: FcmKind; call?: { id: string; video: boolean } };
+
+/** The kind a Firebase push is sealed as — decides the phone's channel and foreground skipping. */
+export function fcmKindOf(data: Record<string, string>, extras?: PushExtras): FcmKind {
+  if (extras?.kind !== undefined) return extras.kind;
+  if (data["kind"] === "chat") return "message";
+  // Only a real ring rings; the "your call is on your laptop" note is an ordinary push.
+  if (data["kind"] === "call" && extras?.call !== undefined) return "call";
+  return "other";
+}
+
+/** The notification the phone shows after it opens the sealed payload. */
+export function envelopeOf(
+  message: ExpoPushMessage,
+  kind: FcmKind,
+  language: "ar" | "en",
+  extras?: PushExtras,
+): PushEnvelope {
+  const call = extras?.call;
+  return {
+    t: message.title,
+    b: message.body,
+    id: message.data["conv"] ?? call?.id ?? `jarvis-${kind}`,
+    d: message.data,
+    ...(call === undefined
+      ? {}
+      : {
+          c: {
+            id: call.id,
+            video: call.video,
+            accept: MESSAGES.callAccept(language),
+            decline: MESSAGES.callDecline(language),
+          },
+        }),
+  };
+}
+
 export type RemoteAccess = RemoteControls & {
   start(config: RemoteConfig): Promise<void>;
   apply(config: RemoteConfig): Promise<void>;
@@ -207,9 +259,24 @@ export type RemoteAccess = RemoteControls & {
   /** "Who is watching" a channel/key right now — empty before the bridge
    *  exists. */
   watchingDevices(channel: string, key?: string): ReadonlySet<string>;
-  /** Enqueues `messages` on the Expo sender, or drops them (with a log
-   *  line) when push is off or no sender exists yet. */
-  sendPush(messages: ExpoPushMessage[]): void;
+  /** Routes each message by its target's service: Expo's sender, or the user's own Firebase
+   *  project (sealed, with `extras`). Drops them (with a log line) when push is off or no
+   *  sender exists yet. */
+  sendPush(messages: ExpoPushMessage[], extras?: PushExtras): void;
+  /** The phone's own Firebase registration (push.ts's laptopEnabled, per the Expo one). */
+  registerFcm(deviceId: string, registration: FcmRegistration): Promise<PushRegisterResult>;
+  /** What a phone asking "how do I push?" is told: the client options, never the account. */
+  pushFirebaseOffer(): PushFirebaseOffer;
+  /** The Firebase setup changed (Save, Remove, startup): drops the sender's queue and its
+   *  cached access token, and forgets an earlier OAuth refusal. */
+  setFirebase(account: ServiceAccount | undefined, summary: FirebaseSummary | undefined): void;
+  /** A visible note (a test, or "push is off") to every Firebase phone, whatever the push
+   *  switch says. Resolves once the sender has finished; answers how many it queued. */
+  sendFirebaseControl(kind: "test" | "unregister"): Promise<number>;
+  /** Forgets every phone's Firebase registration (the project was removed). */
+  clearAllFcm(): Promise<number>;
+  /** Whether Google last refused the account's credentials. */
+  fcmAuthFailed(): boolean;
   /** M12 Task 3: records a queued push in the audit log — a no-op before
    *  the bridge exists (nothing was queued if there is nowhere to queue
    *  it). */
@@ -258,6 +325,12 @@ export function createRemoteAccess(deps: RemoteAccessDeps): RemoteAccess {
   // Built once, inside ensureBridge()'s own `.then` — a sender has nothing
   // to send until a bridge (and so a device store) exists.
   let sender: PushSender | undefined;
+  let fcmSender: FcmSender | undefined;
+  // The user's Firebase project: the account (with the private key) lives only here, in the
+  // closure the sender reads, and the summary is the client half a phone is offered.
+  let firebase: { account: ServiceAccount; summary: FirebaseSummary } | undefined;
+  let signer: { key: string; sign: FcmCredentials["sign"] } | undefined;
+  let authFailed = false;
 
   // Resolves once start() has both obtained the bridge and applied its own
   // config to it. apply() awaits this before doing anything else, so it
@@ -286,6 +359,33 @@ export function createRemoteAccess(deps: RemoteAccessDeps): RemoteAccess {
       removeSink();
       removeSink = undefined;
     }
+  }
+
+  /** Never throws: an unusable key means no credentials, and so nothing is sent. */
+  function fcmCredentials(): FcmCredentials | undefined {
+    if (firebase === undefined) return undefined;
+    const { account } = firebase;
+    try {
+      if (signer?.key !== account.privateKey) {
+        signer = { key: account.privateKey, sign: createRs256Signer(account.privateKey) };
+      }
+      return {
+        projectId: account.projectId,
+        clientEmail: account.clientEmail,
+        keyId: account.keyId,
+        sign: signer.sign,
+      };
+    } catch {
+      deps.io.log("fcm: the private key could not be read");
+      return undefined;
+    }
+  }
+
+  function setAuthFailed(value: boolean): void {
+    if (authFailed === value) return;
+    authFailed = value;
+    // Settings re-reads its status; a phone has no use for it.
+    deps.broadcast.local("remote:pushFirebaseChanged", null);
   }
 
   function ensureBridge(): Promise<Bridge> {
@@ -341,6 +441,27 @@ export function createRemoteAccess(deps: RemoteAccessDeps): RemoteAccess {
               }
               void created.clearPushToken(target.deviceId, "not-registered");
             },
+          });
+          fcmSender = createFcmSender({
+            // A 200 from FCM proves the credentials work again; nothing else is read from it.
+            fetch: async (url, init) => {
+              const response = await deps.fetch(url, init);
+              if (response.status === 200 && url.startsWith(FCM_SEND_HOST)) setAuthFailed(false);
+              return response;
+            },
+            now: deps.io.now,
+            timers: deps.io.timers,
+            log: deps.io.log,
+            credentials: fcmCredentials,
+            onDead: (token) => {
+              const target = created.fcmTargets().find((candidate) => candidate.token === token);
+              if (target === undefined) {
+                deps.io.log("fcm: onDead for an already-cleared token");
+                return;
+              }
+              void created.clearFcmToken(target.deviceId, "not-registered");
+            },
+            onAuthFailed: () => setAuthFailed(true),
           });
           return created;
         });
@@ -482,14 +603,117 @@ export function createRemoteAccess(deps: RemoteAccessDeps): RemoteAccess {
     },
     publishSidecar,
     pushSettings: () => currentPush,
-    pushTargets: () => bridge?.pushTargets() ?? [],
+    pushTargets: () => {
+      if (bridge === undefined) return [];
+      return [
+        ...bridge.pushTargets().map((target) => ({ ...target, service: "expo" as const })),
+        // The push key stays in the bridge: sendPush looks it up by token, and nothing
+        // that lists targets (Settings, the notifier) ever sees it.
+        ...bridge.fcmTargets().map((target) => ({
+          deviceId: target.deviceId,
+          token: target.token,
+          platform: "android" as const,
+          language: target.language,
+          service: "fcm" as const,
+        })),
+      ];
+    },
     watchingDevices: (channel, key) => bridge?.watchingDevices(channel, key) ?? new Set(),
-    sendPush(messages: ExpoPushMessage[]): void {
-      if (!currentPush.enabled || sender === undefined) {
+    sendPush(messages: ExpoPushMessage[], extras?: PushExtras): void {
+      if (!currentPush.enabled || (sender === undefined && fcmSender === undefined)) {
         deps.io.log(`push: dropped n=${messages.length} (disabled or not listening)`);
         return;
       }
-      for (const message of messages) sender.enqueue(message);
+      const fcmByToken = new Map(
+        (bridge?.fcmTargets() ?? []).map((target) => [target.token, target] as const),
+      );
+      for (const message of messages) {
+        const target = fcmByToken.get(message.to);
+        if (target === undefined) {
+          // Today's Expo path: no call-end push exists there, and `extras` never reaches it.
+          if (extras?.kind !== "call-end") sender?.enqueue(message);
+          continue;
+        }
+        if (fcmSender === undefined || firebase === undefined) {
+          deps.io.log("push: dropped n=1 (no Firebase project)");
+          continue;
+        }
+        const kind = fcmKindOf(message.data, extras);
+        try {
+          fcmSender.enqueue({
+            token: target.token,
+            data: sealPush(
+              target.pushKey,
+              kind,
+              envelopeOf(message, kind, target.language, extras),
+            ),
+            priority: kind === "call-end" ? "NORMAL" : "HIGH",
+          });
+        } catch {
+          // A bad stored key: the error text could name nothing secret, but is not worth keeping.
+          deps.io.log("push: dropped n=1 (could not seal)");
+        }
+      }
+    },
+    setFirebase(account, summary): void {
+      firebase =
+        account !== undefined && summary !== undefined && account.projectId === summary.projectId
+          ? { account, summary }
+          : undefined;
+      signer = undefined;
+      fcmSender?.reset();
+      setAuthFailed(false);
+    },
+    fcmAuthFailed: () => authFailed,
+    pushFirebaseOffer(): PushFirebaseOffer {
+      if (firebase === undefined) return { kind: "none" };
+      const { projectId, senderId, appId, apiKey } = firebase.summary;
+      return { kind: "firebase", options: { projectId, senderId, appId, apiKey } };
+    },
+    async registerFcm(
+      deviceId: string,
+      registration: FcmRegistration,
+    ): Promise<PushRegisterResult> {
+      const refused = {
+        registered: false as const,
+        text: MESSAGES.pushRegisterInvalid(deps.language),
+        language: deps.language,
+      };
+      if (
+        bridge === undefined ||
+        firebase === undefined ||
+        registration.projectId !== firebase.summary.projectId
+      ) {
+        return refused;
+      }
+      const result = await bridge.setFcmToken(deviceId, registration);
+      return result === "ok" ? { registered: true, laptopEnabled: currentPush.enabled } : refused;
+    },
+    async sendFirebaseControl(kind: "test" | "unregister"): Promise<number> {
+      if (bridge === undefined || fcmSender === undefined || firebase === undefined) return 0;
+      let queued = 0;
+      for (const target of bridge.fcmTargets()) {
+        const language = target.language;
+        const note =
+          kind === "test"
+            ? { t: MESSAGES.pushTestTitle(language), b: MESSAGES.pushTestBody(language) }
+            : { t: MESSAGES.pushOffTitle(language), b: MESSAGES.pushOffBody(language) };
+        try {
+          const outcome = fcmSender.enqueue({
+            token: target.token,
+            data: sealPush(target.pushKey, kind, { ...note, id: `jarvis-${kind}`, d: {} }),
+            priority: "HIGH",
+          });
+          if (outcome === "queued") queued += 1;
+        } catch {
+          deps.io.log("push: dropped n=1 (could not seal)");
+        }
+      }
+      if (queued > 0) await fcmSender.flush();
+      return queued;
+    },
+    async clearAllFcm(): Promise<number> {
+      return bridge === undefined ? 0 : bridge.clearAllFcm("removed");
     },
     recordPushQueued(deviceId: string, pushKind: string): void {
       bridge?.recordPushQueued(deviceId, pushKind);
@@ -516,6 +740,7 @@ export function createRemoteAccess(deps: RemoteAccessDeps): RemoteAccess {
     async unregisterPush(deviceId: string): Promise<void> {
       if (bridge === undefined) return;
       await bridge.clearPushToken(deviceId, "unregistered");
+      await bridge.clearFcmToken(deviceId, "unregistered");
     },
     async setTailnetBlock(reason): Promise<boolean> {
       await started;
@@ -561,6 +786,7 @@ export function createRemoteAccess(deps: RemoteAccessDeps): RemoteAccess {
       // outlive stop() (rule: "sender.stop() observable as no fetch after
       // a queued message").
       sender?.stop();
+      fcmSender?.stop();
       if (bridge !== undefined) await bridge.stop();
       // Idempotent, and a belt-and-braces removal even though a listener
       // shutdown already drives `onStatus` with `listening: undefined`

@@ -31,12 +31,14 @@ const d1: PushTarget = {
   token: "ExponentPushToken[d1tokenaaaaaaaa]",
   platform: "ios",
   language: "en",
+  service: "expo",
 };
 const d2: PushTarget = {
   deviceId: "d2",
   token: "ExponentPushToken[d2tokenaaaaaaaa]",
   platform: "android",
   language: "ar",
+  service: "expo",
 };
 
 function makeContext(overrides: Partial<NotifyContext> = {}): NotifyContext {

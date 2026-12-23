@@ -1376,7 +1376,7 @@ function parseRemotePush(rawPush: unknown): RemoteConfig["push"] {
 
 const FIREBASE_CLIENT_EMAIL_PATTERN = /^[^@\s]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$/;
 
-function parseRemotePushFirebase(
+export function parseRemotePushFirebase(
   raw: unknown,
 ): NonNullable<RemoteConfig["push"]["firebase"]> | undefined {
   if (raw === undefined || raw === null) return undefined;

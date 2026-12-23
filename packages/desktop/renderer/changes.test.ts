@@ -475,6 +475,13 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     onChat: vi.fn(),
     registerPush: vi.fn(async () => ({ registered: true as const, laptopEnabled: false })),
     unregisterPush: vi.fn(async () => {}),
+    pushFirebase: vi.fn(async () => ({ kind: "none" as const })),
+    registerFcm: vi.fn(async () => ({ registered: true as const, laptopEnabled: false })),
+    firebaseInfo: vi.fn(async () => ({ state: "off" as const })),
+    firebaseSave: vi.fn(async () => ({ ok: true as const, info: { state: "off" as const } })),
+    firebaseTest: vi.fn(async () => ({ ok: true as const, sent: 0 })),
+    firebaseRemove: vi.fn(async () => ({ ok: true as const, info: { state: "off" as const } })),
+    onPushFirebaseChanged: vi.fn(),
     reportCommandFinished: vi.fn(async () => {}),
     openWebClient: vi.fn(async () => false),
     tailscaleCert: vi.fn(async () => ({

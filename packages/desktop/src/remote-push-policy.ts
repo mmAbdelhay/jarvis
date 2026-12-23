@@ -169,6 +169,8 @@ export const REMOTE_PUSH_POLICY: {
   "chat:update": { kind: "reliable" },
   // C3: the Activity log changed (its unread count); the newest count is all that matters.
   "collab:activityUpdate": { kind: "latest" },
+  // phone-push: the laptop's Firebase setup changed; the phone asks remote:pushFirebase again.
+  "remote:pushFirebaseChanged": { kind: "reliable" },
   // Beta 2: "@x is typing" in a conversation; a repeat every few seconds, so only the newest
   // matters (the phone's chat shows "typing…" for a few seconds after the last one).
   "chat:typingUpdate": { kind: "latest" },
