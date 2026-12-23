@@ -8637,18 +8637,30 @@ export const MESSAGES = {
           ? `${prLabel} فيه تعارضات تمنع الدمج.`
           : `${prLabel} has merge conflicts.`;
       case "review-stale":
+        if (pr === undefined && count !== undefined && count > 1) {
+          return language === "ar"
+            ? `${count} طلبات مراجعة تنتظر منذ أكثر من يومين.`
+            : `${count} review requests are waiting over 2 days.`;
+        }
         return language === "ar"
           ? `طلب مراجعة على ${prLabel} ينتظر منذ مدة.`
           : `A review request on ${prLabel} has been waiting a while.`;
       case "review-digest": {
         const n = count ?? 0;
-        return language === "ar"
-          ? pr === undefined
-            ? `${n} تحديثات مراجعة.`
-            : `${n} تحديثات مراجعة على ${prLabel}.`
-          : pr === undefined
-            ? `${n} review updates.`
-            : `${n} review updates on ${prLabel}.`;
+        const updates =
+          language === "ar"
+            ? n === 1
+              ? "تحديث مراجعة واحد"
+              : n === 2
+                ? "تحديثان للمراجعة"
+                : n >= 3 && n <= 10
+                  ? `${n} تحديثات مراجعة`
+                  : `${n} تحديثًا للمراجعة`
+            : n === 1
+              ? "1 review update"
+              : `${n} review updates`;
+        if (pr === undefined) return `${updates}.`;
+        return language === "ar" ? `${updates} على ${prLabel}.` : `${updates} on ${prLabel}.`;
       }
       case "device-joined":
         return language === "ar"

@@ -886,3 +886,19 @@ describe("review push kinds", () => {
     expect(without.data).toEqual({ kind: "review-digest", device: d1.deviceId });
   });
 });
+
+describe("digest and stale wording", () => {
+  it("uses singular and plural forms", () => {
+    expect(MESSAGES.pushBody("review-digest", undefined, "en", undefined, { number: 18 }, 1)).toBe(
+      "1 review update on #18.",
+    );
+    expect(MESSAGES.pushBody("review-digest", undefined, "ar", undefined, undefined, 2)).toBe(
+      "تحديثان للمراجعة.",
+    );
+  });
+  it("a stale notice with a count and no PR says how many are waiting", () => {
+    expect(MESSAGES.pushBody("review-stale", undefined, "en", undefined, undefined, 4)).toBe(
+      "4 review requests are waiting over 2 days.",
+    );
+  });
+});

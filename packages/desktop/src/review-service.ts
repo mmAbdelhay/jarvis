@@ -25,6 +25,7 @@ import {
   reviewInstruction,
   REVIEW_INSTRUCTION_TTL_MS,
   REVIEW_PRUNE_EVERY_MS,
+  carrySignals,
   createReviewNotifyGate,
   reviewTransitions,
   type ReviewNotice,
@@ -769,7 +770,7 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         for (const pr of [...kept, ...event.prs])
           next.set(lower(makePrKey(pr.repo, pr.number)), pr);
         prs = next;
-        detectTransitions(event.prs, erroredRepos);
+        detectTransitions(event.prs, skipRepos);
         // A PR gone from a listing that worked takes its waiting instructions
         // with it; a repo that failed this tick keeps them.
         for (const item of [...pending.values()]) {
@@ -818,40 +819,58 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
     "review-conflict": "conflicts",
   } as const;
 
-  /** On each listing: what changed on my PRs since the last one, and requests gone stale. */
-  function detectTransitions(listed: readonly PullRequest[], erroredRepos: ReadonlySet<string>) {
+  /** Whether each PR was a stale request at the last listing (memory only: a restart is a
+   *  first sighting, so an already-stale PR is never announced). */
+  let lastStale = new Map<string, boolean>();
+  /** When each PR last raised a stale notice: at most one per 24 h. */
+  const staleNoticeAt = new Map<string, number>();
+
+  /** On each listing: what changed on my PRs since the last one, and requests that just went
+   *  stale. `skipRepos` (failed, unlisted or not yet polled) keep what they last said. */
+  function detectTransitions(listed: readonly PullRequest[], skipRepos: ReadonlySet<string>) {
     const cfg = deps.config();
     const at = deps.now();
     const nextSignals = new Map<string, PrSignals>();
+    const nextStale = new Map<string, boolean>();
+    const repoOfKey = (key: string): string => lower(key.slice(0, key.lastIndexOf("#")));
     for (const [key, signals] of lastSignals) {
-      // A repo that failed this tick keeps what it last said.
-      if (erroredRepos.has(lower(key.slice(0, key.lastIndexOf("#")))))
-        nextSignals.set(key, signals);
+      if (skipRepos.has(repoOfKey(key))) nextSignals.set(key, signals);
     }
+    for (const [key, stale] of lastStale) {
+      if (skipRepos.has(repoOfKey(key))) nextStale.set(key, stale);
+    }
+    const newlyStale: PrKey[] = [];
     for (const pr of listed) {
-      if (erroredRepos.has(lower(pr.repo))) continue;
+      if (skipRepos.has(lower(pr.repo))) continue;
       const prKey = makePrKey(pr.repo, pr.number);
       const key = lower(prKey);
-      const signals: PrSignals = {
+      const signals = carrySignals(lastSignals.get(key), {
         role: pr.role,
         ...(pr.checks !== undefined ? { checks: pr.checks } : {}),
         ...(pr.reviewDecision !== undefined ? { reviewDecision: pr.reviewDecision } : {}),
         ...(pr.mergeable !== undefined ? { mergeable: pr.mergeable } : {}),
-      };
+      });
       for (const kind of reviewTransitions(lastSignals.get(key), signals)) {
         if (cfg.notify[NOTIFY_SWITCH[kind]]) notify({ kind, pr: prKey });
       }
       nextSignals.set(key, signals);
-      if (cfg.notify.stale && isStaleRequest(pr, at)) {
-        const marker = `stale|${prKey}|${Math.floor(at / 86_400_000)}`;
-        void exclusive(async () => {
-          if (await deps.store.wasNotified(marker)) return;
-          await deps.store.markNotified(marker);
-          notify({ kind: "review-stale", pr: prKey });
-        });
+      const stale = isStaleRequest(pr, at);
+      nextStale.set(key, stale);
+      if (stale && lastStale.get(key) === false) {
+        const last = staleNoticeAt.get(key);
+        if (last === undefined || at - last >= 86_400_000) {
+          staleNoticeAt.set(key, at);
+          newlyStale.push(prKey);
+        }
       }
     }
     lastSignals = nextSignals;
+    lastStale = nextStale;
+    for (const key of staleNoticeAt.keys()) if (!nextStale.has(key)) staleNoticeAt.delete(key);
+    if (!cfg.notify.stale || newlyStale.length === 0) return;
+    const [only] = newlyStale;
+    if (newlyStale.length === 1 && only !== undefined) notify({ kind: "review-stale", pr: only });
+    else notify({ kind: "review-stale", count: newlyStale.length });
   }
 
   async function markSeenAndPrune(

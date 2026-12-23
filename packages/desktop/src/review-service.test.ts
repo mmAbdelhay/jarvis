@@ -1669,24 +1669,60 @@ describe("review service smarter notifications", () => {
     expect(h.notifies).toEqual([]);
   });
 
-  it("a stale review request notifies once per day, and not again after a restart", async () => {
-    const day = 86_400_000;
-    const h = harness({ start: 100 * day });
-    const stale: PullRequest = {
-      ...PR,
-      role: "review-requested",
-      createdAt: 100 * day - 5 * day,
-      updatedAt: 100 * day - 5 * day,
-    };
-    h.emit({ kind: "prs", prs: [stale] });
-    h.emit({ kind: "prs", prs: [stale] });
+  const DAY = 86_400_000;
+  const staleReq = (number: number, at: number): PullRequest => ({
+    ...PR,
+    number,
+    role: "review-requested",
+    createdAt: at - 5 * DAY,
+    updatedAt: at - 5 * DAY,
+  });
+  const freshReq = (number: number, at: number): PullRequest => ({
+    ...staleReq(number, at),
+    updatedAt: at - 1_000,
+  });
+
+  it("PRs already stale when first seen give no notice", async () => {
+    const h = harness({ start: 100 * DAY });
+    h.emit({ kind: "prs", prs: [staleReq(1, h.now), staleReq(2, h.now)] });
+    h.emit({ kind: "prs", prs: [staleReq(1, h.now), staleReq(2, h.now)] });
     await h.service.whenIdle();
-    expect(h.notifies.filter((n) => n.kind === "review-stale")).toEqual([
-      { kind: "review-stale", pr: PR_KEY },
-    ]);
-    const h2 = restart(h);
-    h2.emit({ kind: "prs", prs: [stale] });
-    await h2.service.whenIdle();
-    expect(h2.notifies.filter((n) => n.kind === "review-stale")).toEqual([]);
+    expect(h.notifies).toEqual([]);
+  });
+
+  it("a PR that goes stale notifies once; several in one listing collapse into one notice", async () => {
+    const h = harness({ start: 100 * DAY });
+    const old = (n: number): PullRequest => ({ ...freshReq(n, h.now), updatedAt: h.now - 3 * DAY });
+    h.emit({ kind: "prs", prs: [freshReq(1, h.now), freshReq(2, h.now), freshReq(3, h.now)] });
+    h.emit({ kind: "prs", prs: [old(1), freshReq(2, h.now), freshReq(3, h.now)] });
+    await h.service.whenIdle();
+    expect(h.notifies).toEqual([{ kind: "review-stale", pr: "Acme/App#1" }]);
+    h.notifies.length = 0;
+    h.emit({ kind: "prs", prs: [old(1), old(2), old(3)] });
+    await h.service.whenIdle();
+    expect(h.notifies).toEqual([{ kind: "review-stale", count: 2 }]);
+  });
+
+  it("an already-conflicting PR does not re-notify across an UNKNOWN recompute", async () => {
+    const h = harness();
+    h.emit({ kind: "prs", prs: [{ ...PR, mergeable: "MERGEABLE" }] });
+    h.emit({ kind: "prs", prs: [{ ...PR, mergeable: "CONFLICTING" }] });
+    await h.advance(121_000);
+    h.emit({ kind: "prs", prs: [{ ...PR, mergeable: "UNKNOWN" }] });
+    h.emit({ kind: "prs", prs: [{ ...PR, mergeable: "CONFLICTING" }] });
+    await h.service.whenIdle();
+    expect(h.notifies).toEqual([{ kind: "review-conflict", pr: PR_KEY }]);
+  });
+
+  it("approval notifies, and quiet hours from the config hold it for a digest", async () => {
+    const h = harness();
+    h.emit({ kind: "prs", prs: [PR] });
+    h.emit({ kind: "prs", prs: [{ ...PR, reviewDecision: "APPROVED" }] });
+    expect(h.notifies).toEqual([{ kind: "review-approved", pr: PR_KEY }]);
+    const q = harness();
+    q.config.quietHours = { from: "00:00", to: "23:59" };
+    q.emit({ kind: "prs", prs: [PR] });
+    q.emit({ kind: "prs", prs: [{ ...PR, mergeable: "CONFLICTING" }] });
+    expect(q.notifies).toEqual([]);
   });
 });

@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   createReviewNotifyGate,
+  carrySignals,
   inQuietHours,
   REVIEW_NOTIFY_GROUP_MS,
   reviewTransitions,
+  type PrSignals,
   type ReviewNotice,
 } from "./notify-gate.js";
 
@@ -148,5 +150,43 @@ describe("review notify gate", () => {
     gate.dispose();
     t.advance(REVIEW_NOTIFY_GROUP_MS);
     expect(out).toHaveLength(1);
+  });
+
+  it("UNKNOWN and missing values carry the last known one, so a recompute never re-fires", () => {
+    const conflicting: PrSignals = {
+      role: "mine",
+      mergeable: "CONFLICTING",
+      checks: "failure",
+      reviewDecision: "APPROVED",
+    };
+    const unknown: PrSignals = { role: "mine", mergeable: "UNKNOWN" };
+    const carried = carrySignals(conflicting, unknown);
+    expect(carried).toEqual(conflicting);
+    expect(reviewTransitions(conflicting, carried)).toEqual([]);
+    expect(reviewTransitions(carried, carrySignals(carried, { ...conflicting }))).toEqual([]);
+    // A known value replaces it.
+    expect(carrySignals(conflicting, { role: "mine", mergeable: "MERGEABLE" }).mergeable).toBe(
+      "MERGEABLE",
+    );
+  });
+
+  it("a group that closes during quiet hours folds into the quiet digest", () => {
+    const out: ReviewNotice[] = [];
+    const t = fakeTimers(new Date(2026, 11, 23, 21, 59).getTime());
+    const gate = createReviewNotifyGate({
+      now: t.now,
+      schedule: t.schedule,
+      quietHours: () => ({ from: "22:00", to: "08:00" }),
+      emit: (n) => out.push(n),
+    });
+    gate.push({ kind: "review-comment", pr: "a/b#1" });
+    gate.push({ kind: "review-comment", pr: "a/b#1" });
+    t.advance(REVIEW_NOTIFY_GROUP_MS);
+    expect(out).toEqual([{ kind: "review-comment", pr: "a/b#1" }]);
+    t.setTo(new Date(2026, 11, 24, 8, 1).getTime());
+    expect(out).toEqual([
+      { kind: "review-comment", pr: "a/b#1" },
+      { kind: "review-digest", count: 1 },
+    ]);
   });
 });

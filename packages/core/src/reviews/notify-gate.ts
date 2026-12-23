@@ -43,6 +43,24 @@ export function reviewTransitions(
   return out;
 }
 
+/**
+ * `next` with every value GitHub did not give (missing, or a `mergeable` of UNKNOWN while it
+ * recomputes) replaced by the last known one, so a recompute never reads as a change.
+ */
+export function carrySignals(prev: PrSignals | undefined, next: PrSignals): PrSignals {
+  if (prev === undefined) return next;
+  const checks = next.checks ?? prev.checks;
+  const reviewDecision = next.reviewDecision ?? prev.reviewDecision;
+  const mergeable =
+    next.mergeable === undefined || next.mergeable === "UNKNOWN" ? prev.mergeable : next.mergeable;
+  return {
+    role: next.role,
+    ...(checks !== undefined ? { checks } : {}),
+    ...(reviewDecision !== undefined ? { reviewDecision } : {}),
+    ...(mergeable !== undefined ? { mergeable } : {}),
+  };
+}
+
 function minutesOf(hhmm: string): number {
   const [h, m] = hhmm.split(":");
   return Number(h) * 60 + Number(m);
@@ -124,8 +142,14 @@ export function createReviewNotifyGate(deps: {
       count: 0,
       cancel: deps.schedule(() => {
         groups.delete(pr);
-        if (!disposed && entry.count > 0)
-          deps.emit({ kind: "review-digest", pr, count: entry.count });
+        if (disposed || entry.count === 0) return;
+        // Quiet hours began while the group was open: its count joins the quiet digest.
+        if (quietNow()) {
+          held += entry.count;
+          armQuiet();
+          return;
+        }
+        deps.emit({ kind: "review-digest", pr, count: entry.count });
       }, REVIEW_NOTIFY_GROUP_MS),
     };
     groups.set(pr, entry);

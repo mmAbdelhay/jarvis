@@ -241,6 +241,8 @@ export function createReviewStore(
   filePath: string,
   now: () => number = Date.now,
   fs: ReviewStoreFs = realFs,
+  /** The caller reads process.platform at the edge (platform-convention.test.ts). */
+  platform: NodeJS.Platform = "linux",
 ): ReviewStore {
   let tail: Promise<unknown> = Promise.resolve();
   let cache: State | undefined;
@@ -302,7 +304,7 @@ export function createReviewStore(
     if (first && seen !== undefined) backfillSeen(state, now());
     if (!modeChecked) {
       modeChecked = true;
-      if (seen !== undefined && process.platform !== "win32" && (seen.mode & 0o077) !== 0) {
+      if (seen !== undefined && platform !== "win32" && (seen.mode & 0o077) !== 0) {
         // Best effort: a filesystem without modes must not take Reviews down.
         await fs.chmod(filePath, 0o600).catch(() => undefined);
       }
@@ -321,7 +323,7 @@ export function createReviewStore(
     try {
       await fs.writeFile(tempPath, JSON.stringify(toFile(draft), null, 2), {
         encoding: "utf8",
-        ...(process.platform === "win32" ? {} : { mode: 0o600 }),
+        ...(platform === "win32" ? {} : { mode: 0o600 }),
       });
       await fs.rename(tempPath, filePath);
     } catch (error) {

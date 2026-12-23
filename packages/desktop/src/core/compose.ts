@@ -1533,7 +1533,12 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // seconds of a hand-over to jarvisd, where WAL and the busy timeout cover
   // the two stores and the leaving core's shutdown stops its scheduler.
   const tracker = await openTrackerService({ platform, home: homedir() });
-  const reviewStore = createReviewStore(join(homedir(), ".config/jarvis/reviews.json"));
+  const reviewStore = createReviewStore(
+    join(homedir(), ".config/jarvis/reviews.json"),
+    Date.now,
+    undefined,
+    platform,
+  );
   const reviews = createReviewService({
     shells,
     screenText: (paneKey) => paneScreens.screenText(paneKey),
