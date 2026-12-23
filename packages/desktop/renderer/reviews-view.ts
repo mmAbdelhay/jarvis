@@ -39,6 +39,8 @@ export type ReviewsViewDeps = {
   panes(): Promise<ReviewsPane[]>;
   /** Shows a Terminal pane (Workspace route, its tab active). */
   openPane(paneKey: string): void;
+  /** Settings on its Reviews section; the Off card's button. */
+  openSettings?(): void;
   now?(): number;
 };
 
@@ -290,26 +292,41 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     const board = $("reviews-board");
     const listening = $("reviews-listening");
     const gh = status?.gh ?? null;
+    const off = status?.enabled === false;
     const ok = gh !== null && gh.kind === "ok";
-    setup.hidden = ok;
-    board.hidden = !ok;
-    if (gh !== null && gh.kind === "ok") {
-      setText(
-        listening,
-        status?.enabled === false
-          ? MESSAGES.reviewsOff(L)
-          : MESSAGES.reviewsListening(gh.login, hhmm(checkedAt ?? now()), L),
-      );
+    // Precedence: off (whatever gh says), then gh's own state. An unreachable gh keeps the last
+    // board when there is one: its data is the last good tick's.
+    const keepBoard = !off && gh !== null && gh.kind === "unreachable" && items.length > 0;
+    setup.hidden = ok && !off;
+    board.hidden = off || !(ok || keepBoard);
+    if (ok && !off) {
+      setText(listening, MESSAGES.reviewsListening(gh.login, hhmm(checkedAt ?? now()), L));
     } else {
       listening.textContent = "";
-      renderSetup(setup, gh);
+      if (off) renderOff(setup);
+      else renderSetup(setup, gh);
     }
     const errors = $("reviews-errors");
     errors.replaceChildren();
     const entries = Object.entries(status?.repoErrors ?? {});
-    errors.hidden = entries.length === 0;
+    const limitedUntil = status?.rateLimitedUntil ?? null;
+    errors.hidden = entries.length === 0 && limitedUntil === null;
+    if (limitedUntil !== null) {
+      errors.append(el("div", undefined, MESSAGES.reviewsRateLimited(hhmm(limitedUntil), L)));
+    }
     for (const [repo, message] of entries)
       errors.append(el("div", undefined, `${repo}: ${message}`));
+  }
+
+  function renderOff(setup: HTMLElement): void {
+    setup.replaceChildren();
+    const head = el("div", "reviews-setup-title");
+    head.append(dot("waiting"), el("span", undefined, MESSAGES.reviewsOffTitle(L)));
+    setup.append(head, el("div", "reviews-setup-hint", MESSAGES.reviewsOffHint(L)));
+    if (deps.openSettings !== undefined) {
+      const open = deps.openSettings;
+      setup.append(button(MESSAGES.reviewsOpenSettings(L), "reviews-btn", () => open()));
+    }
   }
 
   function renderSetup(setup: HTMLElement, gh: ReviewStatus["gh"]): void {
@@ -319,7 +336,12 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
         ? [MESSAGES.reviewsSetupChecking(L), ""]
         : gh.kind === "no-gh"
           ? [MESSAGES.reviewsSetupNoGh(L), MESSAGES.reviewsSetupNoGhHint(L)]
-          : [MESSAGES.reviewsSetupLoggedOut(L), MESSAGES.reviewsSetupLoggedOutHint(L)];
+          : gh.kind === "unreachable"
+            ? [
+                MESSAGES.reviewsSetupUnreachable(gh.reason, L),
+                MESSAGES.reviewsSetupUnreachableHint(L),
+              ]
+            : [MESSAGES.reviewsSetupLoggedOut(L), MESSAGES.reviewsSetupLoggedOutHint(L)];
     const head = el("div", "reviews-setup-title");
     head.append(dot(gh === null ? "queued" : "waiting"), el("span", undefined, title));
     setup.append(head);

@@ -66,8 +66,26 @@ export const DEFAULT_REVIEWS_CONFIG: ReviewsConfig = {
 
 export const REVIEW_MARKER = "<!-- jarvis:auto -->";
 
+/** What `gh` can say about itself. `unreachable` means gh is installed but GitHub could not be
+ *  asked (offline, rate-limited, or an unexpected answer): not the same as signed out. */
+export type ReviewsGhStatus =
+  | { kind: "ok"; login: string }
+  | { kind: "no-gh" }
+  | { kind: "logged-out" }
+  | { kind: "unreachable"; reason: "network" | "rate-limited" | "api" };
+
+/** GitHub refused a request for rate limits; nothing should call it again before `retryAt`
+ *  (epoch ms). */
+export class GhRateLimitError extends Error {
+  constructor(readonly retryAt: number) {
+    super("GitHub rate limit reached");
+    this.name = "GhRateLimitError";
+  }
+}
+
 export type ReviewsGh = {
-  status(): Promise<{ kind: "ok"; login: string } | { kind: "no-gh" } | { kind: "logged-out" }>;
+  /** Never throws: a missing gh is `no-gh`, anything unexpected is `unreachable`. */
+  status(): Promise<ReviewsGhStatus>;
   repoOf(cwd: string): Promise<string | undefined>;
   listPrs(repo: string, login: string): Promise<PullRequest[]>;
   listComments(

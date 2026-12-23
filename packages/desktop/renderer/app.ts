@@ -682,6 +682,10 @@ function wireNav(): void {
       openPane: (paneKey) => {
         focusTerminalPane(paneKey);
       },
+      openSettings: () => {
+        document.getElementById("nav-settings")?.click();
+        document.getElementById("settings-nav-reviews")?.click();
+      },
     });
     void reviews.refresh();
   } catch {

@@ -1,13 +1,21 @@
 import { shouldTrigger } from "./trigger.js";
-import { prKey, reviewCommentKey } from "./types.js";
-import type { PullRequest, ReviewsConfig, ReviewsGh, ReviewsStore } from "./types.js";
+import { GhRateLimitError, prKey, reviewCommentKey } from "./types.js";
+import type {
+  PullRequest,
+  ReviewsConfig,
+  ReviewsGh,
+  ReviewsGhStatus,
+  ReviewsStore,
+} from "./types.js";
 
 export type ReviewEvent =
-  | { kind: "status"; status: Awaited<ReturnType<ReviewsGh["status"]>> }
+  | { kind: "status"; status: ReviewsGhStatus }
   | { kind: "comments"; prKey: string; added: number }
   | { kind: "review-requested"; pr: PullRequest }
   | { kind: "prs"; prs: PullRequest[] }
-  | { kind: "repo-error"; repo: string; message: string };
+  | { kind: "repo-error"; repo: string; message: string }
+  /** GitHub's rate limit holds polling back until `until` (epoch ms). */
+  | { kind: "rate-limited"; until: number };
 
 type Options = {
   gh: ReviewsGh;
@@ -50,23 +58,21 @@ export function createReviewPoller({
     const cfg = config();
     if (!cfg.enabled) return;
     if (gate !== undefined && now() < gate.blockedUntil()) {
-      const at = new Date(gate.blockedUntil()).toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      });
-      onEvent({
-        kind: "repo-error",
-        repo: "GitHub",
-        message: `GitHub rate limit, retrying at ${at}`,
-      });
+      onEvent({ kind: "rate-limited", until: gate.blockedUntil() });
       return;
     }
-    const status = await gh.status();
+    let status: ReviewsGhStatus;
+    try {
+      status = await gh.status();
+    } catch {
+      status = { kind: "unreachable", reason: "api" };
+    }
     onEvent({ kind: "status", status });
     if (status.kind !== "ok") return;
     lowQuota = false;
     const seenRepos = new Set<string>();
     const prs: PullRequest[] = [];
+    let limitedUntil = 0;
     for (const repo of repos()) {
       const normalized = repo.toLowerCase();
       if (seenRepos.has(normalized)) continue;
@@ -107,6 +113,7 @@ export function createReviewPoller({
           if (result.kind === "rate-limited") {
             retryAt.set(normalized, result.retryAt);
             gate?.block(result.retryAt);
+            limitedUntil = Math.max(limitedUntil, result.retryAt);
             complete = false;
             break;
           }
@@ -160,6 +167,12 @@ export function createReviewPoller({
           if (firstRun) await store.markSeeded(normalized, repoSince);
         }
       } catch (error) {
+        if (error instanceof GhRateLimitError) {
+          retryAt.set(normalized, error.retryAt);
+          gate?.block(error.retryAt);
+          limitedUntil = Math.max(limitedUntil, error.retryAt);
+          continue;
+        }
         onEvent({
           kind: "repo-error",
           repo,
@@ -168,6 +181,8 @@ export function createReviewPoller({
       }
     }
     onEvent({ kind: "prs", prs });
+    // After the prs event, which clears an earlier limit: this one is from this tick.
+    if (limitedUntil > 0) onEvent({ kind: "rate-limited", until: limitedUntil });
   }
 
   function arm() {

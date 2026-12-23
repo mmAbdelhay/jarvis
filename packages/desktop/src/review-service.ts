@@ -28,6 +28,7 @@ import {
   type ReviewComment,
   type ReviewsConfig,
   type ReviewsGh,
+  type ReviewsGhStatus,
   type ReviewsStore,
 } from "@jarvis/core";
 import type { ExternalAgentProcess, ShellManager } from "@jarvis/platform";
@@ -50,7 +51,7 @@ const BRANCH_TTL_MS = 10_000;
 /** How long a directory with no repository is remembered before gh is asked again. */
 const REPO_MISS_TTL_MS = 60_000;
 
-type GhStatus = Awaited<ReturnType<ReviewsGh["status"]>>;
+type GhStatus = ReviewsGhStatus;
 
 /** Mirrors core's ReviewEvent (poller.ts), kept structural so this module
  *  does not depend on the poller's own export. */
@@ -59,7 +60,8 @@ export type ReviewPollerEvent =
   | { kind: "comments"; prKey: PrKey; added: number }
   | { kind: "review-requested"; pr: PullRequest }
   | { kind: "prs"; prs: PullRequest[] }
-  | { kind: "repo-error"; repo: string; message: string };
+  | { kind: "repo-error"; repo: string; message: string }
+  | { kind: "rate-limited"; until: number };
 
 export type ReviewPollerOptions = {
   gh: ReviewsGh;
@@ -106,6 +108,8 @@ export type ReviewStatus = {
   enabled: boolean;
   /** The last poll error per repository, cleared when it lists PRs again. */
   repoErrors: Record<string, string>;
+  /** When GitHub's rate limit lifts (epoch ms); null once a poll lists PRs again. */
+  rateLimitedUntil: number | null;
 };
 
 export type DeliveryOutcome = { sent: true } | { sent: false; wait: DeliveryWait };
@@ -201,6 +205,7 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
 
   let ghStatus: GhStatus | null = null;
   const repoErrors = new Map<string, string>();
+  let rateLimitedUntil: number | null = null;
   /** Known PRs, keyed by lowercased prKey (gh's casing is kept on the PR). */
   const prs = new Map<string, PullRequest>();
   const links = new Map<string, LinkResult>();
@@ -600,7 +605,12 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         tickErrors.add(lower(event.repo));
         changed(null);
         return;
+      case "rate-limited":
+        rateLimitedUntil = event.until;
+        changed(null);
+        return;
       case "prs": {
+        rateLimitedUntil = null;
         // Only repos that listed this tick lose their error; a failed repo
         // keeps its last known PRs (and so its links and queue).
         for (const repo of repoErrors.keys()) {
@@ -739,6 +749,7 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
       gh: ghStatus,
       enabled: deps.config().enabled,
       repoErrors: Object.fromEntries(repoErrors),
+      rateLimitedUntil,
     }),
 
     async list() {

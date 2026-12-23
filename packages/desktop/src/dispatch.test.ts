@@ -294,6 +294,7 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
         paused: [],
         repos: [],
         repoErrors: {},
+        rateLimitedUntil: null,
       })),
       list: vi.fn(async () => []),
       thread: vi.fn(async () => undefined),

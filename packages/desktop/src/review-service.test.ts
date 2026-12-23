@@ -572,6 +572,21 @@ describe("review service actions", () => {
     expect(h.pollRepos()).toContain("acme/other");
   });
 
+  it("rate-limited sets rateLimitedUntil and the next prs event clears it", async () => {
+    const h = harness();
+    h.emit({ kind: "rate-limited", until: 9_000 });
+    expect((await h.service.status()).rateLimitedUntil).toBe(9_000);
+    expect((await h.service.status()).repoErrors).toEqual({});
+    h.emit({ kind: "prs", prs: [] });
+    expect((await h.service.status()).rateLimitedUntil).toBeNull();
+  });
+
+  it("an unreachable status is reported as is", async () => {
+    const h = harness();
+    h.emit({ kind: "status", status: { kind: "unreachable", reason: "network" } });
+    expect((await h.service.status()).gh).toEqual({ kind: "unreachable", reason: "network" });
+  });
+
   it("sendReview pastes the review instruction through the idle gate", async () => {
     const h = harness();
     h.emit({ kind: "prs", prs: [PR] });

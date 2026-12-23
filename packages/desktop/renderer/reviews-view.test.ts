@@ -85,6 +85,7 @@ const OK_STATUS: ReviewStatus = {
   gh: { kind: "ok", login: "mmAbdelhay" },
   enabled: true,
   repoErrors: {},
+  rateLimitedUntil: null,
 };
 
 function fakeApi(opts: { status?: ReviewStatus; list?: ReviewListItem[]; thread?: ReviewThread }) {
@@ -214,7 +215,14 @@ describe("Reviews page — list", () => {
 
   it("shows the gh setup state instead of the board when gh is not ok", async () => {
     const api = fakeApi({
-      status: { gh: { kind: "logged-out" }, enabled: true, repoErrors: {}, paused: [], repos: [] },
+      status: {
+        gh: { kind: "logged-out" },
+        enabled: true,
+        repoErrors: {},
+        rateLimitedUntil: null,
+        paused: [],
+        repos: [],
+      },
     });
     await start(api);
 
@@ -222,6 +230,61 @@ describe("Reviews page — list", () => {
     expect(document.getElementById("reviews-board")?.hidden).toBe(true);
     expect(text("reviews-setup")).toContain(MESSAGES.reviewsSetupLoggedOut("en"));
     expect(text("reviews-setup")).toContain(MESSAGES.reviewsSetupLoggedOutHint("en"));
+  });
+
+  it("Reviews off shows the Off card even before gh has answered", async () => {
+    const api = fakeApi({ status: { ...OK_STATUS, gh: null, enabled: false } });
+    const openSettings = vi.fn();
+    const view = initReviews({ api, panes: async () => [], openPane: vi.fn(), openSettings });
+    await view.refresh();
+    await flush();
+    expect(document.getElementById("reviews-setup")?.hidden).toBe(false);
+    expect(document.getElementById("reviews-board")?.hidden).toBe(true);
+    expect(text("reviews-setup")).toContain(MESSAGES.reviewsOffTitle("en"));
+    expect(text("reviews-setup")).toContain(MESSAGES.reviewsOffHint("en"));
+    expect(text("reviews-setup")).not.toContain(MESSAGES.reviewsSetupChecking("en"));
+    (document.querySelector("#reviews-setup button") as HTMLButtonElement).click();
+    expect(openSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("Reviews off wins over a signed-in gh", async () => {
+    await start(fakeApi({ status: { ...OK_STATUS, enabled: false } }));
+    expect(document.getElementById("reviews-board")?.hidden).toBe(true);
+    expect(text("reviews-setup")).toContain(MESSAGES.reviewsOffTitle("en"));
+  });
+
+  it("unreachable keeps the last board and says why", async () => {
+    await start(
+      fakeApi({ status: { ...OK_STATUS, gh: { kind: "unreachable", reason: "network" } } }),
+    );
+    expect(document.getElementById("reviews-board")?.hidden).toBe(false);
+    expect(document.getElementById("reviews-setup")?.hidden).toBe(false);
+    expect(text("reviews-setup")).toContain(MESSAGES.reviewsSetupUnreachable("network", "en"));
+    expect(text("reviews-setup")).toContain(MESSAGES.reviewsSetupUnreachableHint("en"));
+  });
+
+  it("unreachable with no PRs shows the card and an empty board is still hidden", async () => {
+    await start(
+      fakeApi({
+        list: [],
+        status: { ...OK_STATUS, gh: { kind: "unreachable", reason: "api" } },
+      }),
+    );
+    expect(document.getElementById("reviews-board")?.hidden).toBe(true);
+    expect(text("reviews-setup")).toContain(MESSAGES.reviewsSetupUnreachable("api", "en"));
+  });
+
+  it("the rate-limit banner is localised", async () => {
+    const until = Date.UTC(2026, 11, 23, 9, 30);
+    await start(fakeApi({ status: { ...OK_STATUS, rateLimitedUntil: until } }));
+    const d = new Date(until);
+    const time = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    expect(text("reviews-errors")).toContain(MESSAGES.reviewsRateLimited(time, "en"));
+    expect(MESSAGES.reviewsRateLimited(time, "ar")).toContain(time);
+    expect(MESSAGES.reviewsRateLimited(time, "ar")).not.toBe(
+      MESSAGES.reviewsRateLimited(time, "en"),
+    );
+    expect(document.getElementById("reviews-errors")?.hidden).toBe(false);
   });
 
   it("re-reads the list and the open thread on reviews:changed", async () => {

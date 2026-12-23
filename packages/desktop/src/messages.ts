@@ -901,7 +901,7 @@ export const MESSAGES = {
   reviewsSettingsGhLabel: (language: "ar" | "en"): string =>
     language === "ar" ? "حساب GitHub" : "GitHub login",
   reviewsSettingsGhState: (
-    state: "unknown" | "no-gh" | "logged-out" | "ok",
+    state: "unknown" | "no-gh" | "logged-out" | "unreachable" | "ok",
     login: string,
     language: "ar" | "en",
   ): string => {
@@ -913,6 +913,8 @@ export const MESSAGES = {
         return ar ? "gh غير مثبت" : "gh is not installed";
       case "logged-out":
         return ar ? "gh غير مسجل الدخول" : "gh not signed in";
+      case "unreachable":
+        return ar ? "تعذّر الوصول إلى GitHub" : "can't reach GitHub";
       case "ok":
         return ar ? `مسجل الدخول باسم ${login}` : `signed in as ${login}`;
     }
@@ -8744,6 +8746,36 @@ export const MESSAGES = {
     language === "ar" ? "شغّل gh auth login في الطرفية." : "Run gh auth login in a terminal.",
   reviewsSetupChecking: (language: "ar" | "en"): string =>
     language === "ar" ? "جارٍ فحص gh…" : "Checking gh…",
+  reviewsSetupUnreachable: (
+    reason: "network" | "rate-limited" | "api",
+    language: "ar" | "en",
+  ): string => {
+    const ar = language === "ar";
+    switch (reason) {
+      case "network":
+        return ar ? "تعذّر الوصول إلى GitHub" : "Can't reach GitHub";
+      case "rate-limited":
+        return ar ? "حدّ GitHub من الطلبات مؤقتًا" : "GitHub is rate-limiting requests";
+      case "api":
+        return ar ? "ردّ GitHub بشيء غير متوقع" : "GitHub gave an unexpected answer";
+    }
+  },
+  reviewsSetupUnreachableHint: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "gh مثبّت وربما مسجّل الدخول. سيعيد جارفيس المحاولة تلقائيًا."
+      : "gh is installed and may well be signed in. Jarvis will keep trying.",
+  reviewsOffTitle: (language: "ar" | "en"): string =>
+    language === "ar" ? "المراجعات متوقفة" : "Reviews are off",
+  reviewsOffHint: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "فعّل المراجعات من الإعدادات ليبدأ جارفيس بمتابعة طلبات الدمج."
+      : "Turn Reviews on in Settings and Jarvis starts watching your pull requests.",
+  reviewsOpenSettings: (language: "ar" | "en"): string =>
+    language === "ar" ? "افتح الإعدادات" : "Open Settings",
+  reviewsRateLimited: (time: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `حدّ GitHub من الطلبات، وسنعيد المحاولة الساعة ${time}`
+      : `GitHub rate limit, retrying at ${time}`,
   reviewsSetupNote: (language: "ar" | "en"): string =>
     language === "ar"
       ? "تستخدم المراجعات تسجيل دخول gh. لا يخزّن جارفيس أي رمز."

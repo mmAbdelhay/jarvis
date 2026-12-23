@@ -1,10 +1,12 @@
 import {
   type PrGhPort,
+  GhRateLimitError,
   type PrRef,
   type PrReview,
   type PullRequest,
   type ReviewComment,
   type ReviewsGh,
+  type ReviewsGhStatus,
   validPrRef,
 } from "@jarvis/core";
 import type { GhRunner } from "./git.js";
@@ -73,6 +75,26 @@ function safeNext(url: string | undefined): string | undefined {
   }
 }
 
+const LOGGED_OUT = /HTTP 401|Bad credentials|gh auth login|not logged in|authentication required/i;
+const RATE_LIMITED = /rate limit|HTTP 429|secondary rate/i;
+const NETWORK =
+  /HTTP 5\d\d|could not resolve|dial tcp|timed? ?out|connection (refused|reset)|network is unreachable|no such host|EAI_AGAIN|ENOTFOUND/i;
+
+/** What a failed `gh api user` means, from its stderr (or a thrown message), in the order
+ *  that matters: a signed-out gh also mentions `gh auth login`, an offline one never does. */
+function classifyFailure(text: string): ReviewsGhStatus {
+  if (LOGGED_OUT.test(text)) return { kind: "logged-out" };
+  if (RATE_LIMITED.test(text)) return { kind: "unreachable", reason: "rate-limited" };
+  if (NETWORK.test(text)) return { kind: "unreachable", reason: "network" };
+  return { kind: "unreachable", reason: "api" };
+}
+
+/** A `gh` failure that is a rate limit, as the time to wait until. GitHub's secondary limits give
+ *  no reset time, so a minute is assumed. */
+function rateLimitedAt(result: Awaited<ReturnType<GhRunner>>): number | undefined {
+  return result.code !== 0 && RATE_LIMITED.test(result.stderr) ? Date.now() + 60_000 : undefined;
+}
+
 function checked(result: Awaited<ReturnType<GhRunner>>): string {
   if (result.code !== 0) throw new Error(result.stderr || `gh exited with code ${result.code}`);
   return result.stdout;
@@ -110,14 +132,20 @@ export function createGhReviews({
   return {
     async status() {
       try {
-        const auth = await gh(["auth", "status"], cwd);
-        if (auth.code !== 0) return { kind: "logged-out" };
         const user = await gh(["api", "user"], cwd);
-        if (user.code !== 0) return { kind: "logged-out" };
-        return { kind: "ok", login: (JSON.parse(user.stdout) as { login: string }).login };
+        if (user.code === 0) {
+          try {
+            const login = (JSON.parse(user.stdout) as { login?: unknown }).login;
+            if (typeof login === "string" && login !== "") return { kind: "ok", login };
+          } catch {
+            // Falls through to the unexpected-answer case.
+          }
+          return { kind: "unreachable", reason: "api" };
+        }
+        return classifyFailure(user.stderr);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return { kind: "no-gh" };
-        throw error;
+        return classifyFailure(error instanceof Error ? error.message : String(error));
       }
     },
     async repoOf(path) {
@@ -147,6 +175,8 @@ export function createGhReviews({
           ],
           cwd,
         );
+        const limitedAt = rateLimitedAt(result);
+        if (limitedAt !== undefined) throw new GhRateLimitError(limitedAt);
         for (const value of JSON.parse(checked(result)) as GhPr[]) {
           prs.push({
             repo,

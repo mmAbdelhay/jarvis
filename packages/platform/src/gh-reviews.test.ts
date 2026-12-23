@@ -1,4 +1,4 @@
-import type { PullRequest } from "@jarvis/core";
+import { GhRateLimitError, type PullRequest } from "@jarvis/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGhPrState, createGhReviews } from "./gh-reviews.js";
 import type { GhRunner } from "./git.js";
@@ -45,8 +45,74 @@ describe("createGhReviews", () => {
       }).status(),
     ).toEqual({ kind: "no-gh" });
     expect(
-      await client(async () => ({ code: 1, stdout: "", stderr: "login required" })).status(),
+      await client(async () => ({
+        code: 1,
+        stdout: "",
+        stderr: "HTTP 401: Bad credentials",
+      })).status(),
     ).toEqual({ kind: "logged-out" });
+  });
+
+  it.each([
+    [{ code: 1, stderr: "HTTP 401: Bad credentials" }, { kind: "logged-out" }],
+    [
+      {
+        code: 1,
+        stderr: "error connecting to api.github.com: dial tcp: lookup api.github.com: no such host",
+      },
+      { kind: "unreachable", reason: "network" },
+    ],
+    [
+      { code: 1, stderr: "HTTP 403: API rate limit exceeded" },
+      { kind: "unreachable", reason: "rate-limited" },
+    ],
+    [
+      { code: 1, stderr: "HTTP 502: Bad Gateway" },
+      { kind: "unreachable", reason: "network" },
+    ],
+    [
+      { code: 1, stderr: "something odd" },
+      { kind: "unreachable", reason: "api" },
+    ],
+    [
+      { code: 0, stderr: "", stdout: "not json" },
+      { kind: "unreachable", reason: "api" },
+    ],
+  ])("status classifies %o", async (result, expected) => {
+    const gh = vi.fn<GhRunner>(async () => ({ stdout: "", ...result }));
+    expect(await createGhReviews({ gh, stdinGh: vi.fn() }).status()).toEqual(expected);
+    expect(gh).toHaveBeenCalledTimes(1);
+    expect(gh.mock.calls[0]?.[0]).toEqual(["api", "user"]);
+  });
+
+  it("status is unreachable/network when gh itself times out", async () => {
+    const gh = vi.fn<GhRunner>(async () => {
+      throw new Error("gh timed out after 30000ms");
+    });
+    expect(await createGhReviews({ gh, stdinGh: vi.fn() }).status()).toEqual({
+      kind: "unreachable",
+      reason: "network",
+    });
+  });
+
+  it("status is ok with one call and no gh auth status", async () => {
+    const gh = vi.fn<GhRunner>(async () => ({ code: 0, stdout: '{"login":"mm"}', stderr: "" }));
+    expect(await createGhReviews({ gh, stdinGh: vi.fn() }).status()).toEqual({
+      kind: "ok",
+      login: "mm",
+    });
+    expect(gh).toHaveBeenCalledTimes(1);
+  });
+
+  it("a rate-limited gh pr list throws GhRateLimitError", async () => {
+    const gh = vi.fn<GhRunner>(async () => ({
+      code: 1,
+      stdout: "",
+      stderr: "GraphQL: API rate limit exceeded for user ID 1",
+    }));
+    await expect(
+      createGhReviews({ gh, stdinGh: vi.fn() }).listPrs("o/r", "me"),
+    ).rejects.toBeInstanceOf(GhRateLimitError);
   });
 
   it("reads the authenticated login and repository in its cwd", async () => {

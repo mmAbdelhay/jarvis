@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createReviewPoller, type ReviewEvent } from "./poller.js";
 import {
   DEFAULT_REVIEWS_CONFIG,
+  GhRateLimitError,
   type PullRequest,
   type QueuedComment,
   type ReviewComment,
@@ -206,15 +207,64 @@ describe("review poller", () => {
       gate,
     });
     await q.pollNow();
-    expect(seen).toEqual([
-      {
-        kind: "repo-error",
-        repo: "GitHub",
-        message: expect.stringContaining("GitHub rate limit, retrying at"),
-      },
-    ]);
+    expect(seen).toEqual([{ kind: "rate-limited", until: 500 }]);
     await p.pollNow();
     expect(vi.mocked(t.gh.listPrs).mock.calls.length).toBe(calls);
+  });
+  it("a status that throws still emits one unreachable status event", async () => {
+    const t = setup();
+    vi.mocked(t.gh.status).mockRejectedValue(new Error("boom"));
+    await t.poller.pollNow();
+    expect(t.events).toEqual([{ kind: "status", status: { kind: "unreachable", reason: "api" } }]);
+  });
+  it("a gated tick emits rate-limited, never an English repo-error", async () => {
+    const t = setup();
+    const events: ReviewEvent[] = [];
+    const p = createReviewPoller({
+      gh: t.gh,
+      store: t.store,
+      config: () => t.cfg,
+      repos: () => [pr.repo],
+      now: () => 1_000,
+      onEvent: (e) => events.push(e),
+      schedule: () => () => {},
+      gate: { blockedUntil: () => 5_000_000, block: () => {} },
+    });
+    await p.pollNow();
+    expect(events).toEqual([{ kind: "rate-limited", until: 5_000_000 }]);
+    expect(t.gh.status).not.toHaveBeenCalled();
+  });
+  it("a rate-limited listPrs blocks the gate and reports rate-limited, not a repo error", async () => {
+    const t = setup();
+    const gate = { blockedUntil: () => 0, block: vi.fn() };
+    const events: ReviewEvent[] = [];
+    const p = createReviewPoller({
+      gh: t.gh,
+      store: t.store,
+      config: () => t.cfg,
+      repos: () => [pr.repo],
+      now: () => 100,
+      onEvent: (e) => events.push(e),
+      schedule: () => () => {},
+      gate,
+    });
+    vi.mocked(t.gh.listPrs).mockRejectedValue(new GhRateLimitError(700));
+    await p.pollNow();
+    expect(gate.block).toHaveBeenCalledWith(700);
+    expect(events.some((e) => e.kind === "repo-error")).toBe(false);
+    expect(events.at(-1)).toEqual({ kind: "rate-limited", until: 700 });
+    vi.mocked(t.gh.listPrs).mockClear();
+    await p.pollNow();
+    expect(t.gh.listPrs).not.toHaveBeenCalled();
+  });
+  it("a rate-limited listComments reports rate-limited after the prs event", async () => {
+    const t = setup();
+    vi.mocked(t.gh.listComments).mockResolvedValue({ kind: "rate-limited", retryAt: 200 });
+    await t.poller.pollNow();
+    expect(t.events.slice(-2)).toEqual([
+      { kind: "prs", prs: [pr] },
+      { kind: "rate-limited", until: 200 },
+    ]);
   });
   it("coalesces overlapping ticks", async () => {
     const t = setup();

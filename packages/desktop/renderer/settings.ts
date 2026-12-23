@@ -788,7 +788,7 @@ function renderReviewsGh(): void {
   state.textContent = MESSAGES.reviewsSettingsGhState(kind, login, PRIMARY_LANGUAGE);
   state.className = `settings-reviews-gh-state settings-reviews-gh-state--${kind}`;
   const button = document.getElementById("settings-reviews-login");
-  if (button !== null) button.hidden = kind === "ok";
+  if (button !== null) button.hidden = kind === "ok" || kind === "unreachable";
 }
 
 function renderReviewsRepos(): void {
