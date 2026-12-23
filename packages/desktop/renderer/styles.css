@@ -11039,7 +11039,7 @@ button.todos-tw:hover { color: var(--text); }
   gap: 8px;
   align-items: center;
   padding: 8px 12px;
-  border: 1px solid var(--border, #444);
+  border: 1px solid var(--border);
   border-radius: 6px;
   margin: 6px 12px;
 }
