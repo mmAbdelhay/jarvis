@@ -1561,6 +1561,7 @@ export async function createBridge(deps: BridgeDeps): Promise<Bridge> {
     push: Omit<DevicePush, "registeredAt">,
   ): Promise<"ok" | "unknown-device" | "write-failed"> {
     const beforeTargets = devices.pushTargets();
+    const hadFcm = devices.fcmTargets().some((target) => target.deviceId === deviceId);
     const before = beforeTargets.find((target) => target.deviceId === deviceId);
     const changed =
       before === undefined ||
@@ -1569,6 +1570,9 @@ export async function createBridge(deps: BridgeDeps): Promise<Bridge> {
       before.language !== push.language;
 
     function auditSuperseded(): void {
+      if (hadFcm && !devices.fcmTargets().some((current) => current.deviceId === deviceId)) {
+        auditLog.record({ kind: "push-cleared", deviceId, reason: "superseded", service: "fcm" });
+      }
       const superseded = beforeTargets.filter(
         (target) =>
           target.deviceId !== deviceId &&
@@ -1626,7 +1630,25 @@ export async function createBridge(deps: BridgeDeps): Promise<Bridge> {
     deviceId: string,
     fcm: Omit<DeviceFcm, "registeredAt">,
   ): Promise<"ok" | "unknown-device" | "write-failed"> {
-    const before = devices.fcmTargets().find((target) => target.deviceId === deviceId);
+    const beforeTargets = devices.fcmTargets();
+    const before = beforeTargets.find((target) => target.deviceId === deviceId);
+    function auditSupersededFcm(): boolean {
+      const lost = beforeTargets.filter(
+        (target) =>
+          target.deviceId !== deviceId &&
+          target.token === fcm.token &&
+          !devices.fcmTargets().some((current) => current.deviceId === target.deviceId),
+      );
+      for (const target of lost) {
+        auditLog.record({
+          kind: "push-cleared",
+          deviceId: target.deviceId,
+          reason: "superseded",
+          service: "fcm",
+        });
+      }
+      return lost.length > 0;
+    }
     const changed =
       before === undefined ||
       before.token !== fcm.token ||
@@ -1637,6 +1659,7 @@ export async function createBridge(deps: BridgeDeps): Promise<Bridge> {
     try {
       result = await devices.setFcm(deviceId, { ...fcm, registeredAt: deps.now() });
     } catch {
+      auditSupersededFcm();
       unsavedPushRegistrations.add(deviceId);
       problem = "devices-write-failed";
       deps.log("bridge: devices.setFcm failed");
@@ -1646,6 +1669,7 @@ export async function createBridge(deps: BridgeDeps): Promise<Bridge> {
       unsavedPushRegistrations.delete(deviceId);
       return "unknown-device";
     }
+    const supersededAny = auditSupersededFcm();
     const wasUnsaved = unsavedPushRegistrations.delete(deviceId);
     if (changed || wasUnsaved) {
       auditLog.record({
@@ -1654,8 +1678,8 @@ export async function createBridge(deps: BridgeDeps): Promise<Bridge> {
         platform: "android",
         service: "fcm",
       });
-      emit();
     }
+    if (changed || wasUnsaved || supersededAny) emit();
     return "ok";
   }
 

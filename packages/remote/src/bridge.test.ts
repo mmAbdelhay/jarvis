@@ -4284,6 +4284,48 @@ describe("createBridge: fcm registration", () => {
     expect(cleared[0]).toContain('service="fcm"');
   });
 
+  it("the same fcm token on a second device audits superseded for the first and emits status", async () => {
+    const h = makeHarness();
+    const devices = await seedDevices(h.fs, h.random, h.clock.now, ["A", "B"]);
+    const bridge = await createBridge(h.deps);
+    await bridge.apply(ON_127());
+    await bridge.setFcmToken(devices[0]?.deviceId ?? "", fcm(T1));
+    h.onStatus.mockClear();
+    await bridge.setFcmToken(devices[1]?.deviceId ?? "", fcm(T1));
+    expect(bridge.fcmTargets().map((t) => t.deviceId)).toEqual([devices[1]?.deviceId]);
+    const lines = (await auditLines(h.fs)).filter(
+      (l) => l.includes("push-cleared") && l.includes('reason="superseded"'),
+    );
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(`deviceId="${devices[0]?.deviceId}"`);
+    expect(lines[0]).toContain('service="fcm"');
+    expect(h.onStatus).toHaveBeenCalled();
+    // identical re-register of B moves nothing: no further superseded line
+    await bridge.setFcmToken(devices[1]?.deviceId ?? "", fcm(T1));
+    expect((await auditLines(h.fs)).filter((l) => l.includes('reason="superseded"'))).toHaveLength(
+      1,
+    );
+  });
+
+  it("setPushToken (Expo) on a device with an fcm registration audits push-cleared superseded service fcm", async () => {
+    const h = makeHarness();
+    const [device] = await seedDevices(h.fs, h.random, h.clock.now, ["Phone"]);
+    const bridge = await createBridge(h.deps);
+    await bridge.apply(ON_127());
+    await bridge.setFcmToken(device?.deviceId ?? "", fcm(T1));
+    await bridge.setPushToken(device?.deviceId ?? "", {
+      token: "ExponentPushToken[cccccccccccc3333]",
+      platform: "ios",
+      language: "en",
+    });
+    expect(bridge.fcmTargets()).toEqual([]);
+    const lines = (await auditLines(h.fs)).filter(
+      (l) => l.includes("push-cleared") && l.includes('service="fcm"'),
+    );
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('reason="superseded"');
+  });
+
   it("clearAllFcm clears every fcm target and audits push-cleared removed", async () => {
     const h = makeHarness();
     const devices = await seedDevices(h.fs, h.random, h.clock.now, ["A", "B"]);
