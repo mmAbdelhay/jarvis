@@ -1977,6 +1977,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     broadcast,
     language: PRIMARY_LANGUAGE,
     createBridge,
+    logInfo: (line) => console.log(line),
     io: {
       dir: remoteDir,
       fs: nodeFs,

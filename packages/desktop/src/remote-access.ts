@@ -144,6 +144,8 @@ export type RemoteAccessDeps = {
   broadcast: Pick<Broadcaster, "addSink" | "local">;
   language: "ar" | "en";
   createBridge(deps: BridgeDeps): Promise<Bridge>;
+  /** Routine lines (not failures); `io.log` is used when absent. */
+  logInfo?(line: string): void;
   io: Omit<
     BridgeDeps,
     | "handle"
@@ -459,6 +461,7 @@ export function createRemoteAccess(deps: RemoteAccessDeps): RemoteAccess {
             now: deps.io.now,
             timers: deps.io.timers,
             log: deps.io.log,
+            info: deps.logInfo,
             credentials: fcmCredentials,
             onDead: (token) => {
               const target = created.fcmTargets().find((candidate) => candidate.token === token);

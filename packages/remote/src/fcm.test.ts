@@ -325,4 +325,22 @@ describe("fcm sender", () => {
     expect(logs).toContain("fcm: sent n=2 ok=1 dead=1");
     expect(logs.join("\n")).not.toMatch(/at-1|APA91b|eyJ/);
   });
+
+  it("the success summary goes to info when given, never to the error log", async () => {
+    const infos: string[] = [];
+    const sender = createFcmSender({
+      fetch: fakeFetch,
+      now: clock.now,
+      timers: clock.timers,
+      log: (l) => logs.push(l),
+      info: (l) => infos.push(l),
+      credentials: () => creds,
+      onDead: () => {},
+      onAuthFailed: () => {},
+    });
+    sender.enqueue(msg());
+    await sender.flush();
+    expect(infos).toContain("fcm: sent n=1 ok=1 dead=0");
+    expect(logs).not.toContain("fcm: sent n=1 ok=1 dead=0");
+  });
 });

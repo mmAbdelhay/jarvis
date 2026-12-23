@@ -126,11 +126,14 @@ export function createFcmSender(deps: {
   now: Clock;
   timers: Timers;
   log(line: string): void;
+  /** Routine lines (a send that went through); falls back to `log` when absent. */
+  info?(line: string): void;
   credentials(): FcmCredentials | undefined;
   onDead(token: string): void;
   onAuthFailed(): void;
 }): FcmSender {
   const { fetch: fetchLike, now, timers, log } = deps;
+  const info = deps.info ?? log;
 
   let queue: FcmMessage[] = [];
   let flushTimer: unknown;
@@ -333,7 +336,7 @@ export function createFcmSender(deps: {
     }
     if (n === 0) return;
     if (dropped > 0) log(`fcm: dropped n=${dropped}`);
-    if (ok + dead > 0 || dropped === 0) log(`fcm: sent n=${n} ok=${ok} dead=${dead}`);
+    if (ok + dead > 0 || dropped === 0) info(`fcm: sent n=${n} ok=${ok} dead=${dead}`);
   }
 
   function flush(): Promise<void> {
