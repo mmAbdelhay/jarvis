@@ -273,6 +273,8 @@ export function createPushRegistration(deps: PushRegistrationDeps): PushRegistra
   // anything else (error included) leaves the Expo or connected result as it was.
   const unsubscribeFirebase = deps.firebase?.subscribe((firebase) => {
     if (disposed) return;
+    // A registration that finished after the switch went off must not turn anything back on.
+    if (firebase.mode === "push" && !deps.prefs.get().notifications) return;
     if (firebase.mode === "push") {
       setView({ firebase, connected: false, via: "firebase" });
       void deps.prefs.set({ pushRegistered: true });

@@ -62,6 +62,16 @@ export function createFirebasePush(deps: {
   const call = (channel: string, args: unknown[]) =>
     client.call(channel, args, { whenNotOpen: "reject", timeoutMs: PUSH_REGISTER_TIMEOUT_MS });
 
+  /** Drops this phone's registration: the native token, options and owner, and the laptop's copy. */
+  async function undo(): Promise<void> {
+    try {
+      await native.deleteToken();
+    } catch (e) {
+      deps.log(`firebase-push: deleting the token failed kind=${kind(e)}`);
+    }
+    await call(PUSH_UNREGISTER_CHANNEL, []);
+  }
+
   async function once(): Promise<void> {
     if (!deps.enabled() || disposed) return;
     if (!native.available() || !client.capabilities().includes(PUSH_FIREBASE_CHANGED)) {
@@ -106,11 +116,23 @@ export function createFirebasePush(deps: {
         return;
       }
       const token = await native.token();
+      // Switched off while the token was pending: send nothing, and drop what init set up.
+      if (!deps.enabled() || disposed) {
+        await undo();
+        setMode({ mode: "none" });
+        return;
+      }
       // Read at the call, never kept.
       const result = await call(PUSH_REGISTER_FCM_CHANNEL, [
         { token, pushKey: native.key(), projectId: options.projectId, language: deps.language() },
       ]);
       const parsed = result.ok ? parsePushRegisterResult(result.value) : undefined;
+      // Switched off while the registration was in flight: the laptop may hold it, so undo it.
+      if (!deps.enabled() || disposed) {
+        await undo();
+        setMode({ mode: "none" });
+        return;
+      }
       setMode(
         parsed?.registered === true
           ? { mode: "push", projectId: options.projectId }

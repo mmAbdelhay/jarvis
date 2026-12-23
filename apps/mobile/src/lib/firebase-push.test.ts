@@ -13,10 +13,10 @@ const OPTIONS = {
   projectId: "jarvis-5f4f5",
   senderId: "123456789012",
   appId: "1:123456789012:android:abcdef123456",
-  apiKey: "AIza" + "a".repeat(35),
+  apiKey: `AIza${"a".repeat(35)}`,
 };
-const TOKEN = "APA91b" + "x".repeat(80);
-const KEY = "BwcH" + "A".repeat(39) + "=";
+const TOKEN = `APA91b${"x".repeat(80)}`;
+const KEY = `BwcH${"A".repeat(39)}=`;
 const ME = "m1" as MachineId;
 
 type Offer = { kind: "firebase"; options: typeof OPTIONS } | { kind: "none" } | "bad";
@@ -30,6 +30,8 @@ function harness(
     available?: boolean;
     registered?: boolean;
     enabled?: boolean;
+    token?: () => Promise<string>;
+    onRegister?: () => void;
   } = {},
 ) {
   const calls: [string, unknown[]][] = [];
@@ -46,7 +48,7 @@ function harness(
       owner = who;
       return true;
     }),
-    token: vi.fn(async () => TOKEN),
+    token: vi.fn(o.token ?? (async () => TOKEN)),
     deleteToken: vi.fn(async () => {
       order.push("deleteToken");
       owner = null;
@@ -70,6 +72,7 @@ function harness(
           ? { ok: true as const, value: 7 }
           : { ok: true as const, value: o.offer ?? { kind: "none" } };
       }
+      if (ch === PUSH_REGISTER_FCM_CHANNEL) o.onRegister?.();
       if (ch === PUSH_REGISTER_FCM_CHANNEL)
         return {
           ok: true as const,
@@ -87,15 +90,17 @@ function harness(
     subscribe: vi.fn(() => ({ ok: true as const, value: undefined })),
     unsubscribe: vi.fn(),
   };
+  const on = { value: true };
   const fp = createFirebasePush({
     client: client as never,
     native,
     machineId: ME,
     language: () => "en",
-    enabled: () => o.enabled ?? true,
+    enabled: () => on.value && (o.enabled ?? true),
     log: (l) => logs.push(l),
   });
   return {
+    on,
     fp,
     native,
     client,
@@ -227,5 +232,34 @@ describe("createFirebasePush", () => {
     await h.fp.sync();
     expect(h.logs.length).toBeGreaterThan(0);
     expect(h.logs.join("\n")).not.toMatch(/APA91b|BwcH/);
+  });
+  it("switching off while the token is pending sends no registration", async () => {
+    let release: (t: string) => void = () => {};
+    const h = harness({ offer, token: () => new Promise<string>((r) => (release = r)) });
+    const p = h.fp.sync();
+    await tick();
+    h.on.value = false;
+    await h.fp.disable();
+    release(TOKEN);
+    await p;
+    expect(h.calls.map((c) => c[0])).not.toContain(PUSH_REGISTER_FCM_CHANNEL);
+    expect(h.native.owner()).toBeNull();
+    expect(h.fp.get()).toEqual({ mode: "none" });
+  });
+  it("switching off after registerFcm was sent undoes it", async () => {
+    const flag = { off: () => {} };
+    const h = harness({ offer, onRegister: () => flag.off() });
+    flag.off = () => {
+      h.on.value = false;
+    };
+    await h.fp.sync();
+    expect(h.calls.map((c) => c[0])).toEqual([
+      PUSH_FIREBASE_CHANNEL,
+      PUSH_REGISTER_FCM_CHANNEL,
+      PUSH_UNREGISTER_CHANNEL,
+    ]);
+    expect(h.native.deleteToken).toHaveBeenCalled();
+    expect(h.native.owner()).toBeNull();
+    expect(h.fp.get()).toEqual({ mode: "none" });
   });
 });

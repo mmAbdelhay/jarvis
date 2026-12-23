@@ -1363,6 +1363,16 @@ describe("createPushRegistration: phone push via the laptop's Firebase", () => {
     expect(reg.get().via).toBeUndefined();
   });
 
+  test("a push mode arriving after notifications went off turns nothing on", async () => {
+    const firebase = fakeFirebase();
+    const { deps, fakePrefs } = baseDeps({ firebase });
+    const reg = createPushRegistration(deps);
+    await fakePrefs.prefs.set({ notifications: false });
+    firebase.emit({ mode: "push", projectId: "jarvis-5f4f5" });
+    expect(reg.get().via).toBeUndefined();
+    expect(fakePrefs.sets.some((p) => p.pushRegistered === true)).toBe(false);
+  });
+
   test("a real open syncs Firebase, a resumed one does not; disable disables it", async () => {
     const firebase = fakeFirebase();
     const { deps, fakeClient, fakePrefs, fakeAdapter } = baseDeps({ firebase });
