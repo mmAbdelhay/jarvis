@@ -529,6 +529,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     reviewsSendReview: vi.fn(async () => ({ sent: true as const })),
     reviewsPostSummary: vi.fn(async () => ({ sent: true as const })),
     reviewsPollNow: vi.fn(async () => ({ ran: true as const })),
+    reviewsPanes: vi.fn(async () => []),
     reviewsRequeue: vi.fn(async () => false),
     reviewsCancelInstruction: vi.fn(async () => false),
     reviewsOpenOnGithub: vi.fn(async () => {}),

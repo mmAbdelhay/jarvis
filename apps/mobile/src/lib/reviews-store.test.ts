@@ -17,6 +17,9 @@ import {
   reviewThreadEntries,
   isolate,
   reviewCardA11yLabel,
+  paneLabelOf,
+  threadActions,
+  type ReviewThread,
 } from "./reviews-store";
 
 function ok(value: unknown): RpcResult {
@@ -690,5 +693,177 @@ describe("card accessibility label and bidi isolation (Task 17)", () => {
 
   it("isolate wraps a name in first-strong isolates", () => {
     expect(isolate("feat/x")).toBe("\u2068feat/x\u2069");
+  });
+});
+
+// ---- Task 11: the phone does what the laptop already allows ----------------
+
+const KEY = "owner/jarvis#18";
+const THREAD: ReviewThread = {
+  key: KEY,
+  pr: pr as ReviewThread["pr"],
+  link: { kind: "none" },
+  comments: [],
+  pending: [],
+};
+const STATUS: ReviewsStatus = {
+  gh: { kind: "ok", login: "mm" },
+  enabled: true,
+  paused: [],
+  repoErrors: [],
+  truncated: [],
+};
+
+function harness(answers: Record<string, unknown> = {}) {
+  const client = {
+    call: vi.fn(async (channel: string, _args: unknown[]): Promise<RpcResult> => {
+      if (channel in answers) return ok(answers[channel]);
+      if (channel === "reviews:thread") return ok({ ...THREAD, link: item.link });
+      return ok(true);
+    }),
+    onPush: vi.fn(() => () => {}),
+    subscribe: vi.fn(() => ok(undefined)),
+    unsubscribe: vi.fn(),
+  };
+  return { client, store: createReviewsStore({ client: client as never }) };
+}
+
+describe("paneLabelOf", () => {
+  it("pane labels replace raw keys", () => {
+    expect(
+      paneLabelOf("tab-1:p2", [{ paneKey: "tab-1:p2", label: "jarvis — zsh · 2" }], "Terminal"),
+    ).toBe("jarvis — zsh · 2");
+    expect(paneLabelOf("tab-9", [], "Terminal")).toBe("Terminal");
+  });
+});
+
+describe("threadActions", () => {
+  it("follows role, link and pause", () => {
+    const t: ReviewThread = {
+      ...THREAD,
+      pr: { ...THREAD.pr, role: "review-requested" },
+      link: { kind: "linked", paneKey: "tab-1", how: "auto" },
+    };
+    expect(threadActions(t, { ...STATUS, paused: ["tab-1"] })).toEqual({
+      askReview: true,
+      postSummary: true,
+      pause: "resume",
+      changeLink: true,
+      unlink: true,
+    });
+    expect(threadActions(t, STATUS).pause).toBe("pause");
+    expect(threadActions({ ...THREAD, link: { kind: "none" } }, STATUS)).toEqual({
+      askReview: false,
+      postSummary: true,
+      pause: null,
+      changeLink: true,
+      unlink: false,
+    });
+    expect(threadActions(t, undefined).pause).toBe("pause");
+  });
+});
+
+describe("Task 11 store actions", () => {
+  it("every new action calls its channel with the open thread's key", async () => {
+    const { store, client } = harness();
+    await store.openThread(KEY);
+    await store.link("tab-2");
+    await store.link(null);
+    await store.pause("tab-2", true);
+    await store.sendReview("tab-2");
+    await store.postSummary();
+    await store.requeue("77");
+    await store.pollNow();
+    expect(client.call.mock.calls.map(([c, a]) => [c, a])).toEqual(
+      expect.arrayContaining([
+        ["reviews:link", [KEY, "tab-2"]],
+        ["reviews:link", [KEY, null]],
+        ["reviews:pause", ["tab-2", true]],
+        ["reviews:sendReview", [KEY, "tab-2"]],
+        ["reviews:postSummary", [KEY]],
+        ["reviews:requeue", [KEY, "77"]],
+        ["reviews:pollNow", []],
+      ]),
+    );
+  });
+
+  it("loadPanes keeps only well-formed options", async () => {
+    const { store } = harness({
+      "reviews:panes": [{ paneKey: "tab-1", label: "a — b", cwd: "/x" }, { paneKey: 3 }, null],
+    });
+    await store.loadPanes();
+    expect(store.state.panes).toEqual([{ paneKey: "tab-1", label: "a — b" }]);
+  });
+
+  it("pollNow answers the outcome, and a ran poll re-reads the list", async () => {
+    const ran = harness({ "reviews:pollNow": { ran: true } });
+    expect(await ran.store.pollNow()).toEqual({ ran: true });
+    expect(ran.client.call).toHaveBeenCalledWith("reviews:list", []);
+    const held = harness({ "reviews:pollNow": { ran: false, retryAt: 9000 } });
+    expect(await held.store.pollNow()).toEqual({ ran: false, retryAt: 9000 });
+    expect(held.client.call).not.toHaveBeenCalledWith("reviews:list", []);
+    const junk = harness({ "reviews:pollNow": "x" });
+    expect(await junk.store.pollNow()).toBeUndefined();
+  });
+
+  it("a held instruction is a notice, not an error", async () => {
+    const { store } = harness({
+      "reviews:sendReview": {
+        sent: false,
+        wait: "busy",
+        pendingId: "review:owner/jarvis#18",
+        duplicate: false,
+      },
+    });
+    await store.openThread(KEY);
+    expect(await store.sendReview("tab-1")).toBe(true);
+    expect(store.state.notice).toBe("instructionQueued");
+    expect(store.state.error).toBeUndefined();
+    store.clearError();
+    expect(store.state.notice).toBeUndefined();
+  });
+
+  it("a refused action is an error and returns false", async () => {
+    const { store } = harness({ "reviews:link": { ok: false, reason: "x" } });
+    await store.openThread(KEY);
+    expect(await store.link("tab-2")).toBe(false);
+    expect(store.state.error?.code).toBe("actionFailed");
+  });
+
+  it("never calls a thread action without an open thread", async () => {
+    const { store, client } = harness();
+    expect(await store.link("tab-2")).toBe(false);
+    expect(await store.postSummary()).toBe(false);
+    expect(client.call).not.toHaveBeenCalled();
+  });
+});
+
+describe("Task 11 fix round 1", () => {
+  it("a bare false from requeue is an action failure", async () => {
+    const { store } = harness({ "reviews:requeue": false });
+    await store.openThread(KEY);
+    expect(await store.requeue("77")).toBe(false);
+    expect(store.state.error?.code).toBe("actionFailed");
+  });
+
+  it("a duplicate instruction says it is already waiting", async () => {
+    const { store } = harness({
+      "reviews:postSummary": {
+        sent: false,
+        wait: "busy",
+        pendingId: "summary:a/b#1",
+        duplicate: true,
+      },
+    });
+    await store.openThread(KEY);
+    expect(await store.postSummary()).toBe(true);
+    expect(store.state.notice).toBe("instructionDuplicate");
+  });
+
+  it("pollNow carries the laptop-relative wait", async () => {
+    const { store } = harness({
+      "reviews:pollNow": { ran: false, retryAt: 9000, retryInMs: 4000 },
+    });
+    expect(await store.pollNow()).toEqual({ ran: false, retryAt: 9000, retryInMs: 4000 });
   });
 });

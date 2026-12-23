@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createDispatchTable, DESKTOP_ORIGIN, type Origin } from "./dispatch.js";
 import { fakeDeps } from "./dispatch.test.js";
 import { MAX_REVIEW_BODY_CHARS } from "./dispatch.js";
+import { CHANNEL_POLICY, REMOTE_EFFECT } from "./remote-policy.js";
 
 const REMOTE_ORIGIN: Origin = { kind: "remote", deviceId: "d1", deviceName: "Phone" };
 
@@ -261,5 +262,64 @@ describe("reviews:cancelInstruction", () => {
       await callAs(table, REMOTE_ORIGIN, "reviews:cancelInstruction", PR, "summary:acme/web#18"),
     ).toBe(true);
     expect(deps.reviews.cancelInstruction).toHaveBeenCalledWith(PR, "summary:acme/web#18");
+  });
+});
+
+describe("reviews:panes", () => {
+  it("is remote-readable", () => {
+    expect(CHANNEL_POLICY["reviews:panes"]).toBe("remote");
+    expect(REMOTE_EFFECT["reviews:panes"]).toBe("read");
+  });
+
+  it("labels only live panes of terminal tabs, from a phone too", async () => {
+    const base = fakeDeps();
+    const deps = fakeDeps({
+      language: "en",
+      workspace: {
+        ...base.workspace,
+        state: vi.fn(() => ({
+          tabs: [
+            { id: "tab-1", kind: "terminal", project: "jarvis", title: "zsh" },
+            { id: "tab-10", kind: "terminal", project: "api", title: "", customTitle: "server" },
+            { id: "w", kind: "web", project: "x", title: "Docs" },
+          ],
+          activeTabId: undefined,
+        })) as never,
+      },
+      shells: {
+        ...base.shells,
+        panes: vi.fn(() => [
+          { paneKey: "tab-1", exited: false },
+          { paneKey: "tab-1:p2", exited: false },
+          { paneKey: "tab-1:p3", exited: true },
+          { paneKey: "tab-10", exited: false },
+        ]) as never,
+      },
+    });
+    const table = createDispatchTable(deps);
+    expect(await callAs(table, REMOTE_ORIGIN, "reviews:panes")).toEqual([
+      { paneKey: "tab-1", label: "jarvis — zsh · 1" },
+      { paneKey: "tab-1:p2", label: "jarvis — zsh · 2" },
+      { paneKey: "tab-10", label: "api — server" },
+    ]);
+  });
+});
+
+describe("reviews:pollNow wait", () => {
+  it("adds the wait relative to the laptop's own clock when a check ran moments ago", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
+    try {
+      const table = createDispatchTable(
+        withReviews({ pollNow: vi.fn(async () => ({ ran: false as const, retryAt: 1_004_000 })) }),
+      );
+      expect(await callAs(table, REMOTE_ORIGIN, "reviews:pollNow")).toEqual({
+        ran: false,
+        retryAt: 1_004_000,
+        retryInMs: 4000,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

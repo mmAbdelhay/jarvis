@@ -378,6 +378,7 @@ export const INVOKE_CHANNELS = {
   reviewsSendReview: "reviews:sendReview",
   reviewsPostSummary: "reviews:postSummary",
   reviewsPollNow: "reviews:pollNow",
+  reviewsPanes: "reviews:panes",
   reviewsRequeue: "reviews:requeue",
   reviewsCancelInstruction: "reviews:cancelInstruction",
   // Desktop-only: opens the PR in the laptop's own browser.

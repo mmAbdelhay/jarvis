@@ -576,6 +576,7 @@ export const CHANNEL_POLICY = {
   "reviews:sendReview": "remote",
   "reviews:postSummary": "remote",
   "reviews:pollNow": "remote",
+  "reviews:panes": "remote",
   "reviews:requeue": "remote",
   "reviews:cancelInstruction": "remote",
   // Desktop-only: opens the laptop's own browser, plans:openLink's reason.
@@ -963,6 +964,7 @@ export const REMOTE_EFFECT = {
   "reviews:sendReview": "mutate",
   "reviews:postSummary": "mutate",
   "reviews:pollNow": "mutate",
+  "reviews:panes": "read",
   "reviews:requeue": "mutate",
   "reviews:cancelInstruction": "mutate",
   // Todos: the reads and the remote-legal writes (which persist to todos.db).

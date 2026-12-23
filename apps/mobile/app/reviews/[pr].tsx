@@ -10,6 +10,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { ActionSheet } from "@/components/ActionSheet";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { type ChipTone, ReviewChip, StatusDot } from "@/components/ReviewsSection";
 import { MarkdownText } from "@/components/MarkdownText";
@@ -24,14 +25,17 @@ import { useLanguage } from "@/lib/language-context";
 import {
   createReviewsStore,
   isolate,
+  paneLabelOf,
   prKeyFromParam,
   type ReviewCardModel,
+  type ReviewsPaneOption,
   type ReviewThread,
   type ReviewThreadComment,
   type ReviewThreadEntry,
   type ReviewWaitReason,
   type ReviewsState,
   reviewThreadEntries,
+  threadActions,
 } from "@/lib/reviews-store";
 import { useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
@@ -59,6 +63,8 @@ const STATE_CHIP: Record<ReviewThreadComment["state"], { key: MessageKey; tone: 
 };
 
 type ReplyTarget = { id: string; author: string };
+/** What the pane sheet is choosing a terminal for. */
+type PaneSheet = "link" | "askReview";
 
 // One PR's comments: which terminal they go to and why they are waiting,
 // each comment with its state (Deliver now on queued ones), and a reply
@@ -79,10 +85,15 @@ export default function ReviewThreadRoute() {
   const [busy, setBusy] = useState(false);
   const [hideBots, setHideBots] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [paneSheet, setPaneSheet] = useState<PaneSheet | undefined>(undefined);
   useFocusEffect(
     useCallback(() => {
       const unsubscribe = store.subscribe(() => setState({ ...store.state }));
-      if (key !== undefined) void store.openThread(key);
+      if (key !== undefined) {
+        void store.openThread(key);
+        void store.refreshStatus();
+        void store.loadPanes();
+      }
       return unsubscribe;
     }, [store, key]),
   );
@@ -99,18 +110,25 @@ export default function ReviewThreadRoute() {
       setTarget(undefined);
     }
   };
-  const approve = async (commentId: string) => {
-    if (busy) return;
-    setBusy(true);
-    await store.requeue(commentId);
-    setBusy(false);
-  };
   const deliver = async () => {
     if (busy) return;
     setBusy(true);
     await store.deliverNow();
     setBusy(false);
   };
+  const run = async (action: () => Promise<boolean>) => {
+    if (busy) return;
+    setBusy(true);
+    await action();
+    setBusy(false);
+  };
+  const actions = thread === undefined ? undefined : threadActions(thread, state.status);
+  const panes = state.panes ?? [];
+  const linkedPane = thread?.link.kind === "linked" ? thread.link.paneKey : undefined;
+  // The linked pane first, so "Ask agent to review" defaults to it.
+  const sheetPanes = [...panes].sort(
+    (a, b) => Number(b.paneKey === linkedPane) - Number(a.paneKey === linkedPane),
+  );
   // A real miss (bad key, or the laptop doesn't watch this PR) reads
   // differently from a call that failed.
   const missing = key === undefined || (thread === undefined && state.error?.code === "notFound");
@@ -118,7 +136,8 @@ export default function ReviewThreadRoute() {
   const actionError =
     state.error?.code === "replyFailed" ||
     state.error?.code === "deliverFailed" ||
-    state.error?.code === "cancelFailed"
+    state.error?.code === "cancelFailed" ||
+    state.error?.code === "actionFailed"
       ? state.error.code
       : undefined;
   return (
@@ -151,7 +170,66 @@ export default function ReviewThreadRoute() {
             {loadFailed && <Text style={styles.error}>{t(language, "reviews.loadFailed")}</Text>}
             {thread !== undefined && (
               <>
-                <LinkCard language={language} thread={thread} />
+                <LinkCard language={language} thread={thread} panes={panes} />
+                {actions !== undefined && (
+                  <View style={styles.actions}>
+                    {actions.pause !== null && linkedPane !== undefined && (
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={busy}
+                        onPress={() =>
+                          void run(() => store.pause(linkedPane, actions.pause === "pause"))
+                        }
+                        style={[styles.action, busy && styles.sendDisabled]}
+                      >
+                        <Text style={styles.actionText}>
+                          {t(
+                            language,
+                            actions.pause === "pause" ? "reviews.pausePane" : "reviews.resumePane",
+                          )}
+                        </Text>
+                      </Pressable>
+                    )}
+                    {actions.changeLink && (
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => setPaneSheet("link")}
+                        style={styles.action}
+                      >
+                        <Text style={styles.actionText}>{t(language, "reviews.changePane")}</Text>
+                      </Pressable>
+                    )}
+                    {actions.askReview && (
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => setPaneSheet("askReview")}
+                        style={styles.action}
+                      >
+                        <Text style={styles.actionText}>{t(language, "reviews.askReview")}</Text>
+                      </Pressable>
+                    )}
+                    {actions.postSummary && (
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={busy}
+                        onPress={() => void run(() => store.postSummary())}
+                        style={[styles.action, busy && styles.sendDisabled]}
+                      >
+                        <Text style={styles.actionText}>{t(language, "reviews.postSummary")}</Text>
+                      </Pressable>
+                    )}
+                  </View>
+                )}
+                {state.notice !== undefined && (
+                  <Text style={styles.notice}>
+                    {t(
+                      language,
+                      state.notice === "instructionDuplicate"
+                        ? "reviews.instructionDuplicate"
+                        : "reviews.instructionQueued",
+                    )}
+                  </Text>
+                )}
                 {thread.pending.map((waiting) => (
                   <View key={waiting.id} style={styles.pendingRow}>
                     <Text style={styles.pendingText}>
@@ -204,7 +282,7 @@ export default function ReviewThreadRoute() {
                       entry={entry}
                       busy={busy}
                       onDeliver={() => void deliver()}
-                      onSend={() => void approve(entry.comment.id)}
+                      onRequeue={() => void run(() => store.requeue(entry.comment.id))}
                       onReply={() =>
                         setTarget({ id: entry.comment.id, author: entry.comment.author })
                       }
@@ -225,7 +303,9 @@ export default function ReviewThreadRoute() {
                     ? "reviews.error.replyFailed"
                     : actionError === "cancelFailed"
                       ? "reviews.error.cancelFailed"
-                      : "reviews.error.deliverFailed",
+                      : actionError === "actionFailed"
+                        ? "reviews.error.actionFailed"
+                        : "reviews.error.deliverFailed",
                 )}
               </Text>
             )}
@@ -271,6 +351,33 @@ export default function ReviewThreadRoute() {
               </View>
             </View>
           )}
+          <ActionSheet
+            visible={paneSheet !== undefined}
+            title={t(language, "reviews.pickPane")}
+            onClose={() => setPaneSheet(undefined)}
+            emptyText={sheetPanes.length === 0 ? t(language, "reviews.noPanes") : undefined}
+            actions={[
+              ...sheetPanes.map((pane) => ({
+                key: pane.paneKey,
+                label: pane.label,
+                onPress: () =>
+                  void run(() =>
+                    paneSheet === "askReview"
+                      ? store.sendReview(pane.paneKey)
+                      : store.link(pane.paneKey),
+                  ),
+              })),
+              ...(paneSheet === "link" && actions?.unlink === true
+                ? [
+                    {
+                      key: "unlink",
+                      label: t(language, "reviews.unlink"),
+                      onPress: () => void run(() => store.link(null)),
+                    },
+                  ]
+                : []),
+            ]}
+          />
         </KeyboardAvoidingView>
       </WidePanel>
     </WideShell>
@@ -290,7 +397,11 @@ function blocked(reason: ReviewWaitReason | undefined): boolean {
   );
 }
 
-function LinkCard(props: { language: Language; thread: ReviewThread }) {
+function LinkCard(props: {
+  language: Language;
+  thread: ReviewThread;
+  panes: readonly ReviewsPaneOption[];
+}) {
   const { language, thread } = props;
   const reason = thread.waitReason;
   const linked = thread.link.kind === "linked";
@@ -302,7 +413,7 @@ function LinkCard(props: { language: Language; thread: ReviewThread }) {
         : "warning";
   const name =
     thread.link.kind === "linked"
-      ? thread.link.paneKey
+      ? paneLabelOf(thread.link.paneKey, props.panes, t(language, "reviews.paneFallback"))
       : thread.link.kind === "ambiguous"
         ? t(language, "reviews.linkAmbiguous")
         : t(language, "reviews.linkNone");
@@ -332,8 +443,8 @@ function CommentCard(props: {
   expanded: boolean;
   onToggle(): void;
   onDeliver(): void;
-  onSend(): void;
   onReply(): void;
+  onRequeue(): void;
 }) {
   const { language, entry } = props;
   const { comment } = entry;
@@ -410,7 +521,7 @@ function CommentCard(props: {
           <Pressable
             accessibilityRole="button"
             disabled={props.busy}
-            onPress={props.onSend}
+            onPress={props.onRequeue}
             style={[styles.action, props.busy && styles.sendDisabled]}
           >
             <Text style={styles.actionText}>{t(language, "reviews.sendToSession")}</Text>
@@ -451,6 +562,7 @@ const styles = StyleSheet.create({
   linkText: { flex: 1, minWidth: 0, gap: 2 },
   linkName: { ...theme.type.rowTitle, color: theme.colors.text },
   linkWait: { ...theme.type.meta },
+  notice: { ...theme.type.meta, color: theme.colors.textMuted },
   pendingRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -471,7 +583,7 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surfaceAlt,
   },
   replyAuthor: { color: theme.colors.accentText },
-  actions: { flexDirection: "row", gap: 8 },
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   action: {
     minHeight: 40,
     justifyContent: "center",

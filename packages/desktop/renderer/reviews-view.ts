@@ -184,22 +184,12 @@ function stateOf(item: ReviewListItem): { kind: string; text: string } {
 }
 
 /** The live panes of every open Terminal tab, labelled "project — tab",
- *  with a pane number when a tab is split. */
+ *  with a pane number when a tab is split — built on the laptop
+ *  (reviews:panes) so the phone shows the same names. */
 export async function listTerminalPanes(
-  api: Pick<RendererApi, "workspaceSnapshot" | "terminalPanes">,
+  api: Pick<RendererApi, "reviewsPanes">,
 ): Promise<ReviewsPane[]> {
-  const snapshot = await api.workspaceSnapshot();
-  const result: ReviewsPane[] = [];
-  for (const tab of snapshot.tabs) {
-    if (tab.kind !== "terminal") continue;
-    const name = tab.customTitle || tab.title || MESSAGES.reviewsPaneFallback(L);
-    const live = (await api.terminalPanes(tab.id)).filter((pane) => !pane.exited);
-    live.forEach((pane, index) => {
-      const suffix = live.length > 1 ? ` · ${index + 1}` : "";
-      result.push({ paneKey: pane.paneKey, label: `${tab.project} — ${name}${suffix}` });
-    });
-  }
-  return result;
+  return api.reviewsPanes();
 }
 
 /** The page's keys (R20). They act only on the visible page, never while typing
