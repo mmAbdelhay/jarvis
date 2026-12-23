@@ -1444,4 +1444,46 @@ describe("Reviews page — keyboard, listbox and right-to-left (Task 17)", () =>
     expect(css).not.toMatch(/\.reviews-row--on\s*{[^}]*inset 2px 0 0/);
     expect(css).toMatch(/\.reviews-row:focus-visible\s*{[^}]*2px/);
   });
+
+  it("focus stays on the row after Enter and after a refresh", async () => {
+    const api = fakeApi({ list: [item(), item({ pr: { ...PR, number: 19 } })] });
+    show();
+    const { view } = await start(api);
+    key("j");
+    key("Enter", {}, document.activeElement as HTMLElement);
+    await flush();
+    expect(document.activeElement?.classList.contains("reviews-row")).toBe(true);
+    key("Enter", {}, document.activeElement as HTMLElement);
+    await flush();
+    expect(api.reviewsThread).toHaveBeenCalledTimes(2);
+    await view.refresh();
+    await flush();
+    expect(document.activeElement?.classList.contains("reviews-row")).toBe(true);
+    expect(document.activeElement?.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("the opened PR keeps its highlight while the cursor moves; handled keys are skipped", async () => {
+    const api = fakeApi({ list: [item(), item({ pr: { ...PR, number: 19 } })] });
+    show();
+    const { view } = await start(api);
+    await view.open(KEY);
+    key("j");
+    key("j");
+    const rows = [...document.querySelectorAll<HTMLElement>(".reviews-row")];
+    expect(rows[0]?.classList.contains("reviews-row--on")).toBe(true);
+    expect(rows[1]?.classList.contains("reviews-row--on")).toBe(false);
+    expect(rows[1]?.getAttribute("aria-selected")).toBe("true");
+    const before = document.activeElement;
+    const event = new KeyboardEvent("keydown", { key: "k", bubbles: true, cancelable: true });
+    event.preventDefault();
+    document.dispatchEvent(event);
+    expect(document.activeElement).toBe(before);
+  });
+
+  it("a chip isolates only the name, not the whole message", async () => {
+    await start(fakeApi({}));
+    const chip = document.querySelector(".reviews-chip--linked");
+    expect(chip?.querySelector("bdi")?.textContent).toBe("jarvis-reviews — Terminal");
+    expect((chip?.textContent ?? "").length).toBeGreaterThan("jarvis-reviews — Terminal".length);
+  });
 });

@@ -112,6 +112,20 @@ function setText(node: HTMLElement, text: string): void {
   node.textContent = text;
 }
 
+/** A chip whose message carries one outside name: only that name is isolated. */
+function chipWithName(
+  className: string,
+  message: (name: string) => string,
+  name: string,
+): HTMLElement {
+  const node = el("span", className);
+  const [before = "", after = ""] = message("\u0000").split("\u0000");
+  const inner = document.createElement("bdi");
+  inner.textContent = name;
+  node.append(before, inner, after);
+  return node;
+}
+
 /** A name from outside (repo, branch, tab) isolated, so right-to-left text cannot reorder its neighbours. */
 function isolated(className: string, text: string): HTMLElement {
   const node = el("span", className);
@@ -544,15 +558,17 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
 
   function linkChip(item: ReviewListItem): HTMLElement {
     if (item.pr.role === "review-requested") {
-      return isolated(
+      return chipWithName(
         "reviews-chip reviews-chip--linked",
-        MESSAGES.reviewsChipRequested(item.pr.author, L),
+        (name) => MESSAGES.reviewsChipRequested(name, L),
+        item.pr.author,
       );
     }
     if (item.link.kind === "linked") {
-      return isolated(
+      return chipWithName(
         "reviews-chip reviews-chip--linked",
-        MESSAGES.reviewsChipLinked(paneLabel(item.link.paneKey), L),
+        (name) => MESSAGES.reviewsChipLinked(name, L),
+        paneLabel(item.link.paneKey),
       );
     }
     if (item.link.kind === "ambiguous") {
@@ -564,6 +580,8 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   function renderList(): void {
     renderRepoOptions();
     const list = $("reviews-list");
+    // Rebuilding the rows destroys the focused one: put focus back on its successor.
+    const hadFocus = document.activeElement?.closest("#reviews-list .reviews-row") != null;
     list.replaceChildren();
     const head = el("div", "reviews-grid reviews-head");
     head.append(
@@ -617,7 +635,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       row.append(main, stateCell, last);
       box.append(row);
     }
-    syncRows(false);
+    syncRows(hadFocus);
   }
 
   /** The row the keyboard is on, if it is still in the visible list. */
@@ -640,7 +658,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     for (const row of document.querySelectorAll<HTMLElement>("#reviews-list .reviews-row")) {
       const key = row.dataset.key;
       row.setAttribute("aria-selected", String(key === current));
-      row.classList.toggle("reviews-row--on", key === current);
+      row.classList.toggle("reviews-row--on", key === selected);
       row.tabIndex = key === stop ? 0 : -1;
       if (focus && key === current) row.focus();
     }
@@ -664,7 +682,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
 
   function onKeydown(event: KeyboardEvent): void {
     const action = REVIEWS_KEYMAP[event.key];
-    if (action === undefined) return;
+    if (action === undefined || event.defaultPrevented) return;
     const page = document.getElementById("view-reviews");
     if (page === null || page.hidden) return;
     if (event.ctrlKey || event.metaKey || event.altKey) return;
