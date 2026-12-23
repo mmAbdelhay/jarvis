@@ -86,7 +86,7 @@ export type {
   RequestOutcome,
 } from "./connection.js";
 export type { CertificateConfig, CertificateMaterial } from "./certificate.js";
-export type { DevicePush, DeviceSummary } from "./devices.js";
+export type { DeviceFcm, DevicePush, DeviceSummary } from "./devices.js";
 export * from "./interfaces.js";
 export type { Clock, RandomBytes, RemoteFs, SocketLike, Timers } from "./io.js";
 export { createOutbox, OUTBOX_TICK_MS } from "./outbox.js";
@@ -193,3 +193,5 @@ export type {
   Rs256Sign,
   SealedPush,
 } from "./fcm.js";
+export { createRs256Signer, openPush, PUSH_PLAINTEXT_MAX_BYTES, sealPush } from "./push-seal.js";
+export type { PushEnvelope } from "./push-seal.js";

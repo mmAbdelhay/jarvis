@@ -5,7 +5,12 @@
 // never touching disk on the request path.
 
 import { dirname } from "node:path";
-import { EXPO_PUSH_TOKEN_PATTERN } from "@jarvis/wire";
+import {
+  EXPO_PUSH_TOKEN_PATTERN,
+  FIREBASE_PROJECT_ID_PATTERN,
+  FCM_TOKEN_PATTERN,
+  PUSH_KEY_PATTERN,
+} from "@jarvis/wire";
 import type { Clock, RandomBytes, RemoteFs } from "./io.js";
 import { ensurePrivateDir, isMissing, tightenFileMode, writeFileAtomic } from "./io.js";
 import { DEVICE_ID_PATTERN } from "./protocol.js";
@@ -77,6 +82,15 @@ export type DevicePush = {
   registeredAt: number;
 };
 
+/** A phone's Firebase push registration (phone-push), a record field of its own beside `push` so an older Jarvis reading the file ignores it. `token` and `pushKey` are secrets: never in a summary, log line or audit line. */
+export type DeviceFcm = {
+  token: string;
+  pushKey: string;
+  projectId: string;
+  language: "ar" | "en";
+  registeredAt: number;
+};
+
 type DeviceRecord = {
   id: string;
   name: string;
@@ -86,6 +100,7 @@ type DeviceRecord = {
   lastSeenAt: number | undefined;
   client: DeviceClient;
   push?: DevicePush;
+  fcm?: DeviceFcm;
 };
 
 export type DeviceStore = {
@@ -102,6 +117,16 @@ export type DeviceStore = {
    *  record's `push` is replaced (registeredAt = now()) or cleared, and
    *  persisted on the same write chain as add/touch/revoke (M10 rule 2). */
   setPush(deviceId: string, push: DevicePush | undefined): Promise<"ok" | "unknown-device">;
+  /** Same contract as `setPush` for a Firebase registration: replaces or clears the record's `fcm`, clears the same device's `push`, and clears the same token from any other device. */
+  setFcm(deviceId: string, fcm: DeviceFcm | undefined): Promise<"ok" | "unknown-device">;
+  /** Every device with a Firebase registration — never exposed through `list()`. */
+  fcmTargets(): {
+    deviceId: string;
+    token: string;
+    pushKey: string;
+    projectId: string;
+    language: "ar" | "en";
+  }[];
   /** Every device with a registered token — the sender's send list. Never
    *  exposed through `list()`/`authenticate()`, which report platform only. */
   pushTargets(): {
@@ -131,7 +156,11 @@ function toSummary(record: DeviceRecord): DeviceSummary {
     pairedAt: record.pairedAt,
     lastSeenAt: record.lastSeenAt,
     ...(record.client === "web" ? { client: "web" as const } : {}),
-    ...(record.push !== undefined ? { push: record.push.platform } : {}),
+    ...(record.push !== undefined
+      ? { push: record.push.platform }
+      : record.fcm !== undefined
+        ? { push: "android" as const }
+        : {}),
   };
 }
 
@@ -205,6 +234,7 @@ function parseDevicesFile(text: string): DeviceRecord[] {
       lastSeenAt,
       client,
       push: pushRaw,
+      fcm: fcmRaw,
     } = entry as Record<string, unknown>;
     if (typeof id !== "string" || !DEVICE_ID_PATTERN.test(id)) throw invalidDevicesFile();
     if (typeof name !== "string") throw invalidDevicesFile();
@@ -234,6 +264,29 @@ function parseDevicesFile(text: string): DeviceRecord[] {
       push = { token, platform, language, registeredAt };
     }
 
+    // phone-push: `fcm` is strict like `push`, and a record holds one or the other.
+    let fcm: DeviceFcm | undefined;
+    if (fcmRaw !== undefined) {
+      if (pushRaw !== undefined) throw invalidDevicesFile();
+      if (typeof fcmRaw !== "object" || fcmRaw === null || Array.isArray(fcmRaw)) {
+        throw invalidDevicesFile();
+      }
+      const { token, pushKey, projectId, language, registeredAt } = fcmRaw as Record<
+        string,
+        unknown
+      >;
+      if (typeof token !== "string" || !FCM_TOKEN_PATTERN.test(token)) throw invalidDevicesFile();
+      if (typeof pushKey !== "string" || !PUSH_KEY_PATTERN.test(pushKey)) {
+        throw invalidDevicesFile();
+      }
+      if (typeof projectId !== "string" || !FIREBASE_PROJECT_ID_PATTERN.test(projectId)) {
+        throw invalidDevicesFile();
+      }
+      if (language !== "ar" && language !== "en") throw invalidDevicesFile();
+      if (typeof registeredAt !== "number") throw invalidDevicesFile();
+      fcm = { token, pushKey, projectId, language, registeredAt };
+    }
+
     records.push({
       id,
       name,
@@ -243,6 +296,7 @@ function parseDevicesFile(text: string): DeviceRecord[] {
       lastSeenAt,
       client: client === "web" ? "web" : "app",
       ...(push !== undefined ? { push } : {}),
+      ...(fcm !== undefined ? { fcm } : {}),
     });
   }
   return records;
@@ -250,20 +304,31 @@ function parseDevicesFile(text: string): DeviceRecord[] {
 
 /** Pretty JSON plus a trailing newline; `lastSeenAt`/`push` are omitted when undefined (ruling 3; M10 rule 1), and `client` is written only for a browser, so an app's record stays byte-identical to the pre-Phase-1 shape. */
 function serializeDevicesFile(records: readonly DeviceRecord[]): string {
-  const devices = records.map(({ id, name, salt, hash, pairedAt, lastSeenAt, client, push }) => {
-    const device: Record<string, unknown> = { id, name, salt, hash, pairedAt };
-    if (lastSeenAt !== undefined) device.lastSeenAt = lastSeenAt;
-    if (client === "web") device.client = "web";
-    if (push !== undefined) {
-      device.push = {
-        token: push.token,
-        platform: push.platform,
-        language: push.language,
-        registeredAt: push.registeredAt,
-      };
-    }
-    return device;
-  });
+  const devices = records.map(
+    ({ id, name, salt, hash, pairedAt, lastSeenAt, client, push, fcm }) => {
+      const device: Record<string, unknown> = { id, name, salt, hash, pairedAt };
+      if (lastSeenAt !== undefined) device.lastSeenAt = lastSeenAt;
+      if (client === "web") device.client = "web";
+      if (push !== undefined) {
+        device.push = {
+          token: push.token,
+          platform: push.platform,
+          language: push.language,
+          registeredAt: push.registeredAt,
+        };
+      }
+      if (fcm !== undefined) {
+        device.fcm = {
+          token: fcm.token,
+          pushKey: fcm.pushKey,
+          projectId: fcm.projectId,
+          language: fcm.language,
+          registeredAt: fcm.registeredAt,
+        };
+      }
+      return device;
+    },
+  );
   return `${JSON.stringify({ version: 1, devices }, null, 2)}\n`;
 }
 
@@ -453,6 +518,7 @@ export function createDeviceStore(deps: {
         return "ok"; // registeredAt stays as it was
       }
 
+      record.fcm = undefined;
       record.push = {
         token: push.token,
         platform: push.platform,
@@ -467,6 +533,78 @@ export function createDeviceStore(deps: {
         throw pushWriteFailed();
       }
       return "ok";
+    },
+
+    async setFcm(deviceId, fcm) {
+      const record = devices.get(deviceId);
+      if (record === undefined) return "unknown-device";
+
+      async function save(): Promise<void> {
+        try {
+          await persist();
+        } catch (error) {
+          logPushWriteFailure(log, error);
+          throw pushWriteFailed();
+        }
+      }
+
+      if (fcm === undefined) {
+        if (record.fcm !== undefined) {
+          record.fcm = undefined;
+          revision += 1;
+          await save();
+        } else if (persistedRevision < revision) {
+          await save();
+        }
+        return "ok";
+      }
+
+      const current = record.fcm;
+      const unchanged =
+        current !== undefined &&
+        current.token === fcm.token &&
+        current.pushKey === fcm.pushKey &&
+        current.projectId === fcm.projectId &&
+        current.language === fcm.language;
+
+      let changedOther = false;
+      for (const other of devices.values()) {
+        if (other.id !== deviceId && other.fcm?.token === fcm.token) {
+          other.fcm = undefined;
+          changedOther = true;
+        }
+      }
+      if (unchanged) {
+        if (changedOther) revision += 1;
+        if (changedOther || persistedRevision < revision) await save();
+        return "ok"; // registeredAt stays as it was
+      }
+      record.push = undefined;
+      record.fcm = {
+        token: fcm.token,
+        pushKey: fcm.pushKey,
+        projectId: fcm.projectId,
+        language: fcm.language,
+        registeredAt: now(),
+      };
+      revision += 1;
+      await save();
+      return "ok";
+    },
+
+    fcmTargets() {
+      const targets: ReturnType<DeviceStore["fcmTargets"]> = [];
+      for (const record of devices.values()) {
+        if (record.fcm === undefined) continue;
+        targets.push({
+          deviceId: record.id,
+          token: record.fcm.token,
+          pushKey: record.fcm.pushKey,
+          projectId: record.fcm.projectId,
+          language: record.fcm.language,
+        });
+      }
+      return targets;
     },
 
     pushTargets() {

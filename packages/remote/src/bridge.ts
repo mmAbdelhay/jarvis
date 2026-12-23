@@ -31,7 +31,7 @@ import type {
   ErrorText,
   RequestHandler,
 } from "./connection.js";
-import type { DevicePush, DeviceStore } from "./devices.js";
+import type { DeviceFcm, DevicePush, DeviceStore } from "./devices.js";
 import { createDeviceStore } from "./devices.js";
 import { createHub } from "./hub.js";
 import { bindKindOf } from "./interfaces.js";
@@ -378,6 +378,20 @@ export type Bridge = {
   /** Clears this device's push registration; answers whether a token was
    *  actually cleared (audited `push-cleared` only when it was). */
   clearPushToken(deviceId: string, reason: "unregistered" | "not-registered"): Promise<boolean>;
+  /** phone-push: stores this device's Firebase registration (token + push key) beside its record. Same failure contract as `setPushToken`; neither secret appears in a return value, log or audit line. */
+  setFcmToken(
+    deviceId: string,
+    fcm: Omit<DeviceFcm, "registeredAt">,
+  ): Promise<"ok" | "unknown-device" | "write-failed">;
+  /** Clears this device's Firebase registration; answers whether one was actually cleared (audited only then). */
+  clearFcmToken(
+    deviceId: string,
+    reason: "unregistered" | "not-registered" | "removed",
+  ): Promise<boolean>;
+  /** Clears every Firebase registration (the laptop's Firebase project was removed); answers how many. */
+  clearAllFcm(reason: "removed"): Promise<number>;
+  /** Every device with a Firebase registration — the sender's send list. */
+  fcmTargets(): ReturnType<DeviceStore["fcmTargets"]>;
   /** M12 Task 3 rule 6: records `{kind:"push-queued", deviceId, pushKind}` —
    *  never the token, the title, the body or the project. `pushKind` is
    *  validated no further than being a string (it is a wire enum
@@ -1608,6 +1622,74 @@ export async function createBridge(deps: BridgeDeps): Promise<Bridge> {
     return true;
   }
 
+  async function setFcmToken(
+    deviceId: string,
+    fcm: Omit<DeviceFcm, "registeredAt">,
+  ): Promise<"ok" | "unknown-device" | "write-failed"> {
+    const before = devices.fcmTargets().find((target) => target.deviceId === deviceId);
+    const changed =
+      before === undefined ||
+      before.token !== fcm.token ||
+      before.pushKey !== fcm.pushKey ||
+      before.projectId !== fcm.projectId ||
+      before.language !== fcm.language;
+    let result: "ok" | "unknown-device";
+    try {
+      result = await devices.setFcm(deviceId, { ...fcm, registeredAt: deps.now() });
+    } catch {
+      unsavedPushRegistrations.add(deviceId);
+      problem = "devices-write-failed";
+      deps.log("bridge: devices.setFcm failed");
+      return "write-failed";
+    }
+    if (result === "unknown-device") {
+      unsavedPushRegistrations.delete(deviceId);
+      return "unknown-device";
+    }
+    const wasUnsaved = unsavedPushRegistrations.delete(deviceId);
+    if (changed || wasUnsaved) {
+      auditLog.record({
+        kind: "push-registered",
+        deviceId,
+        platform: "android",
+        service: "fcm",
+      });
+      emit();
+    }
+    return "ok";
+  }
+
+  async function clearFcmToken(
+    deviceId: string,
+    reason: "unregistered" | "not-registered" | "removed",
+  ): Promise<boolean> {
+    const had = devices.fcmTargets().some((target) => target.deviceId === deviceId);
+    unsavedPushRegistrations.delete(deviceId);
+    try {
+      await devices.setFcm(deviceId, undefined);
+    } catch {
+      problem = "devices-write-failed";
+      deps.log("bridge: devices.setFcm failed");
+      return false;
+    }
+    if (!had) return false;
+    auditLog.record({ kind: "push-cleared", deviceId, reason, service: "fcm" });
+    emit();
+    return true;
+  }
+
+  async function clearAllFcm(reason: "removed"): Promise<number> {
+    let cleared = 0;
+    for (const target of devices.fcmTargets()) {
+      if (await clearFcmToken(target.deviceId, reason)) cleared += 1;
+    }
+    return cleared;
+  }
+
+  function fcmTargets(): ReturnType<DeviceStore["fcmTargets"]> {
+    return devices.fcmTargets();
+  }
+
   function pushTargets(): ReturnType<DeviceStore["pushTargets"]> {
     return devices.pushTargets();
   }
@@ -1887,6 +1969,10 @@ export async function createBridge(deps: BridgeDeps): Promise<Bridge> {
     hasUnlockedConnection,
     setPushToken,
     clearPushToken,
+    setFcmToken,
+    clearFcmToken,
+    clearAllFcm,
+    fcmTargets,
     pushTargets,
     recordPushQueued,
     watchingDevices,

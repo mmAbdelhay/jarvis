@@ -195,6 +195,18 @@ function createFakePushBridge(): {
       if (had) auditLines.push(`push-cleared device=${deviceId} reason=${reason}`);
       return had;
     },
+    async setFcmToken() {
+      return "ok" as const;
+    },
+    async clearFcmToken() {
+      return false;
+    },
+    async clearAllFcm() {
+      return 0;
+    },
+    fcmTargets() {
+      return [];
+    },
     pushTargets() {
       return [...registered.entries()].map(([deviceId, p]) => ({ deviceId, ...p }));
     },
