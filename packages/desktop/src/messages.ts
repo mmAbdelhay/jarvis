@@ -2464,6 +2464,11 @@ export const MESSAGES = {
           ? "منخفضة"
           : "Low",
   todosPoint: (language: "ar" | "en"): string => (language === "ar" ? "نقطة" : "Point"),
+  todosZoom: (language: "ar" | "en"): string => (language === "ar" ? "حجم المهام" : "Todos size"),
+  todosZoomHint: (keys: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `${keys} أثناء عرض هذه الصفحة. يتغير حجم المهام فقط.`
+      : `${keys} while this page is open. Only Todos changes size.`,
   todosWiden: (language: "ar" | "en"): string =>
     language === "ar" ? "توسيع اللوحة" : "Widen the panel",
   todosRestoreWidth: (language: "ar" | "en"): string =>
