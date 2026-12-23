@@ -254,7 +254,8 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       if (seq !== statusSeq) return;
       status = next;
     } catch {
-      return;
+      if (seq !== statusSeq) return;
+      // Redraw anyway: the listening line turns stale as time passes.
     }
     renderStatus();
     renderBanner();
@@ -288,6 +289,8 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     options: { panes?: boolean } = {},
   ): Promise<void> {
     const seq = ++listSeq;
+    // A full refresh reads a newer status than any status-only read in flight.
+    statusSeq += 1;
     // Panes change rarely: a push naming one PR does not re-read them.
     const withPanes = changed === null || options.panes === true;
     try {

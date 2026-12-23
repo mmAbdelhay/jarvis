@@ -287,7 +287,24 @@ export type ReviewsStatus = {
   repoErrors: { repo: string; message: string }[];
   rateLimitedUntil?: number;
   lastOkAt?: number;
+  /** The laptop's poll interval, to tell a dead poller from a quiet one. */
+  intervalSeconds?: number;
 };
+
+export type ReviewsFreshness =
+  | { kind: "notChecked" }
+  | { kind: "stale"; lastOkAt: number }
+  | { kind: "listening"; login: string; lastOkAt: number };
+
+/** The listening line's state (the desktop's rule): stale after 3 intervals without a good tick. */
+export function reviewsFreshness(status: ReviewsStatus, now: number): ReviewsFreshness | undefined {
+  if (!status.enabled || status.gh.kind !== "ok") return undefined;
+  if (status.lastOkAt === undefined) return { kind: "notChecked" };
+  const interval = status.intervalSeconds ?? 60;
+  return now - status.lastOkAt > 3 * interval * 1000
+    ? { kind: "stale", lastOkAt: status.lastOkAt }
+    : { kind: "listening", login: status.gh.login, lastOkAt: status.lastOkAt };
+}
 
 const MAX_REPO_ERRORS = 10;
 const MAX_REPO_ERROR_CHARS = 200;
@@ -322,6 +339,12 @@ export function parseReviewStatus(value: unknown): ReviewsStatus | undefined {
   const paused = Array.isArray(raw.paused) ? raw.paused.filter(str) : [];
   const until = activity(raw.rateLimitedUntil) ? raw.rateLimitedUntil : undefined;
   const lastOkAt = activity(raw.lastOkAt) ? raw.lastOkAt : undefined;
+  const intervalSeconds =
+    typeof raw.intervalSeconds === "number" &&
+    Number.isFinite(raw.intervalSeconds) &&
+    raw.intervalSeconds > 0
+      ? raw.intervalSeconds
+      : undefined;
   return {
     gh: parseGh(raw.gh),
     enabled: raw.enabled !== false,
@@ -329,6 +352,7 @@ export function parseReviewStatus(value: unknown): ReviewsStatus | undefined {
     repoErrors,
     ...(until === undefined ? {} : { rateLimitedUntil: until }),
     ...(lastOkAt === undefined ? {} : { lastOkAt }),
+    ...(intervalSeconds === undefined ? {} : { intervalSeconds }),
   };
 }
 
@@ -553,15 +577,17 @@ export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
   async function refreshStatus(): Promise<void> {
     const sequence = ++statusSequence;
     const result = await deps.client.call("reviews:status", []);
-    if (sequence !== statusSequence || !result.ok) return;
-    const status = parseReviewStatus(result.value);
-    if (status === undefined) return;
-    state.status = status;
+    if (sequence !== statusSequence) return;
+    const status = result.ok ? parseReviewStatus(result.value) : undefined;
+    if (status !== undefined) state.status = status;
+    // A failed read still redraws: the line goes stale as time passes.
     emit();
   }
 
   async function load(): Promise<void> {
     const sequence = ++loadSequence;
+    // A full load carries a newer status than any status-only read in flight.
+    ++statusSequence;
     // Status first: a test double hands results out in call order.
     const [statusResult, result] = await Promise.all([
       deps.client.call("reviews:status", []),

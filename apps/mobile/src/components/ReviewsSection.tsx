@@ -9,6 +9,7 @@ import {
   type ReviewsState,
   reviewAge,
   reviewCardModel,
+  reviewsFreshness,
   sortReviewItems,
 } from "@/lib/reviews-store";
 import { theme } from "@/lib/theme";
@@ -152,12 +153,29 @@ export function ReviewsSetupCard(props: {
 }
 
 /** One line per repo error and the rate-limit line, for the /reviews screen. */
-export function ReviewsStatusLines(props: { language: Language; status: ReviewsState["status"] }) {
+export function ReviewsStatusLines(props: {
+  language: Language;
+  status: ReviewsState["status"];
+  now?: number;
+}) {
   const { status, language } = props;
   if (status === undefined) return null;
   const until = status.rateLimitedUntil;
+  const fresh = reviewsFreshness(status, props.now ?? Date.now());
   return (
     <View style={styles.lines}>
+      {fresh !== undefined && (
+        <Text style={[styles.sub, fresh.kind === "stale" && styles.stale]} accessibilityRole="text">
+          {fresh.kind === "notChecked"
+            ? t(language, "reviews.notChecked")
+            : fresh.kind === "stale"
+              ? t(language, "reviews.stale", { time: formatClockTime(fresh.lastOkAt) })
+              : t(language, "reviews.listening", {
+                  login: fresh.login,
+                  time: formatClockTime(fresh.lastOkAt),
+                })}
+        </Text>
+      )}
       {until !== undefined && (
         <Text style={styles.sub}>
           {t(language, "reviews.rateLimited", { time: formatClockTime(until) })}
@@ -261,6 +279,7 @@ const styles = StyleSheet.create({
   text: { flex: 1, minWidth: 0, gap: 3 },
   title: { ...theme.type.rowTitle, color: theme.colors.text },
   sub: { ...theme.type.meta, color: theme.colors.textMuted },
+  stale: { color: theme.colors.warning },
   chips: { alignItems: "flex-end", gap: 6 },
   chip: {
     paddingHorizontal: 10,

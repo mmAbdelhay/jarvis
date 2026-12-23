@@ -1028,6 +1028,62 @@ describe("Reviews page — failures and stale data (Task 6)", () => {
     expect(text("reviews-notice")).toBe(MESSAGES.reviewsOpenGithubFailed("en"));
   });
 
+  it("a failed status-only read redraws, so the line turns stale", async () => {
+    vi.useFakeTimers();
+    try {
+      let clock = Date.UTC(2026, 11, 23, 10, 0);
+      const api = fakeApi({ status: { ...OK_STATUS, lastOkAt: clock } });
+      const view = initReviews({
+        api,
+        panes: async () => [],
+        openPane: vi.fn(),
+        now: () => clock,
+      });
+      await view.refresh();
+      await flush();
+      expect(
+        document
+          .getElementById("reviews-listening")
+          ?.classList.contains("reviews-listening--stale"),
+      ).toBe(false);
+      document.getElementById("view-reviews")!.hidden = false;
+      clock += 10 * 60_000;
+      api.reviewsStatus.mockRejectedValue(new Error("x"));
+      await vi.advanceTimersByTimeAsync(REVIEWS_STATUS_POLL_MS);
+      expect(
+        document
+          .getElementById("reviews-listening")
+          ?.classList.contains("reviews-listening--stale"),
+      ).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a late status-only answer does not overwrite a newer full refresh", async () => {
+    vi.useFakeTimers();
+    try {
+      const now = Date.UTC(2026, 11, 23, 10, 0);
+      const api = fakeApi({ status: { ...OK_STATUS, lastOkAt: now - 1000 } });
+      const view = initReviews({ api, panes: async () => [], openPane: vi.fn(), now: () => now });
+      await view.refresh();
+      await flush();
+      document.getElementById("view-reviews")!.hidden = false;
+      let late!: (s: ReviewStatus) => void;
+      api.reviewsStatus.mockImplementationOnce(() => new Promise<ReviewStatus>((r) => (late = r)));
+      await vi.advanceTimersByTimeAsync(REVIEWS_STATUS_POLL_MS);
+      api.reviewsStatus.mockResolvedValue({ ...OK_STATUS, lastOkAt: now - 500 });
+      await view.refresh();
+      await flush();
+      const before = text("reviews-listening");
+      late({ ...OK_STATUS, lastOkAt: now - 100_000 });
+      await flush();
+      expect(text("reviews-listening")).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("re-reads only the status every 30 s while visible, without touching list or thread", async () => {
     vi.useFakeTimers();
     try {

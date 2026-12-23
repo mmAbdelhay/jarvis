@@ -2406,6 +2406,15 @@ export const STRINGS = {
     en: "GitHub rate limit — retrying around {time}",
     ar: "تم بلوغ حد GitHub — إعادة المحاولة حوالي {time}",
   },
+  "reviews.listening": {
+    en: "listening · gh {login} · checked {time}",
+    ar: "يستمع · gh {login} · آخر فحص {time}",
+  },
+  "reviews.notChecked": { en: "not checked yet", ar: "لم يُفحص بعد" },
+  "reviews.stale": {
+    en: "no new check since {time}, data may be out of date",
+    ar: "لا فحص جديد منذ {time}، قد تكون البيانات قديمة",
+  },
   "reviews.repoError": { en: "{repo}: {message}", ar: "{repo} — {message}" },
   "reviews.error.replyFailed": { en: "Couldn't post the reply.", ar: "تعذّر نشر الرد." },
   "reviews.error.deliverFailed": {

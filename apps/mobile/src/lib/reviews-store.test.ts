@@ -13,6 +13,7 @@ import {
   reviewAge,
   reviewCardModel,
   reviewRoute,
+  reviewsFreshness,
   reviewThreadEntries,
 } from "./reviews-store";
 
@@ -277,6 +278,47 @@ describe("createReviewsStore", () => {
     expect(client.call).toHaveBeenCalledTimes(1);
     expect(client.call).toHaveBeenCalledWith("reviews:status", []);
     expect(store.state.status?.lastOkAt).toBe(5);
+  });
+
+  it("a late status-only answer never overwrites a newer one", async () => {
+    const answers: ((r: RpcResult) => void)[] = [];
+    const client = {
+      call: vi.fn(() => new Promise<RpcResult>((resolve) => answers.push(resolve))),
+      onPush: vi.fn(() => () => {}),
+      subscribe: vi.fn(),
+      unsubscribe: vi.fn(),
+    };
+    const store = createReviewsStore({ client: client as never });
+    const mk = (lastOkAt: number) =>
+      ok({ gh: { kind: "ok", login: "mm" }, enabled: true, paused: [], repoErrors: {}, lastOkAt });
+    const first = store.refreshStatus();
+    const second = store.refreshStatus();
+    answers[1]?.(mk(200));
+    await second;
+    answers[0]?.(mk(100));
+    await first;
+    expect(store.state.status?.lastOkAt).toBe(200);
+  });
+
+  it("a failed status read still redraws", async () => {
+    const client = fakeClient([
+      { ok: false, error: { kind: "remote", text: "nope" } } as RpcResult,
+    ]);
+    const store = createReviewsStore({ client: client as never });
+    const cb = vi.fn();
+    store.subscribe(cb);
+    await store.refreshStatus();
+    expect(cb).toHaveBeenCalled();
+  });
+
+  it("parses intervalSeconds, and reviewsFreshness has the three states", () => {
+    const base = { gh: { kind: "ok", login: "mm" }, enabled: true, paused: [], repoErrors: {} };
+    const parsed = parseReviewStatus({ ...base, lastOkAt: 1_000, intervalSeconds: 60 });
+    expect(parsed?.intervalSeconds).toBe(60);
+    expect(reviewsFreshness(parseReviewStatus(base)!, 5)).toEqual({ kind: "notChecked" });
+    expect(reviewsFreshness(parsed!, 1_000 + 179_000)?.kind).toBe("listening");
+    expect(reviewsFreshness(parsed!, 1_000 + 181_000)).toEqual({ kind: "stale", lastOkAt: 1_000 });
+    expect(reviewsFreshness({ ...parsed!, enabled: false }, 5)).toBeUndefined();
   });
 
   it("records a load failure", async () => {

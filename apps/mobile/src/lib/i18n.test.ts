@@ -308,6 +308,9 @@ it("Reviews setup strings exist in both languages", () => {
     "reviews.setup.unreachableHint",
     "reviews.rateLimited",
     "reviews.repoError",
+    "reviews.listening",
+    "reviews.notChecked",
+    "reviews.stale",
   ] as const) {
     expect(t("en", key, { time: "x", repo: "r", message: "m" }).length).toBeGreaterThan(0);
     expect(t("ar", key, { time: "x", repo: "r", message: "m" }).length).toBeGreaterThan(0);
