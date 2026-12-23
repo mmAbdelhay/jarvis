@@ -1866,6 +1866,70 @@ describe("review service fix rooms", () => {
       expect(h.deps.postToFixRoom).not.toHaveBeenCalled();
     },
   );
+  describe("the default findings (nothing ticked)", () => {
+    const trusted = (id: string, extra: Partial<ReviewComment> = {}): ReviewComment => ({
+      ...comment(id, 5, `finding ${id}`),
+      association: "MEMBER",
+      ...extra,
+    });
+    async function setup(trust: "collaborators" | "anyone" = "collaborators") {
+      const h = harness();
+      h.config.trust = trust;
+      h.deps.prThreads = () => [{ ...THREAD, fixRoom: { team: "t1", state: "open" } }];
+      h.deps.postToFixRoom = vi.fn(async () => {});
+      vi.mocked(h.gh.reviewThreads).mockResolvedValue([
+        { id: "T_res", resolved: true, outdated: false, rootCommentId: "r1" },
+        { id: "T_old", resolved: false, outdated: true, rootCommentId: "o1" },
+        { id: "T_live", resolved: false, outdated: false, rootCommentId: "l1" },
+      ]);
+      await h.store.applyComments(PR_KEY, [
+        { comment: trusted("1"), state: "history" },
+        { comment: comment("2", 6, "from an outsider"), state: "queued" },
+        { comment: trusted("3", { isBot: true }), state: "history" },
+        { comment: trusted("4", { body: `auto ${REVIEW_MARKER}` }), state: "history" },
+        { comment: trusted("5"), state: "history", held: true },
+        { comment: trusted("r1", { kind: "review-inline", path: "a.ts" }), state: "history" },
+        {
+          comment: trusted("r2", { kind: "review-inline", path: "a.ts", inReplyTo: "r1" }),
+          state: "history",
+        },
+        { comment: trusted("o1", { kind: "review-inline", path: "a.ts" }), state: "history" },
+        { comment: trusted("l1", { kind: "review-inline", path: "a.ts" }), state: "history" },
+      ]);
+      h.emit({ kind: "prs", prs: [PR] });
+      return h;
+    }
+    it("sends only trusted, visible, open, non-held comments, and the page count matches", async () => {
+      const h = await setup();
+      const advertised = (await h.service.thread(PR_KEY))?.defaultFindings;
+      expect([...(advertised ?? [])].sort()).toEqual(["1", "l1"]);
+      expect(await h.service.sendFindings(PR_KEY, "t1", [])).toEqual({ ok: true });
+      const text = vi.mocked(h.deps.postToFixRoom!).mock.calls[0]?.[1] ?? "";
+      expect(text).toContain("finding 1");
+      expect(text).toContain("finding l1");
+      for (const out of ["outsider", "finding 3", "finding 4", "finding 5", "finding r1", "finding r2", "finding o1"]) {
+        expect(text).not.toContain(out);
+      }
+    });
+    it("a ticked outsider comment is still sent", async () => {
+      const h = await setup();
+      expect(await h.service.sendFindings(PR_KEY, "t1", ["2"])).toEqual({ ok: true });
+      expect(vi.mocked(h.deps.postToFixRoom!).mock.calls[0]?.[1]).toContain("from an outsider");
+    });
+    it("trust anyone lets outsiders into the default", async () => {
+      const h = await setup("anyone");
+      expect((await h.service.thread(PR_KEY))?.defaultFindings).toContain("2");
+    });
+    it("nothing trusted means nothing to send", async () => {
+      const h = harness();
+      h.deps.prThreads = () => [{ ...THREAD, fixRoom: { team: "t1", state: "open" } }];
+      h.deps.postToFixRoom = vi.fn(async () => {});
+      await h.store.applyComments(PR_KEY, [{ comment: comment("2", 6), state: "queued" }]);
+      h.emit({ kind: "prs", prs: [PR] });
+      expect(await h.service.sendFindings(PR_KEY, "t1", [])).toMatchObject({ ok: false });
+      expect(h.deps.postToFixRoom).not.toHaveBeenCalled();
+    });
+  });
   it("sendFindings accepts a joined room", async () => {
     const h = harness();
     h.deps.prThreads = () => [{ ...THREAD, fixRoom: { team: "t1", state: "joined" } }];

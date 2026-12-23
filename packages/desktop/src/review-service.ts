@@ -17,6 +17,7 @@ import {
   buildCommentsMessage,
   buildFixRoomFindingsParts,
   REVIEW_MARKER,
+  TRUSTED_ASSOCIATIONS,
   instructionId,
   planDelivery,
   prKey as makePrKey,
@@ -165,6 +166,8 @@ export type ReviewThread = {
   prThread?: ReviewPrThread;
   /** The PR's fix room, only when it has a tracked thread and a room exists for it. */
   fixRoom?: { team: string; state: string };
+  /** The comment ids "Send findings" posts when none is ticked: exactly what the service will send. */
+  defaultFindings?: string[];
 };
 
 export type ReviewActionOutcome = { ok: true } | { ok: false; error: string };
@@ -1191,6 +1194,42 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
     return undefined;
   }
 
+  /** What "Send findings" posts with nothing ticked: waiting or history comments that are not
+   *  held, not bots or Jarvis's own, not in a resolved or outdated thread, and, under the
+   *  collaborators rule, from a trusted author. Ticking a comment is the only way past this. */
+  function defaultFindingIds(
+    comments: readonly QueuedComment[],
+    threads: readonly ReviewThreadInfo[] | undefined,
+  ): string[] {
+    const trustAll = deps.config().trust === "anyone";
+    const byId = new Map(comments.map((q) => [q.comment.id, q.comment]));
+    const rootOf = (c: ReviewComment): string => {
+      let at = c;
+      const seen = new Set<string>([at.id]);
+      while (at.inReplyTo !== undefined) {
+        const parent = byId.get(at.inReplyTo);
+        if (parent === undefined || seen.has(parent.id)) break;
+        seen.add(parent.id);
+        at = parent;
+      }
+      return at.id;
+    };
+    const out: string[] = [];
+    for (const q of comments) {
+      const c = q.comment;
+      if (q.state !== "queued" && q.state !== "history") continue;
+      if (q.held === true || c.isBot || c.body.includes(REVIEW_MARKER)) continue;
+      if (!trustAll && !TRUSTED_ASSOCIATIONS.has(c.association ?? "NONE")) continue;
+      if (c.kind === "review-inline") {
+        // Without GitHub's thread state an inline comment cannot be shown to be open.
+        const info = threads?.find((t) => t.rootCommentId === rootOf(c));
+        if (info === undefined || info.resolved || info.outdated) continue;
+      }
+      out.push(c.id);
+    }
+    return out;
+  }
+
   function threadsOf(pr: PullRequest): Promise<ReviewThreadInfo[] | undefined> {
     const key = lower(makePrKey(pr.repo, pr.number));
     const hit = threadCache.get(key);
@@ -1332,6 +1371,7 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         pr,
         ...(prThread === undefined ? {} : { prThread }),
         ...(fixRoom === undefined ? {} : { fixRoom }),
+        ...(fixRoom === undefined ? {} : { defaultFindings: defaultFindingIds(comments, threads) }),
         link: links.get(key) ?? { kind: "none" },
         waitReason: waits.get(key) ?? null,
         comments,
@@ -1392,8 +1432,18 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
       if (room.state !== "joined" && room.state !== "open") {
         return { ok: false, error: "the fix room is not open" };
       }
-      const wanted = new Set(commentIds);
-      const comments = (await deps.store.thread(makePrKey(pr.repo, pr.number)))
+      const stored = await deps.store.thread(makePrKey(pr.repo, pr.number));
+      // Nothing ticked: the default set, with the trust rule applied here. Ticked ids are the
+      // user's own choice, so an outsider's comment goes in, framed as untrusted like the rest.
+      const wanted = new Set(
+        commentIds.length > 0
+          ? commentIds
+          : defaultFindingIds(
+              stored,
+              stored.some((q) => q.comment.kind === "review-inline") ? await threadsOf(pr) : undefined,
+            ),
+      );
+      const comments = stored
         .filter(
           (q) =>
             wanted.has(q.comment.id) &&

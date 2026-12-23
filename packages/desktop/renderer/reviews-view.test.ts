@@ -2041,13 +2041,15 @@ describe("Reviews page — fix rooms", () => {
         ],
         prThread: PRT,
         fixRoom: ROOM,
+        // The service decides the default set under the trust rule; the button shows its count.
+        defaultFindings: ["101"],
       },
     });
     const view = initReviews({ api, panes: async () => [], openPane: vi.fn() });
     await view.open(KEY);
-    buttonNamed(MESSAGES.reviewsSendFindings(2, "en"))?.click();
+    buttonNamed(MESSAGES.reviewsSendFindings(1, "en"))?.click();
     await flush();
-    expect(api.reviewsSendFindings).toHaveBeenCalledWith(KEY, TEAM, ["101", "102"]);
+    expect(api.reviewsSendFindings).toHaveBeenCalledWith(KEY, TEAM, []);
     api.reviewsSendFindings.mockClear();
     const boxes = document.querySelectorAll<HTMLInputElement>("input.reviews-pick");
     expect(boxes).toHaveLength(2);
@@ -2055,6 +2057,28 @@ describe("Reviews page — fix rooms", () => {
     buttonNamed(MESSAGES.reviewsSendFindings(1, "en"))?.click();
     await flush();
     expect(api.reviewsSendFindings).toHaveBeenCalledWith(KEY, TEAM, ["101"]);
+  });
+
+  it("with nothing trusted to send by default there is no Send button until a box is ticked", async () => {
+    const api = fakeApi({
+      thread: {
+        pr: PR,
+        link: LINKED,
+        waitReason: null,
+        pending: [],
+        comments: [queued("queued", { id: "102" })],
+        prThread: PRT,
+        fixRoom: ROOM,
+        defaultFindings: [],
+      },
+    });
+    const view = initReviews({ api, panes: async () => [], openPane: vi.fn() });
+    await view.open(KEY);
+    expect(buttonNamed(MESSAGES.reviewsSendFindings(0, "en"))).toBeUndefined();
+    document.querySelector<HTMLInputElement>("input.reviews-pick")?.click();
+    buttonNamed(MESSAGES.reviewsSendFindings(1, "en"))?.click();
+    await flush();
+    expect(api.reviewsSendFindings).toHaveBeenCalledWith(KEY, TEAM, ["102"]);
   });
 
   it("a failed send says so, in the notice", async () => {
@@ -2067,6 +2091,7 @@ describe("Reviews page — fix rooms", () => {
         comments: [queued("history", { id: "101" })],
         prThread: PRT,
         fixRoom: ROOM,
+        defaultFindings: ["101"],
       },
     });
     api.reviewsSendFindings.mockResolvedValueOnce({ ok: false, error: "The host is offline" });
@@ -2074,7 +2099,56 @@ describe("Reviews page — fix rooms", () => {
     await view.open(KEY);
     buttonNamed(MESSAGES.reviewsSendFindings(1, "en"))?.click();
     await flush();
-    expect(document.getElementById("reviews-notice")?.textContent).toContain("The host is offline");
+    const notice = document.getElementById("reviews-notice");
+    // The top line is ours; the raw text is only the muted detail line underneath.
+    expect(notice?.firstChild?.textContent).toBe(MESSAGES.reviewsActionFailed("en"));
+    expect(notice?.querySelector(".reviews-notice-detail")?.textContent).toBe("The host is offline");
+  });
+
+  it("a known refusal is worded in the page language, with no raw line", async () => {
+    const api = fakeApi({
+      thread: {
+        pr: PR,
+        link: LINKED,
+        waitReason: null,
+        pending: [],
+        comments: [queued("history", { id: "101" })],
+        prThread: PRT,
+        fixRoom: ROOM,
+        defaultFindings: ["101"],
+      },
+    });
+    api.reviewsSendFindings.mockResolvedValueOnce({ ok: false, error: "the fix room is not open" });
+    const view = initReviews({ api, panes: async () => [], openPane: vi.fn() });
+    await view.open(KEY);
+    buttonNamed(MESSAGES.reviewsSendFindings(1, "en"))?.click();
+    await flush();
+    const notice = document.getElementById("reviews-notice");
+    expect(notice?.textContent).toBe(MESSAGES.reviewsKnownError("the fix room is not open", "en"));
+    expect(notice?.querySelector(".reviews-notice-detail")).toBeNull();
+  });
+
+  it("caps and cleans the raw gh detail at 300 characters", async () => {
+    const api = fakeApi({
+      thread: {
+        pr: PR,
+        link: LINKED,
+        waitReason: null,
+        pending: [],
+        comments: [queued("history", { id: "101" })],
+        prThread: PRT,
+        fixRoom: ROOM,
+        defaultFindings: ["101"],
+      },
+    });
+    api.reviewsSendFindings.mockResolvedValueOnce({ ok: false, error: `x\u202e${"e".repeat(400)}` });
+    const view = initReviews({ api, panes: async () => [], openPane: vi.fn() });
+    await view.open(KEY);
+    buttonNamed(MESSAGES.reviewsSendFindings(1, "en"))?.click();
+    await flush();
+    const detail = document.querySelector(".reviews-notice-detail")?.textContent ?? "";
+    expect(detail.length).toBeLessThanOrEqual(300);
+    expect(detail).not.toContain("\u202e");
   });
 
   it.each(["offered", "denied"])("a %s room shows no chip", async (state) => {
@@ -2427,5 +2501,76 @@ describe("Reviews page — remembered state, ticking times, capped lists", () =>
     await view.refresh();
     await flush();
     expect(JSON.parse(storage.getItem(REVIEWS_VIEW_STATE_KEY) ?? "{}").repo).toBe("mm/jarvis");
+  });
+});
+
+describe("Reviews page — reply in flight across a PR switch", () => {
+  it("clears the visible composer when the post lands after away-and-back", async () => {
+    const KEY2 = "mm/jarvis#19";
+    const PR2 = { ...PR, number: 19 };
+    const api = fakeApi({ list: [item(), item({ pr: PR2 })] });
+    api.reviewsThread.mockImplementation(async (k) =>
+      k === KEY2
+        ? { pr: PR2, link: LINKED, waitReason: null, comments: [], pending: [] }
+        : { pr: PR, link: LINKED, waitReason: null, comments: [], pending: [] },
+    );
+    let finish!: () => void;
+    api.reviewsReply.mockImplementation(
+      () =>
+        new Promise((r) => {
+          finish = () => r(comment({ id: "r1" }));
+        }),
+    );
+    const { view } = await start(api);
+    await view.open(KEY);
+    await flush();
+    type(composerField(), "hello");
+    (document.querySelector("#reviews-reply button[type=submit]") as HTMLButtonElement).click();
+    await view.open(KEY2);
+    await flush();
+    await view.open(KEY);
+    await flush();
+    // Mid-post the rebuilt composer must not take a second send.
+    const submit = document.querySelector("#reviews-reply button[type=submit]") as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    finish();
+    await flush();
+    await flush();
+    expect(composerField().value).toBe("");
+    expect(composerField().readOnly).toBe(false);
+    expect(api.reviewsReply).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps text typed into the visible composer after the post lands", async () => {
+    const KEY2 = "mm/jarvis#19";
+    const PR2 = { ...PR, number: 19 };
+    const api = fakeApi({ list: [item(), item({ pr: PR2 })] });
+    api.reviewsThread.mockImplementation(async (k) =>
+      k === KEY2
+        ? { pr: PR2, link: LINKED, waitReason: null, comments: [], pending: [] }
+        : { pr: PR, link: LINKED, waitReason: null, comments: [], pending: [] },
+    );
+    let finish!: () => void;
+    api.reviewsReply.mockImplementation(
+      () =>
+        new Promise((r) => {
+          finish = () => r(comment({ id: "r1" }));
+        }),
+    );
+    const { view } = await start(api);
+    await view.open(KEY);
+    await flush();
+    type(composerField(), "hello");
+    (document.querySelector("#reviews-reply button[type=submit]") as HTMLButtonElement).click();
+    await view.open(KEY2);
+    await flush();
+    await view.open(KEY);
+    await flush();
+    composerField().readOnly = false;
+    type(composerField(), "other");
+    finish();
+    await flush();
+    await flush();
+    expect(composerField().value).toBe("other");
   });
 });

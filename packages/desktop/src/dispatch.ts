@@ -3356,6 +3356,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     },
     "reviews:checkout": async ([keyArg]) =>
       deps.reviews.checkout(reviewKey("reviews:checkout", keyArg)),
+    // An empty id list means "the default set", which the service picks under the trust rule.
     // Desktop-only by policy and refused again here by origin (the table does not enforce policy):
     // it posts PR comment text into a fix room as the user. The service re-checks that the team is
     // this PR's own room and builds the text itself from the stored comments.
@@ -3367,7 +3368,6 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       }
       if (
         !Array.isArray(idsArg) ||
-        idsArg.length === 0 ||
         idsArg.length > 200 ||
         !idsArg.every((id) => typeof id === "string" && REVIEW_COMMENT_ID.test(id))
       ) {

@@ -398,7 +398,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   let selectionUnverified = false;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   const storage = deps.storage ?? safeLocalStorage();
-  let notice: { text: string; bad: boolean } | undefined;
+  let notice: { text: string; bad: boolean; detail?: string } | undefined;
   /** The inline confirm step (approve / request changes / check out) open for one PR. */
   let confirming: { kind: "approve" | "request-changes" | "checkout"; prKey: string } | undefined;
   let confirmBody = "";
@@ -1193,13 +1193,32 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   document.addEventListener("keydown", onKeydown);
   detachKeys = () => document.removeEventListener("keydown", onKeydown);
 
-  function showNotice(text: string, bad: boolean): void {
-    notice = { text, bad };
+  function showNotice(text: string, bad: boolean, detail?: string): void {
+    notice = detail === undefined ? { text, bad } : { text, bad, detail };
     const node = document.getElementById("reviews-notice");
     if (node === null) return;
     node.hidden = false;
     node.classList.toggle("reviews-notice--bad", bad);
-    setText(node, text);
+    fillNotice(node, notice);
+  }
+
+  /** The notice line, plus gh's own words (cleaned, capped) as a muted second line. */
+  function fillNotice(node: HTMLElement, value: { text: string; detail?: string }): void {
+    setText(node, value.text);
+    if (value.detail === undefined || value.detail === "") return;
+    const line = el("div", "reviews-notice-detail");
+    setText(line, value.detail.slice(0, 300));
+    node.append(line);
+  }
+
+  /** A refused action: the known refusals in words, anything else as "did not work" with the raw text underneath. */
+  function showFailure(error: string): void {
+    const known = MESSAGES.reviewsKnownError(error, L);
+    if (known !== undefined) showNotice(known, true);
+    else {
+      const detail = cleanText(error).trim();
+      showNotice(MESSAGES.reviewsActionFailed(L), true, detail === "" ? undefined : detail);
+    }
   }
 
   /** Runs a delivery action and says whether it went out, or why not. An
@@ -1438,7 +1457,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
         confirmBody = "";
         showNotice(MESSAGES.reviewsReviewSubmitted(L), false);
       } else {
-        showNotice(outcome.error === "" ? MESSAGES.reviewsActionFailed(L) : outcome.error, true);
+        showFailure(outcome.error);
       }
     } catch {
       showNotice(MESSAGES.reviewsActionFailed(L), true);
@@ -1476,7 +1495,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     try {
       const outcome = await api.reviewsResolveThread(prKey, info.id, !info.resolved);
       if (!outcome.ok)
-        showNotice(outcome.error === "" ? MESSAGES.reviewsActionFailed(L) : outcome.error, true);
+        showFailure(outcome.error);
     } catch {
       showNotice(MESSAGES.reviewsActionFailed(L), true);
     }
@@ -1624,16 +1643,22 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     );
   }
 
-  /** The ids to send: those ticked, else every sendable comment. */
-  function findingIds(prKey: string, entries: readonly QueuedComment[]): string[] {
-    const sendable = entries.filter(sendableFinding).map((e) => e.comment.id);
+  /** What Send findings will post: the ticked comments (`ids`), or with none ticked the service's
+   *  default set (`ids` empty: the service picks it again, so the count here is what it sends). */
+  function findingPlan(
+    prKey: string,
+    current: ReviewThread,
+  ): { ids: string[]; count: number } {
     const ticked = pickedFindings?.prKey === prKey ? pickedFindings.ids : undefined;
-    const chosen = sendable.filter((id) => ticked?.has(id) === true);
-    return chosen.length > 0 ? chosen : sendable;
+    const chosen = current.comments
+      .filter((e) => sendableFinding(e) && ticked?.has(e.comment.id) === true)
+      .map((e) => e.comment.id);
+    if (chosen.length > 0) return { ids: chosen, count: chosen.length };
+    return { ids: [], count: current.defaultFindings?.length ?? 0 };
   }
 
   async function sendFindings(prKey: string, team: string, ids: string[]): Promise<void> {
-    if (ids.length === 0 || actionBusy) return;
+    if (actionBusy) return;
     actionBusy = true;
     try {
       const outcome = await api.reviewsSendFindings(prKey, team, ids);
@@ -1641,7 +1666,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
         pickedFindings = undefined;
         showNotice(MESSAGES.reviewsFindingsSent(L), false);
       } else {
-        showNotice(outcome.error === "" ? MESSAGES.reviewsActionFailed(L) : outcome.error, true);
+        showFailure(outcome.error);
       }
     } catch {
       showNotice(MESSAGES.reviewsActionFailed(L), true);
@@ -1659,13 +1684,19 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     }
     if (sending.has(prKey)) return;
     const target = replyTo?.id;
+    const sent = input.value;
     sending.add(prKey);
     syncSending(prKey);
     try {
       await api.reviewsReply(prKey, body, target);
-      drafts.delete(prKey);
+      // The composer may have been rebuilt while the post was in flight, so
+      // clear the stored draft and whichever box now shows this PR, but only
+      // if it still holds what was sent.
+      if (drafts.get(prKey) === sent) drafts.delete(prKey);
+      if (input.value === sent) input.value = "";
       if (selected === prKey) {
-        input.value = "";
+        const visible = document.getElementById("reviews-reply-input");
+        if (visible instanceof HTMLTextAreaElement && visible.value === sent) visible.value = "";
         replyTo = undefined;
         notice = undefined;
         renderThread();
@@ -1831,11 +1862,11 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
         }
       }
       if (roomAcceptsFindings(room)) {
-        const ids = findingIds(prKey, current.comments);
-        if (ids.length > 0) {
+        const plan = findingPlan(prKey, current);
+        if (plan.count > 0) {
           head.append(
-            button(MESSAGES.reviewsSendFindings(ids.length, L), "reviews-btn", () => {
-              void sendFindings(prKey, room.team, ids);
+            button(MESSAGES.reviewsSendFindings(plan.count, L), "reviews-btn", () => {
+              void sendFindings(prKey, room.team, plan.ids);
             }),
           );
         }
@@ -1922,7 +1953,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     noticeNode.hidden = notice === undefined;
     if (notice !== undefined) {
       noticeNode.classList.toggle("reviews-notice--bad", notice.bad);
-      setText(noticeNode, notice.text);
+      fillNotice(noticeNode, notice);
     }
 
     const shown = current.comments.filter((entry) => !(hideBots && entry.comment.isBot));

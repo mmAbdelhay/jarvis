@@ -410,7 +410,6 @@ describe("reviews:sendFindings", () => {
       [PR, 7, ["101"], "invalid team"],
       [PR, "j-zz;", ["101"], "invalid team"],
       [PR, TEAM, ["c1"], "invalid ids"],
-      [PR, TEAM, [], "invalid ids"],
       [PR, TEAM, "101", "invalid ids"],
       [PR, TEAM, Array.from({ length: 201 }, () => "1"), "invalid ids"],
     ];
@@ -418,6 +417,8 @@ describe("reviews:sendFindings", () => {
       await expect(call(table, "reviews:sendFindings", k, t, ids)).rejects.toThrow(msg);
     }
     expect(deps.reviews.sendFindings).not.toHaveBeenCalled();
+    await call(table, "reviews:sendFindings", PR, TEAM, []);
+    expect(deps.reviews.sendFindings).toHaveBeenCalledWith(PR, TEAM, []);
     await call(table, "reviews:sendFindings", PR, TEAM, ["101"]);
     expect(deps.reviews.sendFindings).toHaveBeenCalledWith(PR, TEAM, ["101"]);
   });

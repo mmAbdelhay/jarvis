@@ -8950,6 +8950,37 @@ export const MESSAGES = {
     language === "ar"
       ? `الرد أطول من الحد المسموح (${max} حرفًا). اختصره ثم أعد الإرسال.`
       : `The reply is longer than GitHub allows (${max} characters). Shorten it and send again.`,
+  /** The words for a service refusal we know ("Unknown thread", "the fix room is not open", …);
+   *  undefined for anything else (gh's own stderr), which shows the generic message instead. */
+  reviewsKnownError: (raw: string, language: "ar" | "en"): string | undefined => {
+    const text = raw.trim().toLowerCase();
+    const pick = (en: string, ar: string): string => (language === "ar" ? ar : en);
+    if (text === "unknown pr" || text.startsWith("unknown pull request")) {
+      return pick("That pull request is no longer listed.", "لم يعد طلب السحب هذا في القائمة.");
+    }
+    if (text === "no fix room") {
+      return pick("This pull request has no fix room.", "لا توجد غرفة إصلاح لطلب السحب هذا.");
+    }
+    if (text === "the fix room is not open") {
+      return pick("The fix room is not open.", "غرفة الإصلاح غير مفتوحة.");
+    }
+    if (text === "nothing to send") {
+      return pick("There is nothing to send.", "لا يوجد ما يُرسل.");
+    }
+    if (text === "findings too long to send") {
+      return pick(
+        "The findings are too long to send. Tick fewer comments.",
+        "الملاحظات أطول من أن تُرسل. حدّد تعليقات أقل.",
+      );
+    }
+    if (text === "cannot review your own pull request") {
+      return pick("You cannot review your own pull request.", "لا يمكنك مراجعة طلب السحب الخاص بك.");
+    }
+    if (text === "unknown thread") {
+      return pick("That thread is no longer on the pull request.", "لم تعد هذه المحادثة ضمن طلب السحب.");
+    }
+    return undefined;
+  },
   reviewsActionFailed: (language: "ar" | "en"): string =>
     language === "ar" ? "لم ينجح ذلك. حاول مجددًا." : "That did not work. Try again.",
   reviewsSent: (language: "ar" | "en"): string =>
