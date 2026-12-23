@@ -46,6 +46,7 @@ function harness(self = "me") {
   const sent: Sent[] = [];
   const turns: string[] = [];
   const bys: (string | undefined)[] = [];
+  const statuses: string[] = [];
   let blocked = 0;
   const gate = {
     blockedUntil: () => blocked,
@@ -100,6 +101,7 @@ function harness(self = "me") {
       });
     },
     active: () => active,
+    onStatus: (_c, _r, st) => statuses.push(st),
     gate,
     turnToMe: (i) => {
       turns.push(`${i.repo}#${i.number}`);
@@ -126,6 +128,7 @@ function harness(self = "me") {
     sent,
     turns,
     bys,
+    statuses,
     gate,
     put,
     deliver,
@@ -168,6 +171,15 @@ describe("tracking", () => {
       round: 1,
     });
     expect(h.pushed).toContain(CONV);
+  });
+
+  it("tells the status hook when the derived status changes, once", async () => {
+    await h.svc.track({ conv: CONV, root: ROOT, on: true });
+    expect(h.statuses).toEqual([]);
+    h.deliver("gaber", prStateLine("merged"), ROOT);
+    expect(h.statuses).toEqual(["merged"]);
+    h.deliver("gaber", prStateLine("merged"), ROOT);
+    expect(h.statuses).toEqual(["merged"]);
   });
 
   it("refuses a message that is not a PR link, and an unknown message", async () => {

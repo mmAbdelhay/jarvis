@@ -190,6 +190,52 @@ describe("partyline-host", () => {
     await other.close();
   });
 
+  it("onPost fires once per pushed message with team, room and seq", async () => {
+    const created = await call(token, "create_room", {});
+    const room = /[0-9a-f]{32}/.exec(created)?.[0] as string;
+    const events: [string, string, number][] = [];
+    const off = pl.onPost?.((t, r, s) => events.push([t, r, s]));
+    expect(off).toBeTypeOf("function");
+    await call(token, "post_message", { room, text: "secret text" });
+    expect(events).toEqual([["j-test", room, 1]]);
+    expect(JSON.stringify(events)).not.toContain("secret text");
+    // One task update may push more than one message in partyline, so only bound it from below.
+    const before = events.length;
+    await call(token, "add_task", { room, title: "a task" });
+    expect(events.length).toBeGreaterThan(before);
+    expect(events.map((e) => e[2])).toEqual([...events.map((e) => e[2])].sort((a, b) => a - b));
+    off?.();
+    const n = events.length;
+    await call(token, "post_message", { room, text: "again" });
+    expect(events.length).toBe(n);
+  });
+
+  it("a throwing onPost listener does not break the post", async () => {
+    const created = await call(token, "create_room", {});
+    const room = /[0-9a-f]{32}/.exec(created)?.[0] as string;
+    const seen: number[] = [];
+    const offBad = pl.onPost?.(() => {
+      throw new Error("boom");
+    });
+    const offGood = pl.onPost?.((_t, _r, s) => seen.push(s));
+    expect(await call(token, "post_message", { room, text: "hi" })).not.toMatch(/^ERROR/);
+    expect(seen).toEqual([1]);
+    offBad?.();
+    offGood?.();
+  });
+
+  it("closeRoom ends watch streams and a later post is refused", async () => {
+    const created = await call(token, "create_room", {});
+    const room = /[0-9a-f]{32}/.exec(created)?.[0] as string;
+    const ws = new WebSocket(`ws://127.0.0.1:${pl.port}/t/j-test/rooms/${room}/ws?since=0`);
+    const closed = new Promise<number>((r) => ws.once("close", (code) => r(code)));
+    await new Promise((r) => ws.once("open", r));
+    expect(await pl.closeRoom?.("j-test", room)).toEqual({ alreadyClosed: false });
+    expect(await closed).toBe(1000);
+    expect(await call(token, "post_message", { room, text: "late" })).toMatch(/^ERROR/);
+    expect(await pl.closeRoom?.("j-test", room)).toEqual({ alreadyClosed: true });
+  });
+
   it("close() resolves fast with a websocket open, and the client sees 1001", async () => {
     const other = await createPartyline({ dbPath: join(dir, "c.db"), host: "127.0.0.1", port: 0 });
     other.addTeam("t1");

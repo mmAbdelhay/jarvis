@@ -472,6 +472,19 @@ export const CHANNEL_POLICY = {
   "rooms:create": "desktop-only",
   "rooms:post": "remote",
   "rooms:tasks": "remote",
+  // PR fix rooms: a phone sees what waits for the author's push decision and answers it (the
+  // approval is the person's own yes); opening, members, joining and connecting agents stay on
+  // the laptop.
+  "fixroom:openOptions": "desktop-only",
+  "fixroom:open": "desktop-only",
+  "fixroom:setMembers": "desktop-only",
+  "fixroom:join": "desktop-only",
+  "fixroom:decline": "desktop-only",
+  "fixroom:connectOptions": "desktop-only",
+  "fixroom:connect": "desktop-only",
+  "fixroom:disconnect": "desktop-only",
+  "fixroom:pending": "remote",
+  "fixroom:decidePush": "remote",
   "remote:status": "desktop-only",
   "remote:pair": "desktop-only",
   "remote:cancelPair": "desktop-only",
@@ -920,6 +933,9 @@ export const REMOTE_EFFECT = {
   "rooms:tasks": "read",
   // A post writes to a room as the person: audited every time.
   "rooms:post": "mutate",
+  "fixroom:pending": "read",
+  // The author's push approval: audited every time.
+  "fixroom:decidePush": "mutate",
   // Task 5: `plans:send` pastes formatted feedback into an already-open
   // pane's shell — a keystroke-style write into a live session, the same
   // class `terminal:input` is `input` for, keyed on its own `args[0]`

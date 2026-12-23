@@ -30,7 +30,13 @@ function createEnv() {
     text: encodeMessage({
       t: "welcome",
       v: PROTOCOL_VERSION,
-      capabilities: ["collab:update", "work:update", "coedit:update", "call:event"],
+      capabilities: [
+        "collab:update",
+        "work:update",
+        "coedit:update",
+        "call:event",
+        "fixroom:update",
+      ],
     }),
   });
   return { client, socket };
@@ -242,6 +248,76 @@ describe("missed calls dismissed", () => {
     expect(store.get().dismissed).toEqual(["alice:c0", "alice:c1"]);
     await push(socket, "call:event", { type: "history" });
     expect(reqs(socket, "inbox:dismissedCalls")).toHaveLength(2);
+    off();
+  });
+});
+
+describe("fix-room pushes", () => {
+  const PID = "P".repeat(22);
+  const req = {
+    id: PID,
+    team: "j-0123456789ab",
+    agent: "bob-agent",
+    branch: "fix/x",
+    head: "abcdef1234",
+    commits: 2,
+    tasks: [3],
+    at: 7,
+    sessionId: "s",
+    text: "pushed abcdef1",
+  };
+
+  it("push item appears from pending and leaves after update", async () => {
+    const { client, socket } = createEnv();
+    const store = createInboxStore({ client });
+    const off = store.subscribe(() => {});
+    await answer(socket, "fixroom:pending", [req, { id: "bad" }]);
+    expect(store.get().pushes.map((p) => p.id)).toEqual([PID]);
+    expect(store.get().count).toBe(1);
+    await push(socket, "fixroom:update", { pending: [] });
+    expect(store.get().pushes).toEqual([]);
+    expect(store.get().count).toBe(0);
+    await push(socket, "fixroom:update", { pending: [req], connect: { sessionId: "s" } });
+    expect(store.get().pushes).toHaveLength(1);
+    // A payload that is not a pending list changes nothing.
+    await push(socket, "fixroom:update", { nope: 1 });
+    expect(store.get().pushes).toHaveLength(1);
+    off();
+  });
+
+  it("decide calls fixroom:decidePush with id and push; the item stays until update", async () => {
+    const { client, socket } = createEnv();
+    const store = createInboxStore({ client });
+    const off = store.subscribe(() => {});
+    await answer(socket, "fixroom:pending", [req]);
+    const done = store.decidePush(PID, true);
+    await flush();
+    expect(reqs(socket, "fixroom:decidePush")[0]).toMatchObject({ a: [{ id: PID, push: true }] });
+    expect(store.get().pushResults[PID]).toBe("busy");
+    await answer(socket, "fixroom:decidePush", { ok: true });
+    expect(await done).toBe("pushed");
+    expect(store.get().pushes).toHaveLength(1);
+    await push(socket, "fixroom:update", { pending: [] });
+    expect(store.get().pushes).toEqual([]);
+    expect(store.get().pushResults[PID]).toBe("pushed");
+    const no = store.decidePush(PID, false);
+    await flush();
+    await answer(socket, "fixroom:decidePush", { error: "unknown" }, 1);
+    expect(await no).toBe("unknown");
+    off();
+  });
+
+  it("keeps the commit of a decided request after it leaves the list", async () => {
+    const { client, socket } = createEnv();
+    const store = createInboxStore({ client });
+    const off = store.subscribe(() => {});
+    await answer(socket, "fixroom:pending", [req]);
+    const done = store.decidePush(PID, true);
+    await flush();
+    await answer(socket, "fixroom:decidePush", { ok: true });
+    await done;
+    await push(socket, "fixroom:update", { pending: [] });
+    expect(store.get().pushHeads[PID]).toBe("abcdef1234");
     off();
   });
 });

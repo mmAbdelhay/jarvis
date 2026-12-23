@@ -81,6 +81,9 @@ function toExternalSession(candidate: unknown): Session | undefined {
     origin: "external",
   };
   if (typeof row.transcriptPath === "string") session.transcriptPath = row.transcriptPath;
+  if (row.transcriptBy === "pid" || row.transcriptBy === "dir") {
+    session.transcriptBy = row.transcriptBy;
+  }
   if (typeof row.pid === "number") session.pid = row.pid;
   // terminalPaneKey is never read back: it names a tab of the core that
   // wrote this file, and a later one may give that id to another tab.

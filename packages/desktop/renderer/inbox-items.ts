@@ -5,6 +5,7 @@
 import type { CoeditInvitation } from "../src/core/collab-coedit.js";
 import type { WorkCard } from "../src/core/collab-work.js";
 import type { IncomingRequest } from "../src/core/collab-peer.js";
+import type { PushRequest } from "../src/core/fix-push.js";
 import { inboxCount, invitationLive, isGitPath, waitingCard } from "./inbox-count.js";
 
 export type CallRow = {
@@ -24,6 +25,10 @@ export type InboxSourceData = {
   history: readonly CallRow[];
   /** Missed calls the user dismissed (`caller:call`): off the Inbox, still in the history. */
   dismissed?: readonly string[];
+  /** Fix-room push requests waiting for me (the author). */
+  pushes?: readonly PushRequest[];
+  /** Requests decided from this sheet that have left the waiting list: shown with their answer. */
+  settledPushes?: readonly PushRequest[];
 };
 
 /** A missed call's dismiss key (inbox:dismissCall). */
@@ -39,7 +44,8 @@ export type Item =
   | { key: string; at: number; kind: "notice"; card: WorkCard; reason: string }
   | { key: string; at: number; kind: "connect"; req: IncomingRequest }
   | { key: string; at: number; kind: "coedit"; inv: CoeditInvitation }
-  | { key: string; at: number; kind: "call"; row: CallRow };
+  | { key: string; at: number; kind: "call"; row: CallRow }
+  | { key: string; at: number; kind: "fixpush"; push: PushRequest; settled?: true };
 
 /** Missed and declined calls older than this are history, not inbox. */
 export const CALL_WINDOW_MS = 7 * 86_400_000;
@@ -104,6 +110,12 @@ export function buildItems(data: InboxSourceData, now: number): Item[] {
       items.push({ key: `coedit:${inv.sid}`, at: inv.expiresAt, kind: "coedit", inv });
     }
   }
+  for (const push of data.pushes ?? []) {
+    items.push({ key: `fixpush:${push.id}`, at: push.at, kind: "fixpush", push });
+  }
+  for (const push of data.settledPushes ?? []) {
+    items.push({ key: `fixpush:${push.id}`, at: push.at, kind: "fixpush", push, settled: true });
+  }
   const notices = items.filter((i) => i.kind === "notice");
   const keepNotices = new Set(
     notices
@@ -129,6 +141,7 @@ export function buildItems(data: InboxSourceData, now: number): Item[] {
       row,
     }));
   const order: Record<Item["kind"], number> = {
+    fixpush: 0,
     edit: 0,
     connect: 1,
     agent: 2,
@@ -150,7 +163,7 @@ export function matches(item: Item, filter: Filter): boolean {
     case "connect":
       return item.kind === "connect" || item.kind === "coedit";
     case "agent":
-      return item.kind === "agent";
+      return item.kind === "agent" || item.kind === "fixpush";
     case "calls":
       return item.kind === "call";
   }
@@ -169,6 +182,7 @@ export function headerLine(
 /** Whether the badge counts this item (notices, missed calls and working agents are listed only). */
 function countsAsWaiting(item: Item): boolean {
   if (item.kind === "notice" || item.kind === "call") return false;
+  if (item.kind === "fixpush") return item.settled !== true;
   return item.kind === "edit" || item.kind === "agent" ? waitingCard(item.card) : true;
 }
 

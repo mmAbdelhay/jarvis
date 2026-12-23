@@ -36,7 +36,7 @@ export interface ChatOp {
 export const MAX_EMOJI_BYTES = 32;
 
 const ID_RE = /^[A-Za-z0-9_-]{22}$/;
-const LOGIN_CHARS = "[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}";
+export const LOGIN_CHARS = "[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}";
 /** Pictographs, flags, keycaps, skin tones, tags and the joiners between them; nothing else. */
 /** A digit, # or * only as a keycap (followed by U+20E3, with or without VS16). */
 const EMOJI_RE =

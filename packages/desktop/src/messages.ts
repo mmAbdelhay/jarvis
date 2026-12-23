@@ -7270,6 +7270,297 @@ export const MESSAGES = {
       },
     };
   },
+  // PR fix rooms in the renderer (fix-room-dialogs.ts, people-pr.ts, room-view.ts, inbox-view.ts).
+  // Every code a service can return maps to a line here: raw error text and reasons never show.
+  fixRoomUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    const pick =
+      (table: Record<string, [string, string]>) =>
+      (code: string): string => {
+        const row = table[code];
+        return row === undefined ? "" : row[ar ? 1 : 0];
+      };
+    const connectErrors = pick({
+      "unknown-transcript": [
+        "Jarvis cannot find that session's history, so it cannot resume it",
+        "لا يستطيع Jarvis إيجاد سجل هذه الجلسة ولذلك لا يمكنه استئنافها",
+      ],
+      "not-claude": ["Only Claude sessions can join a room", "جلسات Claude فقط يمكنها دخول الغرفة"],
+      "session-live": [
+        "That session is still running: quit it and try again",
+        "الجلسة ما زالت تعمل: أنهِها ثم حاول مجددًا",
+      ],
+      "rooms-off": ["Rooms are turned off", "الغرف متوقفة"],
+      "no-checkout": ["No local checkout of this repository", "لا توجد نسخة محلية من هذا المستودع"],
+      "start-failed": ["The session could not start", "تعذّر بدء الجلسة"],
+      cancelled: ["Cancelled", "أُلغي"],
+      "kill-timeout": ["The session did not quit in time", "لم تُنهِ الجلسة نفسها في الوقت المحدد"],
+      "fork-pr": ["Fork PRs aren't supported yet", "طلبات الدمج من fork غير مدعومة بعد"],
+      "pr-head-unknown": [
+        "Jarvis could not find this PR's branch",
+        "تعذّر على Jarvis إيجاد فرع هذا الـ PR",
+      ],
+      "pr-head-mismatch": ["The PR moved — refresh and try again", "تغيّر الـ PR — حدّث وحاول مجددًا"],
+      "branch-diverged": [
+        "Your local branch has diverged from the PR's",
+        "فرعك المحلي انحرف عن فرع الـ PR",
+      ],
+      "worktree-dirty": [
+        "That worktree has uncommitted changes",
+        "شجرة العمل هذه فيها تغييرات غير محفوظة",
+      ],
+      "fetch-failed": ["Could not fetch the PR's branch", "تعذّر جلب فرع الـ PR"],
+      "invalid-branch": ["That branch name is not allowed", "اسم الفرع غير مسموح"],
+      "open-failed": ["The room could not be opened", "تعذّر فتح الغرفة"],
+      "not-signed-in": [
+        "Sign in to Jarvis collaboration first",
+        "سجّل الدخول إلى التعاون في Jarvis أولًا",
+      ],
+      "not-tracked": ["Track this PR review first", "تتبّع مراجعة هذا الـ PR أولًا"],
+      "not-host": [
+        "Only the PR's author or whoever tracked it first can open a fix room",
+        "يستطيع فتح غرفة إصلاح كاتب الـ PR أو من تتبّعه أولًا فقط",
+      ],
+      "no-project": ["No project here has this repository", "لا يوجد مشروع هنا لهذا المستودع"],
+      exists: ["This PR already has a fix room", "لهذا الـ PR غرفة إصلاح بالفعل"],
+      "too-many-members": ["Too many members for one room", "أعضاء كثيرون لغرفة واحدة"],
+      "members-changed": [
+        "Someone's role changed — reopen the dialog and check the list",
+        "تغيّر دور أحدهم — أعد فتح النافذة وراجع القائمة",
+      ],
+      "invalid-room": ["This PR's room name is not allowed", "اسم غرفة هذا الـ PR غير مسموح"],
+      "no-room": ["The room could not be created", "تعذّر إنشاء الغرفة"],
+    });
+    const pushErrors = pick({
+      unknown: ["That request is gone", "هذا الطلب لم يعد موجودًا"],
+      expired: [
+        "That request expired — the agent will ask again",
+        "انتهى الطلب — سيطلب الوكيل مجددًا",
+      ],
+      moved: [
+        "New commits since the request — Jarvis will ask again",
+        "توجد commits جديدة منذ الطلب — سيسأل Jarvis مجددًا",
+      ],
+      rejected: [
+        "GitHub refused the push (someone pushed first?)",
+        "رفض GitHub الدفع (هل دفع أحد قبلك؟)",
+      ],
+      failed: ["The push failed", "فشل الدفع"],
+      closed: ["This fix room is closed", "غرفة الإصلاح هذه مغلقة"],
+    });
+    const joinErrors = pick({
+      "no-answer": ["The host did not answer", "لم يرد المضيف"],
+      "not-member": ["You are not a member of this room", "لست عضوًا في هذه الغرفة"],
+      "no-role": [
+        "You need the agent-chat role on this project",
+        "تحتاج إلى دور agent-chat على هذا المشروع",
+      ],
+      closed: ["This fix room is closed", "غرفة الإصلاح هذه مغلقة"],
+      "host-offline": ["The host is offline", "المضيف غير متصل"],
+    });
+    const generic = ar ? "حدث خطأ" : "Something went wrong";
+    /** "1 member" / "3 members"; Arabic: singular, dual, 3-10 plural, 11+ singular accusative. */
+    const memberCount = (n: number, arabic: boolean): string => {
+      if (!arabic) return `${n} member${n === 1 ? "" : "s"}`;
+      if (n === 1) return "عضو واحد";
+      if (n === 2) return "عضوان";
+      return n >= 3 && n <= 10 ? `${n} أعضاء` : `${n} عضوًا`;
+    };
+    return {
+      openRoom: ar ? "فتح غرفة إصلاح" : "Open fix room",
+      notHost: ar
+        ? "يستطيع فتح غرفة إصلاح كاتب الـ PR أو من تتبّعه أولًا فقط"
+        : "Only the PR's author or whoever tracked it first can open a fix room",
+      confirmedOf: (n: number, m: number): string =>
+        ar ? `${n}/${m} مؤكدة` : `${n}/${m} confirmed`,
+      roomProgress: (n: number, m: number): string =>
+        ar ? `الغرفة · ${n}/${m} مؤكدة` : `Room · ${n}/${m} confirmed`,
+      roomButton: ar ? "الغرفة" : "Room",
+      openTitle: (ref: string): string =>
+        ar ? `فتح غرفة إصلاح لـ ${ref}` : `Open fix room for ${ref}`,
+      openSub: (name: string): string =>
+        ar
+          ? `غرفة خاصة باسم "${name}". فقط الأشخاص أدناه وجلسة الوكيل التي يختارها كل منهم يمكنهم القراءة والكتابة. لا أحد غيرهم على المشروع يراها.`
+          : `A private room named "${name}". Only the people below and the agent session each of them chooses can read or post. Nobody else on the project sees it.`,
+      roomName: (ref: string): string => `Fix · ${ref}`,
+      you: ar ? "أنت" : "You",
+      reason: (r: string): string =>
+        (
+          ({
+            author: ar ? "صاحب الـ PR" : "PR author",
+            "first-tracker": ar ? "أول من تتبّع" : "first tracker",
+            reviewer: ar ? "مراجع مطلوب" : "requested reviewer",
+            "in-thread": ar ? "في هذه السلسلة" : "in this thread",
+            added: ar ? "مضاف" : "added",
+          }) as Record<string, string>
+        )[r] ?? r,
+      agentChat: "agent-chat",
+      needsRole: ar ? "يحتاج دور agent-chat" : "needs agent-chat role",
+      raiseRole: ar ? "رفع الدور…" : "Raise role…",
+      confirmRaise: (who: string): string =>
+        ar
+          ? `منح ${who} دور agent-chat على هذا المشروع؟`
+          : `Give ${who} the agent-chat role on this project?`,
+      roleRaiseFailed: ar ? "تعذّر رفع الدور" : "Could not raise the role",
+      notInChat: ar ? "ليس في هذه المحادثة" : "not in this chat",
+      onlineHint: ar
+        ? "تعمل فقط ما دام Jarvis لديك متصلًا."
+        : "Works only while your Jarvis is online.",
+      cancel: ar ? "إلغاء" : "Cancel",
+      create: ar ? "إنشاء الغرفة" : "Create room",
+      loading: ar ? "جارٍ التحميل…" : "Loading…",
+      noMembers: ar ? "اختر عضوًا واحدًا على الأقل" : "Pick at least one member",
+      connectError: (code: string): string => connectErrors(code) || generic,
+      pushError: (code: string): string => pushErrors(code) || generic,
+      joinError: (code: string): string =>
+        joinErrors(code) || (ar ? "تعذّر الانضمام" : "Could not join"),
+      offerTitle: ar ? "الانضمام إلى غرفة الإصلاح" : "Join fix room",
+      offerLine: (host: string, n: number): string =>
+        ar
+          ? `يستضيفها ${host} · ${memberCount(n, true)} · تعمل فقط ما دام Jarvis لديه متصلًا`
+          : `Hosted by ${host} · ${memberCount(n, false)} · works only while their Jarvis is online`,
+      join: ar ? "الانضمام إلى غرفة الإصلاح" : "Join fix room",
+      decline: ar ? "رفض" : "Decline",
+      connectAgent: ar ? "ربط وكيل…" : "Connect an agent…",
+      pickerTitle: (name: string): string =>
+        ar ? `ربط وكيل بـ "${name}"` : `Connect an agent to "${name}"`,
+      pickerSub: ar
+        ? "الجلسة التي تختارها فقط تحصل على الوصول إلى الغرفة. جلساتك الأخرى لا."
+        : "Only the session you choose gets access to the room. Your other sessions don't.",
+      existing: ar ? "جلسة موجودة" : "Existing session",
+      resumes: ar ? "(تُستأنف)" : "(resumes it)",
+      newSession: ar ? "جلسة جديدة" : "New session",
+      noSessions: ar ? "لا توجد جلسات لهذا المشروع" : "No sessions for this project",
+      terminal: ar ? "طرفية" : "terminal",
+      ago: (ms: number): string => {
+        const m = Math.max(1, Math.round(ms / 60_000));
+        if (m < 60) return ar ? `قبل ${m} د` : `${m}m ago`;
+        const h = Math.round(m / 60);
+        if (h < 48) return ar ? `قبل ${h} س` : `${h}h ago`;
+        const d = Math.round(h / 24);
+        return ar ? `قبل ${d} يوم` : `${d}d ago`;
+      },
+      busy: ar ? "مشغولة، تُعاد عند الخمول" : "busy, restarts when idle",
+      account: ar ? "الحساب" : "Account",
+      accountDefault: ar ? "(افتراضي)" : "(default)",
+      worktree: ar ? "شجرة العمل" : "Worktree",
+      worktreePlaceholder: ar ? "مثال: fix-api-7" : "e.g. fix-api-7",
+      brief: ar ? "التوجيه" : "Brief",
+      restartTitle: ar
+        ? "إعادة التشغيل داخل الغرفة (مع الإبقاء على السياق)"
+        : "Restart into room (keeps context)",
+      restartAsk: ar
+        ? "إعادة التشغيل داخل الغرفة (مع الإبقاء على السياق)؟"
+        : "Restart into room (keeps context)?",
+      restartBody: ar
+        ? "يسأل Jarvis أولًا ثم ينهي هذه الجلسة ويستأنفها مع الغرفة. المعرّف نفسه ولا يبقى شيء قديم يعمل."
+        : "Jarvis asks first, then ends this session and resumes it with the room added. Same session id, nothing old is left running.",
+      restartBusy: ar
+        ? "هذه الجلسة مشغولة. يسأل Jarvis أولًا ثم يعيد تشغيلها داخل الغرفة عند خمولها."
+        : "This session is busy. Jarvis asks first, then restarts it into the room when it next goes idle.",
+      quitTitle: ar
+        ? "أنهِها ثم يستأنفها Jarvis في الغرفة"
+        : "Quit it, then Jarvis resumes it in the room",
+      quitBody: ar
+        ? "أنهِ الجلسة في الطرفية. ينتظر Jarvis خروج العملية ثم يستأنفها كجلسة Jarvis في الغرفة."
+        : "Quit the session in your terminal. Jarvis waits until the process has exited, then resumes it as a Jarvis session in the room.",
+      guardrail: ar
+        ? "حارس Jarvis: الاختبارات والبناء والتعديل والـ commit تعمل بحرية. كل دفع ينتظر موافقتك."
+        : "Jarvis guardrail: tests, builds, edits and commits run freely. Every push waits for you.",
+      connect: ar ? "ربط" : "Connect",
+      noTarget: ar ? "اختر جلسة موجودة أو جديدة أولًا" : "Choose an existing or a new session first",
+      needAccount: ar ? "اختر حسابًا" : "Choose an account",
+      needWorktree: ar ? "أدخل اسم شجرة العمل" : "Enter a worktree name",
+      needBrief: ar ? "اكتب التوجيه" : "Write a brief",
+      phaseWaitingIdle: ar ? "ينتظر خمول الجلسة…" : "Waiting for the session to go idle…",
+      phaseWaitingExit: ar ? "ينتظر إنهاء الجلسة…" : "Waiting for you to quit the session…",
+      phaseStarted: ar ? "تم ربط الوكيل" : "Agent connected",
+      waiting: ar ? "بانتظار…" : "waiting…",
+      connectedNote: (agent: string): string => (ar ? `${agent} متصل` : `${agent} connected`),
+      // The room header and panel.
+      members: ar ? "الأعضاء" : "Members",
+      agents: ar ? "الوكلاء المتصلون" : "Connected agents",
+      hostChip: ar ? "مضيف" : "host",
+      removeMember: (who: string): string => (ar ? `إزالة ${who}` : `Remove ${who}`),
+      confirmRemove: (who: string): string =>
+        ar
+          ? `إزالة ${who} من الغرفة؟ يُسحب وصوله فورًا.`
+          : `Remove ${who} from the room? Their access is revoked at once.`,
+      confirmRemoveYes: ar ? "إزالة" : "Remove",
+      addMember: ar ? "إضافة عضو…" : "Add member…",
+      addMemberDo: ar ? "إضافة" : "Add",
+      disconnect: ar ? "فصل" : "Disconnect",
+      confirmDisconnect: (agent: string): string =>
+        ar
+          ? `فصل ${agent}؟ يُسحب وصول الجلسة إلى الغرفة وتستمر الجلسة بدونها.`
+          : `Disconnect ${agent}? It loses its access to the room; the session keeps running without it.`,
+      noAgents: ar ? "لا وكيل متصل" : "No agent connected",
+      thread: ar ? "السلسلة" : "Thread",
+      addContact: ar ? "+ إضافة جهة اتصال" : "+ Add a contact",
+      changeFailed: ar ? "تعذّر تغيير الغرفة" : "Could not change the room",
+      findings: ar ? "الملاحظات" : "Findings",
+      privateLine: (n: number, hosted: boolean): string =>
+        ar
+          ? `خاصة · ${memberCount(n, true)}${hosted ? " · يستضيفها أنت" : ""}`
+          : `private · ${memberCount(n, false)}${hosted ? " · hosted by you" : ""}`,
+      closedLine: ar
+        ? "أُغلقت غرفة الإصلاح: للقراءة فقط والسجل محفوظ"
+        : "Fix room closed: read-only, history kept",
+      needsUpdate: ar ? "يحتاج المضيف إلى نسخة أحدث من Jarvis" : "The host needs a newer Jarvis",
+      noCheckout: ar
+        ? "لا توجد نسخة محلية من هذا المستودع"
+        : "No local checkout of this repository",
+      postAsYou: ar ? "اكتب كأنت. يراها الوكلاء" : "Post as you. The agents see it",
+      post: ar ? "نشر" : "Post",
+      close: ar ? "إغلاق" : "Close",
+      noMessages: ar ? "لا رسائل بعد" : "No messages yet",
+      noHistoryKept: ar ? "لم يُحفظ أي سجل" : "No history was kept",
+      historyAsOf: (at: number): string => {
+        const when = new Date(at).toLocaleString(ar ? "ar" : "en");
+        return ar ? `السجل حتى ${when}` : `History as of ${when}`;
+      },
+      readFailed: ar ? "تعذّرت قراءة الغرفة" : "Could not read the room",
+      postFailed: ar ? "تعذّر إرسال الرسالة" : "The message was not sent",
+      taskStatus: (s: string, blocked: boolean, human = false): string =>
+        human && (s === "confirmed" || s === "done")
+          ? ar
+            ? "تم القرار"
+            : "Decided"
+          : human
+            ? ar
+              ? "يحتاج إنسانًا"
+              : "Needs human"
+            : blocked
+              ? ar
+                ? "محجوبة"
+                : "Blocked"
+              : ((
+                  {
+                    open: ar ? "مفتوحة" : "Open",
+                    claimed: ar ? "مستلمة" : "Claimed",
+                    done: ar ? "منجزة" : "Done",
+                    confirmed: ar ? "مؤكدة" : "Confirmed",
+                  } as Record<string, string>
+                )[s] ?? s),
+      // The push card.
+      pushWants: (agent: string, n: number, branch: string, tasks: number[]): string => {
+        const list = tasks.map((t) => `#${t}`).join(", ");
+        const fixes = tasks.length === 0 ? "" : ` (${ar ? "يصلح" : "fixes"} ${list})`;
+        return ar
+          ? `${agent} يريد دفع ${n} commits إلى ${branch}${fixes}`
+          : `${agent} wants to push ${n} commits to ${branch}${fixes}`;
+      },
+      pushKind: ar ? "طلب دفع من غرفة إصلاح" : "Fix room push request",
+      onlyYou: ar ? "فقط أنت تستطيع الموافقة" : "only you can approve",
+      push: ar ? "دفع" : "Push",
+      notYet: ar ? "ليس الآن" : "Not yet",
+      pushedLine: (sha: string): string => {
+        const at = sha === "" ? "" : ` ${sha}`;
+        return ar ? `تم الدفع${at} · طُلبت إعادة الفحص` : `Pushed${at} · re-check asked`;
+      },
+      heldLine: ar ? "ليس الآن: لن يُدفع شيء" : "Not yet: nothing was pushed",
+    };
+  },
   inboxUi: (language: "ar" | "en") => {
     const ar = language === "ar";
     return {
@@ -8997,3 +9288,20 @@ const PREREQUISITE_TEXT: Record<
     ar: { name: "git 2.39+", unlocks: "مسار المتتبّع (يحتاج git patch-id --verbatim)" },
   },
 };
+
+/** The first message a fix-room session gets, by side: the author fixes and asks for pushes
+ *  (Jarvis pushes, after the author approves); the reviewer files findings and re-checks. */
+export const FIX_BRIEFS = {
+  en: {
+    author: (title: string): string =>
+      `Read the findings in room "${title}". Claim one at a time, fix it, run the tests, commit locally, then mark it done and request a push. Never push yourself: Jarvis pushes after the author approves.`,
+    reviewer: (title: string): string =>
+      `File each finding in room "${title}" as a task: title, file:line, and why. When the room says a commit was pushed, re-check the done tasks and confirm each, or reopen it with a reason. Mark a task blocked with a reason ("needs human") if you disagree or need a person.`,
+  },
+  ar: {
+    author: (title: string): string =>
+      `اقرأ الملاحظات في الغرفة "${title}". استلم ملاحظة واحدة كل مرة، وأصلحها، وشغّل الاختبارات، واعمل commit محلياً، ثم علّمها منجزة واطلب push. لا تعمل push بنفسك أبداً: Jarvis يدفع بعد موافقة صاحب الـ PR.`,
+    reviewer: (title: string): string =>
+      `سجّل كل ملاحظة في الغرفة "${title}" كمهمة: العنوان، الملف:السطر، والسبب. عندما تقول الغرفة إن commit قد دُفع، أعد فحص المهام المنجزة وأكّد كل واحدة، أو أعد فتحها مع السبب. علّم المهمة كمحجوبة مع السبب ("تحتاج إنساناً") إذا لم توافق أو احتجت إلى شخص.`,
+  },
+} as const;

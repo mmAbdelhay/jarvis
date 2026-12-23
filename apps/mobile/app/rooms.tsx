@@ -10,6 +10,8 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AppState,
+  KeyboardAvoidingView,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -28,14 +30,21 @@ import { useLanguage } from "@/lib/language-context";
 import {
   createRoomsStore,
   displayName,
+  fixSelection,
   MAX_POST,
   type RoomsState,
   type RoomSummary,
   type RoomTask,
   type Selected,
 } from "@/lib/rooms-store";
+import { keyboardAvoidingBehavior, keyboardBottomPadding } from "@/lib/keyboard-offset";
+import { useKeyboardHeight } from "@/lib/use-keyboard-height";
 import {
   canPost,
+  findingCount,
+  fixHeadTitle,
+  fixMemberRows,
+  fixRoomClosed,
   isAgentSender,
   roomMembers,
   routeRoom,
@@ -72,11 +81,18 @@ function RoomsScreen() {
   const [view, setView] = useState<RoomsState>(store.get());
   const [refreshing, setRefreshing] = useState(false);
   const [segment, setSegment] = useState<Segment>("stream");
-  const params = useLocalSearchParams<{ project?: string; room?: string; host?: string }>();
+  const params = useLocalSearchParams<{
+    project?: string;
+    room?: string;
+    host?: string;
+    fix?: string;
+    closed?: string;
+  }>();
   const routed = useRef<string | undefined>(undefined);
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const wide = useLayoutClass().kind === "wide";
+  const keyboardHeight = useKeyboardHeight();
   const top = wide ? undefined : { paddingTop: insets.top };
 
   useFocusEffect(
@@ -92,15 +108,25 @@ function RoomsScreen() {
   );
 
   // A People-tab tap names a room: open it once the list knows it.
-  const routeKey = `${params.project ?? ""}|${params.room ?? ""}|${params.host ?? ""}`;
+  const routeKey = `${params.project ?? ""}|${params.room ?? ""}|${params.host ?? ""}|${params.fix ?? ""}`;
   useEffect(() => {
     if (routed.current === routeKey) return;
+    // A PR fix room is named by its team alone: the laptop resolves it (rooms:* with `{ fix }`).
+    const fixTarget = fixSelection(params.fix, t(language, "fix.room.title"));
+    if (params.fix !== undefined) {
+      routed.current = routeKey;
+      if (fixTarget !== undefined) {
+        setSegment("stream");
+        store.select(fixTarget);
+      }
+      return;
+    }
     const target = routeRoom(params, view.rooms);
     if (target === undefined) return;
     routed.current = routeKey;
     setSegment("stream");
     store.select(target);
-  }, [routeKey, params, view.rooms, store]);
+  }, [routeKey, params, view.rooms, store, language]);
 
   const refresh = useCallback(() => {
     setRefreshing(true);
@@ -222,21 +248,41 @@ function RoomsScreen() {
     displayName(sender, sel.host, remoteMe, me, view.people, agent, (login) =>
       t(language, "rooms.hostAgent", { login }),
     );
-  const title = sel.title === "" ? t(language, "rooms.untitled") : sel.title;
+  const title =
+    sel.fix !== undefined
+      ? fixHeadTitle(view.fix, sel.title)
+      : sel.title === ""
+        ? t(language, "rooms.untitled")
+        : sel.title;
   const draft = view.draft;
-  const readOnly = view.status !== "ready";
-  const postable = canPost(view.status, view.posting, draft);
-  const members = roomMembers(view.people, view.messages);
+  // A fix room that closes while this screen is open is read-only at once (the host's state is
+  // read on every poll), whether or not the route said so.
+  const fixClosed =
+    sel.fix !== undefined &&
+    fixRoomClosed(view.fix, params.closed === "1", view.historyClosed === true);
+  const readOnly = view.status !== "ready" || fixClosed;
+  const postable = canPost(view.status, view.posting, draft) && !fixClosed;
+  const fixRows = fixMemberRows(view.fix, view.people);
+  const members = sel.fix !== undefined ? [] : roomMembers(view.people, view.messages);
+  const memberCount = sel.fix !== undefined ? fixRows.length : members.length;
+  const taskCount = sel.fix !== undefined ? findingCount(view.tasks, view.fix) : view.tasks.length;
   const cols = taskColumns(view.tasks);
 
   return (
-    <View style={[styles.container, top]}>
+    <KeyboardAvoidingView
+      style={[
+        styles.container,
+        top,
+        { paddingBottom: keyboardBottomPadding(Platform.OS, keyboardHeight, insets.bottom) },
+      ]}
+      behavior={keyboardAvoidingBehavior(Platform.OS)}
+    >
       <View style={styles.head}>
         <TouchableOpacity
           style={styles.iconButton}
           accessibilityRole="button"
           accessibilityLabel={t(language, "rooms.back")}
-          onPress={() => store.select(undefined)}
+          onPress={() => (sel.fix !== undefined ? router.back() : store.select(undefined))}
         >
           <Text style={styles.chevron}>{language === "ar" ? "›" : "‹"}</Text>
         </TouchableOpacity>
@@ -252,14 +298,20 @@ function RoomsScreen() {
               ]}
             />
             <Text style={styles.meta} numberOfLines={1}>
-              {sel.host === undefined
-                ? t(language, "rooms.hostedByYou")
-                : view.status === "not-allowed"
-                  ? t(language, "rooms.banner.notAllowed", { host: sel.host })
-                  : `${t(language, "rooms.hostedByLine", { host: sel.host })} · ${t(
-                      language,
-                      view.status === "host-offline" ? "rooms.hostOffline" : "rooms.hostOnline",
-                    )}`}
+              {sel.fix !== undefined
+                ? view.status === "not-allowed"
+                  ? t(language, "fix.room.notAllowed")
+                  : `${t(language, "fix.room.private")}${
+                      view.status === "host-offline" ? ` · ${t(language, "rooms.hostOffline")}` : ""
+                    }`
+                : sel.host === undefined
+                  ? t(language, "rooms.hostedByYou")
+                  : view.status === "not-allowed"
+                    ? t(language, "rooms.banner.notAllowed", { host: sel.host })
+                    : `${t(language, "rooms.hostedByLine", { host: sel.host })} · ${t(
+                        language,
+                        view.status === "host-offline" ? "rooms.hostOffline" : "rooms.hostOnline",
+                      )}`}
             </Text>
           </View>
         </View>
@@ -269,8 +321,8 @@ function RoomsScreen() {
         {(
           [
             ["stream", t(language, "rooms.seg.stream")],
-            ["tasks", t(language, "rooms.seg.tasks", { count: String(view.tasks.length) })],
-            ["members", t(language, "rooms.seg.members", { count: String(members.length) })],
+            ["tasks", t(language, "rooms.seg.tasks", { count: String(taskCount) })],
+            ["members", t(language, "rooms.seg.members", { count: String(memberCount) })],
           ] as const
         ).map(([key, label]) => (
           <TouchableOpacity
@@ -288,9 +340,14 @@ function RoomsScreen() {
       {view.status === "host-offline" && (
         <Text style={[styles.readOnly, styles.banner]}>{t(language, "rooms.banner.offline")}</Text>
       )}
+      {fixClosed && (
+        <Text style={[styles.readOnly, styles.banner]}>{t(language, "fix.room.closed")}</Text>
+      )}
       {view.status === "not-allowed" && (
         <Text style={[styles.readOnly, styles.bannerBad]}>
-          {t(language, "rooms.banner.notAllowed", { host: sel.host ?? "" })}
+          {sel.fix !== undefined
+            ? t(language, "fix.room.notAllowed")
+            : t(language, "rooms.banner.notAllowed", { host: sel.host ?? "" })}
         </Text>
       )}
       {errorLine}
@@ -303,8 +360,17 @@ function RoomsScreen() {
       >
         {segment === "stream" && (
           <>
+            {view.historyAsOf !== undefined && (
+              <Text style={styles.meta}>
+                {t(language, "rooms.history.asOf", {
+                  time: new Date(view.historyAsOf).toLocaleString(language),
+                })}
+              </Text>
+            )}
             {view.messages.length === 0 && (
-              <Text style={styles.meta}>{t(language, "rooms.noMessages")}</Text>
+              <Text style={styles.meta}>
+                {t(language, view.historyNotKept ? "rooms.history.notKept" : "rooms.noMessages")}
+              </Text>
             )}
             {view.messages.map((m) =>
               isAgentSender(m.from, sel.host, view.people) ? (
@@ -355,9 +421,28 @@ function RoomsScreen() {
               name={name}
               language={language}
             />
+            <TaskColumn
+              label={t(language, "rooms.col.human")}
+              tasks={cols.human}
+              name={name}
+              language={language}
+            />
           </>
         )}
         {segment === "members" &&
+          sel.fix !== undefined &&
+          fixRows.map((row) => (
+            <View key={`${row.name ?? row.login}\n${row.agent}`} style={styles.memberRow}>
+              <Avatar login={row.login} size={32} />
+              <Text style={[styles.body, styles.grow]} numberOfLines={1}>
+                {row.name === undefined ? `@${row.login}` : name(row.name)}
+              </Text>
+              {row.host && <Text style={styles.tag}>{t(language, "fix.room.hostTag")}</Text>}
+              {row.agent && <Text style={styles.tag}>{t(language, "rooms.tag.agent")}</Text>}
+            </View>
+          ))}
+        {segment === "members" &&
+          sel.fix === undefined &&
           members.map((member) => (
             <View key={member} style={styles.memberRow}>
               <Avatar login={senderLogin(member, sel.host, view.people)} size={32} />
@@ -371,40 +456,45 @@ function RoomsScreen() {
           ))}
       </ScrollView>
 
-      <View style={styles.composer}>
-        <Text style={styles.chipOn}>{t(language, "rooms.postAsMe")}</Text>
-        {view.postError !== undefined && (
-          <Text selectable style={styles.error}>
-            {t(language, view.postError)}
-            {view.postDetail !== undefined ? ` ${view.postDetail}` : ""}
-          </Text>
-        )}
-        <View style={styles.line}>
-          <TextInput
-            style={[styles.input, readOnly && styles.disabled]}
-            value={draft}
-            onChangeText={(text) => store.setDraft(text)}
-            placeholder={
-              readOnly ? t(language, "rooms.readOnly") : t(language, "rooms.postTo", { title })
-            }
-            placeholderTextColor={theme.colors.textDim}
-            accessibilityLabel={t(language, "rooms.postTo", { title })}
-            multiline
-            maxLength={MAX_POST}
-            editable={!view.posting && !readOnly}
-          />
-          <TouchableOpacity
-            style={[styles.send, !postable && styles.disabled]}
-            disabled={!postable}
-            accessibilityRole="button"
-            accessibilityLabel={t(language, "rooms.send")}
-            onPress={() => void store.post(draft)}
-          >
-            <Text style={styles.sendGlyph}>➤</Text>
-          </TouchableOpacity>
+      {sel.fix !== undefined && (
+        <Text style={[styles.meta, styles.pad]}>{t(language, "fix.room.onLaptop")}</Text>
+      )}
+      {!fixClosed && (
+        <View style={[styles.composer, keyboardHeight > 0 && styles.composerKeyboard]}>
+          <Text style={styles.chipOn}>{t(language, "rooms.postAsMe")}</Text>
+          {view.postError !== undefined && (
+            <Text selectable style={styles.error}>
+              {t(language, view.postError)}
+              {view.postDetail !== undefined ? ` ${view.postDetail}` : ""}
+            </Text>
+          )}
+          <View style={styles.line}>
+            <TextInput
+              style={[styles.input, readOnly && styles.disabled]}
+              value={draft}
+              onChangeText={(text) => store.setDraft(text)}
+              placeholder={
+                readOnly ? t(language, "rooms.readOnly") : t(language, "rooms.postTo", { title })
+              }
+              placeholderTextColor={theme.colors.textDim}
+              accessibilityLabel={t(language, "rooms.postTo", { title })}
+              multiline
+              maxLength={MAX_POST}
+              editable={!view.posting && !readOnly}
+            />
+            <TouchableOpacity
+              style={[styles.send, !postable && styles.disabled]}
+              disabled={!postable}
+              accessibilityRole="button"
+              accessibilityLabel={t(language, "rooms.send")}
+              onPress={() => void store.post(draft)}
+            >
+              <Text style={styles.sendGlyph}>➤</Text>
+            </TouchableOpacity>
+          </View>
         </View>
-      </View>
-    </View>
+      )}
+    </KeyboardAvoidingView>
   );
 }
 
@@ -463,9 +553,23 @@ function TaskColumn(props: {
             <Text style={styles.time}>{`#${task.number} `}</Text>
             {task.title}
           </Text>
+          {task.status === "confirmed" && task.human !== true && (
+            <Text style={styles.tag}>{t(props.language, "rooms.task.confirmed")}</Text>
+          )}
           <Text style={styles.meta}>
             {[
-              t(props.language, `rooms.task.${task.status}`),
+              ...(task.status === "confirmed" && task.human !== true
+                ? []
+                : [
+                    t(
+                      props.language,
+                      task.human !== true
+                        ? `rooms.task.${task.status}`
+                        : task.status === "confirmed" || task.status === "done"
+                          ? "rooms.task.decided"
+                          : "rooms.col.human",
+                    ),
+                  ]),
               ...(task.blocked ? [t(props.language, "rooms.blocked")] : []),
               ...(task.holder !== undefined ? [props.name(task.holder)] : []),
             ].join(" · ")}
@@ -590,6 +694,7 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surface,
     gap: 8,
   },
+  composerKeyboard: { paddingBottom: 8 },
   chipOn: {
     alignSelf: "flex-start",
     color: theme.colors.text,

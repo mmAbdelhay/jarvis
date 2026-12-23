@@ -40,8 +40,42 @@ export type RoomTask = {
   blocked: boolean;
   title: string;
   holder?: string;
+  /** A fix room's decision for a person (some task waited for it): not a finding. */
+  human?: true;
 };
-export type Selected = { projectKey: string; host?: string; roomId: string; title: string };
+/** A fix room's own header data from the laptop (the desktop's `FixRoomView`): never a path or
+ *  token. Its state is how a live room notices it was closed. */
+export type FixMeta = {
+  title: string;
+  state: "open" | "closed" | "offered" | "joined" | "declined" | "denied";
+  host: string;
+  /** The host first, then the other members (logins). */
+  members: string[];
+  /** This laptop hosts the room (only the host can tell which tasks are blockers). */
+  hosted: boolean;
+  /** The findings the room reports (blocker tasks are not findings). */
+  total: number;
+};
+const FIX_STATES = new Set<string>(["open", "closed", "offered", "joined", "declined", "denied"]);
+
+export type Selected = {
+  projectKey: string;
+  host?: string;
+  roomId: string;
+  title: string;
+  /** A PR fix room, named by its team (`j-` + 12 hex): read and posted through `{ fix }`, the
+   *  laptop resolves the room itself (no project key, host or room id from the phone). */
+  fix?: string;
+};
+
+/** A fix room's team name (`j-` + 12 hex), as the laptop checks it. */
+export const FIX_TEAM = /^j-[0-9a-f]{12}$/;
+
+/** The room a `?fix=<team>` route names, or undefined when it is not a team name. */
+export function fixSelection(team: string | undefined, title: string): Selected | undefined {
+  if (team === undefined || !FIX_TEAM.test(team)) return undefined;
+  return { projectKey: "", roomId: "", title, fix: team };
+}
 /** A member name the laptop resolved (memberName(), which may hash) to a contact's person or agent. */
 export type RoomPerson = { name: string; login: string; kind: "user" | "agent" };
 
@@ -63,6 +97,12 @@ export type RoomsState = {
   /** The laptop's own (localized) reason for a failed post, cleaned. */
   postDetail?: string;
   error?: MessageKey;
+  /** A closed fix room's kept copy: when it was taken, or that none was kept. */
+  historyAsOf?: number;
+  historyClosed?: boolean;
+  historyNotKept?: boolean;
+  /** The selected fix room's title, state and members as the laptop last said. */
+  fix?: FixMeta;
 };
 
 export type RoomsStore = {
@@ -140,7 +180,8 @@ export function parsePeople(v: unknown): RoomPerson[] | undefined {
   return out;
 }
 
-const draftKey = (sel: Selected): string => `${sel.host ?? ""}\n${sel.roomId}`;
+const draftKey = (sel: Selected): string =>
+  sel.fix === undefined ? `${sel.host ?? ""}\n${sel.roomId}` : `fix\n${sel.fix}`;
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -204,10 +245,21 @@ export function parseRoomsUpdate(v: unknown): ProjectRooms[] | undefined {
   return out;
 }
 
-export function parseMessagesResult(
-  v: unknown,
-):
-  | { messages: RoomMessage[]; people: RoomPerson[]; stale: boolean; status: RoomStatus }
+export function parseMessagesResult(v: unknown):
+  | {
+      messages: RoomMessage[];
+      people: RoomPerson[];
+      stale: boolean;
+      status: RoomStatus;
+      /** A closed fix room read from the laptop's kept copy: when it was taken (ms). */
+      asOf?: number;
+      /** The room is closed (a member's kept copy is being shown). */
+      closed?: true;
+      /** Nothing was kept for this closed fix room. */
+      notKept?: true;
+      /** A fix room's own title, state and members. */
+      fix?: FixMeta;
+    }
   | undefined {
   if (!isRecord(v) || !Array.isArray(v.messages) || typeof v.stale !== "boolean") return undefined;
   if (typeof v.status !== "string" || !STATUSES.has(v.status)) return undefined;
@@ -221,7 +273,38 @@ export function parseMessagesResult(
     }
     messages.push({ seq: m.seq, from: cleanLine(m.from, 40), text: cleanBody(m.text), at: m.at });
   }
-  return { messages, people, stale: v.stale, status: v.status as RoomStatus };
+  return {
+    messages,
+    people,
+    stale: v.stale,
+    status: v.status as RoomStatus,
+    ...(typeof v.asOf === "number" && v.asOf > 0 ? { asOf: v.asOf } : {}),
+    ...(v.closed === true ? { closed: true as const } : {}),
+    ...(v.notKept === true ? { notKept: true as const } : {}),
+    ...(parseFixMeta(v.fix) === undefined ? {} : { fix: parseFixMeta(v.fix) as FixMeta }),
+  };
+}
+
+function parseFixMeta(v: unknown): FixMeta | undefined {
+  if (!isRecord(v) || typeof v.title !== "string") return undefined;
+  if (typeof v.state !== "string" || !FIX_STATES.has(v.state)) return undefined;
+  // One odd login must not cost the room its title and live state: skip it.
+  const members: string[] = [];
+  if (Array.isArray(v.members)) {
+    for (const m of v.members.slice(0, MAX_PEOPLE)) {
+      if (typeof m === "string" && LOGIN.test(m)) members.push(m);
+    }
+  }
+  const host = typeof v.host === "string" && LOGIN.test(v.host) ? v.host : "";
+  return {
+    title: cleanLine(v.title, 80),
+    state: v.state as FixMeta["state"],
+    host,
+    members,
+    hosted: v.hosted === true,
+    total:
+      typeof v.total === "number" && Number.isSafeInteger(v.total) && v.total >= 0 ? v.total : 0,
+  };
 }
 
 export function parseTasksResult(
@@ -243,6 +326,7 @@ export function parseTasksResult(
       blocked: t.blocked === true,
       title: cleanLine(t.title, 200),
       ...(typeof t.holder === "string" ? { holder: cleanLine(t.holder, 40) } : {}),
+      ...(t.human === true ? { human: true as const } : {}),
     });
   }
   return { tasks: out, people };
@@ -334,11 +418,14 @@ export function createRoomsStore(deps: {
     if (state.selected !== undefined) void load(state.selected, 0);
   }
 
-  const where = (sel: Selected) => ({
-    projectKey: sel.projectKey,
-    ...(sel.host === undefined ? {} : { host: sel.host }),
-    roomId: sel.roomId,
-  });
+  const where = (sel: Selected) =>
+    sel.fix !== undefined
+      ? { fix: sel.fix }
+      : {
+          projectKey: sel.projectKey,
+          ...(sel.host === undefined ? {} : { host: sel.host }),
+          roomId: sel.roomId,
+        };
 
   const mergePeople = (more: RoomPerson[]): RoomPerson[] => {
     const known = new Map(state.people.map((p) => [p.name, p]));
@@ -381,6 +468,11 @@ export function createRoomsStore(deps: {
       people: mergePeople(parsed.people),
       stale: parsed.stale,
       status: parsed.status,
+      historyAsOf: parsed.asOf,
+      historyClosed: parsed.closed === true,
+      historyNotKept: parsed.notKept === true,
+      // A read without the room's note (a failed or older read) keeps what was known.
+      ...(parsed.fix === undefined ? {} : { fix: parsed.fix }),
     });
   }
 
@@ -436,6 +528,10 @@ export function createRoomsStore(deps: {
         people: [],
         stale: false,
         status: "ready",
+        historyAsOf: undefined,
+        historyClosed: false,
+        historyNotKept: false,
+        fix: undefined,
         postError: undefined,
         postDetail: undefined,
         error: undefined,

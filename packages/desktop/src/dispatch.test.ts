@@ -1881,6 +1881,7 @@ describe("dispatch table: collab", () => {
     link: vi.fn(),
     isOnline: vi.fn(),
     requestRoomJoin: vi.fn(async () => undefined),
+    requestFixJoin: vi.fn(async () => undefined),
     identity: vi.fn(async () => undefined),
     iceServers: vi.fn(() => []),
     selfLogin: vi.fn(() => undefined),
@@ -1893,6 +1894,7 @@ describe("dispatch table: collab", () => {
     contactKey: vi.fn(async () => undefined),
     requestRoomList: vi.fn(async () => undefined),
     notifyRoomDenied: vi.fn(),
+    notifyFixDenied: vi.fn(),
     announceRelay: vi.fn(),
     setNetwork: vi.fn(async () => ({
       home: "unconfigured" as const,
@@ -4657,5 +4659,140 @@ describe("call:translate (a phone's captions)", () => {
       text: "hello",
     });
     expect(translate).toHaveBeenCalledWith({ text: "x", from: "ar", to: "en" });
+  });
+});
+
+describe("dispatch table: PR fix rooms", () => {
+  const TEAM = "j-0123456789ab";
+  const DESKTOP_ONLY = [
+    ["fixroom:openOptions", { conv: "c", root: "r" }],
+    ["fixroom:open", { conv: "c", root: "r", members: ["sara"] }],
+    ["fixroom:setMembers", { team: TEAM, members: ["sara"] }],
+    ["fixroom:join", { team: TEAM }],
+    ["fixroom:decline", { team: TEAM }],
+    ["fixroom:connectOptions", { team: TEAM }],
+    [
+      "fixroom:connect",
+      {
+        team: TEAM,
+        target: { kind: "existing", sessionId: "0f3a1b2c-0000-4000-8000-000000000000" },
+      },
+    ],
+    ["fixroom:disconnect", { sessionId: "0f3a1b2c-0000-4000-8000-000000000000" }],
+  ] as const;
+
+  function fakeFixRoom() {
+    return {
+      openOptions: vi.fn(async () => ({ members: [] })),
+      open: vi.fn(async () => ({ team: TEAM })),
+      setMembers: vi.fn(async () => undefined),
+      join: vi.fn(async () => ({ ok: true as const })),
+      decline: vi.fn(),
+      connectOptions: vi.fn(async () => ({
+        sessions: [],
+        accounts: [],
+        defaultWorktree: "",
+        brief: "",
+      })),
+      connect: vi.fn(async () => ({ error: "rooms-off" as const })),
+      disconnect: vi.fn(async () => undefined),
+      pending: vi.fn(() => []),
+      decidePush: vi.fn(async () => ({ ok: true as const })),
+      messages: vi.fn(async () => ({ messages: [], people: [], stale: false, status: "ready" })),
+      tasks: vi.fn(async () => ({ tasks: [], people: [], stale: false, status: "ready" })),
+      post: vi.fn(async () => ({ seq: 1 })),
+    };
+  }
+
+  it("fixroom desktop-only channels are refused from a phone origin", async () => {
+    const fix = fakeFixRoom();
+    const table = createDispatchTable(fakeDeps({ fixRoom: fix as never }));
+    for (const [channel, input] of DESKTOP_ONLY) {
+      // Both the policy and the handler itself refuse a phone.
+      expect(CHANNEL_POLICY[channel]).toBe("desktop-only");
+      expect(isRemoteAllowed(channel)).toBe(false);
+      await expect(callAs(table, REMOTE_ORIGIN, channel, input)).rejects.toThrow();
+    }
+    for (const fn of Object.values(fix)) expect(fn).not.toHaveBeenCalled();
+    // The same calls from the laptop reach the service.
+    for (const [channel, input] of DESKTOP_ONLY) await call(table, channel, input);
+    expect(fix.open).toHaveBeenCalledWith({ conv: "c", root: "r", members: ["sara"] });
+    expect(fix.connect).toHaveBeenCalledWith(TEAM, {
+      kind: "existing",
+      sessionId: "0f3a1b2c-0000-4000-8000-000000000000",
+    });
+  });
+
+  it("fixroom:decidePush from a phone resolves a pending id", async () => {
+    const fix = fakeFixRoom();
+    const table = createDispatchTable(fakeDeps({ fixRoom: fix as never }));
+    expect(isRemoteAllowed("fixroom:pending")).toBe(true);
+    expect(isRemoteAllowed("fixroom:decidePush")).toBe(true);
+    expect(await callAs(table, REMOTE_ORIGIN, "fixroom:pending")).toEqual([]);
+    expect(
+      await callAs(table, REMOTE_ORIGIN, "fixroom:decidePush", { id: "abc_-1", push: true }),
+    ).toEqual({
+      ok: true,
+    });
+    expect(fix.decidePush).toHaveBeenCalledWith({ id: "abc_-1", push: true });
+    // Anything but a real boolean, or a malformed id, never reaches the service.
+    await expect(
+      callAs(table, REMOTE_ORIGIN, "fixroom:decidePush", { id: "abc", push: "yes" }),
+    ).rejects.toThrow();
+    await expect(
+      callAs(table, REMOTE_ORIGIN, "fixroom:decidePush", { id: "../x", push: true }),
+    ).rejects.toThrow();
+    expect(fix.decidePush).toHaveBeenCalledTimes(1);
+  });
+
+  it("rooms:messages with fix team reads through the fix join, not the project room", async () => {
+    const fix = fakeFixRoom();
+    const rooms = { messages: vi.fn(), tasks: vi.fn(), post: vi.fn() };
+    const table = createDispatchTable(fakeDeps({ fixRoom: fix as never, rooms: rooms as never }));
+    await callAs(table, REMOTE_ORIGIN, "rooms:messages", { fix: TEAM, since: 4 });
+    expect(fix.messages).toHaveBeenCalledWith({ team: TEAM, since: 4 });
+    await callAs(table, REMOTE_ORIGIN, "rooms:tasks", { fix: TEAM });
+    expect(fix.tasks).toHaveBeenCalledWith({ team: TEAM });
+    await callAs(table, REMOTE_ORIGIN, "rooms:post", { fix: TEAM, text: "hello" });
+    expect(fix.post).toHaveBeenCalledWith({ team: TEAM, text: "hello" });
+    expect(rooms.messages).not.toHaveBeenCalled();
+    expect(rooms.tasks).not.toHaveBeenCalled();
+    expect(rooms.post).not.toHaveBeenCalled();
+    // Not a fix team name: refused before any service.
+    await expect(call(table, "rooms:messages", { fix: "../etc" })).rejects.toThrow();
+    await expect(call(table, "rooms:post", { fix: TEAM, text: "" })).rejects.toThrow();
+  });
+
+  it("checks every shape at the handler", async () => {
+    const fix = fakeFixRoom();
+    const table = createDispatchTable(fakeDeps({ fixRoom: fix as never }));
+    await expect(call(table, "fixroom:join", { team: "nope" })).rejects.toThrow("Invalid fix room");
+    await expect(
+      call(table, "fixroom:setMembers", { team: TEAM, members: Array(21).fill("a") }),
+    ).rejects.toThrow();
+    await expect(
+      call(table, "fixroom:open", { conv: "c", root: "r", members: [1] }),
+    ).rejects.toThrow();
+    await expect(
+      call(table, "fixroom:connect", { team: TEAM, target: { kind: "x" } }),
+    ).rejects.toThrow();
+    await expect(
+      call(table, "fixroom:connect", { team: TEAM, target: { kind: "new", agentId: "a" } }),
+    ).rejects.toThrow();
+    await call(table, "fixroom:connect", {
+      team: TEAM,
+      target: { kind: "new", agentId: "a", worktree: "fix/x", brief: "go" },
+    });
+    expect(fix.connect).toHaveBeenCalledWith(TEAM, {
+      kind: "new",
+      agentId: "a",
+      worktree: "fix/x",
+      brief: "go",
+    });
+  });
+
+  it("refuses without the service", async () => {
+    const table = createDispatchTable(fakeDeps());
+    await expect(call(table, "fixroom:pending")).rejects.toThrow("not available");
   });
 });

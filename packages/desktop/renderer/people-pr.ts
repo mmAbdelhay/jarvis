@@ -4,16 +4,29 @@
 // derived (status, turn, round, timeline); the buttons post marker replies through the api.
 import type { PrManualState } from "@jarvis/core";
 import type { PrView } from "../src/core/collab-prs.js";
+import type { FixRoomView } from "../src/core/fix-rooms.js";
+import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { cleanText } from "./collab-text.js";
 import { bdi } from "./collab-ui.js";
+import { type FixApi, pushOutcomeText, pushRequestCard } from "./fix-room-dialogs.js";
 import { T, at, clock, el } from "./people-shared.js";
+import { taskLineRow } from "./people-task.js";
 
 export type PrActions = {
   track(on: boolean): void;
   /** Posts a manual state; `onGithub` also submits it on GitHub (approve / request changes). */
   setState(state: PrManualState, onGithub: boolean): void;
   open(url: string): void;
+  /** Fix rooms (laptop only: a surface without them leaves this out and shows no room button). */
+  fixRoom?: {
+    open(): void;
+    openRoom(room: FixRoomView): void;
+    join(room: FixRoomView): void;
+    decline(room: FixRoomView): void;
+  };
 };
+
+const TF = () => MESSAGES.fixRoomUi(PRIMARY_LANGUAGE);
 
 /** The "Also on GitHub" tick survives the header being redrawn; it starts off. */
 /** The "Also on GitHub" tick per PR: off by default, and off again after each action. */
@@ -62,6 +75,51 @@ export function prOffer(pr: PrView, mine: boolean, actions: PrActions): HTMLElem
     return box;
   }
   return undefined;
+}
+
+/** "Join fix room / Decline" under a PR whose host opened a room naming me. */
+export function prRoomOffer(pr: PrView, actions: PrActions): HTMLElement | undefined {
+  const room = pr.fixRoom;
+  const f = actions.fixRoom;
+  if (room === undefined || room.state !== "offered" || f === undefined) return undefined;
+  const t = TF();
+  const box = el("div", "pr-offer pr-room-offer");
+  const text = el("span", "pr-offer-text");
+  text.append(
+    el("b", undefined, t.offerTitle),
+    " ",
+    t.offerLine(
+      `@${cleanText(room.host, 39)}`,
+      // The members the host chose, plus the host.
+      room.members.filter((m) => m !== room.host).length + 1,
+    ),
+  );
+  box.append(
+    text,
+    btn(t.join, () => f.join(room), true),
+    btn(t.decline, () => f.decline(room)),
+  );
+  if (room.needsUpdate === true) box.append(el("span", "pr-note", t.needsUpdate));
+  return box;
+}
+
+/** The header's room control: "Open fix room" before there is one, "Room · 3/7 confirmed" after. */
+function roomControl(pr: PrView, actions: PrActions): HTMLElement | undefined {
+  const f = actions.fixRoom;
+  if (f === undefined || pr.mode !== "tracking") return undefined;
+  const room = pr.fixRoom;
+  const t = TF();
+  if (room === undefined) {
+    if (isDone(pr)) return undefined;
+    if (pr.canOpenFixRoom === false) return el("span", "pr-note", t.notHost);
+    return btn(t.openRoom, f.open, true);
+  }
+  if (room.state === "offered" || room.state === "declined" || room.state === "denied") {
+    return undefined;
+  }
+  const b = btn(t.roomProgress(room.confirmed, room.total), () => f.openRoom(room));
+  b.classList.add("pr-room-btn");
+  return b;
 }
 
 function btn(label: string, run: () => void, primary = false): HTMLButtonElement {
@@ -141,6 +199,8 @@ export function prHeader(
     );
   }
   acts.append(btn(`${T().prOpenGh} ↗`, () => o.actions.open(pr.url)));
+  const roomBtn = roomControl(pr, o.actions);
+  if (roomBtn !== undefined) acts.append(roomBtn);
   const more = btn("⋯", () => {
     menu.hidden = !menu.hidden;
   });
@@ -166,6 +226,8 @@ export function prHeader(
   item(T().prStop, () => o.actions.track(false));
   acts.append(more);
   box.append(acts);
+  const roomOffer = prRoomOffer(pr, o.actions);
+  if (roomOffer !== undefined) box.append(roomOffer);
   if (!isDone(pr)) box.append(alsoLabel);
   box.append(menu);
   const events = pr.events ?? [];
@@ -182,4 +244,68 @@ export function prHeader(
     box.append(tl);
   }
   return box;
+}
+
+/** What a room marker line needs to draw itself (the People thread supplies these). */
+export type RoomMarkerOpts = {
+  kind: string;
+  quiet: boolean;
+  /** The marker's readable line. */
+  text: string;
+  at: number;
+  /** The push request a `push` line is about. */
+  pushId?: string;
+  /** The PR's room, as the thread's first message carries it (own side only). */
+  room: FixRoomView | undefined;
+  api: Pick<FixApi, "fixroomDecidePush">;
+  fail(text: string): void;
+  /** The lists should be read again after a push decision. */
+  changed(): void;
+  /** The human's call: marks the PR fixed (never automatic). Absent when the PR is not loaded. */
+  markFixed?(): void;
+};
+
+/**
+ * A fix-room line in the PR thread (design screen 5): routine ones are one muted line with no
+ * badge, milestones carry a coloured bar. The push line only gets Push / Not yet while its own
+ * request is the one waiting; a stale line never offers a decision.
+ */
+export function roomMarkerRow(o: RoomMarkerOpts): HTMLElement {
+  const text = cleanText(o.text, 300);
+  if (o.quiet) {
+    const row = taskLineRow(text, true, o.at);
+    row.classList.add("room-line");
+    return row;
+  }
+  const tone: Record<string, string> = {
+    push: "warn",
+    human: "bad",
+    done: "good",
+    closed: "muted",
+  };
+  const row = el("div", `room-mark room-mark--${tone[o.kind] ?? "violet"}`);
+  const line = el("span", "room-mark-text");
+  line.dir = "auto";
+  line.textContent = text;
+  row.append(line);
+  if (o.kind === "done" && o.markFixed !== undefined) {
+    row.append(btn(T().prFixed, o.markFixed, true));
+  }
+  row.append(el("span", "room-mark-when mono", clock(o.at)));
+  const pending = o.room?.pendingPush;
+  const answered = o.pushId === undefined ? undefined : pushOutcomeText(o.pushId);
+  if (o.kind === "push" && answered !== undefined && pending?.id !== o.pushId) {
+    row.append(el("div", "fixroom-push-note fixroom-push-note--done", answered));
+    row.classList.add("room-mark--stack");
+  }
+  if (
+    o.kind === "push" &&
+    o.pushId !== undefined &&
+    pending !== undefined &&
+    pending.id === o.pushId
+  ) {
+    row.classList.add("room-mark--stack");
+    row.append(pushRequestCard(o.api, pending, { fail: o.fail, onDecided: o.changed }));
+  }
+  return row;
 }

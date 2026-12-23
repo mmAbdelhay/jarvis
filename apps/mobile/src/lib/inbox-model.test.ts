@@ -203,3 +203,24 @@ describe("missed calls in the Inbox", () => {
     ]);
   });
 });
+
+describe("fix-room push items", () => {
+  const request = {
+    id: "P".repeat(22),
+    team: "j-0123456789ab",
+    agent: "bob-agent",
+    branch: "fix/x",
+    head: "abcdef1",
+    commits: 1,
+    tasks: [3],
+    at: 7,
+  };
+  it("lists a waiting push as p:<id> and counts it", () => {
+    const src = { requests: [], cards: [], invitations: [], pushes: [request] };
+    expect(inboxCount(src, 0)).toBe(1);
+    expect(inboxItems({ ...src, history: [] }, 0)).toEqual([
+      { kind: "push", key: `p:${"P".repeat(22)}`, at: 7, request },
+    ]);
+    expect(inboxCount({ requests: [], cards: [], invitations: [] }, 0)).toBe(0);
+  });
+});

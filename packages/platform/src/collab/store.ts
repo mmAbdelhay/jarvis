@@ -5,7 +5,7 @@ import { type Contact, type ContactState, normalizeLogin, type Role } from "@jar
 
 // Bumped whenever a table shape changes; each bump adds a migration branch
 // in migrate() instead of dropping tables.
-const SCHEMA_VERSION = 19;
+const SCHEMA_VERSION = 20;
 
 export type IssuedInvite = {
   nonce: string;
@@ -231,6 +231,53 @@ export const CHAT_MESSAGES_MAX = 5000;
 /** Ids of pruned messages remembered, so a replay of one is not stored (and unread) again. */
 export const CHAT_PRUNED_IDS_MAX = 10_000;
 
+/** v20: one PR fix room (host or member side). `members`/`tasks` hold JSON. */
+export type FixRoomRow = {
+  team: string;
+  projectKey: string;
+  conv: string;
+  root: string;
+  repo: string;
+  number: number;
+  roomId: string;
+  hostLogin: string;
+  hosted: boolean;
+  /** The PR author; may be the opener when the author is unknown. */
+  author: string;
+  state: "offered" | "joined" | "declined" | "denied" | "open" | "closed";
+  /** JSON string[] of logins (last known). */
+  members: string;
+  /** JSON {n,status,blocked}[] (host: last diff base; member: unused "[]"). */
+  tasks: string;
+  confirmed: number;
+  total: number;
+  lastSeq: number;
+  createdAt: number;
+};
+
+/** v20: what a member holds to reach a joined fix room. */
+export type FixRoomJoinRow = {
+  team: string;
+  hostLogin: string;
+  agentToken: string;
+  userToken: string;
+  joinedAt: number;
+};
+
+/** v20: a Claude session attached to a fix room. */
+export type FixSessionRow = {
+  sessionId: string;
+  team: string;
+  side: "host" | "member";
+  memberName: string;
+  /** Host: the partyline member token. Member: the local per-session bearer. */
+  bearer: string;
+  guardSecret: string;
+  dir: string;
+  state: "pending-guard" | "active" | "revoked";
+  createdAt: number;
+};
+
 /** v17: a thread that tracks a pull request (PR review threads). Strings the service owns
  *  (status, turn, manual, events, gh) are stored as written. */
 export type PrThreadRow = {
@@ -397,6 +444,25 @@ export type CollabStore = {
   /** Inserts or replaces one row (the conversation must exist). */
   putPrThread(row: PrThreadRow): void;
   deletePrThread(conv: string, root: string): void;
+  /** v20: PR fix rooms. */
+  fixRoom(team: string): FixRoomRow | undefined;
+  fixRoomFor(conv: string, root: string): FixRoomRow | undefined;
+  fixRooms(): FixRoomRow[];
+  /** Inserts or replaces one row (hostLogin is lowercased; updates by team). A second team for the same
+   *  conv/root throws (UNIQUE). */
+  putFixRoom(row: FixRoomRow): void;
+  /** Removes the room and its members, join and sessions; partyline members are cleaned up elsewhere. */
+  deleteFixRoom(team: string): void;
+  /** The chosen logins (host side). */
+  fixRoomMembers(team: string): string[];
+  /** Replaces the chosen logins, lowercased and de-duplicated. */
+  setFixRoomMembers(team: string, logins: string[]): void;
+  fixRoomJoin(team: string): FixRoomJoinRow | undefined;
+  putFixRoomJoin(row: FixRoomJoinRow): void;
+  deleteFixRoomJoin(team: string): void;
+  fixSessions(team?: string): FixSessionRow[];
+  putFixSession(row: FixSessionRow): void;
+  deleteFixSession(sessionId: string): void;
   /** v13: replaces the text of a message that is not deleted, when `at` is newer than its
    *  last edit. False when nothing changed. */
   editChatMessage(conv: string, id: string, text: string, at: number): boolean;
@@ -602,6 +668,55 @@ const PRS_V17_DDL = `
   );
 `;
 
+/** v20: PR fix rooms. No foreign key to `partyline_teams`: a row outlives its room's team
+ *  until cleanup removes it. */
+const FIX_ROOMS_V20_DDL = `
+  CREATE TABLE IF NOT EXISTS fix_rooms (
+    team TEXT PRIMARY KEY,
+    projectKey TEXT NOT NULL,
+    conv TEXT NOT NULL,
+    root TEXT NOT NULL,
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    roomId TEXT NOT NULL,
+    hostLogin TEXT NOT NULL,
+    hosted INTEGER NOT NULL DEFAULT 0,
+    author TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL,
+    members TEXT NOT NULL DEFAULT '[]',
+    tasks TEXT NOT NULL DEFAULT '[]',
+    confirmed INTEGER NOT NULL DEFAULT 0,
+    total INTEGER NOT NULL DEFAULT 0,
+    lastSeq INTEGER NOT NULL DEFAULT 0,
+    createdAt INTEGER NOT NULL,
+    UNIQUE (conv, root)
+  );
+  CREATE TABLE IF NOT EXISTS fix_room_members (
+    team TEXT NOT NULL,
+    login TEXT NOT NULL,
+    PRIMARY KEY (team, login)
+  );
+  CREATE TABLE IF NOT EXISTS fix_room_joins (
+    team TEXT PRIMARY KEY,
+    hostLogin TEXT NOT NULL,
+    agentToken TEXT NOT NULL,
+    userToken TEXT NOT NULL,
+    joinedAt INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS fix_sessions (
+    sessionId TEXT PRIMARY KEY,
+    team TEXT NOT NULL,
+    side TEXT NOT NULL,
+    memberName TEXT NOT NULL DEFAULT '',
+    bearer TEXT NOT NULL,
+    guardSecret TEXT NOT NULL,
+    dir TEXT NOT NULL,
+    state TEXT NOT NULL,
+    createdAt INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS fix_sessions_by_team ON fix_sessions (team);
+`;
+
 /** v18: the Activity log. No foreign key: a line outlives its conversation (30 days). */
 const ACTIVITY_V18_DDL = `
   CREATE TABLE IF NOT EXISTS activity_log (
@@ -727,6 +842,13 @@ function guardCallHistoryColumns(db: DatabaseSync): void {
 const MAIN_FEED = `(m.thread IS NULL OR NOT EXISTS (
   SELECT 1 FROM messages r WHERE r.conv = m.conv AND r.id = m.thread))`;
 
+/** A fix_rooms row with `hosted` as a boolean (SQLite stores 0/1). */
+function fixRoomFromDb(raw: unknown): FixRoomRow | undefined {
+  if (!raw) return undefined;
+  const r = raw as Omit<FixRoomRow, "hosted"> & { hosted: number };
+  return { ...r, hosted: r.hosted === 1 };
+}
+
 /** Schema v16 (per-thread read marks). Going back to a v15 build and forward again keeps the
  *  marks, but replies read under the v15 build (which moved only the main mark) show as unread
  *  again, since a v15 build never writes `thread_reads`. */
@@ -742,7 +864,8 @@ function migrate(db: DatabaseSync): void {
           GRANTS_V15_DDL +
           THREADS_V16_DDL +
           PRS_V17_DDL +
-          ACTIVITY_V18_DDL,
+          ACTIVITY_V18_DDL +
+          FIX_ROOMS_V20_DDL,
       );
       // An early build at this version may lack the thread index (repairColumns added the column).
       db.exec("CREATE INDEX IF NOT EXISTS messages_by_thread ON messages (conv, thread)");
@@ -994,6 +1117,8 @@ function migrate(db: DatabaseSync): void {
     if (version < 18) db.exec(ACTIVITY_V18_DDL);
     // v19: messages.quiet (repairColumns adds the column).
     if (version < 19) repairColumns(db);
+    // v20: PR fix rooms. New tables only; nothing existing changes.
+    if (version < 20) db.exec(FIX_ROOMS_V20_DDL);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (error) {
@@ -1007,6 +1132,7 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
   mkdirSync(dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
   try {
+    db.exec("PRAGMA busy_timeout = 5000");
     db.exec("PRAGMA foreign_keys = ON");
     migrate(db);
     // The database holds room bearer tokens: owner-only. Only our own files are tightened, never
@@ -1871,6 +1997,129 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
     },
     deletePrThread(conv, root) {
       db.prepare("DELETE FROM pr_threads WHERE conv = ? AND root = ?").run(conv, root);
+    },
+    fixRoom(team) {
+      return fixRoomFromDb(db.prepare("SELECT * FROM fix_rooms WHERE team = ?").get(team));
+    },
+    fixRoomFor(conv, root) {
+      return fixRoomFromDb(
+        db.prepare("SELECT * FROM fix_rooms WHERE conv = ? AND root = ?").get(conv, root),
+      );
+    },
+    fixRooms() {
+      return (
+        db.prepare("SELECT * FROM fix_rooms ORDER BY createdAt, team").all() as unknown[]
+      ).map((r) => fixRoomFromDb(r) as FixRoomRow);
+    },
+    putFixRoom(r) {
+      db.prepare(
+        `INSERT INTO fix_rooms
+          (team, projectKey, conv, root, repo, number, roomId, hostLogin, hosted, author, state,
+           members, tasks, confirmed, total, lastSeq, createdAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(team) DO UPDATE SET
+           projectKey = excluded.projectKey, conv = excluded.conv, root = excluded.root,
+           repo = excluded.repo, number = excluded.number, roomId = excluded.roomId,
+           hostLogin = excluded.hostLogin, hosted = excluded.hosted, author = excluded.author,
+           state = excluded.state, members = excluded.members, tasks = excluded.tasks,
+           confirmed = excluded.confirmed, total = excluded.total, lastSeq = excluded.lastSeq,
+           createdAt = excluded.createdAt`,
+      ).run(
+        r.team,
+        r.projectKey,
+        r.conv,
+        r.root,
+        r.repo,
+        r.number,
+        r.roomId,
+        normalizeLogin(r.hostLogin),
+        r.hosted ? 1 : 0,
+        r.author,
+        r.state,
+        r.members,
+        r.tasks,
+        r.confirmed,
+        r.total,
+        r.lastSeq,
+        r.createdAt,
+      );
+    },
+    deleteFixRoom(team) {
+      // The team name is deterministic per PR, so a reopened room must not inherit the old
+      // chosen members, join tokens or sessions.
+      db.exec("BEGIN");
+      try {
+        for (const table of ["fix_room_members", "fix_room_joins", "fix_sessions", "fix_rooms"]) {
+          db.prepare(`DELETE FROM ${table} WHERE team = ?`).run(team);
+        }
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    fixRoomMembers(team) {
+      return (
+        db
+          .prepare("SELECT login FROM fix_room_members WHERE team = ? ORDER BY login")
+          .all(team) as { login: string }[]
+      ).map((m) => m.login);
+    },
+    setFixRoomMembers(team, logins) {
+      const clean = [...new Set(logins.map((l) => normalizeLogin(l)))];
+      db.exec("BEGIN");
+      try {
+        db.prepare("DELETE FROM fix_room_members WHERE team = ?").run(team);
+        const ins = db.prepare("INSERT INTO fix_room_members (team, login) VALUES (?, ?)");
+        for (const login of clean) ins.run(team, login);
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    fixRoomJoin(team) {
+      return db.prepare("SELECT * FROM fix_room_joins WHERE team = ?").get(team) as
+        | FixRoomJoinRow
+        | undefined;
+    },
+    putFixRoomJoin(r) {
+      db.prepare(
+        `INSERT OR REPLACE INTO fix_room_joins (team, hostLogin, agentToken, userToken, joinedAt)
+         VALUES (?, ?, ?, ?, ?)`,
+      ).run(r.team, normalizeLogin(r.hostLogin), r.agentToken, r.userToken, r.joinedAt);
+    },
+    deleteFixRoomJoin(team) {
+      db.prepare("DELETE FROM fix_room_joins WHERE team = ?").run(team);
+    },
+    fixSessions(team) {
+      return (
+        team === undefined
+          ? db.prepare("SELECT * FROM fix_sessions ORDER BY createdAt, sessionId").all()
+          : db
+              .prepare("SELECT * FROM fix_sessions WHERE team = ? ORDER BY createdAt, sessionId")
+              .all(team)
+      ) as FixSessionRow[];
+    },
+    putFixSession(r) {
+      db.prepare(
+        `INSERT OR REPLACE INTO fix_sessions
+          (sessionId, team, side, memberName, bearer, guardSecret, dir, state, createdAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        r.sessionId,
+        r.team,
+        r.side,
+        r.memberName,
+        r.bearer,
+        r.guardSecret,
+        r.dir,
+        r.state,
+        r.createdAt,
+      );
+    },
+    deleteFixSession(sessionId) {
+      db.prepare("DELETE FROM fix_sessions WHERE sessionId = ?").run(sessionId);
     },
     chatThread(conv, root) {
       const rows = db

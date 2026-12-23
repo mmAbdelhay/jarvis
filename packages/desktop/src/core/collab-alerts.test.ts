@@ -2,6 +2,20 @@ import { describe, expect, it } from "vitest";
 import { alertPolicy, createOnlineWatch, pushKindOf } from "./collab-alerts.js";
 
 describe("alertPolicy", () => {
+  it("a fix-room milestone follows the message status rules, without the message sound", () => {
+    expect(alertPolicy("fix-room", "available", true)).toEqual({
+      show: true,
+      sound: false,
+      push: true,
+    });
+    expect(alertPolicy("fix-room", "busy", true)).toEqual({
+      show: true,
+      sound: false,
+      push: false,
+    });
+    expect(alertPolicy("fix-room", "dnd", true).show).toBe(false);
+    expect(pushKindOf("fix-room")).toBe("chat");
+  });
   it("rings calls whatever the status (the call service already declines under DND)", () => {
     expect(alertPolicy("call", "busy", false)).toEqual({ show: true, sound: false, push: true });
     expect(alertPolicy("call-end", "dnd", true).show).toBe(true);

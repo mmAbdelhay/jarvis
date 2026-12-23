@@ -54,6 +54,10 @@ Moved to [Shared todos and PR threads](./shared-todos-and-pr-threads.md#shared-t
 
 Moved to [Shared todos and PR threads: PR review threads](./shared-todos-and-pr-threads.md#pr-review-threads).
 
+#### Fix rooms
+
+Moved to [Shared todos and PR threads: Fix rooms](./shared-todos-and-pr-threads.md#fix-rooms).
+
 ### Rooms
 
 Moved to [Rooms](./rooms.md).

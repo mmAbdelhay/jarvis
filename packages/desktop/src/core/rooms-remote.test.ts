@@ -201,7 +201,12 @@ describe("rooms join, status and messages", () => {
       });
     const hostRooms = mkRooms(hostStore, "hr");
     const guestRooms = mkRooms(guestStore, "gr");
-    const tunnel = createRoomsTunnelHost({ store: hostStore, rooms: hostRooms, projects });
+    const tunnel = createRoomsTunnelHost({
+      store: hostStore,
+      rooms: hostRooms,
+      fixTeams: (l) => hostRooms.fixTeamsFor(l),
+      projects,
+    });
     hostStore.upsertContact(contact("gaber", GM, roles));
     guestStore.upsertContact(contact("host", HM, {}));
     const [endH, endG] = linkPair();

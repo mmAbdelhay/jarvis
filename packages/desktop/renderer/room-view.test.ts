@@ -5,6 +5,7 @@ import { showView } from "./views.js";
 import {
   type RoomApi,
   candidatesOf,
+  fixRoomHeader,
   groupTasks,
   installRoomView,
   mountRoomView,
@@ -596,5 +597,102 @@ describe("leaving a host's rooms", () => {
     mountRoomView(host, api).show("shared");
     await flush();
     expect(leave()).toBeUndefined();
+  });
+});
+
+describe("fix room header", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+  const view = (over: Record<string, unknown> = {}) => ({
+    team: "j-0123456789ab",
+    title: "Fix · acme/api#412",
+    host: "me",
+    hosted: true,
+    state: "open" as const,
+    confirmed: 3,
+    total: 7,
+    members: ["me", "gaber", "sara"],
+    agents: [
+      { sessionId: "s1", label: "api · fix/login-bug", state: "active" as const },
+      { sessionId: "s2", label: "sara-agent", state: "pending-guard" as const },
+    ],
+    ...over,
+  });
+  const actions = () => ({
+    setMembers: vi.fn(),
+    disconnect: vi.fn(),
+    connectAgent: vi.fn(),
+    candidates: ["lina"],
+  });
+  const click = (root: HTMLElement, label: string): void => {
+    const b = [...root.querySelectorAll("button")].find((x) => x.textContent?.startsWith(label));
+    if (b === undefined) throw new Error(`no ${label}`);
+    b.click();
+  };
+
+  it("Disconnect asks first", () => {
+    const a = actions();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const root = fixRoomHeader(view(), a);
+    click(root, "Disconnect");
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(a.disconnect).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    click(root, "Disconnect");
+    expect(a.disconnect).toHaveBeenCalledWith("s1");
+    confirm.mockRestore();
+  });
+
+  it("counts members in the singular and in Arabic's own forms", async () => {
+    const one = fixRoomHeader(view({ members: ["me"] }), actions());
+    expect(one.textContent).toContain("private · 1 member · hosted by you");
+    const { MESSAGES } = await import("../src/messages.js");
+    const ar = MESSAGES.fixRoomUi("ar");
+    expect(ar.privateLine(1, false)).toBe("خاصة · عضو واحد");
+    expect(ar.privateLine(2, false)).toBe("خاصة · عضوان");
+    expect(ar.privateLine(5, true)).toBe("خاصة · 5 أعضاء · يستضيفها أنت");
+    expect(ar.privateLine(12, false)).toBe("خاصة · 12 عضوًا");
+    expect(ar.offerLine("x", 1)).toContain("عضو واحد");
+    expect(MESSAGES.fixRoomUi("en").offerLine("x", 1)).toContain("1 member ·");
+  });
+
+  it("shows members and agents, progress, and no path or URL", () => {
+    const root = fixRoomHeader(view(), actions());
+    const text = root.textContent ?? "";
+    expect(text).toContain("@gaber");
+    expect(text).toContain("private · 3 members · hosted by you");
+    expect(text).toContain("3/7 confirmed");
+    expect(text).toContain("waiting…");
+    expect(text).not.toMatch(/https?:|\/Users\//);
+  });
+
+  it("the host removes a member only after an inline confirm, and a member cannot", () => {
+    const a = actions();
+    const confirm = vi.spyOn(window, "confirm");
+    const root = fixRoomHeader(view(), a);
+    const x = root.querySelector('[aria-label="Remove @gaber"]') as HTMLElement;
+    x.click();
+    // One click only asks: nothing is removed, and no native dialog opens.
+    expect(a.setMembers).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(root.querySelector(".fixroom-confirm")?.textContent).toContain("Remove @gaber from");
+    click(root, "Cancel");
+    expect(a.setMembers).not.toHaveBeenCalled();
+    expect(root.querySelector(".fixroom-confirm")).toBeNull();
+    expect(x.hidden).toBe(false);
+    x.click();
+    (root.querySelector(".fixroom-confirm-yes") as HTMLElement).click();
+    expect(a.setMembers).toHaveBeenCalledWith(["sara"]);
+    const theirs = fixRoomHeader(view({ hosted: false, host: "bob" }), a);
+    expect(theirs.querySelector(".fixroom-x")).toBeNull();
+  });
+
+  it("offers to connect an agent only while none is connected and the room is open", () => {
+    const none = fixRoomHeader(view({ agents: [] }), actions());
+    expect(none.textContent).toContain("Connect an agent…");
+    const closed = fixRoomHeader(view({ agents: [], state: "closed" }), actions());
+    expect(closed.textContent).not.toContain("Connect an agent…");
+    expect(closed.textContent).toContain("read-only");
   });
 });

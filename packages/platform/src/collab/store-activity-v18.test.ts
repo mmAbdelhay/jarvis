@@ -173,7 +173,7 @@ describe("activity_log (schema v18)", () => {
     s.putActivity(row("b"));
     expect(s.activity(10)).toHaveLength(1);
     const check = new DatabaseSync(path);
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 19 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 20 });
     check.close();
   });
 
@@ -190,11 +190,11 @@ describe("activity_log (schema v18)", () => {
   it("opens a newer database without touching it", () => {
     openStore(path);
     const raw = new DatabaseSync(path);
-    raw.exec("PRAGMA user_version = 20");
+    raw.exec("PRAGMA user_version = 21");
     raw.close();
     openStore(path);
     const check = new DatabaseSync(path);
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 20 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 21 });
     check.close();
   });
 });

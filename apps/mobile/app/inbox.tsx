@@ -27,6 +27,7 @@ import { type CollabState, createCollabStore } from "@/lib/collab-store";
 import { type Language, type MessageKey, t } from "@/lib/i18n";
 import { callKey, editGate, type InboxItem, inboxItems, missedKey } from "@/lib/inbox-model";
 import { useLanguage } from "@/lib/language-context";
+import { type PushResult, pushResultLabel, pushRetryable, pushWantsLabel } from "@/lib/pr-model";
 import { useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
 import { useInbox } from "@/lib/use-inbox";
@@ -104,6 +105,7 @@ function InboxScreen() {
       requests: collabView.requests,
       cards: workView.cards,
       invitations: inbox.invitations,
+      pushes: inbox.pushes,
       history: inbox.history,
       dismissed: inbox.dismissed,
     },
@@ -225,6 +227,8 @@ function InboxScreen() {
               })
             }
             onDismiss={(key) => void inbox.dismissCall(key)}
+            pushResults={inbox.pushResults}
+            onDecidePush={(id, push) => void inbox.decidePush(id, push)}
           />
         ))}
     </ScrollView>
@@ -244,9 +248,43 @@ function Item(props: {
   /** `draft`: what goes in the composer (a request, quoted). */
   onMessage(login: string, draft?: string): void;
   onDismiss(key: string): void;
+  pushResults: Record<string, PushResult>;
+  onDecidePush(id: string, push: boolean): void;
 }) {
   const { item, language } = props;
   switch (item.kind) {
+    case "push": {
+      // One tap each: Push (Jarvis pushes now) or Not yet. The item leaves when the laptop's
+      // fixroom:update says the request is no longer waiting, not before.
+      const r = item.request;
+      const result = props.pushResults[r.id];
+      const note = result === undefined ? undefined : pushResultLabel(result, language, r.head);
+      const busy = result === "busy";
+      const final = result !== undefined && !busy && !pushRetryable(result);
+      return (
+        <Card login={r.agent}>
+          <Kind text={t(language, "fix.push.kind")} />
+          <Text style={styles.strong}>{pushWantsLabel(r, language)}</Text>
+          {!final && <Text style={styles.small}>{t(language, "fix.push.onlyYou")}</Text>}
+          {note !== undefined && <Text style={styles.small}>{note}</Text>}
+          {!final && (
+            <Actions>
+              <Btn
+                good
+                label={t(language, "fix.push.push")}
+                disabled={busy}
+                onPress={() => props.onDecidePush(r.id, true)}
+              />
+              <Btn
+                label={t(language, "fix.push.notYet")}
+                disabled={busy}
+                onPress={() => props.onDecidePush(r.id, false)}
+              />
+            </Actions>
+          )}
+        </Card>
+      );
+    }
     case "request": {
       const r = item.request;
       const busy = props.collabBusy.includes(r.login);

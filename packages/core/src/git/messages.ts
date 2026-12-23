@@ -64,6 +64,18 @@ const FAILURES: Record<GitFailure["code"], Record<Language, (detail: string) => 
     ar: () => "في الـ worktree تعديلات غير محفوظة. احفظها أولًا.",
     en: () => "The worktree has uncommitted changes. Commit them first.",
   },
+  "fetch-failed": {
+    ar: (detail) => `تعذّر جلب الفرع من origin: ${detail}`,
+    en: (detail) => `Could not fetch the branch from origin: ${detail}`,
+  },
+  "pr-head-mismatch": {
+    ar: (detail) => `فرع origin ليس عند آخر commit للـ PR: ${detail}`,
+    en: (detail) => `origin's branch is not at the pull request's head commit: ${detail}`,
+  },
+  "branch-diverged": {
+    ar: (detail) => `الفرع المحلي انحرف عن الـ PR ولا يمكن تقديمه: ${detail}`,
+    en: (detail) => `The local branch has diverged from the pull request: ${detail}`,
+  },
   "no-gh": {
     ar: (detail) => `يلزم GitHub CLI (gh) مسجّلًا للدخول لفتح طلب سحب: ${detail}`,
     en: (detail) => `Opening a pull request needs the GitHub CLI (gh), signed in: ${detail}`,

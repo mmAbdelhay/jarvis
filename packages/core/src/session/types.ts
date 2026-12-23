@@ -59,6 +59,13 @@ export type Session = {
    * for a file named after its id on every click.
    */
   transcriptPath?: string;
+  /**
+   * How an external row's transcript was matched: `"pid"` when Claude Code's
+   * own pid → session record linked it (certain), `"dir"` when it is only the
+   * newest transcript in the process's directory (a guess). Only set on rows
+   * from the process scan.
+   */
+  transcriptBy?: "pid" | "dir";
   // Git metadata recorded via SessionStore.updateGit(), so a finished
   // session's changes stay visible in history after its worktree and any
   // live ChangeTracker snapshot are gone (see P21: the history panel shows
@@ -235,11 +242,16 @@ export interface ProcessHandle {
  * because not every spawner has a flag for it — the piped spawner ignores
  * it — and because leaving it optional keeps every two-argument spawner,
  * production and test, satisfying this type unchanged.
+ *
+ * `opts.resume` asks the CLI to resume the conversation `sessionId` names
+ * (`--resume <id>`) instead of starting a new one under it. It is only ever
+ * passed when true, so a normal start calls the spawner exactly as before.
  */
 export type Spawner = (
   agent: AgentConfig,
   projectPath: string,
   sessionId?: string,
+  opts?: { resume?: boolean },
 ) => ProcessHandle;
 
 /**
@@ -282,4 +294,7 @@ export type StartInput = {
   project: string;
   projectPath: string;
   agent: AgentConfig;
+  /** Start under this id instead of a minted one; `resume` resumes that
+   *  conversation rather than starting a new one with the id. */
+  session?: { id: string; resume: boolean };
 };

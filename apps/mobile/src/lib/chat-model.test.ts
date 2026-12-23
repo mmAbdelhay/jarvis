@@ -9,6 +9,7 @@ import {
   headerStatus,
   insertText,
   isEditable,
+  isQuietLine,
   linkAttachments,
   messageActions,
   oneLine,
@@ -21,7 +22,7 @@ import {
   threadSummary,
   typingLine,
 } from "./chat-model";
-import type { ChatMessage, Transfer } from "./chat-store";
+import { type ChatMessage, parseMessages, type Transfer } from "./chat-store";
 
 const SHA = "a".repeat(64);
 const msg = (id: string, extra: Partial<ChatMessage> = {}): ChatMessage => ({
@@ -299,5 +300,38 @@ describe("composer and schedule helpers", () => {
     expect(scheduleLabel(new Date(2026, 11, 6, 15, 0).getTime(), now, "en")).toBe("Today 15:00");
     expect(scheduleLabel(new Date(2026, 11, 7, 9, 0).getTime(), now, "en")).toBe("Tomorrow 09:00");
     expect(scheduleLabel(new Date(2026, 11, 9, 9, 0).getTime(), now, "en")).toBe("9/12/2026 09:00");
+  });
+});
+
+describe("fix-room marker lines", () => {
+  const wire = (roomMarker: unknown) => ({
+    id: "m".repeat(22),
+    from: "bob",
+    at: 5,
+    text: "✔ Pushed abcdef1 · re-check #3",
+    mine: false,
+    roomMarker,
+  });
+
+  it("carries roomMarker (with the push id) and drops an unknown kind", () => {
+    const [a] = parseMessages([wire({ kind: "push", quiet: false, pushId: "P".repeat(22) })]) ?? [];
+    expect(a?.roomMarker).toEqual({ kind: "push", quiet: false, pushId: "P".repeat(22) });
+    const [b] = parseMessages([wire({ kind: "bogus", quiet: false })]) ?? [];
+    expect(b?.roomMarker).toBeUndefined();
+    const [c] = parseMessages([wire({ kind: "push", quiet: false, pushId: "../x" })]) ?? [];
+    expect(c?.roomMarker).toEqual({ kind: "push", quiet: false });
+  });
+
+  it("quiet marker lines are not counted unread", () => {
+    const [quiet] = parseMessages([wire({ kind: "task", quiet: true })]) ?? [];
+    const [loud] = parseMessages([wire({ kind: "done", quiet: false })]) ?? [];
+    expect(isQuietLine(quiet as ChatMessage)).toBe(true);
+    expect(isQuietLine(loud as ChatMessage)).toBe(false);
+    // The phone takes its unread counts from the laptop, which leaves quiet lines out; a marker
+    // line is a status note, never a message to act on or edit.
+    expect(
+      messageActions(loud as ChatMessage, { inThread: true, editable: true, canAskAgent: false }),
+    ).toEqual([]);
+    expect(isEditable({ ...(loud as ChatMessage), mine: true })).toBe(false);
   });
 });

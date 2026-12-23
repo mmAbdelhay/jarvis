@@ -8,8 +8,10 @@
 // and are left out.
 import type { CollabUpdate } from "../src/core/collab-service.js";
 import type { WorkBody, WorkCard } from "../src/core/collab-work.js";
+import type { PushRequest } from "../src/core/fix-push.js";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { pushRequestCard, pushWasDecided } from "./fix-room-dialogs.js";
 import { REASONS, cleanText } from "./collab-text.js";
 import { icon } from "./collab-icons.js";
 import { createModal, rebuildKeepFocus } from "./collab-modal.js";
@@ -52,6 +54,9 @@ export type InboxApi = Pick<
   | "onWork"
   | "onCoedit"
   | "onCall"
+  | "fixroomPending"
+  | "fixroomDecidePush"
+  | "onFixroom"
 >;
 
 /** What a missed call's actions need from the app (the call window, the People view). */
@@ -92,6 +97,16 @@ export function mountInbox(api: InboxApi, opts: InboxOpts = {}): Inbox {
         ),
       );
     });
+  /** The waiting pushes; one decided here that has left the list stays, with its answer. */
+  const setPushes = (next: readonly PushRequest[]): void => {
+    const gone = (data.pushes ?? []).filter(
+      (p) => !next.some((n) => n.id === p.id) && pushWasDecided(p.id),
+    );
+    const settled = [...gone, ...(data.settledPushes ?? [])]
+      .filter((p) => !next.some((n) => n.id === p.id))
+      .slice(0, 5);
+    data = { ...data, pushes: next, settledPushes: settled };
+  };
   const readDismissed = (): Promise<void> =>
     keep(api.inboxDismissedCalls?.() ?? Promise.resolve([]), (v) => {
       data = { ...data, dismissed: v };
@@ -127,6 +142,7 @@ export function mountInbox(api: InboxApi, opts: InboxOpts = {}): Inbox {
     dialog: panel,
     hostKey: "inbox",
     onClose: () => {
+      data = { ...data, settledPushes: [] };
       bell()?.setAttribute("aria-pressed", "false");
       document.removeEventListener("keydown", onKey);
       document.removeEventListener("click", onNavClick, true);
@@ -183,6 +199,7 @@ export function mountInbox(api: InboxApi, opts: InboxOpts = {}): Inbox {
       }),
       readDismissed(),
       readNames(),
+      keep(api.fixroomPending?.() ?? Promise.resolve([]), setPushes),
     ]);
     render();
   }
@@ -199,6 +216,10 @@ export function mountInbox(api: InboxApi, opts: InboxOpts = {}): Inbox {
   });
   api.onCoedit((s) => {
     data = { ...data, invitations: s.invitations };
+    render();
+  });
+  api.onFixroom?.((u) => {
+    setPushes(u.pending);
     render();
   });
   api.onCall((event) => {
@@ -455,6 +476,24 @@ export function mountInbox(api: InboxApi, opts: InboxOpts = {}): Inbox {
         );
         text.append(actions);
         box.append(avatar(inv.owner), text);
+        break;
+      }
+      case "fixpush": {
+        const p = item.push;
+        kind.textContent = MESSAGES.fixRoomUi(PRIMARY_LANGUAGE).pushKind;
+        const card = pushRequestCard(api, p, {
+          fail: (text) => {
+            error = text;
+            render(true);
+          },
+          onDecided: () => undefined,
+        });
+        card.addEventListener("click", (e) => e.stopPropagation());
+        sub.append(Object.assign(el("span", "mono"), { textContent: clock(p.at) }));
+        text.append(kind, card, sub);
+        const bot = el("span", "room-bot");
+        bot.append(icon("robot", 17));
+        box.append(bot, text);
         break;
       }
       case "call": {

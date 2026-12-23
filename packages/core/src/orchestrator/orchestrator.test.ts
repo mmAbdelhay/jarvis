@@ -2085,6 +2085,7 @@ describe("Orchestrator worktrees", () => {
         created.push(repo);
         return create(repo, label);
       },
+      checkout: async (_repo, branch) => ({ ok: true, value: { path: `/wt/${branch}`, branch } }),
       info: async () => ({ ok: true, value: null }),
       mergeBack: async () => ({ ok: true, value: { into: "main" } }),
       remove: async () => ({ ok: true, value: null }),

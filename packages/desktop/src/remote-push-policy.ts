@@ -156,6 +156,8 @@ export const REMOTE_PUSH_POLICY: {
   "coedit:update": { kind: "latest" },
   // B3: the whole work snapshot each time, so only the newest matters.
   "work:update": { kind: "latest" },
+  // The push requests waiting for the author: a snapshot each time, so only the newest matters.
+  "fixroom:update": { kind: "latest" },
   // I7: the light viewing list; only the newest matters.
   "work:viewingUpdate": { kind: "latest" },
   // Calls (B2): ring, pair, SDP/ICE relay and the end. Every one must arrive in order; a

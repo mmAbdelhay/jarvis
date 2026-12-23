@@ -166,6 +166,7 @@ export type CollabService = {
   isOnline(link: PeerLink): boolean;
   /** Sends room-join to a contact's Jarvis (the member side of the join exchange). */
   requestRoomJoin(mbox: string, project: string): Promise<void>;
+  requestFixJoin(mbox: string, team: string): Promise<void>;
   /** The signed-in login (lowercase) and a signer with the device key (call fingerprints). */
   identity(): Promise<{ login: string; sign(data: string): string } | undefined>;
   /** See CollabPeer.iceServers. */
@@ -181,6 +182,7 @@ export type CollabService = {
   contactKey(contact: Contact): Promise<string | undefined>;
   requestRoomList(mbox: string, project: string): Promise<void>;
   notifyRoomDenied(mbox: string, project: string, reason: "no-role" | "no-project"): void;
+  notifyFixDenied(mbox: string, team: string, reason: "removed" | "no-role" | "closed"): void;
 };
 
 export type CollabServiceDeps = {
@@ -855,6 +857,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     refreshNetwork: () => reconfigure(),
     networkStatus,
     requestRoomJoin: (mbox, project) => peer.requestRoomJoin(mbox, project),
+    requestFixJoin: (mbox, team) => peer.requestFixJoin(mbox, team),
     async identity() {
       await ready();
       if (!profile) return undefined;
@@ -870,6 +873,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     contactKey: (contact) => peer.contactKey(contact),
     requestRoomList: (mbox, project) => peer.requestRoomList(mbox, project),
     notifyRoomDenied: (mbox, project, reason) => peer.notifyRoomDenied(mbox, project, reason),
+    notifyFixDenied: (mbox, team, reason) => peer.notifyFixDenied(mbox, team, reason),
     async stop() {
       stopped = true;
       // An in-flight sign-in must not finish (and connect) after shutdown.
