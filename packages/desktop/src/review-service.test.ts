@@ -1537,13 +1537,58 @@ describe("review service pending instructions", () => {
       expect((await h.service.thread(PR_KEY))?.threads).toBeUndefined();
     });
 
+    it("resolveThread refuses a thread id that is not one of this PR's threads", async () => {
+      const h = harness();
+      h.emit({ kind: "prs", prs: [PR] });
+      vi.mocked(h.gh.reviewThreads).mockResolvedValue([
+        { id: "PRRT_1", resolved: false, outdated: false, rootCommentId: "100" },
+      ]);
+      const foreign = await h.service.resolveThread(PR_KEY, "PRRT_other_repo", true);
+      expect(foreign.ok).toBe(false);
+      expect(h.gh.resolveThread).not.toHaveBeenCalled();
+      vi.mocked(h.gh.reviewThreads).mockRejectedValue(new Error("down"));
+      await h.advance(REVIEW_THREADS_TTL_MS + 1);
+      expect((await h.service.resolveThread(PR_KEY, "PRRT_1", true)).ok).toBe(false);
+    });
+
+    it("a new comment on the PR drops the cached threads", async () => {
+      const h = harness();
+      h.emit({ kind: "prs", prs: [PR] });
+      await h.store.upsertComments(
+        PR_KEY,
+        [{ ...comment("100", h.now - 60_000), kind: "review-inline", path: "a.ts" }],
+        "history",
+      );
+      await h.service.thread(PR_KEY);
+      h.emit({ kind: "comments", prKey: PR_KEY, added: 1 });
+      await h.service.thread(PR_KEY);
+      expect(h.gh.reviewThreads).toHaveBeenCalledTimes(2);
+    });
+
+    it("a second checkout while one is pending opens nothing", async () => {
+      const h = harness();
+      h.emit({ kind: "prs", prs: [PR] });
+      const first = h.service.checkout(PR_KEY);
+      await vi.waitFor(() => expect(h.openTerminal).toHaveBeenCalledTimes(1));
+      expect(await h.service.checkout(PR_KEY)).toEqual({ ok: false, reason: "failed" });
+      await h.advance(REVIEW_CHECKOUT_DELAY_MS);
+      await first;
+      expect(h.openTerminal).toHaveBeenCalledTimes(1);
+    });
+
     it("resolveThread resolves, forgets the cached threads and refreshes", async () => {
       const h = harness();
       h.emit({ kind: "prs", prs: [PR] });
+      vi.mocked(h.gh.reviewThreads).mockResolvedValue([
+        { id: "PRRT_1", resolved: false, outdated: false, rootCommentId: "100" },
+      ]);
       const before = h.pollNows;
       expect(await h.service.resolveThread(PR_KEY, "PRRT_1", true)).toEqual({ ok: true });
       expect(h.gh.resolveThread).toHaveBeenCalledWith(PR, "PRRT_1", true);
-      expect(h.pollNows).toBe(before + 1);
+      expect(h.pollNows).toBeGreaterThan(before);
+      vi.mocked(h.gh.reviewThreads).mockResolvedValue([
+        { id: "PRRT_1", resolved: true, outdated: false, rootCommentId: "100" },
+      ]);
       vi.mocked(h.gh.resolveThread).mockRejectedValueOnce(new Error("nope"));
       expect(await h.service.resolveThread(PR_KEY, "PRRT_1", false)).toEqual({
         ok: false,

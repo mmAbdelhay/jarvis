@@ -505,6 +505,15 @@ describe("createReviewsStore", () => {
     expect(client.call).toHaveBeenCalledWith("reviews:checkout", ["owner/jarvis#18"]);
   });
 
+  it("a submitted review leaves a success notice", async () => {
+    const thread = { pr, link: { kind: "none" }, comments: [] };
+    const client = fakeClient([ok(thread), ok({ ok: true }), ok(thread)]);
+    const store = createReviewsStore({ client: client as never });
+    await store.openThread("owner/jarvis#18");
+    await store.submitReview("approve", "");
+    expect(store.state.notice).toBe("reviewSubmitted");
+  });
+
   it("a refused review carries GitHub's message; checkout without a project says no-project", async () => {
     const thread = { pr, link: { kind: "none" }, comments: [] };
     const client = fakeClient([

@@ -770,6 +770,8 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         return;
       }
       case "comments":
+        // A new inline comment may start a thread the cached list does not know yet.
+        threadCache.delete(lower(event.prKey));
         if (cfg.notify.comment) notify({ kind: "review-comment", pr: event.prKey });
         changed(event.prKey);
         void requestEvaluation();
@@ -1032,6 +1034,37 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
       (error instanceof Error ? error.message : String(error)).trim().slice(0, 300) || "failed",
   });
 
+  async function checkoutOnce(
+    prKey: PrKey,
+    pr: PullRequest,
+  ): Promise<{ ok: true; paneKey: string } | { ok: false; reason: "no-project" | "failed" }> {
+    const project = await projectFor(pr);
+    if (project === undefined) return { ok: false, reason: "no-project" };
+    const opened = deps.openTerminal(project);
+    if (!opened.ok) return { ok: false, reason: "failed" };
+    const paneKey = opened.value;
+    // Wait for the shell's first output (its prompt), or a fixed delay, whichever is first.
+    await new Promise<void>((resolve) => {
+      let cancel = () => {};
+      const done = () => {
+        cancel();
+        outputWaiters.delete(paneKey);
+        resolve();
+      };
+      outputWaiters.set(paneKey, done);
+      cancel = deps.schedule(done, REVIEW_CHECKOUT_DELAY_MS);
+    });
+    if (disposed) return { ok: false, reason: "failed" };
+    // Typed into a visible user pane (shell input, not a gh child process); number is an integer.
+    deps.shells.write(paneKey, `gh pr checkout ${Number(pr.number)}\r`);
+    notePaste(paneKey);
+    await setLink(prKey, paneKey);
+    return { ok: true, paneKey };
+  }
+
+  /** PRs with a checkout in flight. */
+  const checkingOut = new Set<string>();
+
   async function setLink(prKey: PrKey, paneKey: string | null): Promise<void> {
     const pr = prs.get(lower(prKey));
     await exclusive(() =>
@@ -1225,6 +1258,11 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
     async resolveThread(prKey, threadId, resolved) {
       const pr = prs.get(lower(prKey));
       if (pr === undefined) return failure(new Error("Unknown pull request"));
+      // Thread ids are global on GitHub: only one of this PR's own threads may be written to.
+      const known = await threadsOf(pr);
+      if (known === undefined || !known.some((t) => t.id === threadId)) {
+        return failure(new Error("Unknown thread"));
+      }
       try {
         await deps.gh.resolveThread(pr, threadId, resolved);
       } catch (error) {
@@ -1239,28 +1277,15 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
     async checkout(prKey) {
       const pr = prs.get(lower(prKey));
       if (pr === undefined) return { ok: false, reason: "failed" };
-      const project = await projectFor(pr);
-      if (project === undefined) return { ok: false, reason: "no-project" };
-      const opened = deps.openTerminal(project);
-      if (!opened.ok) return { ok: false, reason: "failed" };
-      const paneKey = opened.value;
-      // Wait for the shell's first output (its prompt), or a fixed delay, whichever is first.
-      await new Promise<void>((resolve) => {
-        let cancel = () => {};
-        const done = () => {
-          cancel();
-          outputWaiters.delete(paneKey);
-          resolve();
-        };
-        outputWaiters.set(paneKey, done);
-        cancel = deps.schedule(done, REVIEW_CHECKOUT_DELAY_MS);
-      });
-      if (disposed) return { ok: false, reason: "failed" };
-      // Typed into a visible user pane (shell input, not a gh child process); number is an integer.
-      deps.shells.write(paneKey, `gh pr checkout ${Number(pr.number)}\r`);
-      notePaste(paneKey);
-      await setLink(prKey, paneKey);
-      return { ok: true, paneKey };
+      // A click on the laptop and a tap on the phone must not open two tabs.
+      const lock = lower(prKey);
+      if (checkingOut.has(lock)) return { ok: false, reason: "failed" };
+      checkingOut.add(lock);
+      try {
+        return await checkoutOnce(prKey, pr);
+      } finally {
+        checkingOut.delete(lock);
+      }
     },
 
     async pollNow(opts) {

@@ -146,6 +146,21 @@ function isolated(className: string, text: string): HTMLElement {
   return node;
 }
 
+/** A button whose label carries one outside name (a branch): only that name is isolated. */
+function buttonWithName(
+  message: (name: string) => string,
+  name: string,
+  className: string,
+  onClick: () => void,
+): HTMLButtonElement {
+  const node = button("", className, onClick);
+  const [before = "", after = ""] = message("\u0000").split("\u0000");
+  const inner = document.createElement("bdi");
+  inner.textContent = cleanText(name);
+  node.replaceChildren(before, inner, after);
+  return node;
+}
+
 /** A link Copy link may put on the clipboard: https and exactly github.com, no credentials. */
 function safeGithubUrl(url: string): string | undefined {
   try {
@@ -1003,15 +1018,18 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     const { pr } = current;
     let primary: HTMLButtonElement;
     if (kind === "checkout") {
+      // The branch name is someone else's text: isolated, so it cannot reorder the sentence.
       panel.append(
-        el(
-          "div",
+        chipWithName(
           "reviews-confirm-text",
-          MESSAGES.reviewsConfirmCheckout(current.checkoutProject ?? "", pr.headRef, L),
+          (name) =>
+            MESSAGES.reviewsConfirmCheckout(cleanText(current.checkoutProject ?? ""), name, L),
+          pr.headRef,
         ),
       );
-      primary = button(
-        MESSAGES.reviewsCheckout(pr.headRef, L),
+      primary = buttonWithName(
+        (name) => MESSAGES.reviewsCheckout(name, L),
+        pr.headRef,
         "reviews-btn reviews-btn--accent",
         () => {
           void runCheckout(prKey);
@@ -1489,13 +1507,18 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     );
     if (current.link.kind !== "linked") {
       head.append(
-        button(MESSAGES.reviewsCheckout(current.pr.headRef, L), "reviews-btn", () => {
-          if (current.checkoutProject === undefined) {
-            showNotice(MESSAGES.reviewsNoProject(L), true);
-            return;
-          }
-          openConfirm("checkout", prKey);
-        }),
+        buttonWithName(
+          (name) => MESSAGES.reviewsCheckout(name, L),
+          current.pr.headRef,
+          "reviews-btn",
+          () => {
+            if (current.checkoutProject === undefined) {
+              showNotice(MESSAGES.reviewsNoProject(L), true);
+              return;
+            }
+            openConfirm("checkout", prKey);
+          },
+        ),
       );
     }
     // Reviewing someone else's PR writes to GitHub: only ever offered on a PR that is not mine.

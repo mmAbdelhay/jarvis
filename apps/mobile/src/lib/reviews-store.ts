@@ -718,7 +718,7 @@ export type ReviewsState = {
   panes?: ReviewsPaneOption[];
   error?: ReviewsError;
   /** Not an error: the laptop kept the instruction until the agent is idle. */
-  notice?: "instructionQueued" | "instructionDuplicate";
+  notice?: "instructionQueued" | "instructionDuplicate" | "reviewSubmitted";
 };
 
 export type ReviewsStore = {
@@ -978,7 +978,12 @@ export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
   async function submitReview(kind: "approve" | "request-changes", body: string): Promise<boolean> {
     if (threadKey === undefined) return false;
     if (kind === "request-changes" && body.trim() === "") return false;
-    return mutate("reviews:submitReview", [threadKey, kind, body], "actionFailed");
+    const done = await mutate("reviews:submitReview", [threadKey, kind, body], "actionFailed");
+    if (done) {
+      state.notice = "reviewSubmitted";
+      emit();
+    }
+    return done;
   }
 
   async function resolveThread(threadId: string, resolved: boolean): Promise<boolean> {

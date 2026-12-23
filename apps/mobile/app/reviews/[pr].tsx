@@ -1,6 +1,6 @@
 import * as Clipboard from "expo-clipboard";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -145,6 +145,12 @@ export default function ReviewThreadRoute() {
     closeConfirm();
     void run(() => (kind === "checkout" ? store.checkout() : store.submitReview(kind, body)));
   };
+  // "Copied" is a moment, not a state of the screen.
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
   const copyLink = () => {
     const url = thread === undefined ? undefined : safeGithubUrl(thread.pr.url);
     if (url === undefined) return;
@@ -275,8 +281,7 @@ export default function ReviewThreadRoute() {
                       >
                         <Text style={styles.actionText}>
                           {t(language, "reviews.checkout", {
-                            branch:
-                              language === "ar" ? isolate(thread.pr.headRef) : thread.pr.headRef,
+                            branch: isolate(thread.pr.headRef),
                           })}
                         </Text>
                       </Pressable>
@@ -304,7 +309,9 @@ export default function ReviewThreadRoute() {
                       language,
                       state.notice === "instructionDuplicate"
                         ? "reviews.instructionDuplicate"
-                        : "reviews.instructionQueued",
+                        : state.notice === "reviewSubmitted"
+                          ? "reviews.reviewSent"
+                          : "reviews.instructionQueued",
                     )}
                   </Text>
                 )}
@@ -379,7 +386,9 @@ export default function ReviewThreadRoute() {
             )}
             {state.error?.code === "deliverWaiting" && state.error.wait !== undefined && (
               <Text style={styles.error}>
-                {t(language, WAIT_KEY[state.error.wait], { branch: thread?.pr.headRef ?? "" })}
+                {t(language, WAIT_KEY[state.error.wait], {
+                  branch: isolate(thread?.pr.headRef ?? ""),
+                })}
               </Text>
             )}
             {(noProject ||
@@ -450,7 +459,7 @@ export default function ReviewThreadRoute() {
                 ? t(language, "reviews.approve")
                 : confirm === "request-changes"
                   ? t(language, "reviews.requestChanges")
-                  : t(language, "reviews.checkout", { branch: thread?.pr.headRef ?? "" })
+                  : t(language, "reviews.checkout", { branch: isolate(thread?.pr.headRef ?? "") })
             }
           >
             <View style={styles.confirm} accessibilityViewIsModal>
@@ -459,15 +468,24 @@ export default function ReviewThreadRoute() {
                   ? ""
                   : confirm === "checkout"
                     ? t(language, "reviews.confirmCheckout", {
-                        project: thread.checkoutProject ?? "",
-                        branch: thread.pr.headRef,
+                        project: isolate(thread.checkoutProject ?? ""),
+                        branch: isolate(thread.pr.headRef),
                       })
                     : t(
                         language,
                         confirm === "approve"
                           ? "reviews.confirmApprove"
                           : "reviews.confirmRequestChanges",
-                        { n: String(thread.pr.number), login },
+                        {
+                          n: String(thread.pr.number),
+                          // Signed out: no login to name, so no "as @".
+                          as:
+                            login === ""
+                              ? ""
+                              : language === "ar"
+                                ? ` باسم @${login}`
+                                : ` as @${login}`,
+                        },
                       )}
               </Text>
               {confirm !== undefined && confirm !== "checkout" && (
@@ -496,7 +514,9 @@ export default function ReviewThreadRoute() {
                     ? t(language, "reviews.submitApprove")
                     : confirm === "request-changes"
                       ? t(language, "reviews.submitRequestChanges")
-                      : t(language, "reviews.checkout", { branch: thread?.pr.headRef ?? "" })}
+                      : t(language, "reviews.checkout", {
+                          branch: isolate(thread?.pr.headRef ?? ""),
+                        })}
                 </Text>
               </Pressable>
               <Pressable accessibilityRole="button" onPress={closeConfirm} style={styles.action}>

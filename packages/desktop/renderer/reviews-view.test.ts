@@ -1637,6 +1637,32 @@ describe("Reviews page — quick actions", () => {
     expect(api.reviewsSubmitReview).toHaveBeenCalledWith("mm/jarvis#21", "approve", "");
   });
 
+  it('the confirm text drops "as @" when gh is signed out, and isolates the branch name', async () => {
+    const api = theirs();
+    api.reviewsStatus.mockResolvedValue({ ...OK_STATUS, gh: { kind: "logged-out" } });
+    const { view } = await start(api);
+    await view.open("mm/jarvis#21");
+    find(MESSAGES.reviewsApprove("en"))?.click();
+    expect(text("reviews-thread")).toContain(MESSAGES.reviewsConfirmApprove(21, "", "en"));
+    expect(MESSAGES.reviewsConfirmApprove(21, "", "en")).not.toContain("@");
+    expect(MESSAGES.reviewsConfirmApprove(21, "", "ar")).not.toContain("@");
+    document.body.innerHTML = `<div class="nav">${navButton()}</div>${region("<!-- Reviews view -->", "<!-- /Reviews view -->")}`;
+    const unlinked = fakeApi({
+      thread: {
+        pr: PR,
+        link: { kind: "none" },
+        waitReason: null,
+        pending: [],
+        comments: [],
+        checkoutProject: "jarvis",
+      },
+    });
+    const second = await start(unlinked);
+    await second.view.open(KEY);
+    find(MESSAGES.reviewsCheckout("feat/reviews", "en"))?.click();
+    expect(document.querySelector(".reviews-confirm-text bdi")?.textContent).toBe("feat/reviews");
+  });
+
   it("Request changes needs a body and Cancel sends nothing", async () => {
     const api = theirs();
     const { view } = await start(api);

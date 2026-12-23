@@ -344,7 +344,12 @@ export function createGhReviews({
       validatePr(pr);
       const result = await gh(resolveThreadArgs(threadId, resolved), cwd);
       const out = checked(result);
-      const errors = (JSON.parse(out) as { errors?: { message?: string }[] }).errors;
+      let errors: { message?: string }[] | undefined;
+      try {
+        errors = (JSON.parse(out) as { errors?: { message?: string }[] }).errors;
+      } catch {
+        throw new Error("gh returned an unreadable answer");
+      }
       if (errors !== undefined && errors.length > 0) {
         throw new Error(errors[0]?.message ?? "GitHub returned an error");
       }

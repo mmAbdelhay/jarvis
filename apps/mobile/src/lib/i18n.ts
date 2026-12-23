@@ -2465,12 +2465,12 @@ export const STRINGS = {
   "reviews.approve": { en: "Approve", ar: "اعتمد" },
   "reviews.requestChanges": { en: "Request changes", ar: "اطلب تعديلات" },
   "reviews.confirmApprove": {
-    en: "This approves #{n} on GitHub as @{login}.",
-    ar: "ستعتمد طلب الدمج #{n} على GitHub باسم @{login}.",
+    en: "This approves #{n} on GitHub{as}.",
+    ar: "ستعتمد طلب الدمج #{n} على GitHub{as}.",
   },
   "reviews.confirmRequestChanges": {
-    en: "This requests changes on #{n} on GitHub as @{login}.",
-    ar: "ستطلب تعديلات على طلب الدمج #{n} على GitHub باسم @{login}.",
+    en: "This requests changes on #{n} on GitHub{as}.",
+    ar: "ستطلب تعديلات على طلب الدمج #{n} على GitHub{as}.",
   },
   "reviews.submitApprove": { en: "Approve on GitHub", ar: "اعتمد على GitHub" },
   "reviews.submitRequestChanges": {
@@ -2487,6 +2487,7 @@ export const STRINGS = {
     ar: "سيُبدَّل فرع المشروع {project} إلى {branch}.",
   },
   "reviews.copyLink": { en: "Copy link", ar: "انسخ الرابط" },
+  "reviews.reviewSent": { en: "Review sent to GitHub.", ar: "أُرسلت المراجعة إلى GitHub." },
   "reviews.copied": { en: "Copied", ar: "تم النسخ" },
   "reviews.noProject": {
     en: "No configured project matches this repository.",

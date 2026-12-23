@@ -619,6 +619,12 @@ describe("createGhPrState", () => {
     expect(args.find((a) => a.startsWith("query="))).not.toContain("PRRT_abc");
   });
 
+  it("resolveThread turns a non-JSON answer into a plain error", async () => {
+    const gh = vi.fn(async () => ({ code: 0, stdout: "<html>", stderr: "" }));
+    const api = createGhReviews({ gh, stdinGh: async () => response(201, raw) });
+    await expect(api.resolveThread(pr, "PRRT_1", true)).rejects.toThrow("unreadable");
+  });
+
   it("reviewThreads reads the threads of one PR", async () => {
     const stdout = JSON.stringify({
       data: {

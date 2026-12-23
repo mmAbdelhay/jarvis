@@ -8743,12 +8743,12 @@ export const MESSAGES = {
     language === "ar" ? "اطلب تعديلات" : "Request changes",
   reviewsConfirmApprove: (n: number, login: string, language: "ar" | "en"): string =>
     language === "ar"
-      ? `ستعتمد طلب الدمج #${n} على GitHub باسم @${login}.`
-      : `This approves #${n} on GitHub as @${login}.`,
+      ? `ستعتمد طلب الدمج #${n} على GitHub${login === "" ? "" : ` باسم @${login}`}.`
+      : `This approves #${n} on GitHub${login === "" ? "" : ` as @${login}`}.`,
   reviewsConfirmRequestChanges: (n: number, login: string, language: "ar" | "en"): string =>
     language === "ar"
-      ? `ستطلب تعديلات على طلب الدمج #${n} على GitHub باسم @${login}.`
-      : `This requests changes on #${n} on GitHub as @${login}.`,
+      ? `ستطلب تعديلات على طلب الدمج #${n} على GitHub${login === "" ? "" : ` باسم @${login}`}.`
+      : `This requests changes on #${n} on GitHub${login === "" ? "" : ` as @${login}`}.`,
   reviewsSubmitOnGithub: (kind: "approve" | "request-changes", language: "ar" | "en"): string =>
     kind === "approve"
       ? language === "ar"
