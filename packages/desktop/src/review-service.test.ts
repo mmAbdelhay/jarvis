@@ -917,3 +917,68 @@ describe("review service e2e fixes", () => {
     }
   });
 });
+
+describe("review service pushes only real changes (B2, B3, B12, PERF-5)", () => {
+  const PR2: PullRequest = { ...PR, number: 19, title: "Second" };
+  const PR3: PullRequest = { ...PR, number: 20, title: "Third" };
+
+  it("an unchanged status and an unchanged PR list push nothing", async () => {
+    const h = harness();
+    const pushes: (string | null)[] = [];
+    h.service.onChanged((k) => pushes.push(k));
+    h.emit({ kind: "status", status: { kind: "ok", login: "mm" } });
+    h.emit({ kind: "prs", prs: [PR] });
+    await h.service.whenIdle();
+    pushes.length = 0;
+    h.emit({ kind: "status", status: { kind: "ok", login: "mm" } });
+    h.emit({ kind: "prs", prs: [{ ...PR }] });
+    await h.service.whenIdle();
+    expect(pushes).toEqual([]);
+    h.emit({ kind: "prs", prs: [{ ...PR, title: "renamed" }] });
+    await h.service.whenIdle();
+    expect(pushes).toEqual([null]);
+  });
+
+  it("a repeated repo error with the same message pushes once", async () => {
+    const h = harness();
+    const pushes: (string | null)[] = [];
+    h.service.onChanged((k) => pushes.push(k));
+    h.emit({ kind: "repo-error", repo: "a/b", message: "boom" });
+    await h.service.whenIdle();
+    h.emit({ kind: "repo-error", repo: "a/b", message: "boom" });
+    await h.service.whenIdle();
+    expect(pushes).toEqual([null]);
+    h.emit({ kind: "repo-error", repo: "a/b", message: "other" });
+    await h.service.whenIdle();
+    expect(pushes).toEqual([null, null]);
+  });
+
+  it("a history-only write reaches an open thread", async () => {
+    const h = harness();
+    h.emit({ kind: "prs", prs: [PR] });
+    await h.service.whenIdle();
+    const pushes: (string | null)[] = [];
+    h.service.onChanged((k) => pushes.push(k));
+    await h.store.upsertComments(PR_KEY, [comment("h1", 5)], "history"); // no comments event
+    h.emit({ kind: "prs", prs: [PR] });
+    await h.service.whenIdle();
+    expect(pushes).toEqual([PR_KEY]);
+  });
+
+  it("list() is not torn by a prs event arriving mid-read", async () => {
+    const h = harness();
+    h.emit({ kind: "prs", prs: [PR, PR2] });
+    await h.service.whenIdle();
+    const listing = h.service.list();
+    h.emit({ kind: "prs", prs: [PR3] });
+    expect((await listing).map((i) => i.pr.number)).toEqual([PR.number, PR2.number]);
+  });
+
+  it("prUrl answers from the known PR without reading the store", async () => {
+    const h = harness();
+    h.emit({ kind: "prs", prs: [PR] });
+    expect(h.service.prUrl(PR_KEY)).toBe(PR.url);
+    expect(h.service.prUrl("acme/app#18")).toBe(PR.url);
+    expect(h.service.prUrl("x/y#1")).toBeUndefined();
+  });
+});

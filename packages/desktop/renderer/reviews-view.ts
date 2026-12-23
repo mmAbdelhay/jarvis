@@ -75,6 +75,8 @@ const STUCK: ReadonlySet<string> = new Set([
 ]);
 
 const UNLINK = "__unlink";
+/** A reviews:changed push waits this long, so a burst becomes one refresh. */
+export const REVIEWS_VIEW_DEBOUNCE_MS = 150;
 /** GitHub's own limit on a comment body; longer is refused before IPC. */
 export const REVIEW_REPLY_MAX = 65_536;
 const L = PRIMARY_LANGUAGE;
@@ -181,6 +183,15 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   /** Change link picker open for the selected PR. */
   let picking = false;
   let notice: { text: string; bad: boolean } | undefined;
+  /** Bumped by every refresh and thread load; an answer that is no longer
+   *  the newest request is dropped, so a slow old read never overwrites. */
+  let requestSeq = 0;
+  /** The PR the thread pane was last built for: the same PR is patched in
+   *  place (reply box, scroll, picker survive), another is rebuilt. */
+  let renderedPr: string | undefined;
+  /** Keys of the pushes waiting out the debounce; `null` wins over keys. */
+  let pushed: { key: string | null } | undefined;
+  let pushTimer: ReturnType<typeof setTimeout> | undefined;
 
   // Static labels: the skeleton in index.html carries ids, not words.
   setText($("reviews-title"), MESSAGES.reviewsTitle(L));
@@ -209,8 +220,22 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   roleSelect.addEventListener("change", () => renderList());
 
   api.onReviewsChanged((prKey) => {
-    void refresh(prKey);
+    pushed = pushed === undefined ? { key: prKey } : { key: pushed.key === prKey ? prKey : null };
+    if (pushTimer !== undefined) return;
+    pushTimer = setTimeout(() => {
+      pushTimer = undefined;
+      const key = pushed?.key ?? null;
+      pushed = undefined;
+      void refresh(key);
+    }, REVIEWS_VIEW_DEBOUNCE_MS);
   });
+
+  /** Re-reads the Terminal panes the labels and the picker come from. */
+  async function readPanes(): Promise<void> {
+    const panes = await deps.panes().catch(() => undefined);
+    if (panes === undefined) return;
+    paneLabels = new Map(panes.map((pane) => [pane.paneKey, pane.label]));
+  }
 
   function paneLabel(paneKey: string): string {
     return paneLabels.get(paneKey) ?? MESSAGES.reviewsPaneFallback(L);
@@ -227,16 +252,24 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   }
 
   /** `changed`: the PR a reviews:changed push named (null: any). */
-  async function refresh(changed: string | null = null): Promise<void> {
+  async function refresh(
+    changed: string | null = null,
+    options: { panes?: boolean } = {},
+  ): Promise<void> {
+    const seq = ++requestSeq;
+    // Panes change rarely: a push naming one PR does not re-read them.
+    const withPanes = changed === null || options.panes === true;
     try {
       const [nextStatus, nextItems, panes] = await Promise.all([
         api.reviewsStatus(),
         api.reviewsList(),
-        deps.panes().catch(() => [] as ReviewsPane[]),
+        withPanes ? deps.panes().catch(() => [] as ReviewsPane[]) : Promise.resolve(undefined),
       ]);
+      if (seq !== requestSeq) return;
       status = nextStatus;
       items = nextItems;
-      paneLabels = new Map(panes.map((pane) => [pane.paneKey, pane.label]));
+      if (panes !== undefined)
+        paneLabels = new Map(panes.map((pane) => [pane.paneKey, pane.label]));
       checkedAt = now();
     } catch {
       return;
@@ -250,12 +283,13 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   }
 
   async function loadThread(prKey: string): Promise<void> {
+    const seq = ++requestSeq;
     try {
       const next = await api.reviewsThread(prKey);
-      if (selected !== prKey) return;
+      if (selected !== prKey || seq !== requestSeq) return;
       thread = next;
     } catch {
-      if (selected !== prKey) return;
+      if (selected !== prKey || seq !== requestSeq) return;
       thread = undefined;
     }
     renderThread();
@@ -484,7 +518,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     } catch {
       showNotice(MESSAGES.reviewsActionFailed(L), true);
     }
-    await refresh(prKey);
+    await refresh(prKey, { panes: true });
   }
 
   function picker(prKey: string, options: ReviewsPane[], unlink: boolean): HTMLSelectElement {
@@ -560,6 +594,12 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
           () => {
             picking = !picking;
             renderThread();
+            if (picking) {
+              // The choices are the panes open right now.
+              void readPanes().then(() => {
+                if (picking && selected === prKey) renderThread();
+              });
+            }
           },
         ),
       );
@@ -714,6 +754,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       await api.reviewsReply(prKey, body, target);
       drafts.delete(prKey);
       if (selected === prKey) {
+        input.value = "";
         replyTo = undefined;
         notice = undefined;
         renderThread();
@@ -723,9 +764,10 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     }
   }
 
-  function composer(prKey: string): HTMLElement {
-    const form = el("form", "reviews-composer");
-    form.id = "reviews-reply";
+  /** The "Replying to" row and the placeholder follow state; the form, its
+   *  text, caret and focus are left alone. */
+  function syncComposer(form: HTMLElement): void {
+    form.querySelector(".reviews-replying")?.remove();
     if (replyTo !== undefined) {
       const target = el("div", "reviews-replying");
       target.append(
@@ -735,8 +777,18 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
           renderThread();
         }),
       );
-      form.append(target);
+      form.prepend(target);
     }
+    const input = form.querySelector("textarea");
+    if (input !== null) {
+      const login = status?.gh?.kind === "ok" ? status.gh.login : "";
+      input.placeholder = MESSAGES.reviewsReplyPlaceholder(login, L);
+    }
+  }
+
+  function composer(prKey: string): HTMLElement {
+    const form = el("form", "reviews-composer");
+    form.id = "reviews-reply";
     const label = el("label", "reviews-sr", MESSAGES.reviewsReplyLabel(L));
     label.htmlFor = "reviews-reply-input";
     // A textarea: replies are often several lines. Enter is a newline;
@@ -757,8 +809,6 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
         void sendReply(prKey, input);
       }
     });
-    const login = status?.gh?.kind === "ok" ? status.gh.login : "";
-    input.placeholder = MESSAGES.reviewsReplyPlaceholder(login, L);
     const submit = el("button", "reviews-btn reviews-btn--primary", MESSAGES.reviewsReply(L));
     submit.type = "submit";
     form.append(label, input, submit);
@@ -766,16 +816,17 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       event.preventDefault();
       void sendReply(prKey, input);
     });
+    syncComposer(form);
     return form;
   }
 
   function renderThread(): void {
     const pane = $("reviews-thread");
-    // A half-typed reply survives re-renders through `drafts`, keyed by PR
-    // (a reviews:changed push must not eat what the user is writing).
-    pane.replaceChildren();
+    // A half-typed reply survives re-renders through `drafts`, keyed by PR;
+    // for the PR already on screen the form node itself is kept too.
     if (selected === undefined || thread === undefined) {
-      pane.append(el("div", "reviews-empty", MESSAGES.reviewsPickPr(L)));
+      renderedPr = undefined;
+      pane.replaceChildren(el("div", "reviews-empty", MESSAGES.reviewsPickPr(L)));
       return;
     }
     const prKey = selected;
@@ -808,7 +859,12 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
         void api.reviewsOpenOnGithub(prKey).catch(() => undefined);
       }),
     );
-    pane.append(head, linkBar(prKey, current));
+
+    const oldForm = renderedPr === prKey ? pane.querySelector<HTMLElement>("#reviews-reply") : null;
+    const oldPicker = pane.querySelector<HTMLSelectElement>("select.reviews-picker");
+    const picked = oldPicker?.value;
+    const pickerFocused = oldPicker !== null && document.activeElement === oldPicker;
+    const bar = linkBar(prKey, current);
 
     const noticeNode = el("div", "reviews-notice");
     noticeNode.id = "reviews-notice";
@@ -818,12 +874,34 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       noticeNode.classList.toggle("reviews-notice--bad", notice.bad);
       setText(noticeNode, notice.text);
     }
-    pane.append(noticeNode);
 
-    const comments = el("div", "reviews-comments");
-    for (const entry of current.comments)
-      comments.append(commentNode(prKey, entry, current.comments));
-    pane.append(comments, composer(prKey));
+    const rows = current.comments.map((entry) => commentNode(prKey, entry, current.comments));
+    const oldList = oldForm === null ? null : pane.querySelector<HTMLElement>(".reviews-comments");
+    const comments = oldList ?? el("div", "reviews-comments");
+    const scrollTop = comments.scrollTop;
+    comments.replaceChildren(...rows);
+
+    const newPicker = bar.querySelector<HTMLSelectElement>("select.reviews-picker");
+    if (newPicker !== null && picked !== undefined && picked !== "") {
+      if ([...newPicker.options].some((option) => option.value === picked)) {
+        newPicker.value = picked;
+      }
+    }
+
+    if (oldForm === null) {
+      pane.replaceChildren(head, bar, noticeNode, comments, composer(prKey));
+    } else {
+      // Everything but the form and the comment list is swapped; the form is
+      // never detached, so focus, caret and selection stay put.
+      for (const child of [...pane.children]) {
+        if (child !== oldForm && child !== comments) child.remove();
+      }
+      oldForm.before(head, bar, noticeNode, comments);
+      syncComposer(oldForm);
+      comments.scrollTop = scrollTop;
+    }
+    if (pickerFocused) newPicker?.focus();
+    renderedPr = prKey;
   }
 
   renderThread();

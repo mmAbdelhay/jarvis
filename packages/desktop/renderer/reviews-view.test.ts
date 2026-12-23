@@ -18,6 +18,7 @@ import {
   listTerminalPanes,
   REVIEW_REPLY_MAX,
   REVIEW_WAIT_LABEL_KEYS,
+  REVIEWS_VIEW_DEBOUNCE_MS,
   type ReviewsApi,
 } from "./reviews-view.js";
 
@@ -295,7 +296,10 @@ describe("Reviews page — list", () => {
     const lists = api.reviewsList.mock.calls.length;
     const threads = api.reviewsThread.mock.calls.length;
 
+    vi.useFakeTimers();
     api.changed(KEY);
+    await vi.advanceTimersByTimeAsync(REVIEWS_VIEW_DEBOUNCE_MS);
+    vi.useRealTimers();
     await flush();
 
     expect(api.reviewsList.mock.calls.length).toBeGreaterThan(lists);
@@ -684,5 +688,108 @@ describe("listTerminalPanes", () => {
       { paneKey: "t1:p2", label: "jarvis — zsh · 2" },
       { paneKey: "t3", label: "jarvis — agent" },
     ]);
+  });
+});
+
+describe("Reviews page — pushes and a thread that keeps its state", () => {
+  it("a push keeps the reply box node, focus, caret and scroll", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = fakeApi({
+        thread: {
+          pr: PR,
+          link: LINKED,
+          waitReason: null,
+          comments: Array.from({ length: 30 }, (_, i) => queued("history", { id: String(i) })),
+        },
+      });
+      const { view } = await start(api);
+      await view.open(KEY);
+      const field = composerField();
+      type(field, "draft text");
+      field.focus();
+      field.setSelectionRange(3, 3);
+      const list = document.querySelector(".reviews-comments") as HTMLElement;
+      list.scrollTop = 120;
+      api.changed(null);
+      api.changed(KEY);
+      await vi.advanceTimersByTimeAsync(REVIEWS_VIEW_DEBOUNCE_MS);
+      await flush();
+      expect(composerField()).toBe(field);
+      expect(document.activeElement).toBe(field);
+      expect(field.selectionStart).toBe(3);
+      expect(field.value).toBe("draft text");
+      expect((document.querySelector(".reviews-comments") as HTMLElement).scrollTop).toBe(120);
+      expect(api.reviewsList).toHaveBeenCalledTimes(2); // initial + one coalesced refresh
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("an older refresh answering last never overwrites a newer one", async () => {
+    let release!: (v: ReviewListItem[]) => void;
+    const api = fakeApi({});
+    api.reviewsList.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          release = r;
+        }),
+    );
+    const view = initReviews({ api, panes: async () => panes, openPane: vi.fn() });
+    const first = view.refresh(); // pending
+    api.reviewsList.mockResolvedValueOnce([item({ queued: 4 })]);
+    await view.refresh();
+    release([item({ queued: 9 })]);
+    await first;
+    await flush();
+    expect(document.getElementById("nav-reviews-count")?.textContent).toBe("4");
+  });
+
+  it("re-reads the panes only for a null push, not for one PR's push", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = fakeApi({});
+      const paneCalls = vi.fn(async () => panes);
+      const view = initReviews({ api, panes: paneCalls, openPane: vi.fn() });
+      await view.refresh();
+      await flush();
+      expect(paneCalls).toHaveBeenCalledTimes(1);
+      api.changed(KEY);
+      await vi.advanceTimersByTimeAsync(REVIEWS_VIEW_DEBOUNCE_MS);
+      await flush();
+      expect(paneCalls).toHaveBeenCalledTimes(1);
+      api.changed(null);
+      await vi.advanceTimersByTimeAsync(REVIEWS_VIEW_DEBOUNCE_MS);
+      await flush();
+      expect(paneCalls).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps an open link picker's choice across a push", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = fakeApi({
+        thread: { pr: PR, link: { kind: "none" }, waitReason: null, comments: [] },
+      });
+      const { view } = await start(api);
+      await view.open(KEY);
+      const change = [...document.querySelectorAll("button")].find(
+        (b) => b.textContent === MESSAGES.reviewsLinkTab("en"),
+      ) as HTMLButtonElement;
+      change.click();
+      await flush();
+      const pick = document.querySelector("select.reviews-picker") as HTMLSelectElement;
+      pick.value = "tab-2";
+      api.changed(KEY);
+      await vi.advanceTimersByTimeAsync(REVIEWS_VIEW_DEBOUNCE_MS);
+      await flush();
+      expect((document.querySelector("select.reviews-picker") as HTMLSelectElement).value).toBe(
+        "tab-2",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

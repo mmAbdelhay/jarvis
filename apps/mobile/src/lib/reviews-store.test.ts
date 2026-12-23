@@ -3,6 +3,7 @@ import type { RpcResult } from "./rpc-client";
 import {
   createReviewsStore,
   isPrKey,
+  REVIEWS_PUSH_DEBOUNCE_MS,
   parseReviewList,
   prKeyFromParam,
   parseReviewThread,
@@ -370,15 +371,17 @@ describe("createReviewsStore", () => {
     const stop = store.subscribe(() => {});
     expect(client.subscribe).toHaveBeenCalledWith("reviews:changed");
     client.call.mockClear();
+    vi.useFakeTimers();
     client.push("reviews:changed", "owner/jarvis#18");
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(REVIEWS_PUSH_DEBOUNCE_MS);
     const channels = client.call.mock.calls.map((call) => call[0]);
     expect(channels).toContain("reviews:list");
     expect(channels).toContain("reviews:thread");
     client.call.mockClear();
     client.push("reviews:changed", "other/repo#2");
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(REVIEWS_PUSH_DEBOUNCE_MS);
     expect(client.call.mock.calls.map((call) => call[0])).toEqual(["reviews:list"]);
+    vi.useRealTimers();
     stop();
     expect(client.unsubscribe).toHaveBeenCalledWith("reviews:changed");
   });
@@ -391,4 +394,40 @@ it("preserves unsupported waits in list and thread and marks queued cards blocke
     parseReviewThread({ pr, link: item.link, comments: [], waitReason: "unsupported" })?.waitReason,
   ).toBe("unsupported");
   expect(reviewCardModel(parsed!).tone).toBe("danger");
+});
+
+describe("reviews store pushes and loads", () => {
+  it("a burst of reviews:changed pushes loads once", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = fakeClient([]);
+      const store = createReviewsStore({ client: client as never });
+      store.subscribe(() => {});
+      client.push("reviews:changed", null);
+      client.push("reviews:changed", null);
+      client.push("reviews:changed", "a/b#1");
+      await vi.advanceTimersByTimeAsync(REVIEWS_PUSH_DEBOUNCE_MS);
+      expect(client.call.mock.calls.filter(([c]) => c === "reviews:list")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("an older load answering last never overwrites a newer one", async () => {
+    let release!: (r: RpcResult) => void;
+    const client = fakeClient([]);
+    client.call.mockImplementationOnce(
+      () =>
+        new Promise<RpcResult>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const store = createReviewsStore({ client: client as never });
+    const first = store.load();
+    client.call.mockResolvedValueOnce(ok([{ ...item, queued: 4 }]));
+    await store.load();
+    release(ok([{ ...item, queued: 9 }]));
+    await first;
+    expect(store.state.items?.[0]?.queued).toBe(4);
+  });
 });

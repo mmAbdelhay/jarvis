@@ -298,6 +298,7 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
       })),
       list: vi.fn(async () => []),
       thread: vi.fn(async () => undefined),
+      prUrl: vi.fn((): string | undefined => undefined),
       reply: vi.fn(async () => ({}) as never),
       link: vi.fn(async () => undefined),
       pause: vi.fn(async () => undefined),

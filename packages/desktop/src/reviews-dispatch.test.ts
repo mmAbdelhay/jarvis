@@ -123,21 +123,29 @@ describe("reviews:* dispatch: routing", () => {
   });
 
   it("reviews:openOnGithub opens the PR's own https URL, from the service", async () => {
-    const deps = withReviews({ thread: vi.fn(async () => ({ pr: PULL }) as never) });
+    const deps = withReviews({ prUrl: vi.fn(() => PULL.url) });
     const table = createDispatchTable(deps);
     await call(table, "reviews:openOnGithub", PR);
     expect(deps.openExternal).toHaveBeenCalledWith(PULL.url);
   });
 
+  it("openOnGithub reads the URL without reading the thread", async () => {
+    const deps = withReviews({ prUrl: vi.fn(() => PULL.url) });
+    const table = createDispatchTable(deps);
+    await call(table, "reviews:openOnGithub", PR);
+    expect(deps.reviews.thread).not.toHaveBeenCalled();
+    expect(deps.reviews.prUrl).toHaveBeenCalledWith(PR);
+  });
+
   it("reviews:openOnGithub refuses a non-GitHub URL and an unknown PR", async () => {
-    const thread = vi
-      .fn()
-      .mockResolvedValueOnce({ pr: { ...PULL, url: "file:///etc/passwd" } })
-      .mockResolvedValueOnce({ pr: { ...PULL, url: "https://evil.example/acme/web/pull/18" } })
-      .mockResolvedValueOnce({ pr: { ...PULL, url: "https://github.com.evil.example/x" } })
-      .mockResolvedValueOnce({ pr: { ...PULL, url: "http://github.com/acme/web/pull/18" } })
-      .mockResolvedValueOnce(undefined);
-    const deps = withReviews({ thread });
+    const prUrl = vi
+      .fn<(k: string) => string | undefined>()
+      .mockReturnValueOnce("file:///etc/passwd")
+      .mockReturnValueOnce("https://evil.example/acme/web/pull/18")
+      .mockReturnValueOnce("https://github.com.evil.example/x")
+      .mockReturnValueOnce("http://github.com/acme/web/pull/18")
+      .mockReturnValueOnce(undefined);
+    const deps = withReviews({ prUrl });
     const table = createDispatchTable(deps);
     for (let i = 0; i < 5; i++) {
       await expect(call(table, "reviews:openOnGithub", PR)).rejects.toThrow();

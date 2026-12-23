@@ -144,6 +144,8 @@ export type ReviewService = {
   status(): Promise<ReviewStatus>;
   list(): Promise<ReviewListItem[]>;
   thread(prKey: PrKey): Promise<ReviewThread | undefined>;
+  /** The known PR's URL, answered from memory: no store read. */
+  prUrl(prKey: PrKey): string | undefined;
   reply(prKey: PrKey, body: string, inReplyTo?: string): Promise<ReviewComment>;
   link(prKey: PrKey, paneKey: string | null): Promise<void>;
   pause(paneKey: string, paused: boolean): Promise<void>;
@@ -206,8 +208,17 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
   let ghStatus: GhStatus | null = null;
   const repoErrors = new Map<string, string>();
   let rateLimitedUntil: number | null = null;
-  /** Known PRs, keyed by lowercased prKey (gh's casing is kept on the PR). */
-  const prs = new Map<string, PullRequest>();
+  /** Known PRs, keyed by lowercased prKey (gh's casing is kept on the PR).
+   *  Replaced by reference on every poll, never cleared and refilled, so a
+   *  read that took a snapshot is never torn by the next tick. */
+  let prs = new Map<string, PullRequest>();
+  /** What the last push already told the page (R2: push on a change of the
+   *  derived output, not because a tick ran). */
+  let lastStatusSig: string | undefined;
+  let lastListSig: string | undefined;
+  const lastStamps = new Map<string, string>();
+  /** A prs event arrived whose derived output has not been compared yet. */
+  let derivedDirty = false;
   const links = new Map<string, LinkResult>();
   const waits = new Map<string, ReviewWaitReason>();
   const pending = new Map<string, PendingInstruction>();
@@ -254,7 +265,10 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
     if (queuedRun !== undefined) return queuedRun;
     const run = exclusive(async () => {
       queuedRun = undefined;
-      if (!disposed) await evaluate();
+      if (!disposed) {
+        await evaluate();
+        await syncDerived();
+      }
     });
     queuedRun = run.catch(() => {});
     return queuedRun;
@@ -508,12 +522,13 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
       list.push(q);
       byPr.set(key, list);
     }
-    if (prs.size === 0) return undefined;
+    const snapshot = [...prs];
+    if (snapshot.length === 0) return undefined;
 
     const [facts, manualRaw] = await Promise.all([paneFacts(), deps.store.manualLinks()]);
     for (const pane of facts) if (!pane.exited) rememberRepo(pane);
 
-    for (const [key, pr] of prs) {
+    for (const [key, pr] of snapshot) {
       const canonical = makePrKey(pr.repo, pr.number);
       const link = resolveLink(pr, facts, manualFor(manualRaw, canonical), cfg.autoLink);
       const before = JSON.stringify([links.get(key), waits.get(key)]);
@@ -584,6 +599,8 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
   /** The repositories the poller read on its latest tick. */
   let lastPolled = new Set<string>();
   function currentRepos(): string[] {
+    // Everything here is synchronous: no await between reading the config,
+    // the known repositories and the result.
     const cfg = deps.config();
     const out = new Map<string, string>();
     for (const [repo, on] of Object.entries(cfg.repos)) if (on) out.set(lower(repo), repo);
@@ -598,16 +615,16 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
     switch (event.kind) {
       case "status":
         ghStatus = event.status;
-        changed(null);
+        void exclusive(pushStatusIfChanged);
         return;
       case "repo-error":
         repoErrors.set(event.repo, event.message);
         tickErrors.add(lower(event.repo));
-        changed(null);
+        void exclusive(pushStatusIfChanged);
         return;
       case "rate-limited":
         rateLimitedUntil = event.until;
-        changed(null);
+        void exclusive(pushStatusIfChanged);
         return;
       case "prs": {
         rateLimitedUntil = null;
@@ -618,9 +635,13 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         }
         const kept = [...prs.values()].filter((pr) => tickErrors.has(lower(pr.repo)));
         tickErrors.clear();
-        prs.clear();
-        for (const pr of [...kept, ...event.prs]) prs.set(lower(makePrKey(pr.repo, pr.number)), pr);
-        changed(null);
+        const next = new Map<string, PullRequest>();
+        for (const pr of [...kept, ...event.prs])
+          next.set(lower(makePrKey(pr.repo, pr.number)), pr);
+        prs = next;
+        // The pushes follow the evaluation that reads the new map, and only
+        // for what differs from the last push (syncDerived).
+        derivedDirty = true;
         void requestEvaluation();
         return;
       }
@@ -639,6 +660,96 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         // A newer poller's event kind this service does not know: ignored.
         return;
     }
+  }
+
+  async function buildStatus(): Promise<ReviewStatus> {
+    return {
+      paused: [...(await deps.store.paused())],
+      repos: currentRepos(),
+      gh: ghStatus,
+      enabled: deps.config().enabled,
+      repoErrors: Object.fromEntries(repoErrors),
+      rateLimitedUntil,
+    };
+  }
+
+  /** The status without what changes on every tick (the last good read's time). */
+  const statusSignature = (status: ReviewStatus): string =>
+    JSON.stringify(status, (key, value: unknown) => (key === "lastOkAt" ? undefined : value));
+
+  /** The list's items without `lastActivity`, which moves with every comment. */
+  const listSignature = (items: readonly ReviewListItem[]): string =>
+    JSON.stringify(items.map(({ lastActivity: _lastActivity, ...rest }) => rest));
+
+  /** What a thread shows, cheaply: a changed count, newest comment, body
+   *  length or any state moves it, so a history-only write is seen. */
+  function threadStamp(thread: readonly QueuedComment[]): string {
+    let newest = 0;
+    let bodies = 0;
+    for (const q of thread) {
+      newest = Math.max(newest, q.comment.createdAt);
+      bodies += q.comment.body.length;
+    }
+    return `${thread.length}|${newest}|${bodies}|${thread.map((q) => q.state).join(",")}`;
+  }
+
+  /** `changed(null)` only when the status differs from the last one pushed. */
+  async function pushStatusIfChanged(): Promise<void> {
+    const sig = statusSignature(await buildStatus());
+    if (sig === lastStatusSig) return;
+    lastStatusSig = sig;
+    changed(null);
+  }
+
+  /** After a prs event: push the list when it changed, and each PR whose
+   *  thread changed. Runs behind the evaluation, so links are current. */
+  async function syncDerived(): Promise<void> {
+    if (!derivedDirty) return;
+    derivedDirty = false;
+    await pushStatusIfChanged();
+    const { items, stamps } = await derive([...prs]);
+    if (disposed) return;
+    const sig = listSignature(items);
+    const listChanged = sig !== lastListSig;
+    lastListSig = sig;
+    const touched: PrKey[] = [];
+    for (const [key, { canonical, stamp }] of stamps) {
+      const before = lastStamps.get(key);
+      lastStamps.set(key, stamp);
+      // A PR seen for the first time is covered by the list push.
+      if (before !== undefined && before !== stamp) touched.push(canonical);
+    }
+    for (const key of [...lastStamps.keys()]) if (!stamps.has(key)) lastStamps.delete(key);
+    if (listChanged) changed(null);
+    for (const canonical of touched) changed(canonical);
+  }
+
+  /** The list's items and each PR's thread stamp, from one thread read per PR
+   *  over a snapshot taken before any await. */
+  async function derive(snapshot: readonly [string, PullRequest][]): Promise<{
+    items: ReviewListItem[];
+    stamps: Map<string, { canonical: PrKey; stamp: string }>;
+  }> {
+    const items: ReviewListItem[] = [];
+    const stamps = new Map<string, { canonical: PrKey; stamp: string }>();
+    for (const [key, pr] of snapshot) {
+      const canonical = makePrKey(pr.repo, pr.number);
+      const thread = await deps.store.thread(canonical);
+      let lastActivity = 0;
+      for (const q of thread) {
+        lastActivity = Math.max(lastActivity, q.comment.createdAt, q.deliveredAt ?? 0);
+      }
+      items.push({
+        pr,
+        link: links.get(key) ?? { kind: "none" },
+        queued: thread.filter((q) => q.state === "queued").length,
+        delivered: thread.filter((q) => q.state === "delivered").length,
+        waitReason: waits.get(key) ?? null,
+        lastActivity,
+      });
+      stamps.set(key, { canonical, stamp: threadStamp(thread) });
+    }
+    return { items, stamps };
   }
 
   const poller = deps.createPoller({
@@ -743,34 +854,16 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
   }
 
   return {
-    status: async () => ({
-      paused: [...(await deps.store.paused())],
-      repos: currentRepos(),
-      gh: ghStatus,
-      enabled: deps.config().enabled,
-      repoErrors: Object.fromEntries(repoErrors),
-      rateLimitedUntil,
-    }),
+    status: buildStatus,
 
     async list() {
-      const items: ReviewListItem[] = [];
-      for (const [key, pr] of prs) {
-        const thread = await countsFor(makePrKey(pr.repo, pr.number));
-        let lastActivity = 0;
-        for (const q of thread) {
-          lastActivity = Math.max(lastActivity, q.comment.createdAt, q.deliveredAt ?? 0);
-        }
-        items.push({
-          pr,
-          link: links.get(key) ?? { kind: "none" },
-          queued: thread.filter((q) => q.state === "queued").length,
-          delivered: thread.filter((q) => q.state === "delivered").length,
-          waitReason: waits.get(key) ?? null,
-          lastActivity,
-        });
-      }
-      return items;
+      // The snapshot is taken before the first await: a prs event arriving
+      // during the reads replaces the map, it does not tear this listing.
+      const snapshot = [...prs];
+      return (await derive(snapshot)).items;
     },
+
+    prUrl: (prKey) => prs.get(lower(prKey))?.url,
 
     async thread(prKey) {
       const key = lower(prKey);

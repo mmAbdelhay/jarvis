@@ -433,19 +433,28 @@ function heldBack(value: unknown): ReviewWaitReason | undefined {
   return raw !== undefined && raw.sent === false ? (parseWait(raw.wait) ?? "nothing") : undefined;
 }
 
+/** A reviews:changed push waits this long, so a burst becomes one load. */
+export const REVIEWS_PUSH_DEBOUNCE_MS = 150;
+
 export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
   const state: ReviewsState = {};
   const listeners = new Set<() => void>();
   let stopPush: (() => void) | undefined;
   let threadKey: PrKey | undefined;
   let threadSequence = 0;
+  let loadSequence = 0;
+  /** Pushes waiting out the debounce: `null` (any PR) wins over a key. */
+  let pushed: { key: unknown } | undefined;
+  let pushTimer: ReturnType<typeof setTimeout> | undefined;
 
   function emit(): void {
     for (const listener of [...listeners]) listener();
   }
 
   async function load(): Promise<void> {
+    const sequence = ++loadSequence;
     const result = await deps.client.call("reviews:list", []);
+    if (sequence !== loadSequence) return;
     if (!result.ok) state.error = rpcError(result, "loadFailed");
     else {
       state.items = parseReviewList(result.value);
@@ -530,10 +539,20 @@ export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
     listeners.add(cb);
     if (listeners.size === 1) {
       stopPush = deps.client.onPush("reviews:changed", (payload) => {
-        void load();
-        if (threadKey !== undefined && (payload === null || payload === threadKey)) {
-          void openThread(threadKey);
-        }
+        pushed =
+          pushed === undefined
+            ? { key: payload }
+            : { key: pushed.key === payload ? payload : null };
+        if (pushTimer !== undefined) return;
+        pushTimer = setTimeout(() => {
+          pushTimer = undefined;
+          const key = pushed?.key;
+          pushed = undefined;
+          void load();
+          if (threadKey !== undefined && (key === null || key === threadKey)) {
+            void openThread(threadKey);
+          }
+        }, REVIEWS_PUSH_DEBOUNCE_MS);
       });
       deps.client.subscribe("reviews:changed");
     }
@@ -542,6 +561,9 @@ export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
       if (listeners.size === 0) {
         stopPush?.();
         stopPush = undefined;
+        if (pushTimer !== undefined) clearTimeout(pushTimer);
+        pushTimer = undefined;
+        pushed = undefined;
         deps.client.unsubscribe("reviews:changed");
       }
     };

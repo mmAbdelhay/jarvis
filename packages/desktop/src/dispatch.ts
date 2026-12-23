@@ -605,6 +605,7 @@ export type DispatchDeps = {
     | "status"
     | "list"
     | "thread"
+    | "prUrl"
     | "reply"
     | "link"
     | "pause"
@@ -3294,8 +3295,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     // the service knows no other (GHE) host to allow.
     "reviews:openOnGithub": async ([keyArg]) => {
       const key = reviewKey("reviews:openOnGithub", keyArg);
-      const thread = await deps.reviews.thread(key);
-      const url = thread?.pr.url;
+      const url = deps.reviews.prUrl(key);
       if (url === undefined || !url.startsWith("https://github.com/")) {
         throw new Error("reviews:openOnGithub: no GitHub URL for this pull request");
       }
