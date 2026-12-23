@@ -2444,6 +2444,10 @@ export const STRINGS = {
     ar: "تعذّر تسليم التعليقات.",
   },
   "reviews.paneFallback": { en: "Terminal", ar: "الطرفية" },
+  "reviews.instructionDuplicate": {
+    en: "Already waiting — it will be pasted when the agent is idle",
+    ar: "هذا الطلب في الانتظار بالفعل — سيُلصق عندما يتوقف الوكيل",
+  },
   "reviews.checkNow": { en: "Check now", ar: "افحص الآن" },
   "reviews.checking": { en: "Checking…", ar: "جارٍ الفحص…" },
   "reviews.checkCooldown": {

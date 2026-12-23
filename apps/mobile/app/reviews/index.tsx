@@ -51,7 +51,12 @@ export default function ReviewsRoute() {
     const outcome = await store.pollNow();
     setPollBusy(false);
     setTick(Date.now());
-    if (outcome?.ran === false) setBlockedUntil(outcome.retryAt);
+    // The laptop's own wait, on this phone's clock; `retryAt` is the laptop's clock.
+    if (outcome?.ran === false) {
+      setBlockedUntil(
+        Date.now() + (outcome.retryInMs ?? Math.max(0, outcome.retryAt - Date.now())),
+      );
+    }
   }, [store]);
   useFocusEffect(
     useCallback(() => {

@@ -304,3 +304,22 @@ describe("reviews:panes", () => {
     ]);
   });
 });
+
+describe("reviews:pollNow wait", () => {
+  it("adds the wait relative to the laptop's own clock when a check ran moments ago", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
+    try {
+      const table = createDispatchTable(
+        withReviews({ pollNow: vi.fn(async () => ({ ran: false as const, retryAt: 1_004_000 })) }),
+      );
+      expect(await callAs(table, REMOTE_ORIGIN, "reviews:pollNow")).toEqual({
+        ran: false,
+        retryAt: 1_004_000,
+        retryInMs: 4000,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -220,8 +220,15 @@ export default function ReviewThreadRoute() {
                     )}
                   </View>
                 )}
-                {state.notice === "instructionQueued" && (
-                  <Text style={styles.notice}>{t(language, "reviews.instructionQueued")}</Text>
+                {state.notice !== undefined && (
+                  <Text style={styles.notice}>
+                    {t(
+                      language,
+                      state.notice === "instructionDuplicate"
+                        ? "reviews.instructionDuplicate"
+                        : "reviews.instructionQueued",
+                    )}
+                  </Text>
                 )}
                 {thread.pending.map((waiting) => (
                   <View key={waiting.id} style={styles.pendingRow}>
@@ -348,6 +355,7 @@ export default function ReviewThreadRoute() {
             visible={paneSheet !== undefined}
             title={t(language, "reviews.pickPane")}
             onClose={() => setPaneSheet(undefined)}
+            emptyText={sheetPanes.length === 0 ? t(language, "reviews.noPanes") : undefined}
             actions={[
               ...sheetPanes.map((pane) => ({
                 key: pane.paneKey,

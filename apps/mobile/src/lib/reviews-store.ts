@@ -595,13 +595,19 @@ export function threadActions(
 }
 
 /** `reviews:pollNow`'s value: it ran, or a check ran moments ago and `retryAt` says when to ask again. */
-export type ReviewsPollOutcome = { ran: true } | { ran: false; retryAt: number };
+export type ReviewsPollOutcome =
+  | { ran: true }
+  | { ran: false; retryAt: number; retryInMs?: number };
 
 function parsePollOutcome(value: unknown): ReviewsPollOutcome | undefined {
   const raw = record(value);
   if (raw === undefined) return undefined;
   if (raw.ran === true) return { ran: true };
-  if (raw.ran === false && time(raw.retryAt)) return { ran: false, retryAt: raw.retryAt };
+  if (raw.ran === false && time(raw.retryAt)) {
+    return time(raw.retryInMs)
+      ? { ran: false, retryAt: raw.retryAt, retryInMs: raw.retryInMs }
+      : { ran: false, retryAt: raw.retryAt };
+  }
   return undefined;
 }
 
@@ -628,7 +634,7 @@ export type ReviewsState = {
   panes?: ReviewsPaneOption[];
   error?: ReviewsError;
   /** Not an error: the laptop kept the instruction until the agent is idle. */
-  notice?: "instructionQueued";
+  notice?: "instructionQueued" | "instructionDuplicate";
 };
 
 export type ReviewsStore = {
@@ -670,6 +676,11 @@ function refusal(value: unknown): string | undefined {
   const raw = record(value);
   if (raw === undefined || raw.ok !== false) return undefined;
   return str(raw.reason) ? raw.reason : "refused";
+}
+
+/** An instruction outcome saying one of that kind was already waiting. */
+function duplicateOf(value: unknown): boolean {
+  return record(value)?.duplicate === true;
 }
 
 /** The wait of a delivery outcome `{sent: false, wait}`; undefined otherwise. */
@@ -772,6 +783,7 @@ export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
     args: unknown[],
     code: ReviewsErrorCode,
     instruction = false,
+    mustBeTrue = false,
   ): Promise<boolean> {
     if (state.error !== undefined || state.notice !== undefined) {
       state.error = undefined;
@@ -783,7 +795,9 @@ export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
     const wait = result.ok ? heldBack(result.value) : undefined;
     if (wait !== undefined && instruction) {
       // An instruction (review, summary) the laptop keeps until the agent is idle.
-      state.notice = "instructionQueued";
+      state.notice = duplicateOf(result.ok ? result.value : undefined)
+        ? "instructionDuplicate"
+        : "instructionQueued";
       if (threadKey !== undefined) await openThread(threadKey);
       else emit();
       return true;
@@ -793,7 +807,9 @@ export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
       emit();
       return false;
     }
-    if (!result.ok || refused !== undefined) {
+    // requeue answers a bare boolean: false means nothing was queued.
+    const notTrue = mustBeTrue && result.ok && result.value !== true;
+    if (!result.ok || refused !== undefined || notTrue) {
       state.error = result.ok ? { code, detail: refused } : rpcError(result, code);
       emit();
       return false;
@@ -865,7 +881,7 @@ export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
 
   async function requeue(commentId: string): Promise<boolean> {
     if (threadKey === undefined) return false;
-    return mutate("reviews:requeue", [threadKey, commentId], "actionFailed");
+    return mutate("reviews:requeue", [threadKey, commentId], "actionFailed", false, true);
   }
 
   function clearError(): void {

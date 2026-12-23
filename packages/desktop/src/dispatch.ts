@@ -3288,7 +3288,13 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     },
     "reviews:postSummary": async ([keyArg]) =>
       deps.reviews.postSummary(reviewKey("reviews:postSummary", keyArg)),
-    "reviews:pollNow": () => deps.reviews.pollNow({ manual: true }),
+    "reviews:pollNow": async () => {
+      const outcome = await deps.reviews.pollNow({ manual: true });
+      // `retryAt` is the laptop's clock; a phone with a different clock needs the wait itself.
+      return outcome.ran
+        ? outcome
+        : { ...outcome, retryInMs: Math.max(0, outcome.retryAt - Date.now()) };
+    },
     "reviews:panes": () => {
       const live = deps.shells.panes().filter((pane) => !pane.exited);
       return labelPanes(

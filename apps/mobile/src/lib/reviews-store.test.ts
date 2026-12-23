@@ -796,3 +796,33 @@ describe("Task 11 store actions", () => {
     expect(client.call).not.toHaveBeenCalled();
   });
 });
+
+describe("Task 11 fix round 1", () => {
+  it("a bare false from requeue is an action failure", async () => {
+    const { store } = harness({ "reviews:requeue": false });
+    await store.openThread(KEY);
+    expect(await store.requeue("77")).toBe(false);
+    expect(store.state.error?.code).toBe("actionFailed");
+  });
+
+  it("a duplicate instruction says it is already waiting", async () => {
+    const { store } = harness({
+      "reviews:postSummary": {
+        sent: false,
+        wait: "busy",
+        pendingId: "summary:a/b#1",
+        duplicate: true,
+      },
+    });
+    await store.openThread(KEY);
+    expect(await store.postSummary()).toBe(true);
+    expect(store.state.notice).toBe("instructionDuplicate");
+  });
+
+  it("pollNow carries the laptop-relative wait", async () => {
+    const { store } = harness({
+      "reviews:pollNow": { ran: false, retryAt: 9000, retryInMs: 4000 },
+    });
+    expect(await store.pollNow()).toEqual({ ran: false, retryAt: 9000, retryInMs: 4000 });
+  });
+});
