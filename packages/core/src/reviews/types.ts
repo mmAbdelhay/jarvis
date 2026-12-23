@@ -12,7 +12,14 @@ export type PullRequest = {
   author: string;
   url: string;
   isDraft: boolean;
-  role: "mine" | "review-requested";
+  role: "mine" | "review-requested" | "reviewed";
+  /** GitHub's overall verdict on the PR, when it has one. */
+  reviewDecision?: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED";
+  /** The signed-in user's latest review of the PR (epoch ms), when they left one. */
+  myReview?: {
+    state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED";
+    at: number;
+  };
 };
 
 export type ReviewComment = {

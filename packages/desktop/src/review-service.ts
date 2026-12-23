@@ -8,6 +8,11 @@
 
 import {
   AGENT_INPUT_MARKERS,
+  compareReviewItems,
+  reviewAttention,
+  reviewGroup,
+  type ReviewAttention,
+  type ReviewGroup,
   buildCommentsMessage,
   instructionId,
   planDelivery,
@@ -105,6 +110,10 @@ export type ReviewListItem = {
   lastActivity: number;
   /** Instructions (review request, summary) still waiting to be pasted. */
   pending: number;
+  /** The list section this PR sits in. */
+  group: ReviewGroup;
+  /** Why it needs you now, or null. The nav badge counts the non-null ones. */
+  attention: ReviewAttention;
 };
 
 export type ReviewThread = {
@@ -850,18 +859,23 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
       for (const q of thread) {
         lastActivity = Math.max(lastActivity, q.comment.createdAt, q.deliveredAt ?? 0);
       }
+      const link = links.get(key) ?? { kind: "none" as const };
+      const queued = thread.filter((q) => q.state === "queued").length;
+      const waitReason = waits.get(key) ?? null;
       items.push({
         pr,
-        link: links.get(key) ?? { kind: "none" },
-        queued: thread.filter((q) => q.state === "queued").length,
+        link,
+        queued,
         delivered: thread.filter((q) => q.state === "delivered").length,
-        waitReason: waits.get(key) ?? null,
+        waitReason,
         lastActivity,
         pending: instructionsOf(key).length,
+        group: reviewGroup(pr),
+        attention: reviewAttention({ pr, queued, linked: link.kind === "linked", waitReason }),
       });
       stamps.set(key, { canonical, stamp: threadStamp(thread) });
     }
-    return { items, stamps };
+    return { items: items.sort(compareReviewItems), stamps };
   }
 
   const poller = deps.createPoller({

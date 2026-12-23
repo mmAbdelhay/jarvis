@@ -868,6 +868,18 @@ describe("review service final-review fixes", () => {
     expect((await h.service.list()).map((i) => i.pr.number)).toEqual([18]);
   });
 
+  it("list items carry group and attention, sorted", async () => {
+    const h = harness();
+    const MINE_APPROVED: PullRequest = { ...PR, reviewDecision: "APPROVED" };
+    const REQUESTED: PullRequest = { ...PR, number: 21, role: "review-requested" };
+    h.emit({ kind: "prs", prs: [MINE_APPROVED, REQUESTED] });
+    await h.service.whenIdle();
+    expect((await h.service.list()).map((i) => [i.pr.number, i.group, i.attention])).toEqual([
+      [21, "needs-review", "needs-review"],
+      [18, "approved", null],
+    ]);
+  });
+
   it("pastes nothing, and sends no instruction, while Listen is off", async () => {
     const h = harness();
     h.config.enabled = false;

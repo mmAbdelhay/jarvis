@@ -7,16 +7,21 @@ export { GhAuthError };
 export const PR_SEARCH_FIRST = 100;
 
 /** The fields read for each PR. Later tasks append to it. */
-export const PR_FIELDS = "number title headRefName url isDraft author { login }";
+export const PR_FIELDS =
+  "number title headRefName url isDraft author { login } reviewDecision latestReviews(first: 20) { nodes { author { login } state submittedAt } }";
 
-/** One `gh api graphql` call per repo: two searches (authored by me, review requested of me) and
- *  the quota. The search strings are variables, never interpolated into the query text. */
-export const PR_SEARCH_QUERY = `query($mine: String!, $requested: String!) {
+/** One `gh api graphql` call per repo: three searches (authored by me, review requested of me,
+ *  reviewed by me) and the quota. The search strings are variables, never interpolated into the query text. */
+export const PR_SEARCH_QUERY = `query($mine: String!, $requested: String!, $reviewed: String!) {
   mine: search(query: $mine, type: ISSUE, first: ${PR_SEARCH_FIRST}) {
     issueCount
     nodes { ... on PullRequest { ${PR_FIELDS} } }
   }
   requested: search(query: $requested, type: ISSUE, first: ${PR_SEARCH_FIRST}) {
+    issueCount
+    nodes { ... on PullRequest { ${PR_FIELDS} } }
+  }
+  reviewed: search(query: $reviewed, type: ISSUE, first: ${PR_SEARCH_FIRST}) {
     issueCount
     nodes { ... on PullRequest { ${PR_FIELDS} } }
   }
@@ -40,6 +45,8 @@ export function prSearchArgs(repo: string, login: string): string[] {
     `mine=repo:${repo} is:pr is:open author:${login}`,
     "-f",
     `requested=repo:${repo} is:pr is:open review-requested:${login}`,
+    "-f",
+    `reviewed=repo:${repo} is:pr is:open reviewed-by:${login} -author:${login}`,
   ];
 }
 
@@ -59,12 +66,19 @@ type Node = {
   url?: string;
   isDraft?: boolean;
   author?: { login?: string } | null;
+  reviewDecision?: string | null;
+  latestReviews?: {
+    nodes?:
+      | ({ author?: { login?: string } | null; state?: string; submittedAt?: string } | null)[]
+      | null;
+  } | null;
 };
 type Search = { issueCount?: number; nodes?: (Node | null)[] | null };
 type Answer = {
   data?: {
     mine?: Search | null;
     requested?: Search | null;
+    reviewed?: Search | null;
     rateLimit?: {
       cost?: number;
       remaining?: number;
@@ -78,9 +92,25 @@ type Answer = {
 const num = (v: unknown): number | undefined =>
   typeof v === "number" && Number.isFinite(v) ? v : undefined;
 
+const DECISIONS = new Set(["APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"]);
+const REVIEW_STATES = new Set(["APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED"]);
+
+/** The signed-in user's newest review among a PR's latest reviews. */
+function myReviewOf(node: Node, login: string): PullRequest["myReview"] {
+  let best: NonNullable<PullRequest["myReview"]> | undefined;
+  for (const review of node.latestReviews?.nodes ?? []) {
+    if (!review || review.author?.login?.toLowerCase() !== login.toLowerCase()) continue;
+    const at = Date.parse(review.submittedAt ?? "");
+    if (!Number.isFinite(at) || !REVIEW_STATES.has(review.state ?? "")) continue;
+    if (!best || at > best.at)
+      best = { state: review.state as NonNullable<PullRequest["myReview"]>["state"], at };
+  }
+  return best;
+}
+
 /** Reads one listing answer. A GitHub rate limit is a `GhRateLimitError` at the reset time.
- *  `login` is the signed-in user (a later task reads "my review" with it). */
-export function parsePrSearch(stdout: string, repo: string, _login: string): PrSearchResult {
+ *  `login` is the signed-in user, whose own review becomes `myReview`. */
+export function parsePrSearch(stdout: string, repo: string, login: string): PrSearchResult {
   let answer: Answer;
   try {
     answer = JSON.parse(stdout) as Answer;
@@ -99,15 +129,17 @@ export function parsePrSearch(stdout: string, repo: string, _login: string): PrS
   const prs: PullRequest[] = [];
   const seen = new Set<number>();
   let truncated = false;
-  // `mine` first, so a PR in both roles stays mine.
+  // Precedence on duplicates: mine > review-requested > reviewed.
   for (const [role, search] of [
     ["mine", answer.data?.mine],
     ["review-requested", answer.data?.requested],
+    ["reviewed", answer.data?.reviewed],
   ] as const) {
     if ((search?.issueCount ?? 0) > PR_SEARCH_FIRST) truncated = true;
     for (const node of search?.nodes ?? []) {
       if (!node || typeof node.number !== "number" || seen.has(node.number)) continue;
       seen.add(node.number);
+      const myReview = myReviewOf(node, login);
       prs.push({
         repo,
         number: node.number,
@@ -117,6 +149,10 @@ export function parsePrSearch(stdout: string, repo: string, _login: string): PrS
         url: node.url ?? "",
         isDraft: node.isDraft === true,
         role,
+        ...(DECISIONS.has(node.reviewDecision ?? "")
+          ? { reviewDecision: node.reviewDecision as PullRequest["reviewDecision"] }
+          : {}),
+        ...(myReview ? { myReview } : {}),
       });
     }
   }

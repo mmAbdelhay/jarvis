@@ -3,11 +3,13 @@ import { formatClockTime } from "@/lib/format";
 import { type Language, type MessageKey, t } from "@/lib/i18n";
 import {
   type ReviewCardChip,
+  type ReviewGroup,
   type ReviewCardModel,
   type ReviewListItem,
   type ReviewsHomeModel,
   type ReviewsState,
   isolate,
+  itemAttention,
   reviewAge,
   reviewCardA11yLabel,
   reviewCardModel,
@@ -73,6 +75,29 @@ function cardSubtitle(language: Language, item: ReviewListItem, model: ReviewCar
     parts.push(t(language, "reviews.openTerminalOn", { branch: name(item.pr.headRef) }));
   }
   return parts.join(" · ");
+}
+
+const GROUP_KEYS: Record<ReviewGroup, MessageKey> = {
+  "needs-review": "reviews.group.needsReview",
+  "changes-requested": "reviews.group.changesRequested",
+  approved: "reviews.group.approved",
+  waiting: "reviews.group.waiting",
+  reviewed: "reviews.group.reviewed",
+  drafts: "reviews.group.drafts",
+};
+
+/** A section header on the /reviews list: the group's name and how many PRs it holds. */
+export function ReviewGroupHeader(props: {
+  language: Language;
+  group: ReviewGroup;
+  count: number;
+}) {
+  const label = `${t(props.language, GROUP_KEYS[props.group])} · ${props.count}`;
+  return (
+    <Text accessibilityRole="header" style={styles.groupHeader}>
+      {label}
+    </Text>
+  );
 }
 
 export function formatReviewAge(language: Language, now: number, at: number): string {
@@ -229,12 +254,21 @@ export function ReviewsSection(props: {
       </View>
     );
   }
-  const shown = sortReviewItems(model.items).slice(0, SECTION_LIMIT);
+  // The PRs that need you come first, then the rest in the laptop's order.
+  const sorted = sortReviewItems(model.items);
+  const shown = [
+    ...sorted.filter((item) => itemAttention(item) !== null),
+    ...sorted.filter((item) => itemAttention(item) === null),
+  ].slice(0, SECTION_LIMIT);
   return (
     <View style={styles.section} accessibilityLabel={t(props.language, "reviews.title")}>
       <View style={styles.header}>
         <Text style={styles.sectionTitle}>{t(props.language, "reviews.section")}</Text>
-        <Text style={styles.count}>{model.count}</Text>
+        {model.count > 0 && (
+          <Text style={styles.count}>
+            {t(props.language, "reviews.needsYou", { count: model.count })}
+          </Text>
+        )}
         <View style={styles.spacer} />
         <Pressable accessibilityRole="link" onPress={props.onAll}>
           <Text style={styles.link}>{t(props.language, "reviews.all")}</Text>
@@ -274,6 +308,7 @@ const styles = StyleSheet.create({
   lines: { gap: 4 },
   header: { flexDirection: "row", alignItems: "baseline", gap: 10 },
   sectionTitle: { ...theme.type.sectionLabelLarge, color: theme.colors.textMuted },
+  groupHeader: { ...theme.type.sectionLabelLarge, color: theme.colors.textMuted, marginTop: 4 },
   count: { fontFamily: theme.font.semibold, fontSize: 13, color: theme.colors.accentText },
   spacer: { flex: 1 },
   link: { fontFamily: theme.font.semibold, fontSize: 13, color: theme.colors.link },

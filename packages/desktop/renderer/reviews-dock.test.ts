@@ -34,6 +34,8 @@ function item(overrides: Partial<ReviewListItem> = {}): ReviewListItem {
     waitReason: "approval-prompt",
     lastActivity: 1,
     pending: 0,
+    group: "waiting",
+    attention: null,
     ...overrides,
   };
 }

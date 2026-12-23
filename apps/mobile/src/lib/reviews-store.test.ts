@@ -15,6 +15,10 @@ import {
   reviewRoute,
   reviewsFreshness,
   reviewThreadEntries,
+  groupReviewItems,
+  itemAttention,
+  itemGroup,
+  needsYouCount,
   isolate,
   reviewCardA11yLabel,
   paneLabelOf,
@@ -562,6 +566,8 @@ describe("reviews store pushes and loads", () => {
   });
 });
 
+const RAW_ITEM_FOR_HOME = item;
+
 describe("Home truth (B6, PH-1)", () => {
   const OK: ReviewsStatus = {
     gh: { kind: "ok", login: "me" },
@@ -613,6 +619,11 @@ describe("Home truth (B6, PH-1)", () => {
     expect(reviewsHomeModel({ statusUnsupported: true, items: [ITEM] })).toEqual({
       kind: "list",
       items: [ITEM],
+      count: 0,
+    });
+    const stuck = parseReviewList([{ ...RAW_ITEM_FOR_HOME, queued: 2, waitReason: "paused" }]);
+    expect(reviewsHomeModel({ statusUnsupported: true, items: stuck })).toMatchObject({
+      kind: "list",
       count: 1,
     });
   });
@@ -824,5 +835,64 @@ describe("Task 11 fix round 1", () => {
       "reviews:pollNow": { ran: false, retryAt: 9000, retryInMs: 4000 },
     });
     expect(await store.pollNow()).toEqual({ ran: false, retryAt: 9000, retryInMs: 4000 });
+  });
+});
+
+describe("grouped by what needs you (Task 12)", () => {
+  it("items without group/attention still sort and count", () => {
+    const old = parseReviewList([
+      { ...item, queued: 1, waitReason: "paused" },
+      { ...item, pr: { ...pr, number: 2, role: "review-requested" }, queued: 0 },
+    ]);
+    expect(needsYouCount(old)).toBe(2);
+    expect(groupReviewItems(old).map((g) => g.group)).toEqual(["needs-review", "waiting"]);
+  });
+
+  it("an unknown role is dropped, a known new field is kept", () => {
+    expect(parseReviewList([{ ...item, pr: { ...pr, role: "future" } }])).toEqual([]);
+    expect(parseReviewList([{ ...item, group: "approved", attention: null }])[0]).toMatchObject({
+      group: "approved",
+      attention: null,
+    });
+    expect(parseReviewList([{ ...item, pr: { ...pr, role: "reviewed" } }])[0]?.pr.role).toBe(
+      "reviewed",
+    );
+  });
+
+  it("an unknown group or attention value falls back to the local rules", () => {
+    const [row] = parseReviewList([{ ...item, group: "nope", attention: "nope" }]);
+    expect(row && itemGroup(row)).toBe("waiting");
+    expect(row && itemAttention(row)).toBeNull();
+  });
+
+  it("falls back to the review decision for an old laptop", () => {
+    const rows = parseReviewList([
+      { ...item, pr: { ...pr, number: 3, reviewDecision: "APPROVED" } },
+      { ...item, pr: { ...pr, number: 4, reviewDecision: "CHANGES_REQUESTED" } },
+      { ...item, pr: { ...pr, number: 5, isDraft: true, reviewDecision: "APPROVED" } },
+      { ...item, pr: { ...pr, number: 6, role: "reviewed" } },
+    ]);
+    expect(rows.map(itemGroup)).toEqual(["approved", "changes-requested", "drafts", "reviewed"]);
+    expect(rows.map(itemAttention)).toEqual([null, "changes-requested", null, null]);
+  });
+
+  it("orders like the laptop: stuck first, stalest request first, drafts last", () => {
+    const rows = parseReviewList([
+      { ...item, pr: { ...pr, number: 1, isDraft: true }, queued: 0, lastActivity: 900 },
+      { ...item, pr: { ...pr, number: 2, role: "review-requested" }, queued: 0, lastActivity: 500 },
+      { ...item, pr: { ...pr, number: 3, role: "review-requested" }, queued: 0, lastActivity: 100 },
+      { ...item, pr: { ...pr, number: 4 }, queued: 0, lastActivity: 50 },
+      { ...item, pr: { ...pr, number: 5 }, queued: 0, lastActivity: 70 },
+    ]);
+    expect(groupReviewItems(rows).map((g) => [g.group, g.items.map((i) => i.pr.number)])).toEqual([
+      ["needs-review", [3, 2]],
+      ["waiting", [5, 4]],
+      ["drafts", [1]],
+    ]);
+  });
+
+  it("a paused wait with queued comments is a stuck card on the phone too", () => {
+    const [row] = parseReviewList([{ ...item, waitReason: "paused", queued: 2 }]);
+    expect(row && reviewCardModel(row).tone).toBe("danger");
   });
 });

@@ -13,6 +13,9 @@ describe("gh PR search", () => {
     expect(args.filter((a) => a === "-F")).toEqual([]);
     expect(args).toContain("mine=repo:mm/jarvis is:pr is:open author:mmAbdelhay");
     expect(args).toContain("requested=repo:mm/jarvis is:pr is:open review-requested:mmAbdelhay");
+    expect(args).toContain(
+      "reviewed=repo:mm/jarvis is:pr is:open reviewed-by:mmAbdelhay -author:mmAbdelhay",
+    );
     expect(args).toContain(`query=${PR_SEARCH_QUERY}`);
   });
 
@@ -20,6 +23,11 @@ describe("gh PR search", () => {
     expect(PR_SEARCH_FIRST).toBe(100);
     expect(PR_SEARCH_QUERY).toMatch(/mine: search\(query: \$mine, type: ISSUE, first: 100\)/);
     expect(PR_SEARCH_QUERY).toMatch(/requested: search\(query: \$requested/);
+    expect(PR_SEARCH_QUERY).toMatch(/reviewed: search\(query: \$reviewed/);
+    expect(PR_SEARCH_QUERY).toContain("reviewDecision");
+    expect(PR_SEARCH_QUERY).toContain(
+      "latestReviews(first: 20) { nodes { author { login } state submittedAt } }",
+    );
     expect(PR_SEARCH_QUERY).toContain("rateLimit { cost remaining limit resetAt }");
   });
 
@@ -34,6 +42,7 @@ describe("gh PR search", () => {
     expect(r.prs.map((p) => [p.number, p.role])).toEqual([
       [18, "mine"],
       [21, "review-requested"],
+      [30, "reviewed"],
     ]);
     expect(r.prs[1]).toMatchObject({
       repo: "mm/jarvis",
@@ -46,11 +55,38 @@ describe("gh PR search", () => {
     expect(r.resetAt).toBe(Date.parse("2026-12-23T10:00:00Z"));
   });
 
+  it("reviewed-by PRs arrive with role reviewed and my latest review", () => {
+    const r = parsePrSearch(fixture(), "mm/jarvis", "mmAbdelhay");
+    expect(r.prs.find((p) => p.number === 30)).toMatchObject({
+      role: "reviewed",
+      reviewDecision: "APPROVED",
+      myReview: { state: "APPROVED", at: Date.parse("2026-12-21T10:00:00Z") },
+    });
+  });
+
+  it("carries the review decision, and my review only when I left one", () => {
+    const r = parsePrSearch(fixture(), "mm/jarvis", "mmaBdelhay");
+    const mine = r.prs.find((p) => p.number === 18);
+    expect(mine?.reviewDecision).toBe("CHANGES_REQUESTED");
+    expect(mine?.myReview).toBeUndefined();
+    expect(r.prs.find((p) => p.number === 21)).toMatchObject({
+      role: "review-requested",
+      reviewDecision: "REVIEW_REQUIRED",
+      myReview: { state: "COMMENTED" },
+    });
+  });
+
   it("is truncated when a role has more than one page", () => {
     const answer = JSON.parse(fixture()) as {
       data: { requested: { issueCount: number } };
     };
     answer.data.requested.issueCount = 101;
+    expect(parsePrSearch(JSON.stringify(answer), "mm/jarvis", "me").truncated).toBe(true);
+  });
+
+  it("is truncated when the reviewed role has more than one page", () => {
+    const answer = JSON.parse(fixture()) as { data: { reviewed: { issueCount: number } } };
+    answer.data.reviewed.issueCount = 101;
     expect(parsePrSearch(JSON.stringify(answer), "mm/jarvis", "me").truncated).toBe(true);
   });
 

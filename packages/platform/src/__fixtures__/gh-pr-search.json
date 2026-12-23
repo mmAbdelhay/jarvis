@@ -9,7 +9,21 @@
           "headRefName": "feat/reviews",
           "url": "https://github.com/mm/jarvis/pull/18",
           "isDraft": false,
-          "author": { "login": "mmAbdelhay" }
+          "author": {
+            "login": "mmAbdelhay"
+          },
+          "reviewDecision": "CHANGES_REQUESTED",
+          "latestReviews": {
+            "nodes": [
+              {
+                "author": {
+                  "login": "gaber"
+                },
+                "state": "CHANGES_REQUESTED",
+                "submittedAt": "2026-12-22T09:00:00Z"
+              }
+            ]
+          }
         },
         {}
       ]
@@ -23,7 +37,21 @@
           "headRefName": "fix/poller",
           "url": "https://github.com/mm/jarvis/pull/21",
           "isDraft": true,
-          "author": { "login": "gaber" }
+          "author": {
+            "login": "gaber"
+          },
+          "reviewDecision": "REVIEW_REQUIRED",
+          "latestReviews": {
+            "nodes": [
+              {
+                "author": {
+                  "login": "mmAbdelhay"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-12-20T09:00:00Z"
+              }
+            ]
+          }
         },
         {
           "number": 18,
@@ -31,10 +59,74 @@
           "headRefName": "feat/reviews",
           "url": "https://github.com/mm/jarvis/pull/18",
           "isDraft": false,
-          "author": { "login": "mmAbdelhay" }
+          "author": {
+            "login": "mmAbdelhay"
+          }
         }
       ]
     },
-    "rateLimit": { "cost": 1, "remaining": 4900, "limit": 5000, "resetAt": "2026-12-23T10:00:00Z" }
+    "rateLimit": {
+      "cost": 1,
+      "remaining": 4900,
+      "limit": 5000,
+      "resetAt": "2026-12-23T10:00:00Z"
+    },
+    "reviewed": {
+      "issueCount": 3,
+      "nodes": [
+        {
+          "number": 30,
+          "title": "Tidy the store",
+          "headRefName": "chore/store",
+          "url": "https://github.com/mm/jarvis/pull/30",
+          "isDraft": false,
+          "author": {
+            "login": "gaber"
+          },
+          "reviewDecision": "APPROVED",
+          "latestReviews": {
+            "nodes": [
+              {
+                "author": {
+                  "login": "zed"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-12-22T08:00:00Z"
+              },
+              {
+                "author": {
+                  "login": "mmAbdelhay"
+                },
+                "state": "APPROVED",
+                "submittedAt": "2026-12-21T10:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "number": 21,
+          "title": "Fix the poller",
+          "headRefName": "fix/poller",
+          "url": "https://github.com/mm/jarvis/pull/21",
+          "isDraft": true,
+          "author": {
+            "login": "gaber"
+          },
+          "reviewDecision": "REVIEW_REQUIRED",
+          "latestReviews": {
+            "nodes": [
+              {
+                "author": {
+                  "login": "mmAbdelhay"
+                },
+                "state": "COMMENTED",
+                "submittedAt": "2026-12-20T09:00:00Z"
+              }
+            ]
+          }
+        },
+        null
+      ]
+    }
   }
 }
