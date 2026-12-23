@@ -17,6 +17,8 @@ Todos is in the top bar. It has three columns:
 - **The centre**: the title, a search box, a quick-add box and the points.
 - **The detail panel** on the right: select a point to see and edit it. Drag its edge to resize it (left and right arrow keys work when the edge has focus), or press the widen button to make it wider.
 
+The **Aa** button at the top sets the page's size (90, 100, 110, 125 or 150%). ⌘+, ⌘− and ⌘0 (Ctrl+Shift with =, - or 0 on Windows and Linux) do the same while the page is open. Only Todos changes size, and Jarvis remembers it on this computer.
+
 ### Lists
 
 There are two kinds of list:

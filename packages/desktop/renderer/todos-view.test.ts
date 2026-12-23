@@ -2163,3 +2163,67 @@ describe("shared points", () => {
     expect($("todos-source-row").hidden).toBe(true);
   });
 });
+
+describe("the page's size", () => {
+  const scale = () => document.documentElement.style.getPropertyValue("--todos-scale");
+  const steps = () => [...document.querySelectorAll<HTMLElement>("#todos-zoom .chat-zoom-step")];
+  // The chord of whichever platform the harness reports; the other one matches nothing.
+  const press = (keys: KeyboardEventInit) => {
+    for (const side of [{ metaKey: true }, { ctrlKey: true, shiftKey: true }]) {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { ...keys, ...side, bubbles: true, cancelable: true }),
+      );
+    }
+  };
+
+  beforeEach(() => {
+    localStorage.removeItem("jarvis.todosZoom");
+    $("view-todos").hidden = false;
+  });
+
+  it("is picked from the Aa menu and remembered", async () => {
+    await start(snapshot([]));
+    expect(scale()).toBe("1");
+    $("todos-zoom").querySelector<HTMLElement>(".chat-zoom-btn")?.click();
+    expect(steps().map((step) => step.textContent)).toEqual([
+      "90%",
+      "100%",
+      "110%",
+      "125%",
+      "150%",
+    ]);
+    steps()[3]?.click();
+    expect(scale()).toBe("1.25");
+    expect(localStorage.getItem("jarvis.todosZoom")).toBe("125");
+    await start(snapshot([]));
+    expect(scale()).toBe("1.25");
+  });
+
+  it("follows the zoom keys, only while the page is shown", async () => {
+    await start(snapshot([]));
+    press({ key: "+" });
+    expect(scale()).toBe("1.1");
+    press({ code: "Digit0" });
+    expect(scale()).toBe("1");
+    $("view-todos").hidden = true;
+    press({ key: "+" });
+    expect(scale()).toBe("1");
+  });
+
+  it("starts at 100% from a stored value it does not offer", async () => {
+    localStorage.setItem("jarvis.todosZoom", "9000");
+    await start(snapshot([]));
+    expect(scale()).toBe("1");
+  });
+
+  it("closes its menu on Escape and hands the keys back to the button", async () => {
+    await start(snapshot([]));
+    const button = $("todos-zoom").querySelector(".chat-zoom-btn") as HTMLElement;
+    button.click();
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    expect(($("todos-zoom").querySelector(".chat-zoom") as HTMLElement).hidden).toBe(true);
+    expect(document.activeElement).toBe(button);
+  });
+});
