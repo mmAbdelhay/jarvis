@@ -47,7 +47,7 @@ type Field = {
   file: HTMLInputElement;
 };
 
-function makeField(prefix: string, secret: boolean): Field {
+function makeField(prefix: string, secret: boolean, onReadFailed: () => void): Field {
   const label = make("label", { className: "settings-note" });
   label.htmlFor = `firebase-${prefix}`;
   const text = make("textarea", { id: `firebase-${prefix}`, className: "mono" });
@@ -65,12 +65,9 @@ function makeField(prefix: string, secret: boolean): Field {
   file.addEventListener("change", () => {
     const picked = file.files?.[0];
     if (picked === undefined) return;
-    void picked.text().then(
-      (content) => {
-        text.value = content;
-      },
-      () => undefined,
-    );
+    void picked.text().then((content) => {
+      text.value = content;
+    }, onReadFailed);
     file.value = "";
   });
   return { label, text, choose, file };
@@ -99,8 +96,13 @@ export function mountFirebaseSettings(
   });
   stepItems[0]?.append(" ", consoleLink);
 
-  const config = makeField("appconfig", false);
-  const key = makeField("key", true);
+  function readFailed(): void {
+    message = MESSAGES.firebaseText("fileReadFailed", language());
+    render();
+  }
+
+  const config = makeField("appconfig", false, readFailed);
+  const key = makeField("key", true, readFailed);
   const save = make("button", { id: "firebase-save", className: "settings-add" });
   const test = make("button", { id: "firebase-test", className: "settings-add" });
   const remove = make("button", { id: "firebase-remove", className: "settings-add" });

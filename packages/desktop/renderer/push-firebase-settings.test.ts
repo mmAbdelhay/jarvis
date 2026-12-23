@@ -177,6 +177,22 @@ describe("mountFirebaseSettings", () => {
     expect(q<HTMLTextAreaElement>(root, "#firebase-key").value).toBe(SENTINEL_KEY_JSON);
   });
 
+  it("a file that cannot be read shows the message and sends nothing", async () => {
+    const view = mountFirebaseSettings(root, api, () => "en");
+    await view.refresh();
+    for (const id of ["#firebase-key-file", "#firebase-appconfig-file"]) {
+      const input = q<HTMLInputElement>(root, id);
+      const file = { text: async () => Promise.reject(new Error("denied")) } as unknown as File;
+      Object.defineProperty(input, "files", { value: [file], configurable: true });
+      q(root, "#firebase-message").textContent = "";
+      input.dispatchEvent(new Event("change"));
+      await flush();
+      expect(q(root, "#firebase-message").textContent).toBe("Could not read that file.");
+    }
+    expect(q<HTMLTextAreaElement>(root, "#firebase-key").value).toBe("");
+    expect(api.firebaseSave).not.toHaveBeenCalled();
+  });
+
   it("renders the steps, the limits line and the key field attributes", async () => {
     const view = mountFirebaseSettings(root, api, () => "en");
     await view.refresh();
