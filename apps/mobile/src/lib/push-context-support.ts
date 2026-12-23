@@ -14,7 +14,7 @@ import { type PushData, parsePushData } from "@jarvis/wire";
 import type { MachineId } from "./machine-index";
 import type { MachineSessions } from "./machine-sessions";
 import { planLocalTap } from "./local-tap";
-import { planNavigation } from "./notification-tap";
+import { NOTIFICATION_LOCKED_WAIT_MS, planNavigation } from "./notification-tap";
 import type { NotificationResponse } from "./notifications";
 import type { PushPrefs, PushRegistrationDeps } from "./push-registration";
 import type { ClientState, RpcClient } from "./rpc-client";
@@ -231,31 +231,60 @@ export function createPrefsFacade(
 }
 
 /** Rule 2: waits for the shared client to report "open", subscribing
- * `onState` rather than polling — gives up (answers `false`) after
- * `waitMs` so a tap that arrives while the phone can't reach the laptop
- * never hangs forever. Answers `true` immediately if the socket is
- * already open. The only real caller (push-context.tsx) passes
- * `NOTIFICATION_NAV_WAIT_MS`. */
+ * `onState` rather than polling. Time in any non-open state but "locked" counts
+ * toward `waitMs`; time in "locked" (the unlock screen, which waits on a person)
+ * counts toward `lockedWaitMs` instead, so an unlock that takes a while does not
+ * drop the tap. Either budget running out answers `false`, so a tap that arrives
+ * while the phone can't reach the laptop never hangs forever. Answers `true`
+ * immediately if the socket is already open. */
 export function waitForOpen(
   client: Pick<RpcClient, "state" | "onState">,
   waitMs: number,
+  lockedWaitMs: number = NOTIFICATION_LOCKED_WAIT_MS,
 ): Promise<boolean> {
   if (client.state() === "open") return Promise.resolve(true);
   return new Promise<boolean>((resolve) => {
     let settled = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const unsubscribe = client.onState((state: ClientState) => {
-      if (settled || state !== "open") return;
-      settled = true;
-      unsubscribe();
-      clearTimeout(timer);
-      resolve(true);
-    });
-    timer = setTimeout(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
+    let locked = client.state() === "locked";
+    let since = Date.now();
+    let normalLeft = waitMs;
+    let lockedLeft = lockedWaitMs;
+
+    const settle = (value: boolean): void => {
       if (settled) return;
       settled = true;
-      unsubscribe();
-      resolve(false);
-    }, waitMs);
+      clearTimeout(timer);
+      unsubscribe?.();
+      resolve(value);
+    };
+    // Charges the time spent in the state just left to its own budget.
+    const charge = (): void => {
+      const now = Date.now();
+      const elapsed = now - since;
+      since = now;
+      if (locked) lockedLeft -= elapsed;
+      else normalLeft -= elapsed;
+    };
+    const arm = (): void => {
+      clearTimeout(timer);
+      const left = locked ? lockedLeft : normalLeft;
+      timer = setTimeout(() => settle(false), Math.max(0, left));
+    };
+
+    unsubscribe = client.onState((state: ClientState) => {
+      if (settled) return;
+      if (state === "open") {
+        settle(true);
+        return;
+      }
+      charge();
+      locked = state === "locked";
+      arm();
+    });
+    // `onState` may have settled synchronously, before `unsubscribe` was assigned.
+    if (settled) unsubscribe();
+    else arm();
   });
 }

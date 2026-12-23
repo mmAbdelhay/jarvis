@@ -320,6 +320,126 @@ describe("waitForOpen", () => {
   });
 });
 
+describe("waitForOpen across the unlock screen", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const LOCKED_MS = 300_000;
+
+  function stateClient(initial: ClientState) {
+    let state = initial;
+    const handlers = new Set<StateHandler>();
+    const unsubscribed = vi.fn();
+    const client: Pick<RpcClient, "state" | "onState"> = {
+      state: () => state,
+      onState: (handler: StateHandler) => {
+        handlers.add(handler);
+        return () => {
+          unsubscribed();
+          handlers.delete(handler);
+        };
+      },
+    };
+    return {
+      client,
+      unsubscribed,
+      listeners: () => handlers.size,
+      set(next: ClientState) {
+        state = next;
+        for (const handler of [...handlers]) handler(next, {});
+      },
+    };
+  }
+
+  function track(promise: Promise<boolean>) {
+    const box: { value?: boolean } = {};
+    void promise.then((v) => {
+      box.value = v;
+    });
+    return box;
+  }
+
+  it("locked for 60 s, then open -> true", async () => {
+    const fake = stateClient("locked");
+    const box = track(waitForOpen(fake.client, 15_000, LOCKED_MS));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(box.value).toBeUndefined();
+    fake.set("open");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(box.value).toBe(true);
+  });
+
+  it("locked for 299 s then open -> true; locked for 300 s -> false", async () => {
+    const a = stateClient("locked");
+    const boxA = track(waitForOpen(a.client, 15_000, LOCKED_MS));
+    await vi.advanceTimersByTimeAsync(299_000);
+    a.set("open");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(boxA.value).toBe(true);
+
+    const b = stateClient("locked");
+    const boxB = track(waitForOpen(b.client, 15_000, LOCKED_MS));
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(boxB.value).toBe(false);
+  });
+
+  it("connecting 10 s, locked 60 s, connecting 6 s (16 s not locked) -> false", async () => {
+    const fake = stateClient("connecting");
+    const box = track(waitForOpen(fake.client, 15_000, LOCKED_MS));
+    await vi.advanceTimersByTimeAsync(10_000);
+    fake.set("locked");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(box.value).toBeUndefined();
+    fake.set("connecting");
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(box.value).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(box.value).toBe(false);
+  });
+
+  it("connecting 10 s, locked 60 s, then open -> true", async () => {
+    const fake = stateClient("connecting");
+    const box = track(waitForOpen(fake.client, 15_000, LOCKED_MS));
+    await vi.advanceTimersByTimeAsync(10_000);
+    fake.set("locked");
+    await vi.advanceTimersByTimeAsync(60_000);
+    fake.set("open");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(box.value).toBe(true);
+  });
+
+  it("never opens and is never locked -> false at 15 s", async () => {
+    const fake = stateClient("connecting");
+    const box = track(waitForOpen(fake.client, 15_000, LOCKED_MS));
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(box.value).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(box.value).toBe(false);
+  });
+
+  it("after settling, no listener remains and no timer is left", async () => {
+    const opened = stateClient("locked");
+    waitForOpen(opened.client, 15_000, LOCKED_MS);
+    opened.set("open");
+    expect(opened.unsubscribed).toHaveBeenCalledTimes(1);
+    expect(opened.listeners()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+
+    const timedOut = stateClient("connecting");
+    const box = track(waitForOpen(timedOut.client, 15_000, LOCKED_MS));
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(box.value).toBe(false);
+    expect(timedOut.unsubscribed).toHaveBeenCalledTimes(1);
+    expect(timedOut.listeners()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
 // --- recordHandledId --------------------------------------------------------
 
 describe("recordHandledId", () => {
