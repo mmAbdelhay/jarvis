@@ -214,7 +214,7 @@ class JarvisConnectedModule : Module() {
     const val ACTION_DECLINE = "decline"
     const val EXTRA_CALL = "call"
     const val EXTRA_ACTION = "action"
-    private const val RING_TIMEOUT_MS = 45_000L
+    const val RING_TIMEOUT_MS = 45_000L
 
     @Volatile private var emitter: ((String, Map<String, Any?>) -> Unit)? = null
     @Volatile private var pendingAction: Pair<String, String>? = null
@@ -263,6 +263,7 @@ class JarvisConnectedModule : Module() {
     fun cancelCallNotification(context: Context, call: String) {
       val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
       manager.cancel(call, notificationId(call))
+      IncomingCallActivity.finishFor(call)
     }
 
     fun launchIntent(context: Context): Intent =
@@ -301,6 +302,18 @@ class JarvisConnectedModule : Module() {
         context, code,
         launchIntent(context).setAction(ACTION_OPEN).putExtra(EXTRA_CALL, id), flags,
       )
+      // The lock-screen ring: its own bare screen, not the app.
+      val fullScreen = PendingIntent.getActivity(
+        context, code + 3,
+        Intent(context, IncomingCallActivity::class.java)
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
+          .putExtra(EXTRA_CALL, id)
+          .putExtra(IncomingCallActivity.EXTRA_TITLE, title)
+          .putExtra(IncomingCallActivity.EXTRA_BODY, body)
+          .putExtra(IncomingCallActivity.EXTRA_ACCEPT, acceptLabel)
+          .putExtra(IncomingCallActivity.EXTRA_DECLINE, declineLabel),
+        flags,
+      )
       val accept = PendingIntent.getActivity(
         context, code + 1,
         launchIntent(context).setAction(ACTION_ACCEPT).putExtra(EXTRA_CALL, id), flags,
@@ -321,7 +334,7 @@ class JarvisConnectedModule : Module() {
         .setAutoCancel(false)
         .setTimeoutAfter(RING_TIMEOUT_MS)
         .setContentIntent(open)
-        .setFullScreenIntent(open, true)
+        .setFullScreenIntent(fullScreen, true)
         .setVisibility(Notification.VISIBILITY_PUBLIC)
       if (Build.VERSION.SDK_INT >= 31) {
         val caller = Person.Builder().setName(title).setImportant(true).build()
