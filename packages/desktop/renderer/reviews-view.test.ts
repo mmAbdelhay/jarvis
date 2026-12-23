@@ -833,7 +833,7 @@ describe("Reviews page — thread", () => {
     expect(thread.textContent).toContain("coverage 91%");
     // The long one expands and stays expanded across a re-render.
     more()[0]?.click();
-    expect(thread.querySelectorAll(".reviews-comment:nth-child(2) .reviews-body br")).toHaveLength(
+    expect(thread.querySelectorAll(".reviews-node:nth-of-type(2) .reviews-body br")).toHaveLength(
       39,
     );
     const hide = [...thread.querySelectorAll<HTMLButtonElement>("button")].find(
@@ -1878,7 +1878,11 @@ describe("Reviews page — quick actions", () => {
     find(MESSAGES.reviewsResolve("en"))?.click();
     await flush();
     expect(api.reviewsResolveThread).toHaveBeenCalledWith(KEY, "PRRT_1", true);
+    // A resolved thread sits behind "Show resolved", dimmed once it is shown.
+    expect(find(MESSAGES.reviewsUnresolve("en"))).toBeUndefined();
+    find(MESSAGES.reviewsShowResolved(1, "en"))?.click();
     expect(find(MESSAGES.reviewsUnresolve("en"))).toBeDefined();
+    expect(document.querySelector(".reviews-node--resolved")).not.toBeNull();
   });
 
   it("Check out confirms with the project and branch, then opens the pane; no project says so", async () => {
@@ -1995,5 +1999,92 @@ describe("Reviews page — PR thread link", () => {
     expect(MESSAGES.reviewsPrThread("none", "en", "merged")).toBe("PR thread · done");
     expect(MESSAGES.reviewsPrThread("none", "en", "closed")).toBe("PR thread · done");
     expect(MESSAGES.reviewsPrThread("none", "ar", "waiting-review")).toBe("سلسلة PR");
+  });
+});
+
+describe("Reviews page — the thread header and the file grouping", () => {
+  const withThread = (
+    pr: PullRequest,
+    comments: QueuedComment[],
+    threads?: ReviewThread["threads"],
+  ) =>
+    fakeApi({
+      list: [item({ pr })],
+      thread: {
+        pr,
+        link: LINKED,
+        waitReason: null,
+        pending: [],
+        comments,
+        ...(threads ? { threads } : {}),
+      },
+    });
+
+  const find = (label: string): HTMLButtonElement | undefined =>
+    [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === label,
+    );
+
+  it("the header shows author, base ← head and last pushed", async () => {
+    const pr = {
+      ...PR,
+      author: "alice",
+      baseRef: "master",
+      headRef: "feat/x",
+      lastCommitAt: Date.now() - 2 * 3_600_000,
+      labels: ["bug"],
+    };
+    const { view } = await start(withThread(pr, []));
+    await view.open(KEY);
+    const head = document.querySelector(".reviews-thread-head")?.textContent ?? "";
+    expect(head).toContain(MESSAGES.reviewsAuthorLine("alice", "en"));
+    expect(head).toContain(MESSAGES.reviewsBaseHead("master", "feat/x", "en"));
+    expect(head).toContain(MESSAGES.reviewsLastPushed("2h ago", "en"));
+    expect(head).toContain("bug");
+  });
+
+  it("the description is collapsed until asked for, then rendered as text", async () => {
+    const pr = { ...PR, body: "Why: **because**\n<img src=x>", assignees: ["gaber"] };
+    const { view } = await start(withThread(pr, []));
+    await view.open(KEY);
+    expect(document.querySelector(".reviews-desc")).toBeNull();
+    expect(document.querySelector(".reviews-thread-head")?.textContent).toContain("@gaber");
+    find(MESSAGES.reviewsDescription("en"))?.click();
+    expect(document.querySelector(".reviews-desc strong")?.textContent).toBe("because");
+    expect(document.querySelector(".reviews-desc img")).toBeNull();
+  });
+
+  it("groups inline threads by file, nests replies, and chips an outdated thread", async () => {
+    const at = Date.UTC(2026, 9, 18, 14, 5);
+    const inline = (id: string, path: string, over: Partial<ReviewComment> = {}) =>
+      queued("history", {
+        id,
+        kind: "review-inline",
+        path,
+        line: 3,
+        createdAt: at + Number(id),
+        ...over,
+      });
+    const { view } = await start(
+      withThread(
+        PR,
+        [
+          queued("history", { id: "1", createdAt: at }),
+          inline("20", "b.ts"),
+          inline("21", "b.ts", { inReplyTo: "20" }),
+          inline("10", "a.ts"),
+        ],
+        [{ id: "T20", resolved: false, outdated: true, path: "b.ts", rootCommentId: "20" }],
+      ),
+    );
+    await view.open(KEY);
+    const titles = [...document.querySelectorAll(".reviews-section-title")].map(
+      (n) => n.textContent,
+    );
+    expect(titles).toEqual([MESSAGES.reviewsConversation("en"), "a.ts", "b.ts"]);
+    expect(
+      document.querySelectorAll(".reviews-node")[2]?.querySelectorAll(".reviews-comment"),
+    ).toHaveLength(2);
+    expect(document.body.textContent).toContain(MESSAGES.reviewsOutdated("en"));
   });
 });

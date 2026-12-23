@@ -15,7 +15,7 @@ import {
   applyTabPrBadge,
   createLinkChip,
   createReviewsDock,
-  linkedItemFor,
+  linkedItemsFor,
   type LinkChip,
   type ReviewsDock,
 } from "./reviews-dock.js";
@@ -493,16 +493,16 @@ function scheduleReviewsRefresh(delay = REVIEWS_REFRESH_DEBOUNCE_MS): void {
 /** Draws `reviewItems` into one tab: the dock's PR, the toggle's queued
  *  count, a link chip in each linked pane's chip row, the tab's badge. */
 function applyReviews(tabId: string, pane: Pane): void {
-  const item = linkedItemFor(reviewItems, tabId);
-  void pane.reviewsDock.setItem(item);
+  const linkedItems = linkedItemsFor(reviewItems, tabId);
+  void pane.reviewsDock.setItems(linkedItems);
 
   const count = pane.reviewsToggle.querySelector<HTMLElement>(".reviews-toggle__count");
   if (count !== null) {
-    const queued = item?.queued ?? 0;
+    const queued = linkedItems.reduce((sum, linked) => sum + linked.queued, 0);
     count.textContent = queued > 0 ? String(queued) : "";
     count.hidden = queued === 0;
   }
-  pane.reviewsToggle.classList.toggle("reviews-toggle--linked", item !== undefined);
+  pane.reviewsToggle.classList.toggle("reviews-toggle--linked", linkedItems.length > 0);
 
   const live = new Set<string>();
   for (const leaf of pane.tree.panes()) {
@@ -530,7 +530,7 @@ function applyReviews(tabId: string, pane: Pane): void {
     pane.linkChips.delete(paneKey);
   }
 
-  applyTabPrBadge(tabId, item?.pr.number);
+  applyTabPrBadge(tabId, linkedItems[0]?.pr.number);
 }
 
 /**
@@ -1101,7 +1101,7 @@ export function renderWorkspaceTerminals(
   // all — re-applied after the strip's own render has run.
   queueMicrotask(() => {
     for (const tabId of panes.keys()) {
-      applyTabPrBadge(tabId, linkedItemFor(reviewItems, tabId)?.pr.number);
+      applyTabPrBadge(tabId, linkedItemsFor(reviewItems, tabId)[0]?.pr.number);
     }
   });
 

@@ -13,7 +13,7 @@ export const PR_SEARCH_FIRST = 100;
 
 /** The fields read for each PR. Later tasks append to it. */
 export const PR_FIELDS =
-  "number title headRefName url isDraft author { login } reviewDecision latestReviews(first: 20) { nodes { author { login } state submittedAt } } mergeable additions deletions changedFiles createdAt updatedAt commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }";
+  "number title headRefName url isDraft author { login } reviewDecision latestReviews(first: 20) { nodes { author { login } state submittedAt } } mergeable additions deletions changedFiles createdAt updatedAt baseRefName body labels(first: 10) { nodes { name } } assignees(first: 10) { nodes { login } } commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }";
 
 /** One `gh api graphql` call per repo: three searches (authored by me, review requested of me,
  *  reviewed by me) and the quota. The search strings are variables, never interpolated into the query text. */
@@ -84,8 +84,16 @@ type Node = {
   createdAt?: string;
   updatedAt?: string;
   commits?: {
-    nodes?: ({ commit?: { statusCheckRollup?: { state?: string } | null } | null } | null)[] | null;
+    nodes?:
+      | ({
+          commit?: { committedDate?: string; statusCheckRollup?: { state?: string } | null } | null;
+        } | null)[]
+      | null;
   } | null;
+  baseRefName?: string | null;
+  body?: string | null;
+  labels?: { nodes?: ({ name?: string } | null)[] | null } | null;
+  assignees?: { nodes?: ({ login?: string } | null)[] | null } | null;
 };
 type Search = { issueCount?: number; nodes?: (Node | null)[] | null };
 type Answer = {
@@ -134,6 +142,22 @@ const stamp = (v: unknown): number | undefined => {
   const at = typeof v === "string" ? Date.parse(v) : Number.NaN;
   return Number.isFinite(at) ? at : undefined;
 };
+
+/** The PR description is cut here when it is parsed. */
+export const PR_BODY_MAX = 4_000;
+
+/** Up to ten non-empty strings; undefined when there are none. */
+function namesOf(
+  nodes: readonly (Record<string, unknown> | null)[] | null | undefined,
+  key: string,
+) {
+  const out: string[] = [];
+  for (const entry of nodes ?? []) {
+    const value = entry?.[key];
+    if (typeof value === "string" && value !== "" && out.length < 10) out.push(value);
+  }
+  return out.length === 0 ? undefined : out;
+}
 
 /** The signed-in user's newest review among a PR's latest reviews. */
 function myReviewOf(node: Node, login: string): PullRequest["myReview"] {
@@ -189,6 +213,13 @@ export function parsePrSearch(stdout: string, repo: string, login: string): PrSe
       const changedFiles = count(node.changedFiles);
       const createdAt = stamp(node.createdAt);
       const updatedAt = stamp(node.updatedAt);
+      const lastCommitAt = stamp(node.commits?.nodes?.[0]?.commit?.committedDate);
+      const labels = namesOf(node.labels?.nodes, "name");
+      const assignees = namesOf(node.assignees?.nodes, "login");
+      const body =
+        typeof node.body === "string" && node.body !== ""
+          ? node.body.slice(0, PR_BODY_MAX)
+          : undefined;
       prs.push({
         repo,
         number: node.number,
@@ -209,6 +240,11 @@ export function parsePrSearch(stdout: string, repo: string, login: string): PrSe
         ...(changedFiles === undefined ? {} : { changedFiles }),
         ...(createdAt === undefined ? {} : { createdAt }),
         ...(updatedAt === undefined ? {} : { updatedAt }),
+        ...(node.baseRefName ? { baseRef: node.baseRefName } : {}),
+        ...(body === undefined ? {} : { body }),
+        ...(labels === undefined ? {} : { labels }),
+        ...(assignees === undefined ? {} : { assignees }),
+        ...(lastCommitAt === undefined ? {} : { lastCommitAt }),
       });
     }
   }

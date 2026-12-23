@@ -18,6 +18,7 @@ import {
   reviewRoute,
   reviewsFreshness,
   reviewThreadEntries,
+  reviewThreadSections,
   groupReviewItems,
   itemAttention,
   itemGroup,
@@ -279,6 +280,88 @@ describe("reviewThreadEntries", () => {
     expect(entries).toHaveLength(1);
     expect(entries[0]?.replied).toBe(true);
     expect(entries[0]?.replies.map((reply) => reply.comment.id)).toEqual(["c2"]);
+  });
+});
+
+describe("thread details and sections", () => {
+  const inline = (id: string, path: string, at: number, extra: object = {}) => ({
+    prKey: "owner/jarvis#18",
+    state: "history",
+    comment: { ...comment.comment, id, path, createdAt: at, ...extra },
+  });
+
+  it("keeps diff hunks (cut at 4000) and groups by file", () => {
+    const t = parseReviewThread({
+      pr,
+      link: { kind: "none" },
+      comments: [
+        {
+          ...comment,
+          comment: { ...comment.comment, diffHunk: "@@ -1 +1 @@\n-a\n+b" },
+          state: "history",
+        },
+        inline("c9", "x.ts", 900, { diffHunk: "y".repeat(5000) }),
+      ],
+    })!;
+    expect(t.comments[0]?.comment.diffHunk).toBe("@@ -1 +1 @@\n-a\n+b");
+    expect(t.comments[1]?.comment.diffHunk).toHaveLength(4000);
+    expect(reviewThreadSections(t).files.map((f) => f.path)).toEqual(["trigger.ts", "x.ts"]);
+  });
+
+  it("reads base, description, labels, assignees and last push, and drops junk", () => {
+    const t = parseReviewThread({
+      pr: {
+        ...pr,
+        baseRef: "master",
+        body: "b".repeat(5000),
+        labels: ["bug", 7, "ui"],
+        assignees: ["gaber"],
+        lastCommitAt: 1700000000000,
+      },
+      link: { kind: "none" },
+      comments: [],
+    })!;
+    expect(t.pr).toMatchObject({
+      baseRef: "master",
+      labels: ["bug", "ui"],
+      assignees: ["gaber"],
+      lastCommitAt: 1700000000000,
+    });
+    expect(t.pr.body).toHaveLength(4000);
+    const bare = parseReviewThread({
+      pr: { ...pr, labels: "x", lastCommitAt: -1 },
+      link: { kind: "none" },
+      comments: [],
+    })!;
+    expect(bare.pr).not.toHaveProperty("labels");
+    expect(bare.pr).not.toHaveProperty("lastCommitAt");
+  });
+
+  it("puts issue comments in the conversation, nests replies, and carries resolved/outdated", () => {
+    const t = parseReviewThread({
+      pr,
+      link: { kind: "none" },
+      comments: [
+        {
+          prKey: "owner/jarvis#18",
+          state: "history",
+          comment: { id: "i1", kind: "issue", author: "x", isBot: false, body: "hi", createdAt: 5 },
+        },
+        inline("c1", "b.ts", 20),
+        inline("c2", "b.ts", 30, { inReplyTo: "c1" }),
+        inline("c3", "a.ts", 10),
+      ],
+      threads: [{ id: "T1", resolved: true, outdated: false, rootCommentId: "c1" }],
+    })!;
+    const sections = reviewThreadSections(t);
+    expect(sections.conversation.map((e) => e.comment.id)).toEqual(["i1"]);
+    expect(sections.files.map((f) => f.path)).toEqual(["a.ts", "b.ts"]);
+    expect(sections.files[1]?.entries[0]).toMatchObject({
+      resolved: true,
+      threadId: "T1",
+      outdated: false,
+    });
+    expect(sections.files[1]?.entries[0]?.replies.map((r) => r.comment.id)).toEqual(["c2"]);
   });
 });
 

@@ -65,7 +65,19 @@ export type ReviewPr = {
   changedFiles?: number;
   createdAt?: number;
   updatedAt?: number;
+  /** The branch it merges into. */
+  baseRef?: string;
+  /** The description (at most 4_000 characters); only the thread has it, never the list. */
+  body?: string;
+  /** At most 10; only the thread has them. */
+  labels?: string[];
+  assignees?: string[];
+  /** When the head commit was made. */
+  lastCommitAt?: number;
 };
+
+/** The longest description or diff hunk the phone keeps. */
+export const REVIEW_TEXT_MAX = 4_000;
 
 /** The list sections, in the order shown; mirrors core's `ReviewGroup`. */
 export type ReviewGroup =
@@ -139,6 +151,8 @@ export type ReviewCommentData = {
   line?: number;
   createdAt: number;
   inReplyTo?: string;
+  /** The diff around an inline comment, at most 4_000 characters. */
+  diffHunk?: string;
 };
 
 export type ReviewCommentState = "queued" | "delivered" | "own" | "history";
@@ -252,6 +266,16 @@ export function cleanInvisible(text: string): string {
   );
 }
 
+/** Up to ten non-empty strings; anything else is dropped. */
+function names(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out = value
+    .filter((entry): entry is string => str(entry) && entry !== "")
+    .slice(0, 10)
+    .map(cleanInvisible);
+  return out.length === 0 ? undefined : out;
+}
+
 function parsePr(value: unknown): ReviewPr | undefined {
   const raw = record(value);
   if (raw === undefined) return undefined;
@@ -280,6 +304,14 @@ function parsePr(value: unknown): ReviewPr | undefined {
   const changedFiles = count(raw.changedFiles) ? raw.changedFiles : undefined;
   const createdAt = activity(raw.createdAt) ? raw.createdAt : undefined;
   const updatedAt = activity(raw.updatedAt) ? raw.updatedAt : undefined;
+  const baseRef = str(raw.baseRef) && raw.baseRef !== "" ? cleanInvisible(raw.baseRef) : undefined;
+  const body =
+    str(raw.body) && raw.body !== ""
+      ? cleanInvisible(raw.body).slice(0, REVIEW_TEXT_MAX)
+      : undefined;
+  const labels = names(raw.labels);
+  const assignees = names(raw.assignees);
+  const lastCommitAt = activity(raw.lastCommitAt) ? raw.lastCommitAt : undefined;
   return {
     repo,
     number,
@@ -297,6 +329,11 @@ function parsePr(value: unknown): ReviewPr | undefined {
     ...(changedFiles === undefined ? {} : { changedFiles }),
     ...(createdAt === undefined ? {} : { createdAt }),
     ...(updatedAt === undefined ? {} : { updatedAt }),
+    ...(baseRef === undefined ? {} : { baseRef }),
+    ...(body === undefined ? {} : { body }),
+    ...(labels === undefined ? {} : { labels }),
+    ...(assignees === undefined ? {} : { assignees }),
+    ...(lastCommitAt === undefined ? {} : { lastCommitAt }),
   };
 }
 
@@ -379,7 +416,7 @@ export function parseReviewList(value: unknown): ReviewListItem[] {
 function parseComment(value: unknown): ReviewCommentData | undefined {
   const raw = record(value);
   if (raw === undefined) return undefined;
-  const { id, kind, author, isBot, body, path, line, createdAt, inReplyTo } = raw;
+  const { id, kind, author, isBot, body, path, line, createdAt, inReplyTo, diffHunk } = raw;
   if (!str(id) || !str(author) || typeof isBot !== "boolean" || !str(body)) return undefined;
   if (kind !== "issue" && kind !== "review-inline" && kind !== "review-body") return undefined;
   if (!time(createdAt)) return undefined;
@@ -396,6 +433,9 @@ function parseComment(value: unknown): ReviewCommentData | undefined {
     ...(path === undefined ? {} : { path: cleanInvisible(path) }),
     ...(line === undefined ? {} : { line }),
     ...(inReplyTo === undefined ? {} : { inReplyTo }),
+    ...(str(diffHunk) && diffHunk !== ""
+      ? { diffHunk: cleanInvisible(diffHunk).slice(0, REVIEW_TEXT_MAX) }
+      : {}),
   };
 }
 
@@ -815,6 +855,45 @@ export function reviewThreadEntries(thread: ReviewThread): ReviewThreadEntry[] {
     if (item.state === "own") entry.replied = true;
   }
   return entries;
+}
+
+export type ReviewThreadSectionEntry = ReviewThreadEntry & {
+  /** GitHub's thread id, when the laptop read it. */
+  threadId?: string;
+  resolved: boolean;
+  outdated: boolean;
+};
+
+/** The thread for display: issue comments and review bodies as the conversation,
+ *  inline threads grouped by file (files by their first comment's time). */
+export function reviewThreadSections(thread: ReviewThread): {
+  conversation: ReviewThreadSectionEntry[];
+  files: { path: string; entries: ReviewThreadSectionEntry[] }[];
+} {
+  const conversation: ReviewThreadSectionEntry[] = [];
+  const byPath = new Map<string, ReviewThreadSectionEntry[]>();
+  for (const entry of reviewThreadEntries(thread)) {
+    const info = thread.threads?.find((t) => t.rootCommentId === entry.comment.id);
+    const withInfo: ReviewThreadSectionEntry = {
+      ...entry,
+      resolved: info?.resolved === true,
+      outdated: info === undefined ? entry.comment.line === undefined : info.outdated,
+      ...(info === undefined ? {} : { threadId: info.id }),
+    };
+    const { path } = entry.comment;
+    if (entry.comment.kind !== "review-inline" || path === undefined) {
+      conversation.push(withInfo);
+      continue;
+    }
+    const list = byPath.get(path) ?? [];
+    list.push(withInfo);
+    byPath.set(path, list);
+  }
+  const files = [...byPath].map(([path, entries]) => ({ path, entries }));
+  files.sort(
+    (a, b) => (a.entries[0]?.comment.createdAt ?? 0) - (b.entries[0]?.comment.createdAt ?? 0),
+  );
+  return { conversation, files };
 }
 
 // ---- panes and thread actions ---------------------------------------------

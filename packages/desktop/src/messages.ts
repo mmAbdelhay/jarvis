@@ -8752,6 +8752,25 @@ export const MESSAGES = {
     language === "ar" ? "لا توجد طلبات دمج مفتوحة." : "No open pull requests.",
   reviewsNoMatch: (language: "ar" | "en"): string =>
     language === "ar" ? "لا شيء يطابق هذه التصفية." : "Nothing matches this filter.",
+  reviewsConversation: (language: "ar" | "en"): string =>
+    language === "ar" ? "المحادثة" : "Conversation",
+  reviewsResolved: (language: "ar" | "en"): string => (language === "ar" ? "محلول" : "Resolved"),
+  reviewsOutdated: (language: "ar" | "en"): string => (language === "ar" ? "قديم" : "Outdated"),
+  reviewsShowResolved: (count: number, language: "ar" | "en"): string =>
+    language === "ar" ? `عرض المحلولة (${count})` : `Show resolved (${count})`,
+  reviewsAuthorLine: (author: string, language: "ar" | "en"): string =>
+    language === "ar" ? `بواسطة @${author}` : `by @${author}`,
+  reviewsBaseHead: (base: string, head: string, language: "ar" | "en"): string =>
+    language === "ar" ? `${head} إلى ${base}` : `${base} ← ${head}`,
+  reviewsLastPushed: (ago: string, language: "ar" | "en"): string =>
+    language === "ar" ? `آخر دفع ${ago}` : `last pushed ${ago}`,
+  reviewsDescription: (language: "ar" | "en"): string =>
+    language === "ar" ? "الوصف" : "Description",
+  reviewsLabels: (language: "ar" | "en"): string => (language === "ar" ? "الوسوم" : "Labels"),
+  reviewsAssignees: (language: "ar" | "en"): string =>
+    language === "ar" ? "المكلّفون" : "Assignees",
+  reviewsDockPickPr: (language: "ar" | "en"): string =>
+    language === "ar" ? "اختر طلب الدمج" : "Choose a pull request",
   reviewsPickPr: (language: "ar" | "en"): string =>
     language === "ar" ? "اختر طلب دمج لعرض تعليقاته." : "Pick a pull request to see its comments.",
   reviewsStateQueued: (count: number, language: "ar" | "en"): string =>
