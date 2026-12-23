@@ -328,6 +328,32 @@ nothing appears:
    install the current release again. Refused notifications are also logged as
    `notification not delivered: …`.
 
+## Phone push (Firebase) errors
+
+These appear under **Settings → Remote access → Phone push (Firebase)** after **Save** or **Send test notification**. See [Phone notifications](./phone-notifications.md).
+
+| Message | Fix |
+|---|---|
+| The file is too large. | You picked the wrong file. Use `google-services.json` and the service-account key, nothing else. |
+| The file is not valid JSON. | Download the file again; do not edit it. |
+| google-services.json has no Android app with package dev.jarvis.mobile. | In the Firebase project add an Android app with exactly that package, then download `google-services.json` again. |
+| google-services.json is missing a field or has an invalid one. | Download a fresh copy from Project settings. |
+| That file is not a service-account key. | Use Project settings → Service accounts → Generate new private key, not `google-services.json`. |
+| The key belongs to a different Firebase project than google-services.json. | Both files must come from the same project. |
+| The private key in the file is not usable. | Generate a new key and load it again. |
+| Could not save the setup on this laptop. | Check that the Jarvis data folder is writable and the disk is not full, then Save again. |
+| Firebase is not set up. | Save both files first. |
+| Google refused the key. Generate a new one. | The key was deleted or disabled. Generate a new private key and Save. |
+| No phone is registered yet. On the phone: Settings → Notifications on. | Turn notifications on in the phone app while it is connected to this laptop. |
+| Phone notifications are switched off above. | Turn on the phone notifications switch in Remote access, then test again. |
+
+**Ready, but nothing arrives.** Work through these in order:
+
+1. Allow unrestricted battery for Jarvis on the phone (Settings → Notifications → **Allow unrestricted battery**). On Samsung also use **Samsung: remove Jarvis from Sleeping apps**.
+2. The laptop must be awake and online; it sends the push.
+3. The phone notifications switch in Remote access must be on.
+4. A force-stopped app gets nothing until opened. After a phone restart, unlock it once.
+
 ## On Windows, `claude` is not recognised in a terminal
 
 The CLI is installed somewhere PATH does not name — usually
