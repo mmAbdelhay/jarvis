@@ -102,6 +102,7 @@ try {
         "  pr open <url> | pr request-changes|fixed|approve|merged | call-miss | file <MB> | image\n" +
         '  task share "<title>" [--assign you|gaber] [--owner gaber|you] [--subs n] | task status todo|doing|blocked|done\n' +
         "  task sub <n> done | task assign you|gaber|none | task owner you|gaber | task unshare | task flood <n>\n" +
+        '  fixroom join | fixroom file <n> | fixroom status <task> claimed|done|confirmed|open | fixroom block <task> "<reason>"\n' +
         "  edit-last <text> | react <emoji> | auto on|off\n  rpc <channel> [json]   (a raw call to the you daemon)",
     );
   } else if (cmd === "start") await start();

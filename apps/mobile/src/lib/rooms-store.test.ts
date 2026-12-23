@@ -12,9 +12,11 @@ import { createRpcClient } from "./rpc-client";
 import {
   createRoomsStore,
   displayName,
+  fixSelection,
   parsePeople,
   parseMessagesResult,
   parseRoomsUpdate,
+  parseTasksResult,
   POLL_MS,
   type Selected,
 } from "./rooms-store";
@@ -204,6 +206,32 @@ describe("rooms-store", () => {
     await flush();
     await fail(env.socket, "rooms:list", "rooms are off");
     expect(store.get()).toMatchObject({ unavailable: true, error: "rooms.err.list" });
+  });
+
+  it("reads a closed fix room's kept-copy note, and ignores a bad one", () => {
+    const base = { messages: [], people: [], stale: false, status: "ready" };
+    expect(parseMessagesResult({ ...base, asOf: 1700000000000 })).toMatchObject({
+      asOf: 1700000000000,
+    });
+    expect(parseMessagesResult({ ...base, notKept: true })).toMatchObject({ notKept: true });
+    // A round-0 copy has no time, but the room is still closed: keyed on the flag, not asOf.
+    expect(parseMessagesResult({ ...base, asOf: 0, closed: true })).toEqual({
+      ...base,
+      closed: true,
+    });
+    const plain = parseMessagesResult({ ...base, asOf: "soon", notKept: "yes" });
+    expect(plain).toEqual({ messages: [], people: [], stale: false, status: "ready" });
+  });
+
+  it("keeps a fix room's human mark on a task and drops anything else untrusted", () => {
+    const out = parseTasksResult({
+      tasks: [
+        { number: 1, status: "open", blocked: false, title: "ask", human: true },
+        { number: 2, status: "confirmed", blocked: false, title: "fixed", human: "yes" },
+      ],
+      people: [],
+    });
+    expect(out?.tasks.map((t) => t.human)).toEqual([true, undefined]);
   });
 
   it("select loads messages and tasks; the poll asks only for newer messages, a push for tasks", async () => {
@@ -431,5 +459,75 @@ describe("rooms parsing", () => {
       "You no longer have access to @gaber's rooms for this project",
     );
     expect(t("ar", "rooms.banner.notAllowed", { host: "gaber" })).toContain("\u2066@gaber\u2069");
+  });
+});
+
+describe("fix rooms", () => {
+  it("rooms-store reads a fix room by team", async () => {
+    const { store, socket } = await openLoaded();
+    const sel = fixSelection("j-0123456789ab", "Fix room");
+    expect(sel).toBeDefined();
+    store.select(sel);
+    await flush();
+    expect(reqs(socket, "rooms:messages")[0]?.a).toEqual([{ fix: "j-0123456789ab" }]);
+    expect(reqs(socket, "rooms:tasks")[0]?.a).toEqual([{ fix: "j-0123456789ab" }]);
+    await answer(socket, "rooms:messages", messages([{ seq: 1, from: "gaber-user", text: "hi" }]));
+    expect(store.get().messages.map((m) => m.text)).toEqual(["hi"]);
+    const done = store.post("looks good");
+    await flush();
+    expect(reqs(socket, "rooms:post")[0]?.a).toEqual([
+      { fix: "j-0123456789ab", text: "looks good" },
+    ]);
+    await answer(socket, "rooms:post", { seq: 2 });
+    await answer(
+      socket,
+      "rooms:messages",
+      messages([{ seq: 2, from: "me-user", text: "looks good" }]),
+      1,
+    );
+    expect(await done).toBe(true);
+  });
+
+  it("reads the room's own title, state and members, and refuses a malformed one", () => {
+    const base = { messages: [], people: [], stale: false, status: "ready" };
+    const fix = {
+      title: "Fix · you/fixroom-sim#9",
+      state: "open",
+      host: "you",
+      members: ["you", "sim-gaber"],
+      hosted: true,
+      total: 3,
+    };
+    expect(parseMessagesResult({ ...base, fix })).toMatchObject({ fix });
+    expect(parseMessagesResult({ ...base, fix: { ...fix, state: "weird" } })?.fix).toBeUndefined();
+    // One odd login or an empty host is skipped; the title and live state survive.
+    expect(
+      parseMessagesResult({ ...base, fix: { ...fix, members: ["a b", "ok"], host: "" } })?.fix,
+    ).toMatchObject({ title: fix.title, state: "open", host: "", members: ["ok"] });
+    expect(parseMessagesResult({ ...base, fix: "x" })?.fix).toBeUndefined();
+  });
+
+  it("keeps the fix room's meta in state and clears it when another room opens", async () => {
+    const { store, socket } = await openLoaded();
+    store.select(fixSelection("j-0123456789ab", "Fix room"));
+    await flush();
+    const fix = {
+      title: "Fix · you/r#9",
+      state: "closed",
+      host: "you",
+      members: ["you"],
+      hosted: true,
+      total: 1,
+    };
+    await answer(socket, "rooms:messages", { ...messages([]), fix });
+    expect(store.get().fix).toEqual(fix);
+    store.select(undefined);
+    expect(store.get().fix).toBeUndefined();
+  });
+
+  it("only a well-formed team names a fix room", () => {
+    expect(fixSelection(undefined, "x")).toBeUndefined();
+    expect(fixSelection("../etc", "x")).toBeUndefined();
+    expect(fixSelection("j-0123456789AB", "x")).toBeUndefined();
   });
 });

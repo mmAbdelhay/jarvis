@@ -4,6 +4,7 @@
 // People-tab tap names through route params.
 
 import type {
+  FixMeta,
   ProjectRooms,
   RoomMessage,
   RoomPerson,
@@ -35,12 +36,19 @@ export function senderLogin(
   return from;
 }
 
-export type TaskColumns = { doing: RoomTask[]; todo: RoomTask[]; done: RoomTask[] };
+export type TaskColumns = {
+  doing: RoomTask[];
+  todo: RoomTask[];
+  done: RoomTask[];
+  /** A fix room's decisions for a person: listed on their own, never counted as findings. */
+  human: RoomTask[];
+};
 
 export function taskColumns(tasks: readonly RoomTask[]): TaskColumns {
-  const cols: TaskColumns = { doing: [], todo: [], done: [] };
+  const cols: TaskColumns = { doing: [], todo: [], done: [], human: [] };
   for (const task of tasks) {
-    if (task.status === "claimed") cols.doing.push(task);
+    if (task.human === true) cols.human.push(task);
+    else if (task.status === "claimed") cols.doing.push(task);
     else if (task.status === "open") cols.todo.push(task);
     else cols.done.push(task);
   }
@@ -79,4 +87,48 @@ export function routeRoom(
   }
   const r = p.hosted?.rooms.find((x) => x.id === room);
   return r === undefined ? undefined : { projectKey: p.key, roomId: r.id, title: r.title };
+}
+
+/** The Tasks tab's count: findings only. A blocker/reason task (one a finding waits for) is a
+ *  human decision, listed on its own and never counted (the room's "n/m confirmed" agrees). */
+export function findingCount(tasks: readonly RoomTask[], fix?: FixMeta): number {
+  // A member's phone cannot tell which task is a blocker: it takes the room's own findings total.
+  if (fix !== undefined && !fix.hosted) return fix.total;
+  return tasks.filter((t) => t.human !== true).length;
+}
+
+/** A fix room's header title: the room's own name (as the desktop shows it), else the fallback. */
+export function fixHeadTitle(fix: Pick<FixMeta, "title"> | undefined, fallback: string): string {
+  return fix === undefined || fix.title === "" ? fallback : fix.title;
+}
+
+export type FixMemberRow = { login: string; host: boolean; agent: boolean; name?: string };
+
+/** A fix room's members as the desktop lists them: the host (marked) then the others, then the
+ *  resolved agents (flagged). Never a system author such as "board", and it does not move when
+ *  someone posts. Empty until the laptop has told us the room. */
+export function fixMemberRows(
+  fix: Pick<FixMeta, "host" | "members"> | undefined,
+  people: readonly RoomPerson[],
+): FixMemberRow[] {
+  if (fix === undefined) return [];
+  const rows: FixMemberRow[] =
+    fix.host === "" ? [] : [{ login: fix.host, host: true, agent: false }];
+  for (const login of fix.members) {
+    if (login !== fix.host) rows.push({ login, host: false, agent: false });
+  }
+  for (const p of people) {
+    if (p.kind === "agent") rows.push({ login: p.login, host: false, agent: true, name: p.name });
+  }
+  return rows;
+}
+
+/** Whether a fix room is closed: the laptop says so (live), the route said so, or the screen is
+ *  showing a kept copy. Closed means read-only: no composer, no green dot. */
+export function fixRoomClosed(
+  fix: Pick<FixMeta, "state"> | undefined,
+  routedClosed: boolean,
+  keptCopy: boolean,
+): boolean {
+  return fix?.state === "closed" || routedClosed || keptCopy;
 }

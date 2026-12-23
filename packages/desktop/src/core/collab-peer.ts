@@ -6,7 +6,7 @@
 // validated field by field, and an unknown or malformed one is ignored, never
 // answered. collab-service.ts owns identity and invites and delegates here.
 import { type Contact, decideIncomingRequest, normalizeLogin, transition } from "@jarvis/core";
-import { memberName } from "./rooms-host.js";
+import { type FixJoinResult, memberName } from "./rooms-host.js";
 import { type ContactStatus, parseStatusFrame } from "./collab-status.js";
 import {
   createRelayRouter,
@@ -67,6 +67,7 @@ export type RoomJoinReply =
 export type RoomListReply =
   | { ok: true; rooms: ListedRoom[] }
   | { ok: false; reason: "no-role" | "no-project" };
+export type FixReply = Extract<Ctl, { t: "fix-joined" | "fix-denied" }>;
 export type RoomReply = Extract<Ctl, { t: "room-joined" | "room-denied" | "room-rooms" }>;
 
 export type PeerTimers = {
@@ -112,6 +113,10 @@ export type CollabPeerDeps = {
     /** Answers a contact's room-list: the rooms of a project they may join (role re-checked). */
     list?(contact: Contact, project: string): Promise<RoomListReply>;
     reply?(contact: Contact, msg: RoomReply): void;
+    /** Answers a contact's fix-join (rooms-host fixJoin re-decides: chosen, role, room open). */
+    fixJoin?(contact: Contact, team: string): Promise<FixJoinResult>;
+    /** Hands a contact's fix-joined or fix-denied to the member side. */
+    fixReply?(contact: Contact, msg: FixReply): void;
   };
   /** Presence statuses (collab-status.ts): what we tell contacts, and a contact's changed. */
   status?: PeerStatusHooks;
@@ -188,6 +193,8 @@ export type CollabPeer = {
   isOnline(link: PeerLink): boolean;
   /** Sends `room-join` for `project` to the contact at `mbox`, dialling when needed. */
   requestRoomJoin(mbox: string, project: string): Promise<void>;
+  /** Sends `fix-join` for a fix team to the contact at `mbox`, dialling when needed. */
+  requestFixJoin(mbox: string, team: string): Promise<void>;
   /** STUN/TURN servers the rendezvous handed out (calls use the same ones); [] when offline. */
   iceServers(): IceServer[];
   /** Queues a chat frame to an active contact, sent on the `chat` label. "chat:rcpt" is sent
@@ -204,6 +211,8 @@ export type CollabPeer = {
   requestRoomList(mbox: string, project: string): Promise<void>;
   /** Tells a contact its access to `project` is gone (`room-denied`); queued when offline. */
   notifyRoomDenied(mbox: string, project: string, reason: "no-role" | "no-project"): void;
+  /** Tells a contact its access to a fix team is gone (`fix-denied`); queued when offline. */
+  notifyFixDenied(mbox: string, team: string, reason: "removed" | "no-role" | "closed"): void;
   /** Drops a still-queued `room-denied` for `project` to `mbox` (access was given back). */
   cancelRoomDenied(mbox: string, project: string): void;
 };
@@ -301,6 +310,13 @@ type Ctl =
       members: { name: string; token: string }[];
     }
   | { t: "room-denied"; project: string; reason: "no-role" | "no-project" }
+  | { t: "fix-join"; team: string }
+  | { t: "fix-joined"; team: string; members: { name: string; token: string }[] }
+  | {
+      t: "fix-denied";
+      team: string;
+      reason: "not-member" | "no-role" | "closed" | "removed";
+    }
   | { t: "room-list"; project: string }
   | { t: "room-rooms"; project: string; rooms: ListedRoom[] }
   | ({ t: "status" } & ContactStatus);
@@ -308,6 +324,7 @@ type Ctl =
 /** `host/owner/repo` as projectKeyFromRemote writes it: lowercase, no dot segments. */
 const PROJECT_KEY = /^[a-z0-9._-]+(?:\/[a-z0-9._-]+)+$/;
 const TEAM = /^j-[0-9a-f]{12}$/;
+const FIX_DENIED_REASONS = ["not-member", "no-role", "closed", "removed"] as const;
 const MEMBER_NAME = /^[a-z0-9][a-z0-9._-]{0,39}$/;
 const ROOM_TOKEN = /^[0-9a-f]{64}$/;
 /** One agent identity per contact (`<login>-agent`, all its agents post as it), plus optionally
@@ -489,6 +506,26 @@ export function parseCtl(text: string): Ctl | undefined {
     case "status": {
       const st = parseStatusFrame(j);
       return st === undefined ? undefined : { t: "status", ...st };
+    }
+    case "fix-join": {
+      if (keys !== "t,team") return undefined;
+      const team = j["team"];
+      return typeof team === "string" && TEAM.test(team) ? { t: "fix-join", team } : undefined;
+    }
+    case "fix-joined": {
+      if (keys !== "members,t,team") return undefined;
+      const team = j["team"];
+      const members = parseRoomMembers(j["members"]);
+      if (members === undefined || typeof team !== "string" || !TEAM.test(team)) return undefined;
+      return { t: "fix-joined", team, members };
+    }
+    case "fix-denied": {
+      if (keys !== "reason,t,team") return undefined;
+      const { team, reason } = j;
+      if (typeof team !== "string" || !TEAM.test(team)) return undefined;
+      const known = FIX_DENIED_REASONS.find((r) => r === reason);
+      if (known === undefined) return undefined;
+      return { t: "fix-denied", team, reason: known };
     }
     case "room-denied": {
       if (keys !== "project,reason,t") return undefined;
@@ -1038,10 +1075,12 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         if (closedLinks.has(link)) throw new Error("closed");
         link.channel(chat ? "chat" : "ctl").send(e.payload);
         lastUse.set(link, deps.now());
-        // Sent once: a receipt (re-sent on the next message anyway), and a room-denied, which is
-        // a notice, not a request (the member also learns it on its next read or join).
-        if (e.kind === "chat:rcpt" || e.kind === "room-denied") store.removeOutbox(e.id);
-        else store.scheduleOutboxRetry(e.id, next);
+        // Sent once: a receipt (re-sent on the next message anyway), and a room-denied or
+        // fix-denied, which is a notice, not a request (the member also learns it on its next
+        // read or join).
+        if (e.kind === "chat:rcpt" || e.kind === "room-denied" || e.kind === "fix-denied") {
+          store.removeOutbox(e.id);
+        } else store.scheduleOutboxRetry(e.id, next);
       } catch {
         store.scheduleOutboxRetry(e.id, next);
         failed.add(e.toMbox);
@@ -1266,6 +1305,36 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         } catch {
           // the link is going away; the member asks again
         }
+        return;
+      }
+      case "fix-join": {
+        // Same gate and budget as room-join; rooms-host decides membership, role and room state.
+        const c = contactByMbox(link.remote.mbox);
+        if (c?.state !== "active" || !joinAllowed(c.login)) return;
+        let reply: Ctl;
+        try {
+          const r = await deps.rooms?.fixJoin?.(c, msg.team);
+          if (r === undefined) return;
+          reply = r.ok
+            ? { t: "fix-joined", team: msg.team, members: r.members }
+            : { t: "fix-denied", team: msg.team, reason: r.reason };
+        } catch {
+          // Rooms are off or closing. Never log: nothing here may carry a token.
+          reply = { t: "fix-denied", team: msg.team, reason: "closed" };
+        }
+        try {
+          sendOn(link, reply);
+        } catch {
+          // the link is going away; the member asks again
+        }
+        return;
+      }
+      case "fix-joined":
+      case "fix-denied": {
+        const c = contactByMbox(link.remote.mbox);
+        if (c?.state !== "active") return;
+        if (msg.t === "fix-joined" && !roomMembersOk(msg.members)) return;
+        deps.rooms?.fixReply?.(c, msg);
         return;
       }
       case "room-list": {
@@ -1933,6 +2002,10 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       const link = await getLink(mbox);
       sendOn(link, { t: "room-join", project });
     },
+    async requestFixJoin(mbox, team) {
+      const link = await getLink(mbox);
+      sendOn(link, { t: "fix-join", team });
+    },
     iceServers() {
       return (rv?.iceServers() ?? []).map((s) => ({ ...s }));
     },
@@ -1942,6 +2015,9 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     },
     notifyRoomDenied(mbox, project, reason) {
       enqueue(mbox, { t: "room-denied", project, reason });
+    },
+    notifyFixDenied(mbox, team, reason) {
+      enqueue(mbox, { t: "fix-denied", team, reason });
     },
     cancelRoomDenied(mbox, project) {
       for (const e of store.outbox()) {

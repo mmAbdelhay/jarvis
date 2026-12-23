@@ -120,6 +120,152 @@ describe("SessionManager", () => {
     expect(seen).toEqual([session.id]);
   });
 
+  it("start with session id uses it and passes resume to the spawner", () => {
+    const calls: unknown[][] = [];
+    const manager = new SessionManager((...args) => {
+      calls.push(args);
+      return fake;
+    });
+    const session = manager.start({
+      project: "acme",
+      projectPath: "/p/acme",
+      agent,
+      session: { id: "sid-9", resume: true },
+    });
+    expect(session.id).toBe("sid-9");
+    expect(calls).toEqual([[agent, "/p/acme", "sid-9", { resume: true }]]);
+  });
+
+  it("start refuses an id that is live", () => {
+    const manager = new SessionManager(() => new FakeProcess());
+    manager.start({
+      project: "a",
+      projectPath: "/p",
+      agent,
+      session: { id: "sid-1", resume: false },
+    });
+    expect(() =>
+      manager.start({
+        project: "a",
+        projectPath: "/p",
+        agent,
+        session: { id: "sid-1", resume: true },
+      }),
+    ).toThrow("session-live");
+  });
+
+  it("start refuses resume for a non-anthropic vendor", () => {
+    const spawn = vi.fn(() => fake);
+    const manager = new SessionManager(spawn);
+    expect(() =>
+      manager.start({
+        project: "a",
+        projectPath: "/p",
+        agent: { ...agent, vendor: "github" },
+        session: { id: "sid-1", resume: true },
+      }),
+    ).toThrow("resume-unsupported");
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it("resume failure reports, never starts fresh", () => {
+    const spawn = vi.fn(() => fake);
+    const manager = new SessionManager(spawn);
+    const session = manager.start({
+      project: "a",
+      projectPath: "/p",
+      agent,
+      session: { id: "sid-2", resume: true },
+    });
+    fake.emitOutput("No conversation found with session ID: sid-2\r\n");
+    fake.emitExit(1);
+    const after = manager.get(session.id);
+    expect(after?.state).toBe("dead");
+    expect(after?.summary).toBe("Could not resume: No conversation found with session ID: sid-2");
+    expect(spawn).toHaveBeenCalledTimes(1);
+  });
+
+  describe("resume failure signals", () => {
+    const resumeStart = (manager: SessionManager, id = "sid-3") =>
+      manager.start({ project: "a", projectPath: "/p", agent, session: { id, resume: true } });
+
+    it("catches the failure text arriving after more than 4 KB of repainted output", () => {
+      const manager = new SessionManager(() => fake);
+      const session = resumeStart(manager);
+      fake.emitOutput(`${"repainted conversation\r\n".repeat(400)}`);
+      fake.emitOutput("No conversation found with session ID: x\r\n");
+      fake.emitExit(0);
+      const after = manager.get(session.id);
+      expect(after?.state).toBe("dead");
+      expect(after?.summary).toBe("Could not resume: No conversation found with session ID: x");
+    });
+
+    it("catches the failure text split across two chunks", () => {
+      const manager = new SessionManager(() => fake);
+      const session = resumeStart(manager);
+      fake.emitOutput("Error: No conver");
+      fake.emitOutput("sation found with session ID: x\r\n");
+      fake.emitExit(0);
+      expect(manager.get(session.id)?.summary).toContain("Could not resume: Error: No conver");
+      expect(manager.get(session.id)?.state).toBe("dead");
+    });
+
+    it("a bordered menu does not matter: exit 0 without the failure text is done", () => {
+      const manager = new SessionManager(() => fake);
+      const session = resumeStart(manager);
+      fake.emitOutput("│ ❯ 1. Yes, proceed\r\n");
+      fake.emitExit(0);
+      expect(manager.get(session.id)?.state).toBe("done");
+    });
+
+    it("a non-zero exit inside the window fails the resume", () => {
+      const manager = new SessionManager(() => fake);
+      const session = resumeStart(manager);
+      fake.emitOutput("something broke\r\n");
+      fake.emitExit(2);
+      expect(manager.get(session.id)?.summary).toBe("Could not resume: something broke");
+    });
+
+    it("an exit after the window is an ordinary exit", () => {
+      let t = 1_000;
+      const manager = new SessionManager(() => fake, undefined, { now: () => t });
+      const session = resumeStart(manager);
+      fake.emitOutput("worked for a while\r\n");
+      t += 10_001;
+      fake.emitExit(1);
+      const after = manager.get(session.id);
+      expect(after?.state).toBe("dead");
+      expect(after?.summary).toBe("worked for a while");
+    });
+  });
+
+  it("a resume spawn that throws restores the earlier record of that id", () => {
+    let calls = 0;
+    const manager = new SessionManager(() => {
+      calls += 1;
+      if (calls === 2) throw new Error("boom");
+      return fake;
+    });
+    const first = manager.start({
+      project: "a",
+      projectPath: "/p",
+      agent,
+      session: { id: "sid-4", resume: false },
+    });
+    fake.emitExit(1);
+    const dead = manager.get(first.id);
+    expect(dead?.state).toBe("dead");
+    expect(() =>
+      manager.start({
+        project: "a",
+        projectPath: "/p",
+        agent,
+        session: { id: "sid-4", resume: true },
+      }),
+    ).toThrow("boom");
+    expect(manager.get("sid-4")).toBe(dead);
+  });
+
   // process-scan.ts's exclusion of Jarvis's own pty children depends on
   // this: a pid it cannot see would show up a second time as a session
   // "running outside Jarvis".
@@ -136,6 +282,22 @@ describe("SessionManager", () => {
     const manager = new SessionManager(spawner);
     manager.start({ project: "a", projectPath: "/a", agent });
     expect(manager.ownedPids()).toEqual(new Set());
+  });
+
+  it("exited() settles only when the process has really exited, not when kill() marks it dead", async () => {
+    const manager = new SessionManager(spawner);
+    const s = manager.start({ project: "a", projectPath: "/a", agent });
+    manager.kill(s.id);
+    let done = false;
+    void manager.exited(s.id).then(() => {
+      done = true;
+    });
+    await Promise.resolve();
+    expect(done).toBe(false);
+    fake.emitExit(0);
+    await manager.exited(s.id);
+    expect(done).toBe(true);
+    await expect(manager.exited("unknown")).resolves.toBeUndefined();
   });
 
   it("gives each session a distinct id", () => {

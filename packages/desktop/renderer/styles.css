@@ -38,6 +38,8 @@
      may use it — that rule is what makes it legible when it does appear. */
   --accent: #5ca3ff;
   --accent-quiet: #14203a;
+  --violet: #b48cff;
+  --violet-quiet: #2a1f45;
   --accent-text: #8cbeff;
   --user-bubble: #1b2740;
   /* The core stage's resting border (design/DashboardBrain.dc.html's
@@ -10243,6 +10245,84 @@ button.todos-tw:hover { color: var(--text); }
 .todos-dlg-btn { height: 32px; padding: 0 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-alt); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
 .todos-dlg-btn--pri { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .todos-dlg-btn:disabled { opacity: .45; cursor: default; }
+
+/* PR fix rooms (design/collab/beta2/fix-room.html): dialogs, the push card, thread lines, the room header. */
+.fixroom-scrim { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: rgba(5, 6, 10, 0.62); }
+.fixroom-scrim[hidden] { display: none; }
+.fixroom-dialog { inline-size: min(560px, 92vw); max-block-size: 88vh; overflow: auto; padding: 18px; border-radius: 14px; background: var(--surface); color: var(--text); box-shadow: var(--shadow-modal), 0 0 0 1px var(--border); display: flex; flex-direction: column; gap: 10px; }
+.fixroom-dialog:focus { outline: none; }
+.fixroom-title { margin: 0; font-size: 15px; }
+.fixroom-body { display: flex; flex-direction: column; gap: 10px; min-block-size: 0; flex: 1; }
+.fixroom-foot { display: flex; gap: 8px; justify-content: flex-end; }
+.fixroom-sub, .fixroom-hint, .fixroom-why { font-size: 12px; color: var(--text-muted); line-height: 1.5; }
+.fixroom-why--warn { color: var(--warn); }
+.fixroom-status { min-block-size: 16px; font-size: 12.5px; color: var(--warn); }
+.fixroom-list { display: flex; flex-direction: column; gap: 4px; }
+.fixroom-member { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 9px; background: var(--surface-alt); }
+.fixroom-member--warn { box-shadow: inset 0 0 0 1px var(--warn); }
+.fixroom-member--off { opacity: 0.55; }
+.fixroom-member-name { flex: 1; min-inline-size: 0; font-size: 13px; overflow-wrap: anywhere; }
+.fixroom-chip { display: inline-flex; padding: 1px 8px; border-radius: 999px; background: var(--surface-dim, var(--surface-alt)); color: var(--text-muted); font-size: 11px; box-shadow: inset 0 0 0 1px var(--border); }
+.fixroom-chip--good { color: var(--good); background: var(--good-quiet); box-shadow: none; }
+.fixroom-chip--wait { color: var(--warn); background: var(--warn-quiet); box-shadow: none; }
+.fixroom-opt { padding: 10px 12px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--border); display: flex; flex-direction: column; gap: 8px; }
+.fixroom-opt-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 600; font-size: 13px; }
+.fixroom-session, .fixroom-account, .fixroom-worktree, .fixroom-brief, .fixroom-add-select { font: inherit; font-size: 12.5px; color: var(--text); background: var(--surface-alt); border: 0; border-radius: 8px; padding: 6px 8px; box-shadow: inset 0 0 0 1px var(--border); }
+.fixroom-brief { inline-size: 100%; resize: vertical; }
+.fixroom-new { display: flex; flex-direction: column; gap: 8px; }
+.fixroom-field { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; }
+.fixroom-field-lbl { inline-size: 70px; flex: none; color: var(--text-muted); padding-block-start: 6px; }
+.fixroom-field--brief > .fixroom-brief { flex: 1; }
+.fixroom-callout { padding: 10px 12px; border-radius: 10px; background: var(--accent-quiet); font-size: 12.5px; line-height: 1.55; }
+.fixroom-callout[hidden] { display: none; }
+.fixroom-push { margin-block-start: 6px; padding: 10px 12px; border-radius: 10px; background: var(--warn-quiet); box-shadow: inset 3px 0 0 var(--warn); display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.fixroom-push-line { font-weight: 600; overflow-wrap: anywhere; }
+.fixroom-push-acts { display: flex; gap: 6px; margin-block-start: 4px; }
+.fixroom-push-note--done { color: var(--good); font-weight: 600; }
+.fixroom-push-note--bad { color: var(--bad); }
+.people-btn--good, .inbox-btn-good.people-btn--good { background: var(--good); color: var(--ground); }
+.room-mark { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 12px; padding: 7px 10px; border-radius: 8px; font-size: 12.5px; background: var(--violet-quiet); box-shadow: inset 3px 0 0 var(--violet); }
+.room-mark--warn { background: var(--warn-quiet); box-shadow: inset 3px 0 0 var(--warn); }
+.room-mark--bad { background: var(--bad-quiet, var(--warn-quiet)); box-shadow: inset 3px 0 0 var(--bad); }
+.room-mark--good { background: var(--good-quiet); box-shadow: inset 3px 0 0 var(--good); }
+.room-mark--muted { background: var(--surface-alt); box-shadow: inset 3px 0 0 var(--text-faint); color: var(--text-muted); }
+.room-mark-text { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+.room-mark-when { font-size: 10.5px; color: var(--text-dim); }
+.room-mark--stack > .fixroom-push { flex-basis: 100%; }
+.fixroom-head { display: flex; flex-direction: column; gap: 8px; }
+.fixroom-head-r1 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.fixroom-prog { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-muted); }
+.fixroom-prog i { display: block; inline-size: 90px; block-size: 6px; border-radius: 3px; background: var(--surface-alt); overflow: hidden; }
+.fixroom-prog b { display: block; block-size: 100%; background: var(--good); }
+.fixroom-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.fixroom-col { display: flex; flex-direction: column; gap: 4px; }
+.fixroom-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 13px; }
+.fixroom-row-name { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+.fixroom-x { border: 0; background: transparent; color: var(--text-dim); font-size: 16px; cursor: pointer; }
+.fixroom-x:hover { color: var(--bad); }
+.fixroom-disconnect { color: var(--bad); }
+.fixroom-note { font-size: 12px; color: var(--text-muted); }
+.fixroom-panel-head { flex: none; }
+.fixroom-findings { display: flex; flex-direction: column; gap: 3px; max-block-size: 30%; overflow: auto; }
+.fixroom-finding { display: flex; gap: 8px; align-items: center; font-size: 12.5px; padding: 3px 0; }
+.fixroom-finding-title { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+.fixroom-stream { flex: 1; min-block-size: 80px; overflow: auto; }
+.pr-room-btn { background: var(--violet-quiet); }
+.chat-main.has-fixroom { position: relative; }
+.fixroom-pane { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; gap: 10px; padding: 14px 18px; overflow: auto; background: var(--ground); }
+.fixroom-pane .fixroom-stream { flex: 1; }
+.fixroom-finding-num { color: var(--text-dim); }
+.fixroom-finding-loc { font-size: 11.5px; color: var(--text-dim); direction: ltr; }
+.fixroom-st { display: inline-flex; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+.fixroom-st--open { background: var(--surface-alt); color: var(--text-muted); }
+.fixroom-st--claimed { background: var(--accent-quiet); color: var(--accent-text, var(--accent)); }
+.fixroom-st--done { background: var(--warn-quiet); color: var(--warn); }
+.fixroom-st--confirmed { background: var(--good-quiet); color: var(--good); }
+.fixroom-st--blocked { background: var(--bad-quiet, var(--warn-quiet)); color: var(--bad); }
+.fixroom-st--human { background: var(--warn-quiet); color: var(--warn); }
+.fixroom-confirm { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+.room-composer[hidden] { display: none; }
+.fixroom-member--add { background: transparent; }
 
 /* Settings → Tracker (settings-tracker.ts, PR Tracker port Task 10): sub-headings per part, cards
    that save on their own, inline field errors, and one confirm dialog. Tokens only. */

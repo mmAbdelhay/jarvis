@@ -12,6 +12,8 @@ export type InboxSources = {
   cards?: readonly WaitingCard[];
   /** Live co-edit invitations; one past its `expiresAt` is gone. */
   invitations?: readonly { expiresAt?: number }[];
+  /** Fix-room push requests waiting for the author's Push / Not yet. */
+  pushes?: readonly unknown[];
 };
 
 /** An invitation still open at `now` (no expiry means open). */
@@ -35,7 +37,7 @@ export const waitingCard = (card: WaitingCard): boolean =>
 export function inboxCount(sources: InboxSources, now: number = Date.now()): number {
   const pending = (sources.cards ?? []).filter(waitingCard).length;
   const live = (sources.invitations ?? []).filter((i) => invitationLive(i, now)).length;
-  return (sources.requests?.length ?? 0) + pending + live;
+  return (sources.requests?.length ?? 0) + pending + live + (sources.pushes?.length ?? 0);
 }
 
 /** When the next listed invitation lapses, so a caller can re-count then; undefined for none. */

@@ -442,7 +442,7 @@ export async function transcriptsForProcesses<T>(
     byPid: (agentId: string, pid: number) => Promise<T | null>;
     latestInDir: (agentId: string, cwd: string) => Promise<T | null>;
   },
-): Promise<Map<number, T>> {
+): Promise<Map<number, { transcript: T; by: "pid" | "dir" }>> {
   const sharing = new Map<string, number>();
   const dirKey = (agentId: string, cwd: string): string => `${agentId}\u0000${cwd}`;
   for (const found of processes) {
@@ -451,17 +451,17 @@ export async function transcriptsForProcesses<T>(
     sharing.set(key, (sharing.get(key) ?? 0) + 1);
   }
 
-  const transcripts = new Map<number, T>();
+  const transcripts = new Map<number, { transcript: T; by: "pid" | "dir" }>();
   for (const found of processes) {
     let transcript = await lookup.byPid(found.agentId, found.pid);
-    if (
-      transcript === null &&
-      found.cwd !== null &&
-      sharing.get(dirKey(found.agentId, found.cwd)) === 1
-    ) {
-      transcript = await lookup.latestInDir(found.agentId, found.cwd);
+    if (transcript !== null) {
+      transcripts.set(found.pid, { transcript, by: "pid" });
+      continue;
     }
-    if (transcript !== null) transcripts.set(found.pid, transcript);
+    if (found.cwd !== null && sharing.get(dirKey(found.agentId, found.cwd)) === 1) {
+      transcript = await lookup.latestInDir(found.agentId, found.cwd);
+      if (transcript !== null) transcripts.set(found.pid, { transcript, by: "dir" });
+    }
   }
   return transcripts;
 }

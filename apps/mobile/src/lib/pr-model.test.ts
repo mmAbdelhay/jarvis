@@ -7,7 +7,16 @@ import {
   type ThreadSummary,
 } from "./chat-store";
 import {
+  fixRoomHeader,
+  fixRoomLabel,
   hasPrThreads,
+  offersFixed,
+  pendingPushFor,
+  pushResultLabel,
+  pushResultOf,
+  pushRetryable,
+  pushWantsLabel,
+  roomMarkerLabel,
   prEventLabel,
   prHeaderActions,
   prMarkerLabel,
@@ -210,5 +219,113 @@ describe("header actions", () => {
       mark: false,
     });
     expect(prHeaderActions(pr({ mode: "offered" }), "me").mark).toBe(false);
+  });
+});
+
+const TEAM = "j-0123456789ab";
+const PID = "P".repeat(22);
+const room = {
+  team: TEAM,
+  state: "open" as const,
+  confirmed: 3,
+  total: 7,
+  hosted: true,
+  pendingPush: {
+    id: PID,
+    team: TEAM,
+    agent: "bob-agent",
+    branch: "fix/x",
+    head: "abcdef1234",
+    commits: 2,
+    tasks: [3, 5],
+    at: 1,
+  },
+};
+
+describe("fix rooms", () => {
+  it('room progress label "Room · 3/7 confirmed" in en and ar', () => {
+    expect(fixRoomLabel(room, "en")).toBe("Room · 3/7 confirmed");
+    expect(fixRoomLabel(room, "ar")).toBe("الغرفة · 3/7 مؤكدة");
+    expect(fixRoomHeader(pr({ fixRoom: room }), "en")).toEqual({
+      progress: "Room · 3/7 confirmed",
+      team: TEAM,
+    });
+  });
+
+  it("a PR I may not open a room for explains who may", () => {
+    expect(fixRoomHeader(pr({ canOpenFixRoom: false }), "en")).toEqual({
+      laptopNote: "Only the PR's author or whoever tracked it first can open a fix room",
+    });
+    expect(fixRoomHeader(pr({ canOpenFixRoom: false }), "ar").laptopNote).toContain("الـ PR");
+  });
+
+  it("open/join/connect show Open on your laptop", () => {
+    // No room yet (open), an offer (join): the phone has neither button.
+    expect(fixRoomHeader(pr(), "en")).toEqual({ laptopNote: "Open on your laptop" });
+    expect(fixRoomHeader(pr({ fixRoom: { ...room, state: "offered" } }), "en")).toEqual({
+      laptopNote: "Open on your laptop",
+    });
+    expect(fixRoomHeader(pr(), "ar").laptopNote).toBe("افتح على حاسوبك");
+    // Done PRs and declined offers show nothing.
+    expect(fixRoomHeader(pr({ status: "merged" }), "en")).toEqual({});
+    expect(fixRoomHeader(pr({ fixRoom: { ...room, state: "declined" } }), "en")).toEqual({});
+  });
+
+  it("parses the room the laptop sends and drops a malformed one", () => {
+    const wire = {
+      repo: "acme/api",
+      number: 1,
+      mode: "tracking",
+      fixRoom: { ...room, path: "/secret", token: "t" },
+    };
+    const parsed = parsePr(wire);
+    expect(parsed?.fixRoom).toEqual(room);
+    expect(JSON.stringify(parsed)).not.toContain("secret");
+    expect(parsePr({ ...wire, fixRoom: { ...room, confirmed: 9 } })?.fixRoom).toBeUndefined();
+    expect(parsePr({ ...wire, fixRoom: { ...room, team: "x" } })?.fixRoom).toBeUndefined();
+  });
+
+  it("the thread's push line follows the pending-id rule", () => {
+    expect(pendingPushFor(PID, room)?.id).toBe(PID);
+    expect(pendingPushFor("Q".repeat(22), room)).toBeUndefined();
+    expect(pendingPushFor(undefined, room)).toBeUndefined();
+    expect(pendingPushFor(PID, { ...room, pendingPush: undefined })).toBeUndefined();
+  });
+
+  it("Fixed · re-review shows on done while the PR is open", () => {
+    expect(offersFixed({ kind: "done", quiet: false }, pr())).toBe(true);
+    expect(offersFixed({ kind: "done", quiet: false }, pr({ status: "merged" }))).toBe(false);
+    expect(offersFixed({ kind: "push", quiet: false }, pr())).toBe(false);
+  });
+
+  it("marker lines: routine ones muted, milestones toned", () => {
+    expect(roomMarkerLabel({ kind: "task", quiet: true }, "#3 done")).toMatchObject({
+      muted: true,
+      tone: "muted",
+    });
+    expect(roomMarkerLabel({ kind: "push", quiet: false }, "⏳ x").tone).toBe("warn");
+    expect(roomMarkerLabel({ kind: "done", quiet: false }, "ok").tone).toBe("good");
+    expect(roomMarkerLabel({ kind: "open", quiet: false }, "a\n b").text).toBe("a b");
+  });
+
+  it("push wording and decide results mirror the desktop", () => {
+    expect(pushWantsLabel(room.pendingPush, "en")).toBe(
+      "bob-agent wants to push 2 commits to fix/x (fixes #3, #5)",
+    );
+    expect(pushWantsLabel({ ...room.pendingPush, tasks: [] }, "en")).toBe(
+      "bob-agent wants to push 2 commits to fix/x",
+    );
+    expect(pushResultLabel("pushed", "en", "abcdef1234")).toBe("Pushed abcdef1 · re-check asked");
+    expect(pushResultLabel("held", "en")).toBe("Not yet: nothing was pushed");
+    for (const e of ["unknown", "expired", "moved", "rejected", "failed", "closed"] as const) {
+      expect(pushResultLabel(e, "en")).not.toBe("");
+      expect(pushResultLabel(e, "ar")).not.toBe(pushResultLabel(e, "en"));
+    }
+    expect(pushResultOf({ ok: true }, true)).toBe("pushed");
+    expect(pushResultOf({ ok: true }, false)).toBe("held");
+    expect(pushResultOf({ error: "moved", reason: "x" }, true)).toBe("moved");
+    expect(pushResultOf(undefined, true)).toBe("failed");
+    expect(pushRetryable("rejected")).toBe(true);
+    expect(pushRetryable("moved")).toBe(false);
   });
 });

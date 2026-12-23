@@ -1,7 +1,8 @@
-import { mkdir, readFile, stat } from "node:fs/promises";
+import { mkdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, normalize } from "node:path";
 import { addedFileDiff, parseUnifiedDiff } from "@jarvis/core";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import type {
   GitBranches,
   GitChanges,
@@ -868,6 +869,116 @@ export function createGitWorktrees(options: GitWorktreeOptions): GitWorktrees {
     },
 
     info,
+
+    async checkout(repoPath, branch, sha): Promise<GitOutcome<GitWorktree>> {
+      try {
+        const git = gitAt(repoPath);
+        if (!(await git.checkIsRepo())) return failure("not-a-repo", repoPath);
+        // A name git would not accept as a branch, or one that could pass for an option, a
+        // forced refspec or a reflog expression.
+        if (
+          branch === "" ||
+          branch.startsWith("-") ||
+          branch.startsWith("+") ||
+          branch.includes("@{") ||
+          !/^[0-9a-f]{40}$/i.test(sha)
+        ) {
+          return failure("invalid-branch", branch);
+        }
+        try {
+          await git.raw(["check-ref-format", "--branch", branch]);
+        } catch {
+          return failure("invalid-branch", branch);
+        }
+        const top = (await git.revparse(["--show-toplevel"])).trim();
+        const prefix = (await git.revparse(["--show-prefix"])).trim();
+        const inside = prefix.replace(/\/+$/, "");
+        const want = sha.toLowerCase();
+        const refOf = async (ref: string): Promise<string> => {
+          try {
+            return (await git.raw(["rev-parse", "--verify", "-q", `${ref}^{commit}`])).trim();
+          } catch {
+            return "";
+          }
+        };
+
+        // simple-git does not reject on `--is-ancestor`'s silent exit 1, so compare the base.
+        const isAncestor = async (older: string, newer: string): Promise<boolean> => {
+          try {
+            return (await git.raw(["merge-base", older, newer])).trim() === older;
+          } catch {
+            return false;
+          }
+        };
+        let fetchDetail = "";
+        try {
+          await git.raw([
+            "fetch",
+            "origin",
+            "--",
+            `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
+          ]);
+        } catch (error) {
+          fetchDetail = gitErrorDetail(error, timeoutMs);
+        }
+        let local = await refOf(`refs/heads/${branch}`);
+        if (fetchDetail !== "") {
+          if (local !== want) return failure("fetch-failed", fetchDetail);
+        } else if ((await refOf(`refs/remotes/origin/${branch}`)) !== want) {
+          return failure("pr-head-mismatch", branch);
+        }
+
+        // Where the branch is already checked out (the main checkout is the first entry).
+        const listing = (await git.raw(["worktree", "list", "--porcelain"])).split(/\r?\n\r?\n/);
+        const entries = listing.flatMap((block, index) => {
+          const lines = block.split(/\r?\n/);
+          const path = lines.find((l) => l.startsWith("worktree "))?.slice(9);
+          const ref = lines.find((l) => l.startsWith("branch "))?.slice(7);
+          return path === undefined ? [] : [{ path, ref, main: index === 0 }];
+        });
+        // git prints forward slashes on Windows; a fresh worktree is returned via
+        // realpath (native separators), so a reused one must be normalised the same way.
+        const out = async (path: string, main: boolean): Promise<GitOutcome<GitWorktree>> => {
+          const native = main ? repoPath : await realpath(path).catch(() => path);
+          return {
+            ok: true,
+            value: {
+              path: main ? repoPath : inside === "" ? native : join(native, inside),
+              branch,
+            },
+          };
+        };
+        const there = entries.find((e) => e.ref === `refs/heads/${branch}`);
+        if (there !== undefined) {
+          const at = gitAt(there.path);
+          if ((await refOf(`refs/heads/${branch}`)) === want)
+            return await out(there.path, there.main);
+          if ((await trackedChanges(at)).length > 0) return failure("worktree-dirty", there.path);
+          if (!(await isAncestor(await refOf(`refs/heads/${branch}`), want))) {
+            return failure("branch-diverged", branch);
+          }
+          await at.raw(["merge", "--ff-only", want]);
+          return await out(there.path, there.main);
+        }
+
+        // Not checked out anywhere: bring the branch to the PR head, or make it.
+        if (local === "") {
+          await git.raw(["branch", "--", branch, want]);
+        } else if (local !== want) {
+          if (!(await isAncestor(local, want))) return failure("branch-diverged", branch);
+          await git.raw(["branch", "-f", "--", branch, want]);
+        }
+        local = want;
+        // One directory per branch; the hash keeps names that slugify alike apart.
+        const hash = createHash("sha1").update(branch).digest("hex").slice(0, 6);
+        const dir = join(options.root, `${slugify(basename(top))}-${slugify(branch)}-${hash}`);
+        await mkdir(options.root, { recursive: true });
+        await git.raw(["worktree", "add", "--", dir, branch]);
+        return await out(dir, false);
+      } catch (error) {
+        return failure("failed", gitErrorDetail(error, timeoutMs));
+      }
+    },
 
     async mergeBack(path): Promise<GitOutcome<{ into: string }>> {
       const found = await info(path);

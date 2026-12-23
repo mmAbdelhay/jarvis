@@ -204,6 +204,7 @@ describe("rooms tunnel (member proxy and host end)", () => {
       tunnel: createRoomsTunnelHost({
         store,
         rooms,
+        fixTeams: (login) => rooms.fixTeamsFor(login),
         projects: async () =>
           opts.projects?.() ?? [
             { name: "app", key: KEY },
@@ -368,6 +369,121 @@ describe("rooms tunnel (member proxy and host end)", () => {
     expect(host.dialed.length).toBe(before);
   });
 
+  describe("fix teams", () => {
+    const fixRoomOn = (host: Side, number: number, members: string[]): string => {
+      const team = host.rooms.fixTeamName(KEY, { repo: "acme/app", number });
+      host.store.putFixRoom({
+        team,
+        projectKey: KEY,
+        conv: `c${number}`,
+        root: `r${number}`,
+        repo: "acme/app",
+        number,
+        roomId: "r".repeat(32),
+        hostLogin: "host",
+        hosted: true,
+        author: "gaber",
+        state: "open",
+        members: "[]",
+        tasks: "[]",
+        confirmed: 0,
+        total: 0,
+        lastSeq: 0,
+        createdAt: 1,
+      });
+      host.store.setFixRoomMembers(team, members);
+      return team;
+    };
+    const fixToken = async (host: Side, team: string): Promise<string> => {
+      const r = await host.rooms.fixJoin(host.store.contact("gaber") as Contact, team);
+      if (!r.ok) throw new Error(`fixJoin ${r.reason}`);
+      return r.members[0]?.token ?? "";
+    };
+
+    it("a contact in a fix room but with no project room still gets the tunnel channel", async () => {
+      const { host, guest } = pair();
+      expect(host.store.partylineTeam(KEY)).toBeUndefined();
+      const team = fixRoomOn(host, 1, ["gaber"]);
+      const token = await fixToken(host, team);
+      const { url, port } = await guest.member.ensureProxy("host");
+      expect(await initialize(url, token)).toBe(200);
+      const room = await createRoom(url, token);
+      (await upgrade(port, team, room)).destroy();
+    });
+
+    it("refuses /t/<fixteam> for a contact with project agent-chat who is not a member: refused (the member proxy shows a host refusal as 503), nothing dialled", async () => {
+      const { host, guest } = pair();
+      await joinRoom(host);
+      const team = fixRoomOn(host, 1, ["sara"]);
+      await host.rooms.ensureFixTeam({
+        projectKey: KEY,
+        ref: { repo: "acme/app", number: 1 },
+      });
+      const { port } = await guest.member.ensureProxy("host");
+      const before = host.dialed.length;
+      const out = await get(port, `/t/${team}/rooms/${"0".repeat(32)}/ws`);
+      expect(out).toContain("room host refused");
+      expect(
+        await raw(port, wsReq(`/t/${team}/rooms/${"0".repeat(32)}/ws`, `127.0.0.1:${port}`)),
+      ).toMatch(/^HTTP\/1.1 503[\s\S]*room host refused/);
+      expect(host.dialed.length).toBe(before);
+    });
+
+    it("keeps the project check for a contact in a fix room: a removed project's team token is refused", async () => {
+      let projects = [{ name: "app", key: KEY }];
+      const { host, guest } = pair({ projects: () => projects });
+      const token = await joinRoom(host);
+      const team = fixRoomOn(host, 1, ["gaber"]);
+      const { url } = await guest.member.ensureProxy("host");
+      expect(await initialize(url, token)).toBe(200);
+      const before = host.dialed.length;
+      projects = [{ name: "other", key: KEY2 }];
+      expect(await initialize(url, token)).not.toBe(200);
+      expect(host.dialed.length).toBe(before);
+      expect(team).toMatch(/^j-/);
+    });
+
+    it("refuses a fix team's upgrade and plain requests once its project is gone from this side", async () => {
+      let projects = [{ name: "app", key: KEY }];
+      const { host, guest } = pair({ projects: () => projects });
+      const team = fixRoomOn(host, 1, ["gaber"]);
+      const k = await fixToken(host, team);
+      const { url, port } = await guest.member.ensureProxy("host");
+      const room = await createRoom(url, k);
+      (await upgrade(port, team, room)).destroy();
+      const before = host.dialed.length;
+      projects = [{ name: "other", key: KEY2 }];
+      expect(await initialize(url, k)).not.toBe(200);
+      expect(await get(port, `/t/${team}/rooms/${room}/ws`)).toContain("room host refused");
+      expect(host.dialed.length).toBe(before);
+    });
+
+    it("onFixRevoked resets only that team's streams for that login", async () => {
+      const { host, guest } = pair();
+      const t1 = fixRoomOn(host, 1, ["gaber"]);
+      const t2 = fixRoomOn(host, 2, ["gaber"]);
+      const k1 = await fixToken(host, t1);
+      const k2 = await fixToken(host, t2);
+      const { url, port } = await guest.member.ensureProxy("host");
+      const s1 = await upgrade(port, t1, await createRoom(url, k1));
+      const s2 = await upgrade(port, t2, await createRoom(url, k2));
+      const c1 = new Promise<void>((r) => s1.once("close", () => r()));
+      let c2 = false;
+      s2.once("close", () => {
+        c2 = true;
+      });
+      await host.rooms.setFixMembers(t1, []);
+      await c1;
+      await new Promise((r) => setTimeout(r, 200));
+      expect(c2).toBe(false);
+      // and the revoked team is refused afresh
+      const before = host.dialed.length;
+      expect(await get(port, `/t/${t1}/rooms/${"0".repeat(32)}/ws`)).toContain("room host refused");
+      expect(host.dialed.length).toBe(before);
+      s2.destroy();
+    });
+  });
+
   it("refuses a team the contact has no role on, before anything is dialled", async () => {
     const { host, guest } = pair();
     await joinRoom(host);
@@ -502,6 +618,7 @@ describe("rooms tunnel (member proxy and host end)", () => {
     const t = createRoomsTunnelHost({
       store: host.store,
       rooms: host.rooms,
+      fixTeams: () => new Set(),
       log: (l) => logs.push(l),
     });
     const [a] = linkPair({ strangerOnA: true });
@@ -598,8 +715,10 @@ describe("rooms tunnel (member proxy and host end)", () => {
       rooms: {
         port: () => undefined,
         onRevoked: () => () => undefined,
+        onFixRevoked: () => () => undefined,
         warm: async () => void warmed++,
       },
+      fixTeams: () => new Set(),
     });
     const [endH, endG] = linkPair();
     tunnel.attach(endH);

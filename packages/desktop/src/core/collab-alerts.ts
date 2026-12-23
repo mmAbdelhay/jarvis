@@ -24,13 +24,15 @@ export function alertPolicy(
     return { show: true, sound: false, push: kind === "call" };
   if (status === "dnd") return { show: false, sound: false, push: false };
   if (status === "busy") return { show: true, sound: false, push: false };
+  // A fix-room milestone shows and pushes like a message, without the message sound.
   return { show: true, sound: soundsOn && kind === "message", push: true };
 }
 
 /** The `kind` a phone push carries (its "Sound for chat messages" switch looks at it): a chat
- *  message says "chat", a call "call", anything else says nothing. */
+ *  message says "chat", a call "call", anything else says nothing. A fix-room milestone is a line in a PR thread, so it says "chat" too
+ *  and a tap opens that thread. */
 export function pushKindOf(kind: CollabAlertKind): "chat" | "call" | undefined {
-  return kind === "call" ? "call" : kind === "message" ? "chat" : undefined;
+  return kind === "call" ? "call" : kind === "message" || kind === "fix-room" ? "chat" : undefined;
 }
 
 /** "Notify me when @x is online": one-time watches, fired once, dropped when the person is no

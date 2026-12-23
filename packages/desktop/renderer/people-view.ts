@@ -9,9 +9,11 @@
 import type { Grant } from "@jarvis/core";
 import type { ChatUpdate } from "../src/core/collab-chat.js";
 import type { WorkOutgoing, WorkShare, WorkViewing } from "../src/core/collab-work.js";
+import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { icon } from "./collab-icons.js";
 import { formatClock, onChatPrefsChange } from "./chat-prefs.js";
 import { watchContacts } from "./collab-contacts.js";
+import { noteFixConnect } from "./fix-room-dialogs.js";
 import { createList } from "./people-list.js";
 import { createProfile } from "./people-profile.js";
 import {
@@ -363,6 +365,17 @@ export function mountPeopleView(
   api.onCollabActivity(() => thread.activityChanged());
   api.onRooms(() => {
     void loadRooms().then(render);
+  });
+  // A fix room's pending push or a finished restart-into-room connect: the thread reads again
+  // (its push line and the room's header come from the thread), and a failed connect says why.
+  api.onFixroom?.((update) => {
+    void ctx.loadThread();
+    const c = update.connect;
+    if (c === undefined) return;
+    // A picker still waiting on this session shows the result itself; otherwise say it here.
+    if (!noteFixConnect(c) && c.error !== undefined) {
+      ctx.fail(MESSAGES.fixRoomUi(PRIMARY_LANGUAGE).connectError(c.error));
+    }
   });
   // Read-only shares: subscribed once; open viewers re-read their text on every push.
   const applyWork = (next: {

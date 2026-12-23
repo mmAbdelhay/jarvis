@@ -1,6 +1,8 @@
 // The "jump to latest" pill, worded and shown as on the laptop: "↓ N new messages" when new
 // ones arrived while I was reading higher up, "↓ Jump to latest" when none did but I am far
 // from the bottom (more than a screen, at least 300), nothing otherwise.
+import { isQuietLine } from "./chat-model";
+
 export const FAR_FROM_BOTTOM = 300;
 
 export type JumpPill = { kind: "new"; count: number } | { kind: "latest" };
@@ -18,16 +20,24 @@ export function jumpPill(input: {
 }
 
 /** How many messages from others arrived in this feed since the reader left the bottom: the
- *  same rule as the laptop's (own and deleted messages do not count, and the main chat leaves
+ *  same rule as the laptop's (own, deleted and quiet marker lines do not count, and the main chat leaves
  *  thread replies out; a thread counts its own replies). */
 export function newSince(
-  messages: readonly { id: string; mine: boolean; deleted?: true; thread?: string }[],
+  messages: readonly {
+    id: string;
+    mine: boolean;
+    deleted?: true;
+    thread?: string;
+    taskLine?: { quiet: boolean };
+    roomMarker?: { quiet: boolean };
+  }[],
   seen: ReadonlySet<string>,
   thread?: string,
 ): number {
   let n = 0;
   for (const m of messages) {
-    if (m.mine || m.deleted === true || seen.has(m.id)) continue;
+    // Routine marker lines (quiet) never count, as on the laptop.
+    if (m.mine || m.deleted === true || seen.has(m.id) || isQuietLine(m)) continue;
     if (thread === undefined ? m.thread === undefined : m.thread === thread) n++;
   }
   return n;

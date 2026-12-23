@@ -187,11 +187,23 @@ describe("transcriptsForProcesses", () => {
 
     expect(found).toEqual(
       new Map([
-        [1, "pid-1"],
-        [2, "claude@/p/b"],
-        [5, "codex@/p/c"],
+        [1, { transcript: "pid-1", by: "pid" }],
+        [2, { transcript: "claude@/p/b", by: "dir" }],
+        [5, { transcript: "codex@/p/c", by: "dir" }],
       ]),
     );
+  });
+
+  it("transcriptsForProcesses marks byPid as pid and latestInDir as dir", async () => {
+    const found = await transcriptsForProcesses(
+      [proc(1, "claude", "/p/a"), proc(2, "claude", "/p/b")],
+      {
+        byPid: async (_agentId, pid) => (pid === 1 ? "t1" : null),
+        latestInDir: async () => "t2",
+      },
+    );
+    expect(found.get(1)?.by).toBe("pid");
+    expect(found.get(2)?.by).toBe("dir");
   });
 });
 

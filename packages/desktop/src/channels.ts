@@ -678,6 +678,17 @@ export const INVOKE_CHANNELS = {
   roomsCreate: "rooms:create",
   roomsPost: "rooms:post",
   roomsTasks: "rooms:tasks",
+  // PR fix rooms. Only pending and decidePush reach a phone; the rest are this laptop's own.
+  fixroomOpenOptions: "fixroom:openOptions",
+  fixroomOpen: "fixroom:open",
+  fixroomSetMembers: "fixroom:setMembers",
+  fixroomJoin: "fixroom:join",
+  fixroomDecline: "fixroom:decline",
+  fixroomConnectOptions: "fixroom:connectOptions",
+  fixroomConnect: "fixroom:connect",
+  fixroomDisconnect: "fixroom:disconnect",
+  fixroomPending: "fixroom:pending",
+  fixroomDecidePush: "fixroom:decidePush",
 } as const satisfies Record<InvokeKey, string>;
 
 /** Method → channel, for every push. */
@@ -710,6 +721,7 @@ export const PUSH_CHANNELS = {
   onCollabRelay: "collab:relay",
   onCollabGithub: "collab:github",
   onRooms: "rooms:update",
+  onFixroom: "fixroom:update",
   onCoedit: "coedit:update",
   onWork: "work:update",
   onWorkViewing: "work:viewingUpdate",

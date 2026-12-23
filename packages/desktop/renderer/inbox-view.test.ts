@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mountAddPerson } from "./add-person.js";
+import { forgetPushOutcomes } from "./fix-room-dialogs.js";
 import { type Inbox, type InboxApi, mountInbox, wireInboxChord } from "./inbox-view.js";
 import { showView } from "./views.js";
 
@@ -853,5 +854,96 @@ describe("Inbox request cards (Handle it as)", () => {
     buttonNamed(sheet(), "Decline")?.click();
     await flush();
     expect(api.workReject).toHaveBeenCalledWith({ id: "r4" });
+  });
+});
+
+describe("Inbox: fix-room push requests", () => {
+  beforeEach(() => forgetPushOutcomes());
+  const push = {
+    id: "pushreq1",
+    team: "j-0123456789ab",
+    sessionId: "s1",
+    agent: "you-agent",
+    branch: "fix/login-bug",
+    head: "c04e8aa1234567890",
+    commits: 3,
+    tasks: [3, 5, 6],
+    at: NOW,
+    text: "x",
+  };
+  async function openWithPush() {
+    const b = build();
+    let onUpdate: ((u: unknown) => void) | undefined;
+    const api = {
+      ...b.api,
+      fixroomPending: vi.fn(async () => [push]),
+      fixroomDecidePush: vi.fn(async () => ({ ok: true })),
+      onFixroom: vi.fn((cb: (u: unknown) => void) => {
+        onUpdate = cb;
+      }),
+    };
+    const inbox = mountInbox(api as unknown as InboxApi);
+    opened.push(inbox);
+    await flush();
+    inbox.open();
+    await flush();
+    return { api, inbox, update: (u: unknown) => onUpdate?.(u) };
+  }
+
+  it("lists the request with Push / Not yet, counted as waiting, and Push asks Jarvis to push", async () => {
+    const { api } = await openWithPush();
+    const card = document.querySelector(".fixroom-push") as HTMLElement;
+    expect(card.textContent).toContain(
+      "you-agent wants to push 3 commits to fix/login-bug (fixes #3, #5, #6)",
+    );
+    expect(document.querySelector(".inbox-title-h")?.nextElementSibling?.textContent).toContain(
+      "1",
+    );
+    (card.querySelector(".fixroom-push-go") as HTMLButtonElement).click();
+    await flush();
+    expect(api.fixroomDecidePush).toHaveBeenCalledWith({ id: "pushreq1", push: true });
+    expect(card.textContent).toContain("Pushed c04e8aa · re-check asked");
+  });
+
+  it("still shows the answer when the list empties while Jarvis pushes", async () => {
+    forgetPushOutcomes();
+    const b = build();
+    let onUpdate: ((u: unknown) => void) | undefined;
+    let settle: (v: unknown) => void = () => undefined;
+    const api = {
+      ...b.api,
+      fixroomPending: vi.fn(async () => [push]),
+      fixroomDecidePush: vi.fn(
+        () =>
+          new Promise((resolve) => {
+            settle = resolve;
+          }),
+      ),
+      onFixroom: vi.fn((cb: (u: unknown) => void) => {
+        onUpdate = cb;
+      }),
+    };
+    const inbox = mountInbox(api as unknown as InboxApi);
+    opened.push(inbox);
+    await flush();
+    inbox.open();
+    await flush();
+    (document.querySelector(".fixroom-push-go") as HTMLButtonElement).click();
+    // Jarvis announces the change before the push has run: the request leaves the waiting list.
+    onUpdate?.({ pending: [] });
+    await flush();
+    settle({ error: "rejected", reason: "remote: x" });
+    await flush();
+    expect(document.querySelector(".inbox-sheet")?.textContent).toContain(
+      "GitHub refused the push (someone pushed first?)",
+    );
+    expect(document.querySelector(".inbox-sheet")?.textContent).not.toContain("remote: x");
+  });
+
+  it("drops the request when the pending list empties", async () => {
+    const { update } = await openWithPush();
+    update({ pending: [] });
+    await flush();
+    expect(document.querySelector(".fixroom-push")).toBeNull();
   });
 });

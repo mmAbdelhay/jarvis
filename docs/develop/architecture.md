@@ -472,6 +472,22 @@ conversation's last-message preview. `chat:messages` marks such a message with
 `taskLine: { quiet }` so a client that ignores tasks still shows its first line.
 The two-daemon check is `src/daemon/shared-todos.e2e.test.ts`.
 
+## Fix teams
+
+A PR fix room is a partyline team of its own, hosted on the author's daemon, with
+state in `fix_rooms`, `fix_room_members`, `fix_room_joins` and `fix_sessions`
+(`src/core/fix-rooms.ts`, `fix-sessions.ts`, `fix-room-api.ts`). Progress reaches the
+thread as quiet marker lines posted by a pump that reads the room's task board
+(`fix-notify.ts` decides who is told). Each agent session gets its own bearer, not
+the member's: the member proxy swaps it, and the room refuses it once the session
+row is gone. The Jarvis guard (`fix-guard.ts`, `fix-guard-hook.ts`) is a `claude`
+hook that denies any `git push` form, plus a push-less git/gh environment
+(`fix-spawn.ts`). Neither is a sandbox: the agent's own pushes are blocked and it has no
+credentials, as a safety net. The approved push (`fix-push.ts`) is the only push
+Jarvis performs: on approval Jarvis copies the approved commit into its own bare
+repository and pushes it with the user's normal git credentials, never forced. The gh data only
+chooses the target repository and branch.
+
 ## Phone and wide layouts
 
 The same `apps/mobile` code serves a phone, a tablet and a desktop browser

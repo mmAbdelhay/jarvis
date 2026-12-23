@@ -37,6 +37,7 @@ import { SearchPanel } from "@/components/chat/SearchPanel";
 import { Icon } from "@/components/Icon";
 import { agentAsk, agentMentions, askMyAgentText } from "@/lib/chat-agent";
 import { chatLocal } from "@/lib/chat-local-file";
+import { offersFixed, pendingPushFor, type PushResult } from "@/lib/pr-model";
 import { useInbox } from "@/lib/use-inbox";
 import { useTimeFormat } from "@/lib/use-time-format";
 import { caughtUpAfterSend, FAR_FROM_BOTTOM, jumpPill, newSince } from "@/lib/jump-pill";
@@ -264,7 +265,15 @@ export function Conversation(
   }, [store, conv, props.thread, threadUnreadHere]);
   // A PR turn found by polling has no unread message: opening its thread still reads its
   // Activity lines (once per open).
-  const { readActivityThread: readLines, activityTick } = useInbox();
+  const {
+    readActivityThread: readLines,
+    activityTick,
+    pushes,
+    pushResults,
+    pushHeads,
+    decidePush,
+    phase: inboxPhase,
+  } = useInbox();
   useEffect(() => {
     // Again whenever the log changed (a PR turn found by polling while the thread is open).
     void activityTick;
@@ -682,9 +691,36 @@ export function Conversation(
           onDecline={(x) => void store.decline(x)}
           onTrackPr={(root, on) => void store.prTrack(root, on)}
           onOpenTask={(id) => router.push({ pathname: "/todos/[id]", params: { id } })}
+          {...(m.roomMarker === undefined ? {} : { room: roomProps(m) })}
         />
       </View>
     );
+  };
+
+  /** A fix-room line's decisions. Push / Not yet show only while the line's own request is the
+   *  one waiting (the Inbox's live list says so once it has read; the thread's own PR view
+   *  until then); "Fixed · re-review" is on a `done` line while the PR is open. */
+  const roomProps = (m: ChatMessage) => {
+    const marker = m.roomMarker as NonNullable<ChatMessage["roomMarker"]>;
+    const pr = thread?.root?.pr;
+    const pending =
+      inboxPhase === "ready"
+        ? pushes.find((p) => p.id === marker.pushId)
+        : pendingPushFor(marker.pushId, pr?.fixRoom);
+    const root = thread?.root;
+    return {
+      ...(pending === undefined ? {} : { pending }),
+      ...(marker.pushId === undefined || pushResults[marker.pushId] === undefined
+        ? {}
+        : { result: pushResults[marker.pushId] as PushResult }),
+      ...(marker.pushId === undefined || pushHeads[marker.pushId] === undefined
+        ? {}
+        : { head: pushHeads[marker.pushId] as string }),
+      onDecide: (id: string, push: boolean) => void decidePush(id, push),
+      ...(offersFixed(marker, pr) && root !== undefined
+        ? { onFixed: () => void store.prSetState(root.id, "fixed") }
+        : {}),
+    };
   };
 
   const body = (
@@ -758,6 +794,12 @@ export function Conversation(
                 onTrack={(on) => {
                   if (thread.root !== undefined) void store.prTrack(thread.root.id, on);
                 }}
+                onOpenRoom={(team, closed) =>
+                  router.push({
+                    pathname: "/rooms",
+                    params: closed ? { fix: team, closed: "1" } : { fix: team },
+                  })
+                }
               />
             )}
           {!inThread && pinned.length > 0 && (

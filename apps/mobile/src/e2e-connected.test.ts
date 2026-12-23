@@ -98,6 +98,7 @@ function setup(foreground: () => boolean = () => true) {
     "collab:status": { state: "signed-in", login: "me" },
     "collab:requests": [],
     "work:cards": { cards: [], shares: [], viewing: [], grants: [], sent: [] },
+    "fixroom:pending": [],
     "chat:list": conversation(0),
     "chat:threads": [],
   };

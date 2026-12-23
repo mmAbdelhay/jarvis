@@ -15,7 +15,13 @@ import { parseInviteUri } from "@jarvis/wire";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPartyline } from "@jarvis/partyline-host";
 import { type ChatService, type ChatUpdate, createChatService } from "./collab-chat.js";
-import { type CardPolicy, type PeerStatusHooks, parseCtl, type RoomReply } from "./collab-peer.js";
+import {
+  type CardPolicy,
+  type PeerStatusHooks,
+  type FixReply,
+  parseCtl,
+  type RoomReply,
+} from "./collab-peer.js";
 import type { ContactStatus } from "./collab-status.js";
 import { type CollabService, createCollabService, randomInviteNonce } from "./collab-service.js";
 import type { NetworkSettings } from "./collab-relays.js";
@@ -1805,6 +1811,156 @@ describe("room join over ctl", () => {
   });
 });
 
+describe("fix join over ctl", () => {
+  const team = "j-0123456789ab";
+  const token = "a".repeat(64);
+  const fixJoined = { t: "fix-joined", team, members: [{ name: "bob-agent", token }] };
+
+  const befriend = async (a: Svc, b: Svc): Promise<void> => {
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+  };
+
+  it("parseCtl accepts the three fix frames and rejects an extra key", () => {
+    const join = { t: "fix-join", team };
+    const denied = { t: "fix-denied", team, reason: "removed" };
+    expect(parseCtl(JSON.stringify(join))).toEqual(join);
+    expect(parseCtl(JSON.stringify(fixJoined))).toEqual(fixJoined);
+    expect(parseCtl(JSON.stringify(denied))).toEqual(denied);
+    for (const reason of ["not-member", "no-role", "closed", "removed"]) {
+      expect(parseCtl(JSON.stringify({ ...denied, reason }))).toBeDefined();
+    }
+    for (const j of [
+      { ...join, project: "github.com/acme/app" },
+      { ...join, team: "j-nothex" },
+      { t: "fix-join" },
+      { ...fixJoined, project: "github.com/acme/app" },
+      { ...fixJoined, members: "x" },
+      { ...fixJoined, team: "nope" },
+      { t: "fix-joined", team },
+      { ...denied, extra: 1 },
+      { ...denied, reason: "no-project" },
+      { ...denied, team: "x" },
+      { t: "fix-denied", team },
+    ]) {
+      expect(parseCtl(JSON.stringify(j))).toBeUndefined();
+    }
+  });
+
+  it("parseCtl drops an unknown t", () => {
+    expect(parseCtl(JSON.stringify({ t: "fix-nope", team }))).toBeUndefined();
+    expect(parseCtl(JSON.stringify({ t: "fix-join ", team }))).toBeUndefined();
+  });
+
+  it("fix-join from a contact not chosen answers fix-denied not-member; a chosen one gets fix-joined", async () => {
+    const net = new Net();
+    const replies: FixReply[] = [];
+    const a = await mk(net, "alice", {
+      roomsCtl: {
+        fixJoin: async (c, t) =>
+          c.login === "bob" && t === team
+            ? { ok: true, team, members: [{ name: "bob-agent", token }] }
+            : { ok: false, reason: "not-member" },
+      },
+    });
+    const b = await mk(net, "bob", { roomsCtl: { fixReply: (_c, msg) => replies.push(msg) } });
+    await befriend(a, b);
+    await b.svc.requestFixJoin(a.node().key.mbox, team);
+    await vi.waitFor(() => expect(replies).toHaveLength(1));
+    expect(replies[0]).toEqual(fixJoined);
+    await b.svc.requestFixJoin(a.node().key.mbox, "j-ffffffffffff");
+    await vi.waitFor(() => expect(replies).toHaveLength(2));
+    expect(replies[1]).toEqual({ t: "fix-denied", team: "j-ffffffffffff", reason: "not-member" });
+  });
+
+  it("fix-joined whose members are not exactly <self>-agent[,<self>-user] is ignored", async () => {
+    const net = new Net();
+    const replies: FixReply[] = [];
+    let members: { name: string; token: string }[] = [];
+    const a = await mk(net, "alice", {
+      roomsCtl: { fixJoin: async () => ({ ok: true, team, members }) },
+    });
+    const b = await mk(net, "bob", { roomsCtl: { fixReply: (_c, msg) => replies.push(msg) } });
+    await befriend(a, b);
+    const user = { name: "bob-user", token: "b".repeat(64) };
+    const ask = async (m: { name: string; token: string }[]): Promise<void> => {
+      members = m;
+      await b.svc.requestFixJoin(a.node().key.mbox, team);
+      await settle();
+    };
+    await ask([{ name: "bob-agent", token }, user]);
+    await ask([{ name: "eve-agent", token }]);
+    await ask([user, { name: "bob-agent", token }]);
+    await ask([
+      { name: "bob-agent", token },
+      { name: "bob-extra", token: "b".repeat(64) },
+    ]);
+    await ask([{ name: "bob-agent", token }]);
+    expect(replies).toEqual([
+      { ...fixJoined, members: [{ name: "bob-agent", token }, user] },
+      fixJoined,
+    ]);
+  });
+
+  it("answers a failing rooms host with fix-denied closed, never with the error", async () => {
+    const net = new Net();
+    const replies: FixReply[] = [];
+    const a = await mk(net, "alice", {
+      roomsCtl: {
+        fixJoin: async () => {
+          throw new Error(`secret ${token}`);
+        },
+      },
+    });
+    const b = await mk(net, "bob", { roomsCtl: { fixReply: (_c, msg) => replies.push(msg) } });
+    await befriend(a, b);
+    await b.svc.requestFixJoin(a.node().key.mbox, team);
+    await vi.waitFor(() => expect(replies).toHaveLength(1));
+    expect(replies[0]).toEqual({ t: "fix-denied", team, reason: "closed" });
+  });
+
+  it("shares the 10-per-minute join budget with room-join", async () => {
+    const net = new Net();
+    let fixes = 0;
+    let joins = 0;
+    const a = await mk(net, "alice", {
+      roomsCtl: {
+        fixJoin: async () => {
+          fixes++;
+          return { ok: false, reason: "not-member" };
+        },
+        join: async () => {
+          joins++;
+          return { ok: false, reason: "no-role" };
+        },
+      },
+    });
+    const b = await mk(net, "bob");
+    await befriend(a, b);
+    for (let i = 0; i < 6; i++) await b.svc.requestFixJoin(a.node().key.mbox, team);
+    for (let i = 0; i < 6; i++) {
+      await b.svc.requestRoomJoin(a.node().key.mbox, "github.com/acme/app");
+    }
+    await settle();
+    expect(fixes + joins).toBe(10);
+  });
+
+  it("queues fix-denied while offline, sends it once, and never retries it", async () => {
+    const net = new Net();
+    const replies: FixReply[] = [];
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob", { roomsCtl: { fixReply: (_c, msg) => replies.push(msg) } });
+    await befriend(a, b);
+    a.svc.notifyFixDenied(b.node().key.mbox, team, "removed");
+    await vi.waitFor(() => expect(replies).toEqual([{ t: "fix-denied", team, reason: "removed" }]));
+    await settle();
+    expect(replies).toHaveLength(1);
+    expect(a.store.outbox().filter((e) => e.kind === "fix-denied")).toEqual([]);
+  });
+});
+
 describe("room list over ctl", () => {
   const project = "github.com/acme/app";
   const id = "0123456789abcdef0123456789abcdef";
@@ -1913,7 +2069,12 @@ describe("room join end to end over real ctl and the tunnel", () => {
     });
     hostStore = a.store;
     host = rooms();
-    tunnel = createRoomsTunnelHost({ store: a.store, rooms: host, projects });
+    tunnel = createRoomsTunnelHost({
+      store: a.store,
+      rooms: host,
+      fixTeams: (l) => host.fixTeamsFor(l),
+      projects,
+    });
     const b = await mk(net, "bob", {
       roomsCtl: { reply: (c, m) => remote?.onReply(c, m) },
     });

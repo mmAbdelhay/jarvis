@@ -6,6 +6,7 @@ import { useRpcClient } from "./rpc-context";
 export function useInbox(): InboxView & {
   refresh(): void;
   dismissCall(key: string): Promise<boolean>;
+  decidePush: InboxStore["decidePush"];
   fetchActivity: InboxStore["fetchActivity"];
   readActivity(id: string): Promise<boolean>;
   readActivityThread(conv: string, root: string): Promise<boolean>;
@@ -23,6 +24,7 @@ export function useInbox(): InboxView & {
     ...view,
     refresh: store.refresh,
     dismissCall: store.dismissCall,
+    decidePush: store.decidePush,
     fetchActivity: store.fetchActivity,
     readActivity: store.readActivity,
     readActivityThread: store.readActivityThread,

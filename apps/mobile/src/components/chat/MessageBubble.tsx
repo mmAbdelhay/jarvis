@@ -13,7 +13,7 @@ import { hideMarkerLines } from "@/lib/chat-markup";
 import type { AttachmentView } from "@/lib/chat-model";
 import { threadSummary } from "@/lib/chat-model";
 import type { MediaCache } from "@/lib/chat-media";
-import type { ChatMessage } from "@/lib/chat-store";
+import type { ChatMessage, PushRequest } from "@/lib/chat-store";
 import { hhmm } from "@/lib/collab-ui";
 import { medium, tap as haptic } from "@/lib/haptics";
 import { isRtl, type Language, t } from "@/lib/i18n";
@@ -25,7 +25,8 @@ import { AttachmentCard } from "./AttachmentCard";
 import { MarkupText } from "./MarkupText";
 import { PrLine, PrMarkerChip, PrOffer } from "./PrBadges";
 import { TaskCard, TaskLine } from "./TaskCard";
-import { isTrackedPr } from "@/lib/pr-model";
+import { isTrackedPr, type PushResult } from "@/lib/pr-model";
+import { RoomMarkerLine } from "./RoomMarkerLine";
 
 export type BubbleProps = {
   message: ChatMessage;
@@ -55,6 +56,15 @@ export type BubbleProps = {
   onTrackPr(root: string, on: boolean): void;
   /** Opens a shared task's point in Todos. */
   onOpenTask?(pointId: string): void;
+  /** A fix-room marker line: the request it is about while it is the one waiting, what became
+   *  of it, and the decisions (the thread screen supplies these). */
+  room?: {
+    pending?: PushRequest;
+    result?: PushResult;
+    head?: string;
+    onDecide(id: string, push: boolean): void;
+    onFixed?(): void;
+  };
 };
 
 const SWIPE_TRIGGER = 56;
@@ -106,6 +116,24 @@ function BubbleImpl(props: BubbleProps) {
   // A routine change of a shared task is one dim line, not a bubble.
   if (m.taskLine !== undefined && !m.deleted) {
     return <TaskLine text={visible} quiet={m.taskLine.quiet} />;
+  }
+
+  // A fix-room line: routine ones are one muted line, milestones carry a bar.
+  if (m.roomMarker !== undefined && !m.deleted) {
+    return (
+      <RoomMarkerLine
+        marker={m.roomMarker}
+        text={visible}
+        at={m.at}
+        language={language}
+        {...(m.roomMarker.pushId === undefined ? {} : { pushId: m.roomMarker.pushId })}
+        {...(props.room?.pending === undefined ? {} : { pending: props.room.pending })}
+        {...(props.room?.result === undefined ? {} : { result: props.room.result })}
+        {...(props.room?.head === undefined ? {} : { head: props.room.head })}
+        {...(props.room === undefined ? {} : { onDecide: props.room.onDecide })}
+        {...(props.room?.onFixed === undefined ? {} : { onFixed: props.room.onFixed })}
+      />
+    );
   }
 
   let body: React.ReactNode;
