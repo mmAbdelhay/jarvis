@@ -1,5 +1,5 @@
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Pressable,
   RefreshControl,
@@ -29,6 +29,7 @@ import {
   filterReviewItems,
   groupReviewItems,
   reviewsDataFrom,
+  reviewsRepoFilter,
   REVIEWS_STATUS_POLL_MS,
   reviewsHomeModel,
   type ReviewsState,
@@ -54,6 +55,11 @@ export default function ReviewsRoute() {
   // The search text and repo filter, kept with the tab (prefs.ts) across launches.
   const [query, setQuery] = useState("");
   const [repo, setRepo] = useState("");
+  const touched = useRef(false);
+  const pickTab = (next: Tab) => {
+    touched.current = true;
+    setTab(next);
+  };
   const [prefsRead, setPrefsRead] = useState(false);
   useEffect(() => {
     const locale = Intl.DateTimeFormat().resolvedOptions().locale;
@@ -61,7 +67,8 @@ export default function ReviewsRoute() {
     loadReviewsPrefs(filePrefsStore, locale)
       .then((saved) => {
         if (!alive) return;
-        if (saved !== undefined) {
+        // A choice made while this was loading wins over the saved one.
+        if (saved !== undefined && !touched.current) {
           setTab(saved.tab);
           setQuery(saved.query);
           setRepo(saved.repo);
@@ -130,7 +137,9 @@ export default function ReviewsRoute() {
   }, [store]);
   const items = state.items ?? [];
   const repos = [...new Set(items.map((item) => item.pr.repo))].sort();
-  const matching = filterReviewItems(items, { query, repo });
+  // Only while the list is known: a saved repo that is no longer listed filters nothing.
+  const activeRepo = state.items === undefined ? repo : reviewsRepoFilter(repos, repo);
+  const matching = filterReviewItems(items, { query, repo: activeRepo });
   const mine = matching.filter((item) => item.pr.role === "mine");
   const requests = matching.filter((item) => item.pr.role === "review-requested");
   const reviewed = matching.filter((item) => item.pr.role === "reviewed");
@@ -199,7 +208,10 @@ export default function ReviewsRoute() {
                 </Pressable>
                 <TextInput
                   value={query}
-                  onChangeText={setQuery}
+                  onChangeText={(text) => {
+                    touched.current = true;
+                    setQuery(text);
+                  }}
                   placeholder={t(language, "reviews.search")}
                   placeholderTextColor={theme.colors.textDim}
                   accessibilityLabel={t(language, "reviews.search")}
@@ -216,11 +228,14 @@ export default function ReviewsRoute() {
                         <Pressable
                           key={name === "" ? "__all" : name}
                           accessibilityRole="radio"
-                          accessibilityState={{ selected: repo === name }}
-                          onPress={() => setRepo(name)}
-                          style={[styles.repoPill, repo === name && styles.repoPillOn]}
+                          accessibilityState={{ checked: activeRepo === name }}
+                          onPress={() => {
+                            touched.current = true;
+                            setRepo(name);
+                          }}
+                          style={[styles.repoPill, activeRepo === name && styles.repoPillOn]}
                         >
-                          <Text style={[styles.repoText, repo === name && styles.repoTextOn]}>
+                          <Text style={[styles.repoText, activeRepo === name && styles.repoTextOn]}>
                             {name === "" ? t(language, "reviews.allRepos") : name}
                           </Text>
                         </Pressable>
@@ -235,19 +250,19 @@ export default function ReviewsRoute() {
                       key: "mine",
                       label: `${t(language, "reviews.myPrs")} · ${mine.length}`,
                       selected: tab === "mine",
-                      onPress: () => setTab("mine"),
+                      onPress: () => pickTab("mine"),
                     },
                     {
                       key: "requests",
                       label: `${t(language, "reviews.requests")} · ${requests.length}`,
                       selected: tab === "review-requested",
-                      onPress: () => setTab("review-requested"),
+                      onPress: () => pickTab("review-requested"),
                     },
                     {
                       key: "reviewed",
                       label: `${t(language, "reviews.reviewedTab")} · ${reviewed.length}`,
                       selected: tab === "reviewed",
-                      onPress: () => setTab("reviewed"),
+                      onPress: () => pickTab("reviewed"),
                     },
                   ]}
                 />

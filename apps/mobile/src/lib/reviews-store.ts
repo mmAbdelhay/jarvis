@@ -1088,6 +1088,16 @@ export function filterReviewItems(
   });
 }
 
+/** A saved repo filter counts only while that repo is still listed; else "" (no filter). */
+export function reviewsRepoFilter(repos: readonly string[], repo: string): string {
+  return repos.includes(repo) ? repo : "";
+}
+
+/** After a send for `key`: drop the stored draft only if it still holds what was sent. */
+export function clearSentDraft(key: PrKey, sentText: string): void {
+  if (replyDrafts.get(key) === sentText) replyDrafts.delete(key);
+}
+
 // Unsent reply text per PR, kept for the app session (not across restarts), like the laptop's.
 const replyDrafts = new Map<string, string>();
 export function reviewDraft(key: PrKey): string {

@@ -2164,7 +2164,6 @@ describe("Reviews page — remembered state, ticking times, capped lists", () =>
   it("ignores a corrupt stored state", async () => {
     const storage = memoryStorage();
     storage.setItem(REVIEWS_VIEW_STATE_KEY, "{nope");
-    await start(fakeApi({}));
     const view = initReviews({
       api: fakeApi({}),
       panes: async () => [],
@@ -2221,5 +2220,55 @@ describe("Reviews page — remembered state, ticking times, capped lists", () =>
     more?.click();
     expect(document.querySelectorAll(".reviews-row")).toHaveLength(250);
     expect(document.querySelector(".reviews-more")).toBeNull();
+  });
+
+  it("draws a selected row that is past the cap", async () => {
+    const list = Array.from({ length: 250 }, (_, i) => item({ pr: { ...PR, number: i + 1 } }));
+    const storage = memoryStorage();
+    storage.setItem(
+      REVIEWS_VIEW_STATE_KEY,
+      JSON.stringify({
+        search: "",
+        repo: "",
+        tab: "",
+        selected: "mm/jarvis#240",
+        collapsed: [],
+        hideBots: false,
+      }),
+    );
+    const view = initReviews({
+      api: fakeApi({ list }),
+      panes: async () => [],
+      openPane: vi.fn(),
+      storage,
+    });
+    await view.refresh();
+    await flush();
+    expect(document.querySelector('[data-key="mm/jarvis#240"]')).not.toBeNull();
+    expect(document.querySelectorAll(".reviews-row")).toHaveLength(REVIEWS_RENDER_CAP + 1);
+  });
+
+  it("an early save keeps the restored repo", async () => {
+    const storage = memoryStorage();
+    storage.setItem(
+      REVIEWS_VIEW_STATE_KEY,
+      JSON.stringify({
+        search: "",
+        repo: "mm/jarvis",
+        tab: "",
+        selected: "x/y#9",
+        collapsed: [],
+        hideBots: false,
+      }),
+    );
+    const view = initReviews({
+      api: fakeApi({}),
+      panes: async () => [],
+      openPane: vi.fn(),
+      storage,
+    });
+    await view.refresh();
+    await flush();
+    expect(JSON.parse(storage.getItem(REVIEWS_VIEW_STATE_KEY) ?? "{}").repo).toBe("mm/jarvis");
   });
 });

@@ -34,6 +34,8 @@ import {
   setReviewDraft,
   REVIEW_REPLY_MAX,
   reviewsDataFrom,
+  reviewsRepoFilter,
+  clearSentDraft,
 } from "./reviews-store";
 
 function ok(value: unknown): RpcResult {
@@ -1248,5 +1250,23 @@ describe("phone list filter, drafts and stale data", () => {
     expect(store.state.itemsAt).toBe(1000);
     expect(reviewsDataFrom(store.state.itemsAt)).toMatch(/^\d\d:\d\d$/);
     expect(reviewsDataFrom(undefined)).toBe("—");
+  });
+});
+
+describe("saved repo filter and draft settling", () => {
+  it("uses a saved repo only when it is still listed", () => {
+    expect(reviewsRepoFilter(["a/b", "c/d"], "c/d")).toBe("c/d");
+    expect(reviewsRepoFilter(["a/b"], "gone/x")).toBe("");
+    expect(reviewsRepoFilter([], "gone/x")).toBe("");
+    expect(reviewsRepoFilter(["a/b"], "")).toBe("");
+  });
+  it("a sent draft is cleared only while it still holds what was sent", () => {
+    setReviewDraft("a/b#1", "sent text");
+    clearSentDraft("a/b#1", "sent text");
+    expect(reviewDraft("a/b#1")).toBe("");
+    setReviewDraft("a/b#1", "sent text plus more");
+    clearSentDraft("a/b#1", "sent text");
+    expect(reviewDraft("a/b#1")).toBe("sent text plus more");
+    setReviewDraft("a/b#1", "");
   });
 });

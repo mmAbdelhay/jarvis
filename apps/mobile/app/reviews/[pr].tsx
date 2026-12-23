@@ -1,6 +1,6 @@
 import * as Clipboard from "expo-clipboard";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
   Linking,
@@ -29,6 +29,7 @@ import {
   createReviewsStore,
   isolate,
   paneLabelOf,
+  clearSentDraft,
   prKeyFromParam,
   REVIEW_REPLY_MAX,
   reviewDraft,
@@ -92,6 +93,8 @@ export default function ReviewThreadRoute() {
   const [state, setState] = useState<ReviewsState>({ ...store.state });
   // The unsent reply is kept per PR for the app session, so leaving the thread keeps it.
   const [draft, setDraftText] = useState(() => (key === undefined ? "" : reviewDraft(key)));
+  const keyNow = useRef(key);
+  keyNow.current = key;
   const setDraft = (text: string) => {
     setDraftText(text);
     if (key !== undefined) setReviewDraft(key, text);
@@ -100,6 +103,16 @@ export default function ReviewThreadRoute() {
   // "Now" for the relative times: refreshed every 30 s while the screen is focused.
   const [clock, setClock] = useState(() => Date.now());
   const [target, setTarget] = useState<ReplyTarget | undefined>(undefined);
+  // The wide layout may keep this screen mounted when the PR changes: the box then
+  // follows the PR (its own draft, no reply target), never carrying one PR's text to another.
+  const shownKey = useRef(key);
+  useEffect(() => {
+    if (shownKey.current === key) return;
+    shownKey.current = key;
+    setDraftText(key === undefined ? "" : reviewDraft(key));
+    setTarget(undefined);
+    setTooLong(false);
+  }, [key]);
   const [busy, setBusy] = useState(false);
   const [hideBots, setHideBots] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -137,11 +150,17 @@ export default function ReviewThreadRoute() {
       return;
     }
     setBusy(true);
+    const sentKey = key;
+    const sentText = draft;
     const ok = await store.reply(draft, target?.id);
     setBusy(false);
     if (ok) {
-      setDraft("");
-      setTarget(undefined);
+      if (sentKey !== undefined) clearSentDraft(sentKey, sentText);
+      // Only clear the box if it still shows the PR the reply went to.
+      if (keyNow.current === sentKey) {
+        setDraftText("");
+        setTarget(undefined);
+      }
     }
   };
   const deliver = async () => {

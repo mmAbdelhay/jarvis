@@ -443,7 +443,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
         REVIEWS_VIEW_STATE_KEY,
         JSON.stringify({
           search: search.value,
-          repo: repoSelect.value,
+          repo: pendingRepo ?? repoSelect.value,
           tab: roleTab,
           selected,
           collapsed: draftsOpen ? [] : ["drafts"],
@@ -960,7 +960,9 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       }
       box.append(section);
       if (collapsed) continue;
-      for (const item of members.slice(0, Math.max(0, renderCap - drawn))) {
+      for (const item of members) {
+        // The selected row is always drawn, even past the cap.
+        if (drawn >= renderCap && keyOf(item) !== selected) continue;
         section.append(renderRow(item));
         drawn += 1;
       }
