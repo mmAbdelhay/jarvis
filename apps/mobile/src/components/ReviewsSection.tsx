@@ -10,6 +10,7 @@ import {
   type ReviewsState,
   isolate,
   prThreadLabelKey,
+  fixRoomShown,
   itemAttention,
   reviewAge,
   reviewCardA11yLabel,
@@ -200,7 +201,7 @@ export function ReviewCard(props: {
             outlined
           />
         )}
-        {item.fixRoom !== undefined && (
+        {item.fixRoom !== undefined && fixRoomShown(item.fixRoom) && (
           <ReviewChip
             label={t(
               language,

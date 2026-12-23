@@ -8770,6 +8770,8 @@ export const MESSAGES = {
       : `Send these findings to the fix room (${count})`,
   reviewsFindingsSent: (language: "ar" | "en"): string =>
     language === "ar" ? "أُرسلت الملاحظات إلى غرفة الإصلاح" : "Findings sent to the fix room",
+  reviewsIncludeFinding: (language: "ar" | "en"): string =>
+    language === "ar" ? "تضمين في الملاحظات" : "Include in findings",
   reviewsStartFixRoom: (language: "ar" | "en"): string =>
     language === "ar" ? "بدء غرفة إصلاح" : "Start fix room",
   reviewsListeningAt: (login: string, time: string, language: "ar" | "en"): string =>

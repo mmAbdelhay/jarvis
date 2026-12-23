@@ -79,40 +79,103 @@ export function buildCommentsMessage(
  *  stays under it and a PR with many comments loses its oldest-last entries, never the framing. */
 export const FIX_ROOM_FINDINGS_MAX = 8000;
 
+/** The smallest share of the budget an entry gets before entries are dropped instead of cut. */
+const FIX_ROOM_MIN_ENTRY = 200;
+/** Room kept in each cut entry for its "… (cut, N more characters)" line. */
+const FIX_ROOM_CUT_RESERVE = 48;
+
+type FindingEntry = { header: string; body: string };
+
+/** The entry in full, or its body cut to `allowance` characters in all: whole quoted lines first,
+ *  the last one shortened, then a quoted marker line, so every line stays inside the quote. */
+function renderFinding(entry: FindingEntry, allowance: number): string {
+  const quote = (line: string): string => `   > ${line}`;
+  const full = `${entry.header}\n${entry.body.split("\n").map(quote).join("\n")}`;
+  if (full.length <= allowance) return full;
+  let left = Math.max(0, allowance - entry.header.length - 1 - FIX_ROOM_CUT_RESERVE);
+  const kept: string[] = [];
+  let keptChars = 0;
+  for (const line of entry.body.split("\n")) {
+    const cost = quote(line).length + 1;
+    if (cost <= left) {
+      kept.push(quote(line));
+      left -= cost;
+      keptChars += line.length + 1;
+      continue;
+    }
+    const room = left - 6;
+    if (room > 0) {
+      const piece = Array.from(line).slice(0, room).join("");
+      kept.push(quote(piece));
+      keptChars += piece.length;
+    }
+    break;
+  }
+  const cut = Math.max(0, entry.body.length - keptChars);
+  return [entry.header, ...kept, quote(`… (cut, ${cut} more characters)`)].join("\n");
+}
+
+/** The largest per-entry allowance whose total (short entries keep their size) fits `budget`. */
+function allowanceFor(sizes: readonly number[], budget: number): number {
+  let low = 0;
+  let high = Math.max(0, ...sizes);
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    const total = sizes.reduce((sum, size) => sum + Math.min(size, mid) + 2, 0);
+    if (total <= budget) low = mid;
+    else high = mid - 1;
+  }
+  return low;
+}
+
 /** The review comments of a PR as one message for its fix room: the same untrusted framing and
- *  invisible-character cleaning as buildCommentsMessage, capped; entries that do not fit are
- *  counted in a closing line instead of being cut mid-entry. */
-export function buildFixRoomFindings(
+ *  invisible-character cleaning as buildCommentsMessage, under the room's post limit. An oversized
+ *  body is cut (inside its quote) so the others still fit; only entries that cannot get a useful
+ *  share at all are left out, and counted in the closing line. `included` is how many are in. */
+export function buildFixRoomFindingsParts(
   pr: PullRequest,
   comments: readonly ReviewComment[],
   fmtTime: (ms: number) => string,
-): string {
+): { text: string; included: number } {
   const head = [
     `Review findings on PR #${pr.number} (${oneLine(pr.repo)}, ${oneLine(pr.headRef)}) — from Jarvis Reviews`,
     UNTRUSTED_PREAMBLE,
   ].join("\n\n");
   const tail = "Address each finding. Then commit and push.";
-  const parts: string[] = [];
-  let used = head.length + tail.length + 80;
-  let left = comments.length;
-  for (const [index, comment] of comments.entries()) {
+  const entries: FindingEntry[] = comments.map((comment, index) => {
     const location =
       comment.kind === "review-inline" && comment.path !== undefined
         ? ` · ${oneLine(comment.path)}${comment.line !== undefined ? `:${comment.line}` : ""}`
         : "";
-    const header = `${index + 1}. @${oneLine(comment.author)}${location} (${KIND_LABELS[comment.kind]}) · ${fmtTime(comment.createdAt)}`;
-    const body = sanitizeForPaste(comment.body)
-      .split("\n")
-      .map((line) => `   > ${line}`)
-      .join("\n");
-    const entry = `${header}\n${body}`;
-    if (used + entry.length + 2 > FIX_ROOM_FINDINGS_MAX) break;
-    parts.push(entry);
-    used += entry.length + 2;
-    left--;
+    return {
+      header: `${index + 1}. @${oneLine(comment.author)}${location} (${KIND_LABELS[comment.kind]}) · ${fmtTime(comment.createdAt)}`,
+      body: sanitizeForPaste(comment.body),
+    };
+  });
+  const fullSizes = entries.map((e) => renderFinding(e, Number.MAX_SAFE_INTEGER).length);
+  const budget = FIX_ROOM_FINDINGS_MAX - head.length - tail.length - 120;
+  let included = entries.length;
+  let allowance = allowanceFor(fullSizes.slice(0, included), budget);
+  while (
+    included > 0 &&
+    allowance < Math.min(FIX_ROOM_MIN_ENTRY, ...fullSizes.slice(0, included))
+  ) {
+    included--;
+    allowance = allowanceFor(fullSizes.slice(0, included), budget);
   }
-  const more = left > 0 ? [`(${left} more comment${left === 1 ? "" : "s"} not included)`] : [];
-  return sanitizeForPaste([head, ...parts, ...more, tail].join("\n\n"));
+  const parts = entries.slice(0, included).map((e) => renderFinding(e, allowance));
+  const dropped = entries.length - included;
+  const more =
+    dropped > 0 ? [`(${dropped} more comment${dropped === 1 ? "" : "s"} not included)`] : [];
+  return { text: sanitizeForPaste([head, ...parts, ...more, tail].join("\n\n")), included };
+}
+
+export function buildFixRoomFindings(
+  pr: PullRequest,
+  comments: readonly ReviewComment[],
+  fmtTime: (ms: number) => string,
+): string {
+  return buildFixRoomFindingsParts(pr, comments, fmtTime).text;
 }
 
 export function summaryInstruction(pr: PullRequest): string {

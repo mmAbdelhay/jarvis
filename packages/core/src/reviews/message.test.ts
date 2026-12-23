@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildCommentsMessage,
   buildFixRoomFindings,
+  buildFixRoomFindingsParts,
   reviewInstruction,
   cleanInvisible,
   sanitizeForPaste,
@@ -193,5 +194,60 @@ describe("buildFixRoomFindings", () => {
     );
     expect(text).toContain("   > ab\n   > second");
     expect(text).not.toMatch(/\u{E0041}/u);
+  });
+});
+
+describe("buildFixRoomFindings oversize", () => {
+  const at = (id: string, body: string): ReviewComment => ({ ...comment, id, body });
+  const entryLines = (text: string): string[] => text.split("\n");
+
+  it("cuts a 9000-char body to fit and still carries the short comment after it", () => {
+    const text = buildFixRoomFindings(
+      pr,
+      [at("1", "A".repeat(9000)), at("2", "short second")],
+      () => "10:00",
+    );
+    expect(text.length).toBeLessThanOrEqual(8000);
+    expect(text).toContain(UNTRUSTED_PREAMBLE);
+    expect(text).toContain("short second");
+    expect(text).toMatch(/… \(cut, \d+ more characters\)/);
+    expect(text).not.toMatch(/not included/);
+  });
+
+  it("cuts several oversized bodies, each one present", () => {
+    const text = buildFixRoomFindings(
+      pr,
+      [at("1", "A".repeat(9000)), at("2", "B".repeat(9000)), at("3", "C".repeat(9000))],
+      () => "10:00",
+    );
+    expect(text.length).toBeLessThanOrEqual(8000);
+    for (const letter of ["A", "B", "C"])
+      expect(text).toContain(`   > ${letter}AAA`.replace("AAA", letter.repeat(3)));
+    expect(text.match(/\(cut, \d+ more characters\)/g)).toHaveLength(3);
+  });
+
+  it("leaves no unquoted line after a cut, and the preamble whole", () => {
+    const body = Array.from({ length: 400 }, (_, i) => `line ${i} ${"y".repeat(30)}`).join("\n");
+    const text = buildFixRoomFindings(pr, [at("1", body), at("2", "tail one")], () => "10:00");
+    const lines = entryLines(text);
+    const first = lines.findIndex((l) => l.startsWith("1. @"));
+    const second = lines.findIndex((l) => l.startsWith("2. @"));
+    expect(first).toBeGreaterThan(0);
+    expect(second).toBeGreaterThan(first);
+    for (const line of lines.slice(first + 1, second)) {
+      expect(line === "" || line.startsWith("   > ")).toBe(true);
+    }
+    expect(text).toContain(UNTRUSTED_PREAMBLE);
+    expect(text).toContain("tail one");
+  });
+
+  it("counts only entries dropped entirely, and reports how many were included", () => {
+    const many = Array.from({ length: 500 }, (_, i) => at(String(i), "x".repeat(100)));
+    const out = buildFixRoomFindingsParts(pr, many, () => "10:00");
+    expect(out.included).toBeGreaterThan(0);
+    expect(out.included).toBeLessThan(500);
+    expect(out.text).toContain(`(${500 - out.included} more comments not included)`);
+    expect(out.text.length).toBeLessThanOrEqual(8000);
+    expect(buildFixRoomFindingsParts(pr, [], () => "x").included).toBe(0);
   });
 });

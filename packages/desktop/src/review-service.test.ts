@@ -4,6 +4,7 @@ import {
   reviewCommentKey,
   type AgentConfig,
   UNTRUSTED_PREAMBLE,
+  REVIEW_MARKER,
   type PrKey,
   REVIEW_PRUNE_EVERY_MS,
   type PullRequest,
@@ -1811,6 +1812,32 @@ describe("review service fix rooms", () => {
     expect(await h.service.sendFindings(PR_KEY, "other", ["101"])).toMatchObject({ ok: false });
     expect(await h.service.sendFindings("x/y#1", "t1", ["101"])).toMatchObject({ ok: false });
     expect(await h.service.sendFindings(PR_KEY, "t1", ["999"])).toMatchObject({ ok: false });
+    expect(h.deps.postToFixRoom).not.toHaveBeenCalled();
+  });
+  it("an oversized comment is cut and sent, not reported as sent empty", async () => {
+    const h = harness();
+    h.deps.prThreads = () => [{ ...THREAD, fixRoom: { team: "t1", state: "open" } }];
+    h.deps.postToFixRoom = vi.fn(async () => {});
+    await h.store.applyComments(PR_KEY, [
+      { comment: comment("101", 5, "Z".repeat(9000)), state: "history" },
+      { comment: comment("102", 6, "second one"), state: "history" },
+    ]);
+    h.emit({ kind: "prs", prs: [PR] });
+    expect(await h.service.sendFindings(PR_KEY, "t1", ["101", "102"])).toEqual({ ok: true });
+    const text = vi.mocked(h.deps.postToFixRoom!).mock.calls[0]?.[1] ?? "";
+    expect(text).toContain("ZZZZ");
+    expect(text).toContain("second one");
+    expect(text.length).toBeLessThanOrEqual(8000);
+  });
+  it("sendFindings leaves out Jarvis's own marker comments", async () => {
+    const h = harness();
+    h.deps.prThreads = () => [{ ...THREAD, fixRoom: { team: "t1", state: "open" } }];
+    h.deps.postToFixRoom = vi.fn(async () => {});
+    await h.store.applyComments(PR_KEY, [
+      { comment: comment("101", 5, `auto reply ${REVIEW_MARKER}`), state: "history" },
+    ]);
+    h.emit({ kind: "prs", prs: [PR] });
+    expect(await h.service.sendFindings(PR_KEY, "t1", ["101"])).toMatchObject({ ok: false });
     expect(h.deps.postToFixRoom).not.toHaveBeenCalled();
   });
   it("a failed post is an error outcome, not a throw", async () => {

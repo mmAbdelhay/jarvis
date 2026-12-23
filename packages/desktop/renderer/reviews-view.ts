@@ -852,7 +852,12 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
         ),
       );
     }
-    if (item.fixRoom !== undefined) {
+    if (
+      item.fixRoom !== undefined &&
+      (item.fixRoom.state === "joined" ||
+        item.fixRoom.state === "open" ||
+        item.fixRoom.state === "closed")
+    ) {
       chips.append(
         el(
           "span",
@@ -1354,12 +1359,12 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       ),
     );
     head.append(el("span", "reviews-spacer"));
-    if (thread?.fixRoom !== undefined && sendableFinding(entry)) {
+    if (roomAcceptsFindings(thread?.fixRoom) && sendableFinding(entry)) {
       const box = document.createElement("input");
       box.type = "checkbox";
       box.className = "reviews-pick";
       box.checked = pickedFindings?.prKey === prKey && pickedFindings.ids.has(comment.id);
-      box.setAttribute("aria-label", MESSAGES.reviewsSendFindings(1, L));
+      box.setAttribute("aria-label", MESSAGES.reviewsIncludeFinding(L));
       box.addEventListener("change", () => {
         if (pickedFindings?.prKey !== prKey) pickedFindings = { prKey, ids: new Set() };
         if (box.checked) pickedFindings.ids.add(comment.id);
@@ -1515,6 +1520,11 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     } catch {
       showNotice(MESSAGES.reviewsActionFailed(L), true);
     }
+  }
+
+  /** Only a joined or open room takes findings; a closed, offered or denied one does not. */
+  function roomAcceptsFindings(room: { state: string } | undefined): boolean {
+    return room !== undefined && (room.state === "joined" || room.state === "open");
   }
 
   /** A comment the fix room may be sent: waiting or history, not held back, not Jarvis's own. */
@@ -1732,7 +1742,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
           );
         }
       }
-      if (room.state === "joined" || room.state === "open") {
+      if (roomAcceptsFindings(room)) {
         const ids = findingIds(prKey, current.comments);
         if (ids.length > 0) {
           head.append(

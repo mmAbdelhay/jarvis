@@ -136,6 +136,7 @@ export function mountPeopleView(
           void ctx.refreshConvs().then(() => {
             reloading = false;
             if (s.convs.some((x) => x.id === conv)) ctx.openThread(conv, root);
+            else delete s.pendingFixRoom;
           });
         }
         return;
@@ -144,7 +145,10 @@ export function mountPeopleView(
       if (c.kind === "group") ctx.select({ kind: "group", conv });
       else {
         const other = c.members.find((m) => !isSelf(s, m));
-        if (other === undefined) return;
+        if (other === undefined) {
+          delete s.pendingFixRoom;
+          return;
+        }
         ctx.select({ kind: "direct", login: lc(other) });
       }
     },

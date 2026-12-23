@@ -363,6 +363,11 @@ function parseItem(value: unknown): ReviewListItem | undefined {
   };
 }
 
+/** Only a joined, open or closed room is named; an offered, declined or denied one is not. */
+export function fixRoomShown(room: ReviewFixRoom): boolean {
+  return room.state === "joined" || room.state === "open" || room.state === "closed";
+}
+
 function parseFixRoom(value: unknown): ReviewFixRoom | undefined {
   const raw = record(value);
   if (raw === undefined) return undefined;
@@ -787,7 +792,7 @@ export function reviewCardA11yLabel(language: Language, item: ReviewListItem): s
   if (signals.conflicts) parts.push(t(language, "reviews.conflicts"));
   if (signals.stale) parts.push(t(language, "reviews.staleRequest"));
   if (item.prThread !== undefined) parts.push(t(language, prThreadLabelKey(item.prThread)));
-  if (item.fixRoom !== undefined) {
+  if (item.fixRoom !== undefined && fixRoomShown(item.fixRoom)) {
     parts.push(
       t(language, item.fixRoom.state === "closed" ? "reviews.fixRoom.closed" : "reviews.fixRoom"),
     );

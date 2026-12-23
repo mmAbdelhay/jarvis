@@ -2065,6 +2065,49 @@ describe("Reviews page — fix rooms", () => {
     expect(document.getElementById("reviews-notice")?.textContent).toContain("The host is offline");
   });
 
+  it.each(["offered", "denied"])("a %s room shows no chip", async (state) => {
+    const api = fakeApi({ list: [item({ prThread: PRT, fixRoom: { team: TEAM, state } })] });
+    await start(api);
+    expect(document.body.textContent).not.toContain(MESSAGES.reviewsFixRoom(state, "en"));
+  });
+
+  it("a closed room has no Send and no checkboxes", async () => {
+    const api = fakeApi({
+      thread: {
+        pr: PR,
+        link: LINKED,
+        waitReason: null,
+        pending: [],
+        comments: [queued("history", { id: "101" })],
+        prThread: PRT,
+        fixRoom: { team: TEAM, state: "closed" },
+      },
+    });
+    const view = initReviews({ api, panes: async () => [], openPane: vi.fn() });
+    await view.open(KEY);
+    expect(document.querySelectorAll("input.reviews-pick")).toHaveLength(0);
+    expect(buttonNamed(MESSAGES.reviewsSendFindings(1, "en"))).toBeUndefined();
+  });
+
+  it("a pick checkbox is labelled for what it does", async () => {
+    const api = fakeApi({
+      thread: {
+        pr: PR,
+        link: LINKED,
+        waitReason: null,
+        pending: [],
+        comments: [queued("history", { id: "101" })],
+        prThread: PRT,
+        fixRoom: ROOM,
+      },
+    });
+    const view = initReviews({ api, panes: async () => [], openPane: vi.fn() });
+    await view.open(KEY);
+    expect(document.querySelector("input.reviews-pick")?.getAttribute("aria-label")).toBe(
+      MESSAGES.reviewsIncludeFinding("en"),
+    );
+  });
+
   it("Open fix room opens the room of the PR thread", async () => {
     const openFixRoom = vi.fn();
     const api = fakeApi({

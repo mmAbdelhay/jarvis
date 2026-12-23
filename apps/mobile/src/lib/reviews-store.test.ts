@@ -1154,3 +1154,19 @@ describe("fix room a11y", () => {
     expect(it0 && reviewCardA11yLabel("en", it0)).toContain("Fix room");
   });
 });
+
+describe("fix room chip state", () => {
+  it("names the room only once it is joined, open or closed", () => {
+    for (const [state, named] of [
+      ["offered", false],
+      ["denied", false],
+      ["declined", false],
+      ["joined", true],
+      ["open", true],
+      ["closed", true],
+    ] as const) {
+      const [it0] = parseReviewList([{ ...item, fixRoom: { team: "t1", state } }]);
+      expect(it0 && reviewCardA11yLabel("en", it0).includes("Fix room")).toBe(named);
+    }
+  });
+});

@@ -15,7 +15,8 @@ import {
   type ReviewAttention,
   type ReviewGroup,
   buildCommentsMessage,
-  buildFixRoomFindings,
+  buildFixRoomFindingsParts,
+  REVIEW_MARKER,
   instructionId,
   planDelivery,
   prKey as makePrKey,
@@ -991,29 +992,33 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
     for (const canonical of touched) changed(canonical);
   }
 
-  /** The first tracked PR thread for this PR (case-insensitive repo#number), if any. */
-  function prThreadOf(pr: PullRequest): ReviewPrThread | undefined {
+  /** The tracked PR thread for this PR (case-insensitive repo#number) and its fix room, from one
+   *  read of the people PRs; the room only when there is a thread. */
+  function prThreadWithRoom(pr: PullRequest): {
+    prThread?: ReviewPrThread;
+    fixRoom?: { team: string; state: string };
+  } {
     const wanted = `${pr.repo}#${pr.number}`.toLowerCase();
     const hit = deps.prThreads?.().find((t) => `${t.repo}#${t.number}`.toLowerCase() === wanted);
-    if (hit === undefined) return undefined;
+    if (hit === undefined) return {};
     const status = hit.status ?? "none";
     const done = status === "merged" || status === "closed";
     return {
-      conv: hit.conv,
-      root: hit.root,
-      status,
-      turn: done ? "none" : (hit.turn ?? "none"),
-      ...(hit.canOpenFixRoom === false ? { canOpenFixRoom: false as const } : {}),
+      prThread: {
+        conv: hit.conv,
+        root: hit.root,
+        status,
+        turn: done ? "none" : (hit.turn ?? "none"),
+        ...(hit.canOpenFixRoom === false ? { canOpenFixRoom: false as const } : {}),
+      },
+      ...(hit.fixRoom === undefined
+        ? {}
+        : { fixRoom: { team: hit.fixRoom.team, state: hit.fixRoom.state } }),
     };
   }
 
-  /** The PR's fix room, from its tracked thread: one source with the thread itself. */
   function fixRoomOfPr(pr: PullRequest): { team: string; state: string } | undefined {
-    const wanted = `${pr.repo}#${pr.number}`.toLowerCase();
-    const hit = deps.prThreads?.().find((t) => `${t.repo}#${t.number}`.toLowerCase() === wanted);
-    return hit?.fixRoom === undefined
-      ? undefined
-      : { team: hit.fixRoom.team, state: hit.fixRoom.state };
+    return prThreadWithRoom(pr).fixRoom;
   }
 
   /** The list's items and each PR's thread stamp, from one thread read per PR
@@ -1037,8 +1042,7 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
       const link = links.get(key) ?? { kind: "none" as const };
       const queued = thread.filter((q) => q.state === "queued").length;
       const waitReason = waits.get(key) ?? null;
-      const prThread = prThreadOf(pr);
-      const fixRoom = prThread === undefined ? undefined : fixRoomOfPr(pr);
+      const { prThread, fixRoom } = prThreadWithRoom(pr);
       items.push({
         pr,
         link,
@@ -1314,8 +1318,7 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         ? await threadsOf(pr)
         : undefined;
       const checkoutProject = await projectFor(pr);
-      const prThread = prThreadOf(pr);
-      const fixRoom = prThread === undefined ? undefined : fixRoomOfPr(pr);
+      const { prThread, fixRoom } = prThreadWithRoom(pr);
       return {
         pr,
         ...(prThread === undefined ? {} : { prThread }),
@@ -1381,12 +1384,15 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
           (q) =>
             wanted.has(q.comment.id) &&
             (q.state === "queued" || q.state === "history") &&
-            q.held !== true,
+            q.held !== true &&
+            !q.comment.body.includes(REVIEW_MARKER),
         )
         .map((q) => q.comment);
       if (comments.length === 0) return { ok: false, error: "nothing to send" };
       try {
-        await deps.postToFixRoom(team, buildFixRoomFindings(pr, comments, fmtTime));
+        const built = buildFixRoomFindingsParts(pr, comments, fmtTime);
+        if (built.included === 0) return { ok: false, error: "findings too long to send" };
+        await deps.postToFixRoom(team, built.text);
         return { ok: true };
       } catch (error) {
         return {
