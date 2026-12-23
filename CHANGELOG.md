@@ -8,6 +8,8 @@ version and the downloads. This file is the index.
 
 ## Unreleased
 
+## [0.4.5] — 2026-12-23
+
 - Fixed: projects in the Vertical tree changed places when a project's last tab was closed or opened again.
   They now keep the order they have in Settings. By Mohamed Gaber.
 
