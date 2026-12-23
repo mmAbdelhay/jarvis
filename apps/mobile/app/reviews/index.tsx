@@ -1,6 +1,6 @@
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { ReviewCard, ReviewsSetupCard, ReviewsStatusLines } from "@/components/ReviewsSection";
 import { ScreenHeader } from "@/components/ScreenHeader";
 import { SegmentTabs } from "@/components/SegmentTabs";
@@ -33,6 +33,26 @@ export default function ReviewsRoute() {
   const [state, setState] = useState<ReviewsState>({ ...store.state });
   const [tab, setTab] = useState<Tab>("mine");
   const [refreshing, setRefreshing] = useState(false);
+  // Check now: held until `retryAt` after a check ran moments ago (the laptop's own rule).
+  const [pollBusy, setPollBusy] = useState(false);
+  const [blockedUntil, setBlockedUntil] = useState(0);
+  const [tick, setTick] = useState(() => Date.now());
+  useEffect(() => {
+    if (blockedUntil <= Date.now()) return;
+    const timer = setInterval(() => {
+      const at = Date.now();
+      setTick(at);
+      if (at >= blockedUntil) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [blockedUntil]);
+  const checkNow = useCallback(async () => {
+    setPollBusy(true);
+    const outcome = await store.pollNow();
+    setPollBusy(false);
+    setTick(Date.now());
+    if (outcome?.ran === false) setBlockedUntil(outcome.retryAt);
+  }, [store]);
   useFocusEffect(
     useCallback(() => {
       const unsubscribe = store.subscribe(() => setState({ ...store.state }));
@@ -54,6 +74,14 @@ export default function ReviewsRoute() {
   const requests = items.filter((item) => item.pr.role === "review-requested");
   const shown = sortReviewItems(tab === "mine" ? mine : requests);
   const now = Date.now();
+  const cooling = !pollBusy && blockedUntil > tick;
+  const checkLabel = pollBusy
+    ? t(language, "reviews.checking")
+    : cooling
+      ? t(language, "reviews.checkCooldown", {
+          seconds: Math.max(1, Math.ceil((blockedUntil - tick) / 1000)),
+        })
+      : t(language, "reviews.checkNow");
   const home = reviewsHomeModel({
     status: state.status,
     statusUnsupported: state.statusUnsupported === true,
@@ -83,6 +111,16 @@ export default function ReviewsRoute() {
           >
             {home.kind === "setup" && <ReviewsSetupCard language={language} reason={home.reason} />}
             <ReviewsStatusLines language={language} status={state.status} />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={checkLabel}
+              accessibilityState={{ disabled: pollBusy || cooling, busy: pollBusy }}
+              disabled={pollBusy || cooling}
+              onPress={() => void checkNow()}
+              style={[styles.checkNow, (pollBusy || cooling) && styles.checkNowDisabled]}
+            >
+              <Text style={styles.checkNowText}>{checkLabel}</Text>
+            </Pressable>
             <SegmentTabs
               label={t(language, "reviews.tabs")}
               tabs={[
@@ -128,5 +166,17 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.colors.ground },
   content: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 24, gap: 12 },
   error: { ...theme.type.body, color: theme.colors.danger },
+  checkNow: {
+    alignSelf: "flex-start",
+    minHeight: 40,
+    justifyContent: "center",
+    paddingHorizontal: 16,
+    borderRadius: theme.radius.control,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surfaceAlt,
+  },
+  checkNowDisabled: { opacity: 0.5 },
+  checkNowText: { ...theme.type.button, color: theme.colors.accentText },
   empty: { ...theme.type.body, color: theme.colors.textMuted },
 });

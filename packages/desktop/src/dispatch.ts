@@ -97,6 +97,7 @@ import {
 } from "@jarvis/remote";
 import type { InvokeChannel } from "./channels.js";
 import type { ReviewService } from "./review-service.js";
+import { labelPanes } from "./review-panes.js";
 import { isAwakeMode, type KeepAwake } from "./keep-awake.js";
 import type { TailnetPeersFinder } from "./tailnet-peers.js";
 import type { IpLocateResult } from "./ip-locate.js";
@@ -3288,6 +3289,15 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "reviews:postSummary": async ([keyArg]) =>
       deps.reviews.postSummary(reviewKey("reviews:postSummary", keyArg)),
     "reviews:pollNow": () => deps.reviews.pollNow({ manual: true }),
+    "reviews:panes": () => {
+      const live = deps.shells.panes().filter((pane) => !pane.exited);
+      return labelPanes(
+        workspace.state().tabs,
+        (tabId) =>
+          live.filter((pane) => pane.paneKey === tabId || pane.paneKey.startsWith(`${tabId}:`)),
+        MESSAGES.reviewsPaneFallback(deps.language),
+      );
+    },
     // `false` already means "nothing was requeued".
     "reviews:requeue": async ([keyArg, idArg]) => {
       if (!isReviewKey(keyArg)) return false;

@@ -943,33 +943,14 @@ describe("Reviews page — pending instructions", () => {
 });
 
 describe("listTerminalPanes", () => {
-  it("lists every live pane of every Terminal tab, labelled by project and tab", async () => {
-    const tab = (id: string, kind: string, title: string, customTitle?: string) =>
-      ({ id, kind, project: "jarvis", title, customTitle }) as never;
-    const result = await listTerminalPanes({
-      workspaceSnapshot: async () => ({
-        tabs: [
-          tab("t1", "terminal", "zsh"),
-          tab("t2", "web", "Docs"),
-          tab("t3", "terminal", "", "agent"),
-        ],
-        activeTabId: undefined,
-      }),
-      terminalPanes: async (tabId: string) =>
-        tabId === "t1"
-          ? [
-              { paneKey: "t1", exited: false },
-              { paneKey: "t1:p2", exited: false },
-              { paneKey: "t1:p3", exited: true },
-            ]
-          : [{ paneKey: tabId, exited: false }],
-    });
-
-    expect(result).toEqual([
+  it("asks the laptop for the labelled panes (the rule lives in review-panes.ts)", async () => {
+    const options = [
       { paneKey: "t1", label: "jarvis — zsh · 1" },
       { paneKey: "t1:p2", label: "jarvis — zsh · 2" },
-      { paneKey: "t3", label: "jarvis — agent" },
-    ]);
+    ];
+    const reviewsPanes = vi.fn(async () => options);
+    expect(await listTerminalPanes({ reviewsPanes })).toEqual(options);
+    expect(reviewsPanes).toHaveBeenCalledTimes(1);
   });
 });
 

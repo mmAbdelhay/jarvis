@@ -203,6 +203,7 @@ import type { IpLocateResult } from "./ip-locate.js";
 import type { ProjectScan } from "./projects-scan.js";
 import type { OpenResult } from "./popout.js";
 import type { PopoutTerminalState } from "./popout-state.js";
+import type { ReviewsPaneOption } from "./review-panes.js";
 import type {
   DeliveryOutcome,
   InstructionOutcome,
@@ -1817,6 +1818,8 @@ export type RendererApi = {
   reviewsPostSummary(prKey: string): Promise<InstructionOutcome>;
   /** Check now: `{ ran: false, retryAt }` when a check ran moments ago. */
   reviewsPollNow(): Promise<PollOutcome>;
+  /** The live Terminal panes, labelled "project — tab", for the link picker. */
+  reviewsPanes(): Promise<ReviewsPaneOption[]>;
   /** Turns a first-run `history` comment back into a queued one. */
   reviewsRequeue(prKey: string, commentId: string): Promise<boolean>;
   /** Drops a waiting "Ask agent to review" / "Post summary"; false when it is

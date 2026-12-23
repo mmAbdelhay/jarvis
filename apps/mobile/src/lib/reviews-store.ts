@@ -543,6 +543,68 @@ export function reviewThreadEntries(thread: ReviewThread): ReviewThreadEntry[] {
   return entries;
 }
 
+// ---- panes and thread actions ---------------------------------------------
+
+/** A live Terminal pane as the laptop names it (`reviews:panes`): the key and a label, nothing else. */
+export type ReviewsPaneOption = { paneKey: string; label: string };
+
+/** `reviews:panes`'s value; a malformed option is dropped and extra keys are left behind. */
+export function parseReviewPanes(value: unknown): ReviewsPaneOption[] {
+  if (!Array.isArray(value)) return [];
+  const out: ReviewsPaneOption[] = [];
+  for (const entry of value) {
+    const raw = record(entry);
+    if (raw === undefined || !str(raw.paneKey) || !str(raw.label)) continue;
+    out.push({ paneKey: raw.paneKey, label: raw.label });
+  }
+  return out;
+}
+
+/** What a pane is called: the laptop's label, never the raw key. */
+export function paneLabelOf(
+  paneKey: string,
+  panes: readonly ReviewsPaneOption[],
+  fallback: string,
+): string {
+  return panes.find((pane) => pane.paneKey === paneKey)?.label ?? fallback;
+}
+
+export type ReviewThreadActions = {
+  askReview: boolean;
+  postSummary: boolean;
+  pause: "pause" | "resume" | null;
+  changeLink: boolean;
+  unlink: boolean;
+};
+
+/** Which thread actions the screen offers (the desktop page's rule). */
+export function threadActions(
+  thread: ReviewThread,
+  status: ReviewsStatus | undefined,
+): ReviewThreadActions {
+  const linked = thread.link.kind === "linked";
+  const paneKey = thread.link.kind === "linked" ? thread.link.paneKey : undefined;
+  return {
+    askReview: thread.pr.role === "review-requested" && linked,
+    postSummary: true,
+    pause:
+      paneKey === undefined ? null : status?.paused.includes(paneKey) === true ? "resume" : "pause",
+    changeLink: true,
+    unlink: linked,
+  };
+}
+
+/** `reviews:pollNow`'s value: it ran, or a check ran moments ago and `retryAt` says when to ask again. */
+export type ReviewsPollOutcome = { ran: true } | { ran: false; retryAt: number };
+
+function parsePollOutcome(value: unknown): ReviewsPollOutcome | undefined {
+  const raw = record(value);
+  if (raw === undefined) return undefined;
+  if (raw.ran === true) return { ran: true };
+  if (raw.ran === false && time(raw.retryAt)) return { ran: false, retryAt: raw.retryAt };
+  return undefined;
+}
+
 // ---- store -----------------------------------------------------------------
 
 export type ReviewsErrorCode =
@@ -551,7 +613,8 @@ export type ReviewsErrorCode =
   | "replyFailed"
   | "deliverFailed"
   | "cancelFailed"
-  | "deliverWaiting";
+  | "deliverWaiting"
+  | "actionFailed";
 /** `deliverWaiting` carries why the laptop held the paste (shown with the wait labels). */
 export type ReviewsError = { code: ReviewsErrorCode; detail?: string; wait?: ReviewWaitReason };
 
@@ -561,7 +624,11 @@ export type ReviewsState = {
   /** The laptop has no `reviews:status` (old build) or a policy forbids it. */
   statusUnsupported?: boolean;
   thread?: ReviewThread;
+  /** The live Terminal panes (`loadPanes`), labelled by the laptop. */
+  panes?: ReviewsPaneOption[];
   error?: ReviewsError;
+  /** Not an error: the laptop kept the instruction until the agent is idle. */
+  notice?: "instructionQueued";
 };
 
 export type ReviewsStore = {
@@ -574,6 +641,17 @@ export type ReviewsStore = {
   deliverNow(): Promise<boolean>;
   /** Drops a waiting instruction on the open thread; false when it was not waiting any more. */
   cancelInstruction(id: string): Promise<boolean>;
+  /** Check now: the outcome (`retryAt` while a recent check holds it), undefined when the call failed. */
+  pollNow(): Promise<ReviewsPollOutcome | undefined>;
+  loadPanes(): Promise<void>;
+  /** Links the open thread to a pane, or unlinks it with `null`. */
+  link(paneKey: string | null): Promise<boolean>;
+  pause(paneKey: string, paused: boolean): Promise<boolean>;
+  /** "Ask agent to review" on the open thread, in `paneKey`. */
+  sendReview(paneKey: string): Promise<boolean>;
+  postSummary(): Promise<boolean>;
+  /** "Send to session": an earlier comment becomes a queued one. */
+  requeue(commentId: string): Promise<boolean>;
   clearError(): void;
   subscribe(cb: () => void): () => void;
 };
@@ -693,14 +771,23 @@ export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
     channel: string,
     args: unknown[],
     code: ReviewsErrorCode,
+    instruction = false,
   ): Promise<boolean> {
-    if (state.error !== undefined) {
+    if (state.error !== undefined || state.notice !== undefined) {
       state.error = undefined;
+      state.notice = undefined;
       emit();
     }
     const result = await deps.client.call(channel, args);
     const refused = result.ok ? refusal(result.value) : undefined;
     const wait = result.ok ? heldBack(result.value) : undefined;
+    if (wait !== undefined && instruction) {
+      // An instruction (review, summary) the laptop keeps until the agent is idle.
+      state.notice = "instructionQueued";
+      if (threadKey !== undefined) await openThread(threadKey);
+      else emit();
+      return true;
+    }
     if (wait !== undefined) {
       state.error = { code: "deliverWaiting", wait };
       emit();
@@ -741,9 +828,50 @@ export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
     return result.value === true;
   }
 
+  async function pollNow(): Promise<ReviewsPollOutcome | undefined> {
+    const result = await deps.client.call("reviews:pollNow", []);
+    const outcome = result.ok ? parsePollOutcome(result.value) : undefined;
+    if (outcome?.ran === true) await load();
+    return outcome;
+  }
+
+  async function loadPanes(): Promise<void> {
+    const result = await deps.client.call("reviews:panes", []);
+    state.panes = result.ok ? parseReviewPanes(result.value) : [];
+    emit();
+  }
+
+  async function link(paneKey: string | null): Promise<boolean> {
+    if (threadKey === undefined) return false;
+    return mutate("reviews:link", [threadKey, paneKey], "actionFailed");
+  }
+
+  async function pause(paneKey: string, paused: boolean): Promise<boolean> {
+    const done = await mutate("reviews:pause", [paneKey, paused], "actionFailed");
+    // Which panes are paused lives in the status.
+    if (done) await refreshStatus();
+    return done;
+  }
+
+  async function sendReview(paneKey: string): Promise<boolean> {
+    if (threadKey === undefined) return false;
+    return mutate("reviews:sendReview", [threadKey, paneKey], "actionFailed", true);
+  }
+
+  async function postSummary(): Promise<boolean> {
+    if (threadKey === undefined) return false;
+    return mutate("reviews:postSummary", [threadKey], "actionFailed", true);
+  }
+
+  async function requeue(commentId: string): Promise<boolean> {
+    if (threadKey === undefined) return false;
+    return mutate("reviews:requeue", [threadKey, commentId], "actionFailed");
+  }
+
   function clearError(): void {
-    if (state.error === undefined) return;
+    if (state.error === undefined && state.notice === undefined) return;
     state.error = undefined;
+    state.notice = undefined;
     emit();
   }
 
@@ -789,6 +917,13 @@ export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
     reply,
     deliverNow,
     cancelInstruction,
+    pollNow,
+    loadPanes,
+    link,
+    pause,
+    sendReview,
+    postSummary,
+    requeue,
     clearError,
     subscribe,
   };
