@@ -50,7 +50,9 @@ import { filePrefsStore } from "@/lib/prefs-file";
 import { createAppPhoneUpdateStore } from "@/lib/phone-update-app";
 import { PhoneUpdateProvider } from "@/lib/phone-update-context";
 import { DEFAULT_IDLE_LOCK_MINUTES, loadPrefs, loadWelcomeSeen } from "@/lib/prefs";
+import { releasePushIfOwner } from "@/lib/firebase-push";
 import { PushProvider } from "@/lib/push-context";
+import { pushNative } from "@/lib/push-native";
 import { coldStartMachine } from "@/lib/push-context-support";
 import { createDeviceAuth } from "@/lib/device-auth";
 import { offlineTodosUnlock } from "@/lib/offline-todos-unlock";
@@ -156,7 +158,10 @@ export default function RootLayout() {
           })(),
         log,
       }),
-      onForgotten: (id) => clearTodosCache(id),
+      onForgotten: async (id) => {
+        clearTodosCache(id);
+        await releasePushIfOwner(pushNative, id, log);
+      },
       prepareSwitch: () => {
         // Before the next tree renders: it must never read a stale `true`.
         offlineTodosUnlock.clear();

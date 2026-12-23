@@ -163,16 +163,14 @@ class JarvisConnectedModule : Module() {
     }
 
     AsyncFunction("pushDeleteToken") { promise: Promise ->
+      // Wipe first and settle at once; deleting the token is best effort after that.
+      PushStore.wipe(context)
       try {
-        FirebaseMessaging.getInstance().deleteToken().addOnCompleteListener {
-          PushStore.wipe(context)
-          promise.resolve(null)
-        }
+        FirebaseMessaging.getInstance().deleteToken()
       } catch (e: Exception) {
-        // Firebase never came up: still forget what is stored.
-        PushStore.wipe(context)
-        promise.resolve(null)
+        // Firebase never came up: nothing more to delete.
       }
+      promise.resolve(null)
     }
 
     Function("pushKey") { PushStore.pushKey(context) }

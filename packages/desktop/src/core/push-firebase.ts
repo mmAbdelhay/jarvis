@@ -28,6 +28,7 @@ export type FirebaseErrorCode =
   | "project-mismatch"
   | "bad-private-key"
   | "write-failed"
+  | "remove-failed"
   | "not-set-up"
   | "oauth-refused"
   | "no-phones"
@@ -141,7 +142,8 @@ export type FirebaseStore = {
   save(
     input: unknown,
   ): Promise<{ ok: true; summary: FirebaseSummary } | { ok: false; code: FirebaseErrorCode }>;
-  remove(): Promise<void>;
+  /** Deletes the secret, then the summary; the account is forgotten only once the secret is gone. */
+  remove(): Promise<{ ok: true } | { ok: false; code: FirebaseErrorCode }>;
   /** In memory, for the core only — never sent to a renderer. */
   account(): ServiceAccount | undefined;
 };
@@ -224,9 +226,20 @@ export function createFirebaseStore(deps: {
       return { ok: true, summary };
     },
     async remove() {
+      try {
+        await deps.secrets.delete(FIREBASE_SECRET_KEY);
+      } catch {
+        // The key is still on disk: keep the account so Settings still shows it and Remove can retry.
+        return { ok: false, code: "remove-failed" };
+      }
       current = undefined;
-      await deps.secrets.delete(FIREBASE_SECRET_KEY);
-      await deps.writeSummary(undefined);
+      try {
+        const written = await deps.writeSummary(undefined);
+        if (!written.ok) return { ok: false, code: "remove-failed" };
+      } catch {
+        return { ok: false, code: "remove-failed" };
+      }
+      return { ok: true };
     },
     account: () => current,
   };
@@ -238,7 +251,9 @@ export type PushFirebaseSettings = {
     input: unknown,
   ): Promise<{ ok: true; info: FirebaseInfo } | { ok: false; code: FirebaseErrorCode }>;
   test(): Promise<{ ok: true; sent: number } | { ok: false; code: FirebaseErrorCode }>;
-  remove(): Promise<{ ok: true; info: FirebaseInfo }>;
+  remove(): Promise<
+    { ok: true; info: FirebaseInfo } | { ok: false; code: FirebaseErrorCode; info: FirebaseInfo }
+  >;
 };
 
 type SettingsTimers = {
@@ -319,11 +334,24 @@ export function createPushFirebaseSettings(deps: {
     async remove() {
       // The phones hear of it first: once the key is gone nothing can reach them.
       await bounded(deps.remote.sendFirebaseControl("unregister"), FIREBASE_REMOVE_WAIT_MS);
-      await deps.store.remove();
-      await deps.remote.clearAllFcm();
-      deps.remote.setFirebase(undefined, undefined);
-      deps.changed();
-      return { ok: true, info: await info() };
+      let removed: Awaited<ReturnType<FirebaseStore["remove"]>>;
+      try {
+        removed = await deps.store.remove();
+      } catch {
+        removed = { ok: false, code: "remove-failed" };
+      } finally {
+        // Whatever happened to the files, this laptop stops using the key now.
+        try {
+          await deps.remote.clearAllFcm();
+        } finally {
+          deps.remote.setFirebase(undefined, undefined);
+          deps.changed();
+        }
+      }
+      const fresh = await info();
+      return removed.ok
+        ? { ok: true, info: fresh }
+        : { ok: false, code: removed.code, info: fresh };
     },
   };
 }

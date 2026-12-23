@@ -8993,6 +8993,10 @@ const FIREBASE_REASONS: Record<FirebaseErrorCode, { en: string; ar: string }> = 
     en: "Could not save the setup on this laptop.",
     ar: "تعذّر حفظ الإعداد على هذا الحاسوب.",
   },
+  "remove-failed": {
+    en: "Could not delete the key from this laptop. This laptop stopped sending, but the key file is still there. Try Remove again.",
+    ar: "تعذّر حذف المفتاح من هذا الحاسوب. توقّف الحاسوب عن الإرسال لكن ملف المفتاح ما زال موجودًا. جرّب الإزالة مرة أخرى.",
+  },
   "not-set-up": { en: "Firebase is not set up.", ar: "Firebase غير مُعدّ." },
   "oauth-refused": {
     en: "Google refused the key. Generate a new one.",

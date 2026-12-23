@@ -1009,6 +1009,9 @@ describe("push notification catalogue", () => {
     ]) {
       expect(f("ar")).not.toBe(f("en"));
     }
+    expect(MESSAGES.firebaseReason("remove-failed", "ar")).not.toBe(
+      MESSAGES.firebaseReason("remove-failed", "en"),
+    );
   });
 });
 

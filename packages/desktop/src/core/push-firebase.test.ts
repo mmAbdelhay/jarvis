@@ -202,6 +202,26 @@ describe("firebase store", () => {
     expect(writes.at(-1)).toBeUndefined();
   });
 
+  it("a failing secret delete keeps the account and answers remove-failed", async () => {
+    const memory = createMemorySecretStore();
+    const secrets = {
+      ...memory,
+      get: memory.get.bind(memory),
+      set: memory.set.bind(memory),
+      delete: async () => {
+        throw new Error("disk");
+      },
+    };
+    const store = createFirebaseStore({
+      secrets: secrets as never,
+      writeSummary: async () => ({ ok: true }),
+      summary: () => undefined,
+    });
+    await store.save({ appConfig: GS_OK, serviceAccount: JSON.stringify(SA) });
+    expect(await store.remove()).toEqual({ ok: false, code: "remove-failed" });
+    expect(store.account()).toBeDefined();
+  });
+
   it("rejects a non-object input without throwing", async () => {
     const store = createFirebaseStore({
       secrets: createMemorySecretStore(),
@@ -252,7 +272,7 @@ describe("push firebase settings", () => {
       },
       remove: async () => {
         order.push("store.remove");
-        await real.remove();
+        return real.remove();
       },
     };
     let targets = (opts.phones ?? [FCM_PHONE]) as never[];
@@ -348,6 +368,37 @@ describe("push firebase settings", () => {
       "changed",
     ]);
     expect(result).toEqual({ ok: true, info: { state: "off" } });
+  });
+
+  it("remove that cannot delete the secret still resets the sender and says so", async () => {
+    const h = make();
+    await h.settings.save(INPUT);
+    h.order.length = 0;
+    h.store.remove = async () => {
+      h.order.push("store.remove");
+      return { ok: false, code: "remove-failed" };
+    };
+    const result = await h.settings.remove();
+    expect(h.order).toEqual([
+      "control:unregister",
+      "store.remove",
+      "clearAllFcm",
+      "setFirebase:undefined",
+      "changed",
+    ]);
+    expect(result).toMatchObject({ ok: false, code: "remove-failed" });
+  });
+
+  it("remove survives a throwing store.remove: the sender is still reset", async () => {
+    const h = make();
+    await h.settings.save(INPUT);
+    h.order.length = 0;
+    h.store.remove = async () => {
+      throw new Error("boom");
+    };
+    const result = await h.settings.remove();
+    expect(h.order).toContain("setFirebase:undefined");
+    expect(result).toMatchObject({ ok: false, code: "remove-failed" });
   });
 
   it("remove gives up waiting on the unregister pushes after three request timeouts, then carries on", async () => {

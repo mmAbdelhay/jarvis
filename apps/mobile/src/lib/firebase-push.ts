@@ -117,22 +117,25 @@ export function createFirebasePush(deps: {
       }
       const token = await native.token();
       // Switched off while the token was pending: send nothing, and drop what init set up.
-      if (!deps.enabled() || disposed) {
-        await undo();
+      if (!deps.enabled()) {
+        if (native.owner() === machineId) await undo();
         setMode({ mode: "none" });
         return;
       }
+      // Only unmounted (a machine switch): the registration is wanted; the next instance re-syncs.
+      if (disposed) return;
       // Read at the call, never kept.
       const result = await call(PUSH_REGISTER_FCM_CHANNEL, [
         { token, pushKey: native.key(), projectId: options.projectId, language: deps.language() },
       ]);
       const parsed = result.ok ? parsePushRegisterResult(result.value) : undefined;
       // Switched off while the registration was in flight: the laptop may hold it, so undo it.
-      if (!deps.enabled() || disposed) {
-        await undo();
+      if (!deps.enabled()) {
+        if (native.owner() === machineId) await undo();
         setMode({ mode: "none" });
         return;
       }
+      if (disposed) return;
       setMode(
         parsed?.registered === true
           ? { mode: "push", projectId: options.projectId }
@@ -194,4 +197,20 @@ export function createFirebasePush(deps: {
       listeners.clear();
     },
   };
+}
+
+/** Forgetting a machine: when it owned this phone's push, drop the native token, options and key. */
+export async function releasePushIfOwner(
+  native: PushNative,
+  forgotten: MachineId,
+  log: (line: string) => void,
+): Promise<void> {
+  if (native.owner() !== forgotten) return;
+  try {
+    await native.deleteToken();
+  } catch (e) {
+    log(
+      `firebase-push: releasing the forgotten owner failed kind=${e instanceof Error ? e.name || "Error" : typeof e}`,
+    );
+  }
 }

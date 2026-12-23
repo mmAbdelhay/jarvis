@@ -1714,7 +1714,9 @@ export type RendererApi = {
     serviceAccount: string;
   }): Promise<{ ok: true; info: FirebaseInfo } | { ok: false; code: FirebaseErrorCode }>;
   firebaseTest(): Promise<{ ok: true; sent: number } | { ok: false; code: FirebaseErrorCode }>;
-  firebaseRemove(): Promise<{ ok: true; info: FirebaseInfo }>;
+  firebaseRemove(): Promise<
+    { ok: true; info: FirebaseInfo } | { ok: false; code: FirebaseErrorCode; info: FirebaseInfo }
+  >;
   /** Finds Tailscale, reads this machine's own MagicDNS name, and runs
    *  `tailscale cert` for it (tailscale-cert.ts) — then writes
    *  `remote.tls.certPath`/`keyPath` and turns `remote.sidecarProxy` on,

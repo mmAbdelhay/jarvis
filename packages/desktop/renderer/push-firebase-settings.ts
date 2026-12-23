@@ -144,8 +144,8 @@ export function mountFirebaseSettings(
       // Step 1 keeps its link button after the text node.
       if (i === 0) {
         const first = item.firstChild;
-        if (first?.nodeType === Node.TEXT_NODE) first.textContent = t(k);
-        else item.prepend(document.createTextNode(t(k)));
+        if (first?.nodeType === Node.TEXT_NODE) first.textContent = `${t(k)} `;
+        else item.prepend(document.createTextNode(`${t(k)} `));
       } else {
         item.textContent = t(k);
       }
@@ -211,7 +211,8 @@ export function mountFirebaseSettings(
     void run(async () => {
       const result = await api.firebaseRemove();
       info = result.info;
-      keySaved = false;
+      if (result.ok) keySaved = false;
+      else message = MESSAGES.firebaseReason(result.code, language());
     });
   });
 

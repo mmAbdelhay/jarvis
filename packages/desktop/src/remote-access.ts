@@ -22,6 +22,7 @@
 // `broadcast` is added exactly once while `status().listening` is defined
 // and removed the moment it is not — including on `stop()`, the M1
 // carry-over that keeps a restart from ever double-sending a push.
+import { randomBytes } from "node:crypto";
 import {
   createFcmSender,
   createPushSender,
@@ -207,6 +208,12 @@ export function fcmKindOf(data: Record<string, string>, extras?: PushExtras): Fc
   return "other";
 }
 
+/** A conversation or a call replaces itself by its id; every other push gets an id of its own. */
+function distinctId(kind: FcmKind, data: Record<string, string>): string {
+  const own = data["sessionId"] ?? data["pr"] ?? data["call"] ?? data["login"];
+  return `jarvis-${kind}-${own !== undefined && own !== "" ? own.slice(0, 64) : randomBytes(4).toString("hex")}`;
+}
+
 /** The notification the phone shows after it opens the sealed payload. */
 export function envelopeOf(
   message: ExpoPushMessage,
@@ -218,7 +225,7 @@ export function envelopeOf(
   return {
     t: message.title,
     b: message.body,
-    id: message.data["conv"] ?? call?.id ?? `jarvis-${kind}`,
+    id: message.data["conv"] ?? call?.id ?? distinctId(kind, message.data),
     d: message.data,
     ...(call === undefined
       ? {}

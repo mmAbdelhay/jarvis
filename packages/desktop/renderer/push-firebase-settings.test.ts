@@ -157,6 +157,20 @@ describe("mountFirebaseSettings", () => {
     expect(q(root, "#firebase-status").textContent).toBe("Not set up");
   });
 
+  it("a failed Remove shows the reason and keeps the status", async () => {
+    info = READY;
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    api.firebaseRemove.mockResolvedValueOnce({ ok: false, code: "remove-failed", info: READY });
+    const view = mountFirebaseSettings(root, api, () => "en");
+    await view.refresh();
+    click(root, "#firebase-remove");
+    await flush();
+    expect(q(root, "#firebase-message").textContent).toBe(
+      MESSAGES.firebaseReason("remove-failed", "en"),
+    );
+    expect(q(root, "#firebase-status").textContent).not.toBe("Not set up");
+  });
+
   it("the console link opens through plansOpenLink with the constant URL", async () => {
     const view = mountFirebaseSettings(root, api, () => "en");
     await view.refresh();
@@ -250,6 +264,7 @@ describe("copy", () => {
       "project-mismatch",
       "bad-private-key",
       "write-failed",
+      "remove-failed",
       "not-set-up",
       "oauth-refused",
       "no-phones",

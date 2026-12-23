@@ -5,7 +5,7 @@ import {
   PUSH_UNREGISTER_CHANNEL,
 } from "@jarvis/wire";
 import { describe, expect, it, vi } from "vitest";
-import { createFirebasePush } from "./firebase-push";
+import { createFirebasePush, releasePushIfOwner } from "./firebase-push";
 import type { MachineId } from "./machine-index";
 import type { PushNative } from "./push-native";
 
@@ -261,5 +261,51 @@ describe("createFirebasePush", () => {
     expect(h.native.deleteToken).toHaveBeenCalled();
     expect(h.native.owner()).toBeNull();
     expect(h.fp.get()).toEqual({ mode: "none" });
+  });
+  it("disposing while the token is pending leaves the owner and the registration alone", async () => {
+    let release: (t: string) => void = () => {};
+    const h = harness({ offer, token: () => new Promise<string>((r) => (release = r)) });
+    const p = h.fp.sync();
+    await tick();
+    h.fp.dispose();
+    release(TOKEN);
+    await p;
+    expect(h.native.deleteToken).not.toHaveBeenCalled();
+    expect(h.calls.map((c) => c[0])).not.toContain(PUSH_UNREGISTER_CHANNEL);
+    expect(h.calls.map((c) => c[0])).not.toContain(PUSH_REGISTER_FCM_CHANNEL);
+    expect(h.native.owner()).toBe("m1");
+  });
+  it("disposing while registerFcm is in flight keeps the registration", async () => {
+    const flag = { dispose: () => {} };
+    const h = harness({ offer, onRegister: () => flag.dispose() });
+    flag.dispose = () => h.fp.dispose();
+    await h.fp.sync();
+    expect(h.native.deleteToken).not.toHaveBeenCalled();
+    expect(h.calls.map((c) => c[0])).not.toContain(PUSH_UNREGISTER_CHANNEL);
+    expect(h.native.owner()).toBe("m1");
+  });
+  it("a late undo never touches a registration another laptop owns", async () => {
+    const flag = { off: () => {} };
+    const h = harness({ offer, onRegister: () => flag.off() });
+    flag.off = () => {
+      h.on.value = false;
+      h.native.owner.mockReturnValue("m2");
+    };
+    await h.fp.sync();
+    expect(h.native.deleteToken).not.toHaveBeenCalled();
+    expect(h.calls.map((c) => c[0])).not.toContain(PUSH_UNREGISTER_CHANNEL);
+  });
+  it("forgetting the push owner releases the native registration; another machine does not", async () => {
+    const log = vi.fn();
+    const own = harness({ owner: "m1" });
+    await releasePushIfOwner(own.native, ME, log);
+    expect(own.native.deleteToken).toHaveBeenCalledTimes(1);
+    const other = harness({ owner: "m0" });
+    await releasePushIfOwner(other.native, ME, log);
+    expect(other.native.deleteToken).not.toHaveBeenCalled();
+    const failing = harness({ owner: "m1" });
+    failing.native.deleteToken.mockRejectedValueOnce(new Error(`x ${KEY}`));
+    await releasePushIfOwner(failing.native, ME, log);
+    expect(log.mock.calls.join("\n")).not.toContain("BwcH");
   });
 });

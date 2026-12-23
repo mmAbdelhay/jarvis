@@ -1917,7 +1917,17 @@ describe("fcmKindOf / envelopeOf", () => {
       id: "c9",
       d: { kind: "chat", conv: "c9" },
     });
-    expect(envelopeOf({ ...m, data: { kind: "reply" } }, "other", "en").id).toBe("jarvis-other");
+    // No conversation or call: each push gets its own id, so two never replace each other.
+    const idOf = (data: Record<string, string>, kind: "other" | "missed" | "request") =>
+      envelopeOf({ ...m, data }, kind, "en").id;
+    expect(idOf({ kind: "reply" }, "other")).toMatch(/^jarvis-other-[0-9a-f]{8}$/);
+    expect(idOf({ kind: "reply" }, "other")).not.toBe(idOf({ kind: "reply" }, "other"));
+    expect(idOf({ kind: "call-missed" }, "missed")).not.toBe(
+      idOf({ kind: "call-missed" }, "missed"),
+    );
+    expect(idOf({ kind: "session-done", sessionId: "s1" }, "other")).toBe("jarvis-other-s1");
+    expect(idOf({ kind: "session-done", sessionId: "s2" }, "other")).toBe("jarvis-other-s2");
+    expect(idOf({ kind: "review", pr: "p7" }, "request")).toBe("jarvis-request-p7");
     expect(envelopeOf(m, "call", "en", { call: { id: "k1", video: true } }).c).toEqual({
       id: "k1",
       video: true,

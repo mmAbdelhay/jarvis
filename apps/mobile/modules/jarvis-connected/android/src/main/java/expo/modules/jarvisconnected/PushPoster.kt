@@ -146,10 +146,12 @@ object PushPoster {
 
   /** `unregister`: the laptop dropped this phone, so forget the token, the options and the key. */
   fun deleteTokenAndKey(ctx: Context) {
+    // Wipe first, synchronously: the key must not survive a killed process or a Task that never completes.
+    PushStore.wipe(ctx)
     try {
-      FirebaseMessaging.getInstance().deleteToken().addOnCompleteListener { PushStore.wipe(ctx) }
+      FirebaseMessaging.getInstance().deleteToken()
     } catch (e: Exception) {
-      PushStore.wipe(ctx)
+      // Firebase never came up: nothing more to delete.
     }
   }
 }
