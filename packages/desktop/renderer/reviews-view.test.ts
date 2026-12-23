@@ -116,6 +116,7 @@ function fakeApi(opts: { status?: ReviewStatus; list?: ReviewListItem[]; thread?
     reviewsRequeue: vi.fn<ReviewsApi["reviewsRequeue"]>(async () => true),
     reviewsCancelInstruction: vi.fn<ReviewsApi["reviewsCancelInstruction"]>(async () => true),
     reviewsOpenOnGithub: vi.fn<ReviewsApi["reviewsOpenOnGithub"]>(async () => {}),
+    plansOpenLink: vi.fn<ReviewsApi["plansOpenLink"]>(async () => {}),
     onReviewsChanged: vi.fn<ReviewsApi["onReviewsChanged"]>((cb) => {
       onChanged = cb;
     }),
@@ -571,6 +572,70 @@ describe("Reviews page — thread", () => {
 
   it("matches core's marker", () => {
     expect(JARVIS_MARKER).toBe(REVIEW_MARKER);
+  });
+
+  it("a marker hidden in an HTML comment is still detected as skipped", async () => {
+    const api = fakeApi({
+      thread: {
+        pr: PR,
+        link: LINKED,
+        waitReason: null,
+        pending: [],
+        comments: [queued("history", { body: `ok ${JARVIS_MARKER}` })],
+      },
+    });
+    const { view } = await start(api);
+    await view.open(KEY);
+    expect(text("reviews-thread")).toContain(MESSAGES.reviewsCommentSkippedMarker("en"));
+    expect(document.querySelector(".reviews-body")?.textContent?.trim()).toBe("ok");
+    expect(
+      [...document.querySelectorAll("button")].some(
+        (b) => b.textContent === MESSAGES.reviewsSendToSession("en"),
+      ),
+    ).toBe(false);
+  });
+
+  it("renders markdown safely, collapses long and bot comments, and hides bots on request", async () => {
+    const api = fakeApi({
+      thread: {
+        pr: PR,
+        link: LINKED,
+        waitReason: null,
+        pending: [],
+        comments: [
+          queued("history", { id: "a", body: "**bold** <img src=x onerror=alert(1)>" }),
+          queued("history", { id: "b", body: "line\n".repeat(40) }),
+          queued("history", { id: "c", author: "ci-bot", isBot: true, body: "coverage 91%" }),
+        ],
+      },
+    });
+    const { view } = await start(api);
+    await view.open(KEY);
+    const thread = document.getElementById("reviews-thread") as HTMLElement;
+    expect(thread.querySelector("strong")?.textContent).toBe("bold");
+    expect(thread.querySelector("img")).toBeNull();
+    // The bot is one line, never hidden; its text is not shown.
+    expect(thread.textContent).toContain(MESSAGES.reviewsBotCollapsed("ci-bot", "en"));
+    expect(thread.textContent).not.toContain("coverage 91%");
+    const more = (): HTMLButtonElement[] =>
+      [...thread.querySelectorAll<HTMLButtonElement>("button")].filter(
+        (b) => b.textContent === MESSAGES.reviewsShowMore("en"),
+      );
+    expect(more()).toHaveLength(2);
+    more()[1]?.click();
+    expect(thread.textContent).toContain("coverage 91%");
+    // The long one expands and stays expanded across a re-render.
+    more()[0]?.click();
+    expect(thread.querySelectorAll(".reviews-comment:nth-child(2) .reviews-body br")).toHaveLength(
+      39,
+    );
+    const hide = [...thread.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === MESSAGES.reviewsHideBots("en"),
+    );
+    hide?.click();
+    expect(thread.textContent).not.toContain("coverage 91%");
+    expect(thread.querySelectorAll(".reviews-comment")).toHaveLength(2);
+    expect(thread.textContent).toContain(MESSAGES.reviewsShowLess("en"));
   });
 
   it("asks which pane to use for an ambiguous link", async () => {

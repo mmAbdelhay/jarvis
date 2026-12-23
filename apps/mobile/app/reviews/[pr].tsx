@@ -12,11 +12,13 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { type ChipTone, ReviewChip, StatusDot } from "@/components/ReviewsSection";
+import { MarkdownText } from "@/components/MarkdownText";
 import { ScreenHeader } from "@/components/ScreenHeader";
 import { useWidePanelTitle, WidePanel } from "@/components/WidePanel";
 import { WideShell } from "@/components/WideShell";
 import { formatClockTime } from "@/lib/format";
 import { type Language, type MessageKey, t } from "@/lib/i18n";
+import { collapsedBody, labelSuggestions } from "@/lib/review-body";
 import { keyboardAvoidingBehavior, keyboardBottomPadding } from "@/lib/keyboard-offset";
 import { useLanguage } from "@/lib/language-context";
 import {
@@ -74,6 +76,8 @@ export default function ReviewThreadRoute() {
   const [draft, setDraft] = useState("");
   const [target, setTarget] = useState<ReplyTarget | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  const [hideBots, setHideBots] = useState(false);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   useFocusEffect(
     useCallback(() => {
       const unsubscribe = store.subscribe(() => setState({ ...store.state }));
@@ -160,18 +164,38 @@ export default function ReviewThreadRoute() {
                 {thread.comments.length === 0 && (
                   <Text style={styles.empty}>{t(language, "reviews.noComments")}</Text>
                 )}
-                {reviewThreadEntries(thread).map((entry) => (
-                  <CommentCard
-                    key={entry.comment.id}
-                    language={language}
-                    entry={entry}
-                    busy={busy}
-                    onDeliver={() => void deliver()}
-                    onReply={() =>
-                      setTarget({ id: entry.comment.id, author: entry.comment.author })
-                    }
-                  />
-                ))}
+                {thread.comments.some((entry) => entry.comment.isBot) && (
+                  <Pressable
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: hideBots }}
+                    onPress={() => setHideBots((on) => !on)}
+                    style={styles.action}
+                  >
+                    <Text style={styles.actionText}>{t(language, "reviews.hideBots")}</Text>
+                  </Pressable>
+                )}
+                {reviewThreadEntries(thread)
+                  .filter((entry) => !(hideBots && entry.comment.isBot))
+                  .map((entry) => (
+                    <CommentCard
+                      key={entry.comment.id}
+                      language={language}
+                      expanded={expanded.has(entry.comment.id)}
+                      onToggle={() =>
+                        setExpanded((set) => {
+                          const next = new Set(set);
+                          if (!next.delete(entry.comment.id)) next.add(entry.comment.id);
+                          return next;
+                        })
+                      }
+                      entry={entry}
+                      busy={busy}
+                      onDeliver={() => void deliver()}
+                      onReply={() =>
+                        setTarget({ id: entry.comment.id, author: entry.comment.author })
+                      }
+                    />
+                  ))}
               </>
             )}
             {state.error?.code === "deliverWaiting" && state.error.wait !== undefined && (
@@ -291,6 +315,8 @@ function CommentCard(props: {
   language: Language;
   entry: ReviewThreadEntry;
   busy: boolean;
+  expanded: boolean;
+  onToggle(): void;
   onDeliver(): void;
   onReply(): void;
 }) {
@@ -301,6 +327,7 @@ function CommentCard(props: {
     : entry.skipped
       ? { key: "reviews.state.skippedMarker" as MessageKey, tone: "muted" as ChipTone }
       : STATE_CHIP[entry.state];
+  const body = collapsedBody(comment.body, props.expanded, comment.isBot);
   const where =
     comment.path === undefined
       ? undefined
@@ -319,7 +346,23 @@ function CommentCard(props: {
         <View style={styles.spacer} />
         <ReviewChip label={t(language, chip.key)} tone={chip.tone} />
       </View>
-      <Text style={styles.body}>{comment.body}</Text>
+      {comment.isBot && !props.expanded ? (
+        <Text style={styles.meta}>
+          {t(language, "reviews.botCollapsed", { author: comment.author })}
+        </Text>
+      ) : (
+        <MarkdownText
+          language={language}
+          text={labelSuggestions(body.text, t(language, "reviews.suggestedChange"))}
+        />
+      )}
+      {body.more && (
+        <Pressable accessibilityRole="button" onPress={props.onToggle} hitSlop={8}>
+          <Text style={styles.actionText}>
+            {t(language, props.expanded ? "reviews.showLess" : "reviews.showMore")}
+          </Text>
+        </Pressable>
+      )}
       {entry.replies.map((reply) => (
         <View key={reply.comment.id} style={styles.reply}>
           <Text style={styles.replyText}>

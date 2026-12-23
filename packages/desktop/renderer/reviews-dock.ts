@@ -8,15 +8,18 @@
 //
 // Comment bodies, authors, paths and PR titles are other people's text:
 // every one of them lands through textContent, never markup. There is no
-// innerHTML anywhere in this file.
+// HTML-string assignment anywhere in this file.
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { detectLanguage } from "./format.js";
+import { renderReviewBody } from "./review-markdown.js";
 import type { ReviewListItem, ReviewThread, ReviewWaitReason } from "../src/review-service.js";
 
 export type ReviewsDockApi = Pick<
   RendererApi,
   "reviewsList" | "reviewsThread" | "reviewsLink" | "reviewsPause" | "reviewsDeliverNow"
->;
+> &
+  Partial<Pick<RendererApi, "plansOpenLink">>;
 
 type QueuedComment = ReviewThread["comments"][number];
 
@@ -85,6 +88,7 @@ export function createReviewsDock(deps: ReviewsDockDeps): ReviewsDock {
   root.setAttribute("aria-label", MESSAGES.reviewsDockToggleText(language));
 
   let item: ReviewListItem | undefined;
+  const expandedBodies = new Set<string>();
   let thread: ReviewThread | undefined;
   /** A Deliver-now refusal, shown until the next successful read. */
   let refusal: ReviewWaitReason | "failed" | undefined;
@@ -161,7 +165,48 @@ export function createReviewsDock(deps: ReviewsDockDeps): ReviewsDock {
     }
     meta.append(el("span", "reviews-dock__spacer"));
     meta.append(el("span", "reviews-dock__state", stateLabel(entry)));
-    row.append(meta, el("p", "reviews-dock__body", entry.comment.body));
+    row.append(meta);
+    const expandKey = `${prKey}:${entry.comment.id}`;
+    const expanded = expandedBodies.has(expandKey);
+    const toggle = (): void => {
+      if (expandedBodies.has(expandKey)) expandedBodies.delete(expandKey);
+      else expandedBodies.add(expandKey);
+      render();
+    };
+    const rendered = renderReviewBody(entry.comment.body, {
+      onLink: (href) => {
+        deps.api.plansOpenLink?.(href).catch(() => undefined);
+      },
+      expanded,
+      isBot: entry.comment.isBot,
+      language,
+    });
+    const toggleButton = (label: string): HTMLButtonElement => {
+      const more = el("button", "reviews-dock__more", label);
+      more.type = "button";
+      more.addEventListener("click", toggle);
+      return more;
+    };
+    if (entry.comment.isBot && !expanded) {
+      row.append(
+        el("p", "reviews-dock__body", MESSAGES.reviewsBotCollapsed(entry.comment.author, language)),
+        toggleButton(MESSAGES.reviewsShowMore(language)),
+      );
+    } else {
+      const body = el("div", "reviews-dock__body");
+      const bodyLanguage = detectLanguage(entry.comment.body);
+      body.dir = bodyLanguage === "ar" ? "rtl" : "ltr";
+      body.classList.toggle("arabic", bodyLanguage === "ar");
+      body.append(rendered.node);
+      row.append(body);
+      if (rendered.collapsible) {
+        row.append(
+          toggleButton(
+            expanded ? MESSAGES.reviewsShowLess(language) : MESSAGES.reviewsShowMore(language),
+          ),
+        );
+      }
+    }
     if (entry.state === "queued") {
       const button = el(
         "button",

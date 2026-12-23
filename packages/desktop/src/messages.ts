@@ -8773,6 +8773,15 @@ export const MESSAGES = {
   reviewsCommentSkippedMarker: (language: "ar" | "en"): string =>
     language === "ar" ? "تم التخطي · علامة Jarvis" : "skipped · Jarvis marker",
   reviewsYou: (language: "ar" | "en"): string => (language === "ar" ? "أنت" : "you"),
+  reviewsShowMore: (language: "ar" | "en"): string =>
+    language === "ar" ? "عرض المزيد" : "Show more",
+  reviewsShowLess: (language: "ar" | "en"): string => (language === "ar" ? "عرض أقل" : "Show less"),
+  reviewsHideBots: (language: "ar" | "en"): string =>
+    language === "ar" ? "إخفاء تعليقات البوتات" : "Hide bots",
+  reviewsBotCollapsed: (author: string, language: "ar" | "en"): string =>
+    language === "ar" ? `تعليق من البوت @${author}` : `Bot comment from @${author}`,
+  reviewsSuggestedChange: (language: "ar" | "en"): string =>
+    language === "ar" ? "تغيير مقترح" : "Suggested change",
   reviewsKindIssue: (language: "ar" | "en"): string =>
     language === "ar" ? "تعليق على الطلب" : "PR comment",
   reviewsKindReview: (language: "ar" | "en"): string => (language === "ar" ? "مراجعة" : "review"),

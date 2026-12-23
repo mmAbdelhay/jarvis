@@ -4,6 +4,7 @@ import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { fileIcon } from "./file-icons.js";
 import type { ReviewListItem, ReviewStatus, ReviewThread } from "../src/review-service.js";
 import { detectLanguage, formatAgo } from "./format.js";
+import { renderReviewBody } from "./review-markdown.js";
 
 /** core's REVIEW_MARKER (reviews/types.ts), which the renderer cannot import
  *  as a value; reviews-view.test.ts pins the two equal. */
@@ -12,7 +13,7 @@ export const JARVIS_MARKER = "<!-- jarvis:auto -->";
 // The Reviews page (Task 11): every PR the poller knows on the left, the
 // selected one's comments on the right, with its link to a Terminal pane
 // and the actions that paste into it. Comment bodies, diff hunks, titles
-// and logins all come from GitHub and are untrusted: no innerHTML anywhere
+// and logins all come from GitHub and are untrusted: no HTML-string assignment anywhere
 // in this file — every string goes in through textContent.
 
 export type ReviewsApi = Pick<
@@ -29,6 +30,7 @@ export type ReviewsApi = Pick<
   | "reviewsRequeue"
   | "reviewsCancelInstruction"
   | "reviewsOpenOnGithub"
+  | "plansOpenLink"
   | "onReviewsChanged"
 >;
 
@@ -193,6 +195,9 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   const drafts = new Map<string, string>();
   /** Change link picker open for the selected PR. */
   let picking = false;
+  /** Comments the reader expanded (`prKey:id`), kept across renders; bots hidden outright. */
+  const expandedBodies = new Set<string>();
+  let hideBots = false;
   let notice: { text: string; bad: boolean } | undefined;
   /** Bumped by every refresh (list, status, badge); an answer that is no longer
    *  the newest request is dropped, so a slow old read never overwrites. */
@@ -844,7 +849,44 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       }
       article.append(hunk);
     }
-    article.append(el("p", "reviews-body", comment.body));
+    const expandKey = `${prKey}:${comment.id}`;
+    const expanded = expandedBodies.has(expandKey);
+    const toggle = (): void => {
+      if (expandedBodies.has(expandKey)) expandedBodies.delete(expandKey);
+      else expandedBodies.add(expandKey);
+      renderThread();
+    };
+    const rendered = renderReviewBody(comment.body, {
+      onLink: (href) => {
+        api.plansOpenLink(href).catch(() => showNotice(MESSAGES.reviewsActionFailed(L), true));
+      },
+      expanded,
+      isBot: comment.isBot,
+    });
+    if (comment.isBot && !expanded) {
+      const line = el("div", "reviews-bot-line");
+      line.append(
+        el("span", "reviews-muted", MESSAGES.reviewsBotCollapsed(comment.author, L)),
+        button(MESSAGES.reviewsShowMore(L), "reviews-link", toggle),
+      );
+      article.append(line);
+      return article;
+    }
+    const body = el("div", "reviews-body");
+    const bodyLanguage = detectLanguage(comment.body);
+    body.dir = bodyLanguage === "ar" ? "rtl" : "ltr";
+    body.classList.toggle("arabic", bodyLanguage === "ar");
+    body.append(rendered.node);
+    article.append(body);
+    if (rendered.collapsible) {
+      article.append(
+        button(
+          expanded ? MESSAGES.reviewsShowLess(L) : MESSAGES.reviewsShowMore(L),
+          "reviews-link",
+          toggle,
+        ),
+      );
+    }
     return article;
   }
 
@@ -1016,7 +1058,14 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
         }),
       );
     }
+    const bots = button(MESSAGES.reviewsHideBots(L), "reviews-btn reviews-btn--small", () => {
+      hideBots = !hideBots;
+      renderThread();
+    });
+    bots.setAttribute("aria-pressed", String(hideBots));
+    bots.classList.toggle("reviews-btn--on", hideBots);
     head.append(
+      bots,
       button(MESSAGES.reviewsPostSummary(L), "reviews-btn", () => {
         void deliver(() => api.reviewsPostSummary(prKey), true);
       }),
@@ -1042,7 +1091,9 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       setText(noticeNode, notice.text);
     }
 
-    const rows = current.comments.map((entry) => commentNode(prKey, entry, current.comments));
+    const rows = current.comments
+      .filter((entry) => !(hideBots && entry.comment.isBot))
+      .map((entry) => commentNode(prKey, entry, current.comments));
     const oldList = oldForm === null ? null : pane.querySelector<HTMLElement>(".reviews-comments");
     const comments = oldList ?? el("div", "reviews-comments");
     const scrollTop = comments.scrollTop;

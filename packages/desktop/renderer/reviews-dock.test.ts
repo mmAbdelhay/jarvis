@@ -105,6 +105,39 @@ describe("linkedItemFor", () => {
 });
 
 describe("the reviews dock", () => {
+  it("renders a comment as safe markdown with a Show more toggle", async () => {
+    const fake = api();
+    fake.reviewsThread.mockResolvedValue({
+      ...thread,
+      comments: [
+        {
+          prKey: "acme/web#18",
+          comment: {
+            id: "9",
+            kind: "issue",
+            author: "x",
+            isBot: false,
+            body: `**bold** [bad](javascript:alert(1))\n${"more\n".repeat(40)}`,
+            createdAt: 1,
+          },
+          state: "history",
+        },
+      ],
+    });
+    const dock = createReviewsDock({ api: fake });
+    document.body.append(dock.element);
+    dock.open();
+    await dock.setItem(item());
+    expect(dock.element.querySelector("strong")?.textContent).toBe("bold");
+    expect(dock.element.querySelector("a[href^='javascript']")).toBeNull();
+    const more = dock.element.querySelector<HTMLButtonElement>(".reviews-dock__more");
+    expect(more?.textContent).toBe(MESSAGES.reviewsShowMore("en"));
+    more?.click();
+    expect(dock.element.querySelector(".reviews-dock__more")?.textContent).toBe(
+      MESSAGES.reviewsShowLess("en"),
+    );
+  });
+
   it("renders delivered and queued comments, bodies as text only", async () => {
     const fake = api();
     const dock = createReviewsDock({ api: fake });
