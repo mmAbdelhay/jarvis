@@ -958,7 +958,8 @@ describe("fix sessions", () => {
     ]) {
       expect(text.toLowerCase()).not.toContain(bad);
     }
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    // Windows has no POSIX modes.
+    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
     h.end(UUID_A, "dead");
     await vi.waitFor(() => expect(existsSync(file)).toBe(false));
   });

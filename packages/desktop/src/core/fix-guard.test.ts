@@ -392,7 +392,7 @@ describe("self-protection", () => {
     await chmod(path, 0o400);
     await guard.prepare({ sessionId: SID, dir: join(tmp, "s"), secret: SECRET, platform: "linux" });
     expect(await readFile(path, "utf8")).toBe(FIX_GUARD_HOOK_SCRIPT);
-    expect((await stat(path)).mode & 0o777).toBe(0o400);
+    if (process.platform !== "win32") expect((await stat(path)).mode & 0o777).toBe(0o400);
   });
 });
 
@@ -422,9 +422,15 @@ describe("prepare and settings", () => {
     });
     expect(args).toEqual(["--settings", join(tmp, "s2", "settings.json")]);
     expect(await readFile(join(tmp, "s2", "secret"), "utf8")).toBe(SECRET);
-    expect((await stat(join(tmp, "s2", "secret"))).mode & 0o777).toBe(0o600);
-    expect((await stat(join(tmp, "scripts", "fix-guard.mjs"))).mode & 0o777).toBe(0o400);
-    expect((await stat(join(tmp, "s2", "settings.json"))).mode & 0o777).toBe(0o400);
+    if (process.platform !== "win32") {
+      expect((await stat(join(tmp, "s2", "secret"))).mode & 0o777).toBe(0o600);
+    }
+    if (process.platform !== "win32") {
+      expect((await stat(join(tmp, "scripts", "fix-guard.mjs"))).mode & 0o777).toBe(0o400);
+    }
+    if (process.platform !== "win32") {
+      expect((await stat(join(tmp, "s2", "settings.json"))).mode & 0o777).toBe(0o400);
+    }
     const settings = await readFile(join(tmp, "s2", "settings.json"), "utf8");
     expect(settings).not.toContain(SECRET);
   });

@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseRoomMarker, type RoomMarker } from "@jarvis/core";
 import { type CollabStore, createSqliteCollabStore } from "@jarvis/platform";
@@ -43,6 +43,21 @@ const git = (cwd: string, ...args: string[]): string =>
       env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1" },
     },
   ).trim();
+
+// git reports long, forward-slash paths on Windows; the temp dir may be an 8.3 short name.
+const samePath = (a: string, b: string): boolean => {
+  const norm = (x: string): string => {
+    const n = realpathSync.native(x).replace(/\\/g, "/");
+    return process.platform === "win32" ? n.toLowerCase() : n;
+  };
+  try {
+    return norm(a) === norm(b);
+  } catch {
+    return false;
+  }
+};
+const hasPath = (args: string[] | undefined, p: string): boolean =>
+  (args ?? []).some((a) => isAbsolute(a) && samePath(a, p));
 
 type Opts = {
   author?: string;
@@ -416,7 +431,7 @@ describe("decide", () => {
     h.calls.length = 0;
     expect(await h.fp.decide({ id, push: true })).toEqual({ ok: true });
     const fetch = h.calls.find((a) => a.includes("fetch"));
-    expect(fetch).toContain(realpathSync(h.wt));
+    expect(hasPath(fetch, h.wt)).toBe(true);
     expect(fetch).toContain(head);
     expect(fetch).not.toContain("/somewhere/else");
     const push = h.calls.find((a) => a.includes("--porcelain"));
@@ -550,7 +565,10 @@ describe("decide", () => {
     expect(h.envs[i]?.GIT_TERMINAL_PROMPT).toBe("0");
     const bare = h.calls.find((a) => a.includes("init"))?.at(-1) as string;
     expect(bare.startsWith(join(h.dir, "data", "fix-push"))).toBe(true);
-    expect(statSync(join(h.dir, "data", "fix-push")).mode & 0o777).toBe(0o700);
+    // Windows has no POSIX modes; the product's chmod is a no-op there.
+    if (process.platform !== "win32") {
+      expect(statSync(join(h.dir, "data", "fix-push")).mode & 0o777).toBe(0o700);
+    }
   });
 
   it("a partial-clone remote written by the agent never runs a program", async () => {
@@ -578,7 +596,7 @@ describe("decide", () => {
     mkdirSync(tpl);
     writeFileSync(join(tpl, "config"), "[alias]\n\tx = status\n");
     const gc = join(h.dir, "gitconfig");
-    writeFileSync(gc, `[init]\n\ttemplateDir = ${tpl}\n`);
+    writeFileSync(gc, `[init]\n\ttemplateDir = ${tpl.replace(/\\/g, "/")}\n`);
     const prev = process.env.GIT_CONFIG_GLOBAL;
     process.env.GIT_CONFIG_GLOBAL = gc;
     try {
@@ -632,7 +650,7 @@ describe("decide", () => {
     const { head, id } = await request();
     expect(await h.fp.decide({ id, push: true })).toEqual({ ok: true });
     const fetch = h.calls.find((a) => a.includes("fetch"));
-    expect(fetch).toContain(realpathSync(h.wt));
+    expect(hasPath(fetch, h.wt)).toBe(true);
     expect(h.remoteHead()).toBe(head);
   });
 

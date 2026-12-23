@@ -936,20 +936,29 @@ export function createGitWorktrees(options: GitWorktreeOptions): GitWorktrees {
           const ref = lines.find((l) => l.startsWith("branch "))?.slice(7);
           return path === undefined ? [] : [{ path, ref, main: index === 0 }];
         });
-        const out = (path: string, main: boolean): GitOutcome<GitWorktree> => ({
-          ok: true,
-          value: { path: main ? repoPath : inside === "" ? path : join(path, inside), branch },
-        });
+        // git prints forward slashes on Windows; a fresh worktree is returned via
+        // realpath (native separators), so a reused one must be normalised the same way.
+        const out = async (path: string, main: boolean): Promise<GitOutcome<GitWorktree>> => {
+          const native = main ? repoPath : await realpath(path).catch(() => path);
+          return {
+            ok: true,
+            value: {
+              path: main ? repoPath : inside === "" ? native : join(native, inside),
+              branch,
+            },
+          };
+        };
         const there = entries.find((e) => e.ref === `refs/heads/${branch}`);
         if (there !== undefined) {
           const at = gitAt(there.path);
-          if ((await refOf(`refs/heads/${branch}`)) === want) return out(there.path, there.main);
+          if ((await refOf(`refs/heads/${branch}`)) === want)
+            return await out(there.path, there.main);
           if ((await trackedChanges(at)).length > 0) return failure("worktree-dirty", there.path);
           if (!(await isAncestor(await refOf(`refs/heads/${branch}`), want))) {
             return failure("branch-diverged", branch);
           }
           await at.raw(["merge", "--ff-only", want]);
-          return out(there.path, there.main);
+          return await out(there.path, there.main);
         }
 
         // Not checked out anywhere: bring the branch to the PR head, or make it.
@@ -965,7 +974,7 @@ export function createGitWorktrees(options: GitWorktreeOptions): GitWorktrees {
         const dir = join(options.root, `${slugify(basename(top))}-${slugify(branch)}-${hash}`);
         await mkdir(options.root, { recursive: true });
         await git.raw(["worktree", "add", "--", dir, branch]);
-        return out(await realpath(dir), false);
+        return await out(dir, false);
       } catch (error) {
         return failure("failed", gitErrorDetail(error, timeoutMs));
       }

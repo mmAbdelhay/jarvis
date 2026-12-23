@@ -574,7 +574,7 @@ describe("resume args", () => {
       },
     });
     await collect(
-      spawn(agent({ command: "/bin/sh", args: ["-c", "true"] }), process.cwd(), "sid-7"),
+      spawn(agent({ command: process.execPath, args: ["-e", "0"] }), process.cwd(), "sid-7"),
     );
     expect(seen).toEqual(["sid-7"]);
   });
