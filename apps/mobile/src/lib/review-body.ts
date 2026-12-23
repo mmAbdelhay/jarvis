@@ -30,13 +30,15 @@ function fenceTables(text: string): string {
   let inFence = false;
   let inTable = false;
   for (const line of text.split("\n")) {
-    if (/^\s*(```|~~~)/.test(line)) {
+    const fence = /^\s*(?:```|~~~)(.*)$/.exec(line);
+    if (fence) {
       if (inTable) {
         out.push("```");
         inTable = false;
       }
       inFence = !inFence;
-      out.push(line);
+      // MarkdownText only knows column-0 backtick fences.
+      out.push(`\`\`\`${fence[1] ?? ""}`);
       continue;
     }
     const row = !inFence && line.trimStart().startsWith("|");

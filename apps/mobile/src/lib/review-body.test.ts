@@ -30,4 +30,11 @@ describe("review bodies on the phone", () => {
       "**Suggested change**\n```\nx\n```",
     );
   });
+
+  it("~~~ fences become backtick fences so they render as code", () => {
+    expect(reviewBodyText("~~~suggestion\nx\n~~~")).toBe("```suggestion\nx\n```");
+    expect(labelSuggestions(reviewBodyText("~~~suggestion\nx\n~~~"), "L")).toBe(
+      "**L**\n```\nx\n```",
+    );
+  });
 });

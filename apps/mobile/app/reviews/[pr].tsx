@@ -372,15 +372,16 @@ function CommentCard(props: {
       )}
       {entry.replies.map((reply) => (
         <View key={reply.comment.id} style={styles.reply}>
-          <Text style={styles.replyText}>
-            <Text style={styles.replyAuthor}>
-              {reply.state === "own"
-                ? t(language, "reviews.state.own")
-                : `@${reply.comment.author}`}
-            </Text>
-            {" — "}
-            {reply.comment.body}
+          <Text style={styles.replyAuthor}>
+            {reply.state === "own" ? t(language, "reviews.state.own") : `@${reply.comment.author}`}
           </Text>
+          <MarkdownText
+            language={language}
+            text={labelSuggestions(
+              collapsedBody(reply.comment.body, true, false).text,
+              t(language, "reviews.suggestedChange"),
+            )}
+          />
         </View>
       ))}
       <View style={styles.actions}>
@@ -448,7 +449,6 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.md,
     backgroundColor: theme.colors.surfaceAlt,
   },
-  replyText: { ...theme.type.body, color: theme.colors.textSecondary, lineHeight: 20 },
   replyAuthor: { color: theme.colors.accentText },
   actions: { flexDirection: "row", gap: 8 },
   action: {
