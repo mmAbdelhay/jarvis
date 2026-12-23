@@ -53,8 +53,16 @@ function el<K extends keyof HTMLElementTagNameMap>(
 ): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   node.className = className;
-  if (text !== undefined) node.textContent = text;
+  if (text !== undefined) setText(node, text);
   return node;
+}
+
+/** Text and direction together, so an Arabic author, path or comment reads RTL. */
+function setText(node: HTMLElement, text: string): void {
+  const language = detectLanguage(text);
+  node.dir = language === "ar" ? "rtl" : "ltr";
+  node.classList.toggle("arabic", language === "ar");
+  node.textContent = text;
 }
 
 // ------------------------------------------------------------------ dock
@@ -360,6 +368,25 @@ export function createLinkChip(deps: LinkChipDeps): LinkChip {
     button.focus();
   }
 
+  const menuItems = (): HTMLElement[] => [...menu.querySelectorAll<HTMLElement>("[role=menuitem]")];
+  function focusItem(index: number): void {
+    menuItems()[index]?.focus();
+  }
+  menu.addEventListener("keydown", (event) => {
+    const items = menuItems();
+    if (items.length === 0) return;
+    const at = items.findIndex((entry) => entry === document.activeElement);
+    let next: number;
+    if (event.key === "ArrowDown") next = at < 0 ? 0 : (at + 1) % items.length;
+    else if (event.key === "ArrowUp")
+      next = at < 0 ? items.length - 1 : (at - 1 + items.length) % items.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = items.length - 1;
+    else return;
+    event.preventDefault();
+    focusItem(next);
+  });
+
   function menuItem(text: string, onClick: () => void, extra = ""): HTMLButtonElement {
     const entry = el("button", `reviews-chip__item${extra === "" ? "" : ` ${extra}`}`, text);
     entry.type = "button";
@@ -385,7 +412,10 @@ export function createLinkChip(deps: LinkChipDeps): LinkChip {
         "reviews-chip__how",
         MESSAGES.reviewsDockChipHow(current.link.how, current.pr.number, language),
       ),
-      menuItem(MESSAGES.reviewsDockChipLinkOther(language), renderPicker),
+      menuItem(MESSAGES.reviewsDockChipLinkOther(language), () => {
+        renderPicker();
+        focusItem(0);
+      }),
       menuItem(MESSAGES.reviewsDockChipPause(paused(), language), () =>
         act(() => deps.api.reviewsPause(deps.paneKey, !paused())),
       ),
@@ -432,6 +462,7 @@ export function createLinkChip(deps: LinkChipDeps): LinkChip {
     }
     renderMain();
     menu.hidden = false;
+    focusItem(0);
     button.setAttribute("aria-expanded", "true");
     document.addEventListener("mousedown", onOutside, true);
     document.addEventListener("keydown", onKey, true);

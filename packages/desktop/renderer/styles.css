@@ -7135,9 +7135,10 @@ html.call-pip-doc body { margin: 0; background: var(--terminal-ground); color: v
 .reviews-list { flex: 1 1 420px; max-width: 520px; min-width: 0; border-inline-end: 1px solid var(--hairline); overflow: auto; }
 .reviews-grid { display: grid; grid-template-columns: minmax(0, 1fr) 128px 64px; gap: var(--s3); }
 .reviews-head { padding: var(--s3) 14px; border-bottom: 1px solid var(--hairline); font-size: 12px; font-weight: 600; letter-spacing: .06em; color: var(--text-secondary); }
-.reviews-row { width: 100%; padding: 14px; border: 0; border-bottom: 1px solid var(--hairline-soft); background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.reviews-row { width: 100%; padding: 14px; border: 0; border-inline-start: 2px solid transparent; border-bottom: 1px solid var(--hairline-soft); background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .reviews-row:hover { background: var(--surface); }
-.reviews-row--on { background: var(--surface-alt); box-shadow: inset 2px 0 0 var(--accent); }
+.reviews-row--on { background: var(--surface-alt); border-inline-start: 2px solid var(--accent); }
+.reviews-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .reviews-row-main { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .reviews-row-title { font-size: 14px; color: var(--text); overflow-wrap: anywhere; }
 .reviews-num { color: var(--accent-text); margin-inline-end: 6px; }

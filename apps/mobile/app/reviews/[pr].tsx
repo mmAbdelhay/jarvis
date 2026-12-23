@@ -23,6 +23,7 @@ import { keyboardAvoidingBehavior, keyboardBottomPadding } from "@/lib/keyboard-
 import { useLanguage } from "@/lib/language-context";
 import {
   createReviewsStore,
+  isolate,
   prKeyFromParam,
   type ReviewCardModel,
   type ReviewThread,
@@ -127,7 +128,13 @@ export default function ReviewThreadRoute() {
           {!wide && (
             <ScreenHeader
               title={title}
-              subtitle={thread?.pr.headRef}
+              subtitle={
+                thread === undefined
+                  ? undefined
+                  : language === "ar"
+                    ? isolate(thread.pr.headRef)
+                    : thread.pr.headRef
+              }
               subtitleMono
               bordered={false}
               onBack={router.canGoBack() ? router.back : () => router.replace("/reviews")}
