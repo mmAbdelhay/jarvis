@@ -607,6 +607,11 @@ describe("fix sessions", () => {
     expect(h.checkouts).toEqual([]);
   });
 
+  it("prefills a branch-ish worktree name when the PR's head is not known yet", async () => {
+    h.setGh("");
+    expect((await h.fs.options(HOST_TEAM)).defaultWorktree).toBe("fix-api-7");
+  });
+
   it("new session: refuses a fork PR and an unknown head", async () => {
     const target = { kind: "new", agentId: AGENT.id, worktree: "", brief: "b" } as const;
     h.setGh(JSON.stringify({ headRefName: "fix/sync", headRefOid: SHA, isCrossRepository: true }));

@@ -51,6 +51,7 @@ describe("parseTasks", () => {
         title: "review",
         holder: "bob-agent",
         createdBy: "host.user",
+        waitsFor: [1],
         due: "2026-12-01",
         overdue: true,
       },

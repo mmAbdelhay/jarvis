@@ -16,6 +16,7 @@ import {
   parsePeople,
   parseMessagesResult,
   parseRoomsUpdate,
+  parseTasksResult,
   POLL_MS,
   type Selected,
 } from "./rooms-store";
@@ -205,6 +206,17 @@ describe("rooms-store", () => {
     await flush();
     await fail(env.socket, "rooms:list", "rooms are off");
     expect(store.get()).toMatchObject({ unavailable: true, error: "rooms.err.list" });
+  });
+
+  it("keeps a fix room's human mark on a task and drops anything else untrusted", () => {
+    const out = parseTasksResult({
+      tasks: [
+        { number: 1, status: "open", blocked: false, title: "ask", human: true },
+        { number: 2, status: "confirmed", blocked: false, title: "fixed", human: "yes" },
+      ],
+      people: [],
+    });
+    expect(out?.tasks.map((t) => t.human)).toEqual([true, undefined]);
   });
 
   it("select loads messages and tasks; the poll asks only for newer messages, a push for tasks", async () => {

@@ -2268,6 +2268,7 @@ export const STRINGS = {
   "rooms.col.doing": { en: "Doing", ar: "قيد العمل" },
   "rooms.col.todo": { en: "To do", ar: "للتنفيذ" },
   "rooms.col.done": { en: "Done", ar: "منجز" },
+  "rooms.col.human": { en: "Needs human", ar: "يحتاج إنسانًا" },
   // Review fix round 1: logins and contact text joined through templates, isolated in ar.
   "people.lastFrom": { en: "@{login}: {text}", ar: "\u2066@{login}\u2069: \u2068{text}\u2069" },
   "inbox.editMeta": {

@@ -380,6 +380,12 @@ function RoomsScreen() {
               name={name}
               language={language}
             />
+            <TaskColumn
+              label={t(language, "rooms.col.human")}
+              tasks={cols.human}
+              name={name}
+              language={language}
+            />
           </>
         )}
         {segment === "members" &&
@@ -493,9 +499,19 @@ function TaskColumn(props: {
             <Text style={styles.time}>{`#${task.number} `}</Text>
             {task.title}
           </Text>
+          {task.status === "confirmed" && task.human !== true && (
+            <Text style={styles.tag}>{t(props.language, "rooms.task.confirmed")}</Text>
+          )}
           <Text style={styles.meta}>
             {[
-              t(props.language, `rooms.task.${task.status}`),
+              ...(task.status === "confirmed" && task.human !== true
+                ? []
+                : [
+                    t(
+                      props.language,
+                      task.human === true ? "rooms.col.human" : `rooms.task.${task.status}`,
+                    ),
+                  ]),
               ...(task.blocked ? [t(props.language, "rooms.blocked")] : []),
               ...(task.holder !== undefined ? [props.name(task.holder)] : []),
             ].join(" · ")}

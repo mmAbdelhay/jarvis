@@ -139,7 +139,9 @@ export function openFixRoomDialog(api: FixApi, o: OpenDialogOpts): void {
     lock.disabled = true;
     lock.setAttribute("aria-label", t.you);
     const name = el("div", "fixroom-member-name");
-    name.append(t.you, " ", el("span", "fixroom-why", `· ${t.reason("author")} · ${t.hostChip}`));
+    // "PR author" only when our own gh data says so; otherwise we host as the first tracker.
+    const why = `· ${t.reason(res.self === "author" ? "author" : "first-tracker")} · ${t.hostChip}`;
+    name.append(t.you, " ", el("span", "fixroom-why", why));
     you.append(lock, name);
     list.append(you);
     for (const m of res.members) {
@@ -278,6 +280,7 @@ export function openConnectPicker(api: FixApi, o: PickerOpts): void {
   worktree.type = "text";
   worktree.dir = "ltr";
   worktree.maxLength = WORKTREE_MAX;
+  worktree.placeholder = t.worktreePlaceholder;
   const brief = el("textarea", "fixroom-brief");
   brief.dir = "auto";
   brief.rows = 4;
@@ -398,7 +401,8 @@ export function openConnectPicker(api: FixApi, o: PickerOpts): void {
       const wt = worktree.value.trim();
       const text = brief.value.trim();
       if (agentId === "" || wt === "" || text === "") {
-        status.textContent = t.fillNew;
+        status.textContent =
+          agentId === "" ? t.needAccount : wt === "" ? t.needWorktree : t.needBrief;
         return;
       }
       target = { kind: "new", agentId, worktree: wt, brief: text };

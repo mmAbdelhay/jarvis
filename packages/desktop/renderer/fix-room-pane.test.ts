@@ -100,7 +100,7 @@ describe("fix room pane", () => {
       "src/auth/session.ts:131",
     );
     expect(document.querySelector(".fixroom-st--claimed")?.textContent).toBe("Claimed");
-    expect(document.querySelector(".fixroom-st--blocked")?.textContent).toBe("Needs human");
+    expect(document.querySelector(".fixroom-st--blocked")?.textContent).toBe("Blocked");
     expect(document.querySelector(".fixroom-dialog")).toBeNull();
     button("Thread").click();
     expect(onThread).toHaveBeenCalled();
@@ -123,5 +123,49 @@ describe("fix room pane", () => {
     button("Post").click();
     await flush();
     expect(api.roomsPost).toHaveBeenCalledWith({ fix: "j-0123456789ab", text: "go ahead" });
+  });
+  it("keeps a closed room's findings, messages and history, with no composer", async () => {
+    const closed = { ...view, state: "closed", hosted: false, confirmed: 1, total: 2 };
+    const api = {
+      roomsMessages: vi.fn(async () => ({
+        messages: [{ seq: 1, from: "host.user", text: "old news", at: 1 }],
+        people: [],
+        stale: false,
+        status: "ready",
+      })),
+      roomsTasks: vi.fn(async () => ({
+        tasks: [
+          { number: 1, status: "confirmed", blocked: false, title: "Done one", createdBy: "x" },
+          { number: 2, status: "open", blocked: false, title: "Still open", createdBy: "x" },
+          { number: 3, status: "open", blocked: false, title: "Why?", createdBy: "x", human: true },
+        ],
+        people: [],
+        stale: false,
+        status: "ready",
+      })),
+      roomsPost: vi.fn(),
+      fixroomOpenOptions: vi.fn(async () => ({ members: [] })),
+    };
+    const pane = mountFixRoomPane(api as unknown as FixApi, {
+      team: "j-0123456789ab",
+      conv: "d1",
+      root: "m1",
+      view: () => closed as never,
+      me: "me",
+      fail: vi.fn(),
+      changed: vi.fn(),
+      onThread: vi.fn(),
+    });
+    document.body.append(pane.el);
+    await flush();
+    expect(text()).toContain("old news");
+    expect(text()).not.toContain("No messages yet");
+    expect(document.querySelector(".fixroom-st--confirmed")?.textContent).toBe("Confirmed");
+    expect(document.querySelector(".fixroom-st--human")?.textContent).toBe("Needs human");
+    expect(document.querySelectorAll(".fixroom-finding")).toHaveLength(3);
+    // Read-only: neither the box nor the Post button is on screen.
+    expect(document.querySelector(".room-input")).toBeNull();
+    expect(document.querySelector(".room-composer")).toBeNull();
+    expect(text()).toContain("Fix room closed");
   });
 });

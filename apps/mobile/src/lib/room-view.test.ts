@@ -41,6 +41,17 @@ describe("room-view", () => {
     expect(cols.doing.map((x) => x.number)).toEqual([2]);
     expect(cols.todo.map((x) => x.number)).toEqual([1]);
     expect(cols.done.map((x) => x.number)).toEqual([3, 4]);
+    expect(cols.human).toEqual([]);
+  });
+
+  it("keeps a fix room's human decision in its own column, confirmed findings in Done", () => {
+    const cols = taskColumns([
+      { number: 1, status: "open", blocked: false, title: "why?", human: true },
+      { number: 2, status: "confirmed", blocked: false, title: "fixed" },
+    ]);
+    expect(cols.human.map((x) => x.number)).toEqual([1]);
+    expect(cols.todo).toEqual([]);
+    expect(cols.done.map((x) => x.number)).toEqual([2]);
   });
 
   it("members are people then other senders, once each", () => {

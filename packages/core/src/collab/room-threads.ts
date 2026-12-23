@@ -298,7 +298,9 @@ function line(m: RoomMarker, lang: Lang): string {
   switch (m.kind) {
     case "open": {
       const head = en ? "🛠 Fix room opened: " : "🛠 فُتحت غرفة إصلاح: ";
-      const tail = en ? ` · ${m.pr} (host @${m.host})` : ` · ${m.pr} (المضيف @${m.host})`;
+      // The title usually names the PR already ("Fix · owner/repo#7"): say it once.
+      const pr = oneLine(m.title).includes(m.pr) ? "" : ` · ${m.pr}`;
+      const tail = en ? `${pr} (host @${m.host})` : `${pr} (المضيف @${m.host})`;
       const room = READABLE_MAX - head.length - tail.length;
       return `${head}${fit(oneLine(m.title), Math.max(1, room))}${tail}`;
     }

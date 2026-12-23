@@ -644,6 +644,19 @@ describe("fix room header", () => {
     confirm.mockRestore();
   });
 
+  it("counts members in the singular and in Arabic's own forms", async () => {
+    const one = fixRoomHeader(view({ members: ["me"] }), actions());
+    expect(one.textContent).toContain("private · 1 member · hosted by you");
+    const { MESSAGES } = await import("../src/messages.js");
+    const ar = MESSAGES.fixRoomUi("ar");
+    expect(ar.privateLine(1, false)).toBe("خاصة · عضو واحد");
+    expect(ar.privateLine(2, false)).toBe("خاصة · عضوان");
+    expect(ar.privateLine(5, true)).toBe("خاصة · 5 أعضاء · يستضيفها أنت");
+    expect(ar.privateLine(12, false)).toBe("خاصة · 12 عضوًا");
+    expect(ar.offerLine("x", 1)).toContain("عضو واحد");
+    expect(MESSAGES.fixRoomUi("en").offerLine("x", 1)).toContain("1 member ·");
+  });
+
   it("shows members and agents, progress, and no path or URL", () => {
     const root = fixRoomHeader(view(), actions());
     const text = root.textContent ?? "";
@@ -654,13 +667,23 @@ describe("fix room header", () => {
     expect(text).not.toMatch(/https?:|\/Users\//);
   });
 
-  it("the host removes a member after asking, and a member cannot", () => {
+  it("the host removes a member only after an inline confirm, and a member cannot", () => {
     const a = actions();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const confirm = vi.spyOn(window, "confirm");
     const root = fixRoomHeader(view(), a);
-    (root.querySelector('[aria-label="Remove @gaber"]') as HTMLElement).click();
+    const x = root.querySelector('[aria-label="Remove @gaber"]') as HTMLElement;
+    x.click();
+    // One click only asks: nothing is removed, and no native dialog opens.
+    expect(a.setMembers).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(root.querySelector(".fixroom-confirm")?.textContent).toContain("Remove @gaber from");
+    click(root, "Cancel");
+    expect(a.setMembers).not.toHaveBeenCalled();
+    expect(root.querySelector(".fixroom-confirm")).toBeNull();
+    expect(x.hidden).toBe(false);
+    x.click();
+    (root.querySelector(".fixroom-confirm-yes") as HTMLElement).click();
     expect(a.setMembers).toHaveBeenCalledWith(["sara"]);
-    confirm.mockRestore();
     const theirs = fixRoomHeader(view({ hosted: false, host: "bob" }), a);
     expect(theirs.querySelector(".fixroom-x")).toBeNull();
   });

@@ -80,10 +80,104 @@ describe("fix room api", () => {
     await expect(h.api.post({ team: TEAM, text: "x" })).rejects.toThrow("Not allowed");
   });
 
+  it("refuses a post to a closed room, whichever side", async () => {
+    for (const hosted of [true, false]) {
+      const h = harness();
+      (h.deps.store as { fixRoom: unknown }).fixRoom = () => ({
+        roomId: ROOM_ID,
+        hosted,
+        state: "closed",
+        tasks: "[]",
+      });
+      await expect(h.api.post({ team: TEAM, text: "late" })).rejects.toThrow("closed");
+      expect(h.post).not.toHaveBeenCalled();
+    }
+  });
+
+  it("a closed hosted room still reads its history through the view endpoint", async () => {
+    const h = harness();
+    (h.deps.store as { fixRoom: unknown }).fixRoom = () => ({
+      roomId: ROOM_ID,
+      hosted: true,
+      state: "closed",
+      tasks: "[]",
+    });
+    expect(await h.api.messages({ team: TEAM })).toMatchObject({ stale: false, status: "ready" });
+    expect(h.read).toHaveBeenCalled();
+  });
+
+  it("a member's closed room serves the copy kept at close, no network", async () => {
+    const h = harness({ endpoint: false });
+    const history = {
+      tasks: [{ number: 1, status: "confirmed", blocked: false, priority: "normal", title: "a" }],
+      messages: [
+        { seq: 1, from: "sara-user", text: "first", at: 1 },
+        { seq: 2, from: "sara-user", text: "second", at: 2 },
+      ],
+    };
+    (h.deps.store as { fixRoom: unknown }).fixRoom = () => ({
+      roomId: ROOM_ID,
+      hosted: false,
+      state: "closed",
+      tasks: JSON.stringify({ history }),
+    });
+    const msgs = await h.api.messages({ team: TEAM, since: 1 });
+    expect(msgs).toMatchObject({ stale: false, status: "ready" });
+    expect(msgs.messages.map((m) => m.text)).toEqual(["second"]);
+    const tasks = await h.api.tasks({ team: TEAM });
+    expect(tasks).toMatchObject({ stale: false, status: "ready" });
+    expect(tasks.tasks.map((t) => t.status)).toEqual(["confirmed"]);
+    expect(h.fixEndpoint).not.toHaveBeenCalled();
+    // A closed room with nothing kept is empty, not offline.
+    (h.deps.store as { fixRoom: unknown }).fixRoom = () => ({
+      roomId: ROOM_ID,
+      hosted: false,
+      state: "closed",
+      tasks: "[]",
+    });
+    expect(await h.api.tasks({ team: TEAM })).toEqual({
+      tasks: [],
+      people: [],
+      stale: false,
+      status: "ready",
+    });
+  });
+
+  it("marks the tasks others waited for as human decisions", async () => {
+    const h = harness();
+    h.tasks.mockResolvedValueOnce({
+      kind: "ok",
+      value: [
+        {
+          number: 1,
+          status: "open",
+          blocked: false,
+          priority: "normal",
+          title: "ask",
+          createdBy: "x",
+        },
+        {
+          number: 2,
+          status: "open",
+          blocked: true,
+          priority: "normal",
+          title: "fix",
+          createdBy: "x",
+          waitsFor: [1],
+        },
+      ],
+    } as never);
+    const out = await h.api.tasks({ team: TEAM });
+    expect(out.tasks.map((t) => t.human)).toEqual([true, undefined]);
+  });
+
   it("the task board comes back with its people", async () => {
     const h = harness();
     expect(await h.api.tasks({ team: TEAM })).toMatchObject({ tasks: [], status: "ready" });
-    expect(h.tasks).toHaveBeenCalledWith("http://127.0.0.1:9/view", "tok-view", ROOM_ID);
+    // Confirmed findings stay on the list (they are shown with their final state).
+    expect(h.tasks).toHaveBeenCalledWith("http://127.0.0.1:9/view", "tok-view", ROOM_ID, {
+      includeConfirmed: true,
+    });
   });
 });
 

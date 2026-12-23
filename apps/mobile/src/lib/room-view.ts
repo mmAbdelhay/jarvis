@@ -35,12 +35,19 @@ export function senderLogin(
   return from;
 }
 
-export type TaskColumns = { doing: RoomTask[]; todo: RoomTask[]; done: RoomTask[] };
+export type TaskColumns = {
+  doing: RoomTask[];
+  todo: RoomTask[];
+  done: RoomTask[];
+  /** A fix room's decisions for a person: listed on their own, never counted as findings. */
+  human: RoomTask[];
+};
 
 export function taskColumns(tasks: readonly RoomTask[]): TaskColumns {
-  const cols: TaskColumns = { doing: [], todo: [], done: [] };
+  const cols: TaskColumns = { doing: [], todo: [], done: [], human: [] };
   for (const task of tasks) {
-    if (task.status === "claimed") cols.doing.push(task);
+    if (task.human === true) cols.human.push(task);
+    else if (task.status === "claimed") cols.doing.push(task);
     else if (task.status === "open") cols.todo.push(task);
     else cols.done.push(task);
   }

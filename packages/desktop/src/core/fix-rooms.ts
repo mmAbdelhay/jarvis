@@ -24,6 +24,7 @@ import {
 } from "@jarvis/core";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { CollabStore, FixRoomRow, FixSessionRow } from "@jarvis/platform";
+import { historyJson } from "./fix-history.js";
 import { ROOM_TITLE_MAX, type RoomsApi, type RoomTask } from "./rooms-api.js";
 import type { FixReply } from "./collab-peer.js";
 import { fixTeamName, memberName, type RoomsHost } from "./rooms-host.js";
@@ -96,11 +97,13 @@ export type RoomMarkerMessage = {
 };
 
 export type FixRoomsService = {
-  openOptions(input: {
-    conv: string;
-    root: string;
-  }): Promise<
-    { members: FixMemberOption[] } | { error: "not-tracked" | "no-project" | "exists" | "not-host" }
+  openOptions(input: { conv: string; root: string }): Promise<
+    | {
+        members: FixMemberOption[];
+        /** Why we may host: the PR's author by our own gh data, else whoever tracked it first. */
+        self: "author" | "first-tracker";
+      }
+    | { error: "not-tracked" | "no-project" | "exists" | "not-host" }
   >;
   open(input: {
     conv: string;
@@ -181,7 +184,7 @@ export type FixRoomsDeps = {
   > &
     // Without it (an older host) every open room is polled instead.
     Partial<Pick<RoomsHost, "onFixPost" | "hasPostEvents">>;
-  api: Pick<RoomsApi, "createRoom" | "tasks">;
+  api: Pick<RoomsApi, "createRoom" | "tasks"> & Partial<Pick<RoomsApi, "read">>;
   /** Our own login. */
   self(): string | undefined;
   now(): number;
@@ -255,7 +258,16 @@ export type DiffContext = {
   doneSent?: boolean;
   /** Tasks that already raised a `human` marker. */
   humans?: ReadonlySet<number>;
+  /** Tasks some other task waited for: a human decision, not a finding (never counted). */
+  reasons?: ReadonlySet<number>;
 };
+
+/** Every task number a task of `next` waits for, added to `known`: the reasons a human is asked. */
+export function reasonsOf(known: Iterable<number>, next: readonly RoomTask[]): Set<number> {
+  const out = new Set(known);
+  for (const t of next) for (const n of t.waitsFor ?? []) out.add(n);
+  return out;
+}
 
 /** A room member's name as the thread shows it: our own agents (`host.fx-*`) are the host's
  *  agent, `host.user` is the host; anything that is not a member name is "someone". */
@@ -277,8 +289,10 @@ function planTasks(
   const old = new Map(prev.map((t) => [t.n, t]));
   const merged = new Map(old);
   for (const t of next) merged.set(t.number, { n: t.number, status: t.status, blocked: t.blocked });
-  const total = merged.size;
-  const confirmed = [...merged.values()].filter((t) => t.status === "confirmed").length;
+  const reasons = reasonsOf(ctx.reasons ?? [], next);
+  const findings = [...merged.values()].filter((t) => !reasons.has(t.n));
+  const total = findings.length;
+  const confirmed = findings.filter((t) => t.status === "confirmed").length;
   const { team, hostLogin } = ctx;
   const name = (raw: string | undefined): string =>
     raw === undefined ? "someone" : shownName(raw, hostLogin);
@@ -374,12 +388,12 @@ export function diffTasks(
   return planTasks(prev, next, ctx).map((s) => s.marker);
 }
 
-type StoredBoard = { t: TaskSnap[]; humans: number[]; done: boolean };
+type StoredBoard = { t: TaskSnap[]; humans: number[]; reasons: number[]; done: boolean };
 
-/** `FixRoomRow.tasks`: `{ t: snapshot, humans: [task numbers], done }` (a bare snapshot array is
- *  read too). */
-function parseBoard(json: string): StoredBoard {
-  const empty: StoredBoard = { t: [], humans: [], done: false };
+/** `FixRoomRow.tasks`: `{ t: snapshot, humans: [task numbers], reasons: [task numbers], done }`
+ *  (a bare snapshot array is read too). */
+export function parseBoard(json: string): StoredBoard {
+  const empty: StoredBoard = { t: [], humans: [], reasons: [], done: false };
   try {
     const v = JSON.parse(json) as unknown;
     const list = Array.isArray(v) ? v : (v as { t?: unknown } | null)?.t;
@@ -393,9 +407,10 @@ function parseBoard(json: string): StoredBoard {
         ["open", "claimed", "done", "confirmed"].includes((x as TaskSnap).status),
     );
     if (Array.isArray(v)) return { ...empty, t };
-    const o = v as { humans?: unknown; done?: unknown };
-    const humans = Array.isArray(o.humans) ? o.humans.filter(Number.isSafeInteger) : [];
-    return { t, humans: humans as number[], done: o.done === true };
+    const o = v as { humans?: unknown; reasons?: unknown; done?: unknown };
+    const ints = (x: unknown): number[] =>
+      Array.isArray(x) ? (x.filter(Number.isSafeInteger) as number[]) : [];
+    return { t, humans: ints(o.humans), reasons: ints(o.reasons), done: o.done === true };
   } catch {
     return empty;
   }
@@ -470,10 +485,29 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
     if (!used) await deps.member.closeProxy(host).catch(() => undefined);
   }
 
+  /** The member's copy of a room's findings and messages (a `tasks` column value; "" when none). */
+  async function keepHistory(room: FixRoomRow): Promise<string> {
+    try {
+      const ep = await fixEndpoint(room.team, "view");
+      if (ep === undefined || deps.api.read === undefined) return "";
+      const [msgs, tasks] = await Promise.all([
+        deps.api.read(ep.url, ep.bearer, room.roomId, 0),
+        deps.api.tasks(ep.url, ep.bearer, room.roomId, { includeConfirmed: true }),
+      ]);
+      if (msgs.kind !== "ok" || tasks.kind !== "ok") return "";
+      return historyJson({ tasks: tasks.value, messages: msgs.value });
+    } catch (e) {
+      log(`fix rooms: history: ${e instanceof Error ? e.message : "error"}`);
+      return "";
+    }
+  }
+
   /** Our access to a member-side room is gone: the join row, every local session, the proxy. The
    *  room row and the thread markers stay, so what was read stays readable. */
   async function revoke(room: FixRoomRow, state: "denied" | "closed"): Promise<void> {
-    store.putFixRoom({ ...room, state });
+    // A closed room stays readable: keep what we can still read now, before the access goes.
+    const history = state === "closed" && room.state === "joined" ? await keepHistory(room) : "";
+    store.putFixRoom({ ...room, state, ...(history === "" ? {} : { tasks: history }) });
     store.deleteFixRoomJoin(room.team);
     try {
       await deps.sessions?.disconnectAll(room.team);
@@ -793,7 +827,8 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
     if (room === undefined) return undefined;
     if (room.hosted) {
       const port = rooms.port();
-      if (port === undefined || room.state === "closed") return undefined;
+      // A closed room can still be read (its history stays); nothing may be posted to it.
+      if (port === undefined || (room.state === "closed" && as === "user")) return undefined;
       const bearer = as === "view" ? await rooms.fixViewer(team) : await rooms.fixUser(team);
       return { url: `http://127.0.0.1:${port}/mcp`, bearer };
     }
@@ -863,6 +898,7 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       hostLogin,
       doneSent: board.done,
       humans: meta.humans,
+      reasons: new Set(board.reasons),
     });
     const snap = new Map(prev.map((t) => [t.n, t]));
     let failed = false;
@@ -914,8 +950,10 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       retries.delete(team);
     }
     const list = [...snap.values()].sort((a, b) => a.n - b.n);
-    const total = merged.size;
-    const confirmed = [...merged].filter((n) => {
+    const reasons = reasonsOf(board.reasons, read.value);
+    const findings = [...merged].filter((n) => !reasons.has(n));
+    const total = findings.length;
+    const confirmed = findings.filter((n) => {
       const t = read.value.find((x) => x.number === n);
       return (t?.status ?? prev.find((x) => x.n === n)?.status) === "confirmed";
     }).length;
@@ -923,6 +961,7 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
     const tasks = JSON.stringify({
       t: list,
       humans: [...meta.humans].sort((a, b) => a - b),
+      reasons: [...reasons].sort((a, b) => a - b),
       done: meta.doneSent,
     });
     // Nothing changed (most polls): no write and no push.
@@ -1017,7 +1056,10 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
         const wanted = existing === undefined ? o.reason !== "added" : current.includes(o.login);
         members.push({ ...o, role, checked: role === "ok" && wanted });
       }
-      return { members };
+      const author = snapshotOf(pr.gh)?.author;
+      const isAuthor =
+        typeof author === "string" && author !== "" && normalizeLogin(author) === self;
+      return { members, self: isAuthor ? "author" : "first-tracker" };
     },
 
     async open({ conv, root, members }) {

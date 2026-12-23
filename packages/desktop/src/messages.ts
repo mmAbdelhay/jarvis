@@ -7354,6 +7354,13 @@ export const MESSAGES = {
       "host-offline": ["The host is offline", "المضيف غير متصل"],
     });
     const generic = ar ? "حدث خطأ" : "Something went wrong";
+    /** "1 member" / "3 members"; Arabic: singular, dual, 3-10 plural, 11+ singular accusative. */
+    const memberCount = (n: number, arabic: boolean): string => {
+      if (!arabic) return `${n} member${n === 1 ? "" : "s"}`;
+      if (n === 1) return "عضو واحد";
+      if (n === 2) return "عضوان";
+      return n >= 3 && n <= 10 ? `${n} أعضاء` : `${n} عضوًا`;
+    };
     return {
       openRoom: ar ? "فتح غرفة إصلاح" : "Open fix room",
       notHost: ar
@@ -7376,6 +7383,7 @@ export const MESSAGES = {
         (
           ({
             author: ar ? "صاحب الـ PR" : "PR author",
+            "first-tracker": ar ? "أول من تتبّع" : "first tracker",
             reviewer: ar ? "مراجع مطلوب" : "requested reviewer",
             "in-thread": ar ? "في هذه السلسلة" : "in this thread",
             added: ar ? "مضاف" : "added",
@@ -7404,8 +7412,8 @@ export const MESSAGES = {
       offerTitle: ar ? "الانضمام إلى غرفة الإصلاح" : "Join fix room",
       offerLine: (host: string, n: number): string =>
         ar
-          ? `يستضيفها ${host} · ${n} أعضاء · تعمل فقط ما دام Jarvis لديه متصلًا`
-          : `Hosted by ${host} · ${n} members · works only while their Jarvis is online`,
+          ? `يستضيفها ${host} · ${memberCount(n, true)} · تعمل فقط ما دام Jarvis لديه متصلًا`
+          : `Hosted by ${host} · ${memberCount(n, false)} · works only while their Jarvis is online`,
       join: ar ? "الانضمام إلى غرفة الإصلاح" : "Join fix room",
       decline: ar ? "رفض" : "Decline",
       connectAgent: ar ? "ربط وكيل…" : "Connect an agent…",
@@ -7431,6 +7439,7 @@ export const MESSAGES = {
       account: ar ? "الحساب" : "Account",
       accountDefault: ar ? "(افتراضي)" : "(default)",
       worktree: ar ? "شجرة العمل" : "Worktree",
+      worktreePlaceholder: ar ? "مثال: fix-api-7" : "e.g. fix-api-7",
       brief: ar ? "التوجيه" : "Brief",
       restartTitle: ar
         ? "إعادة التشغيل داخل الغرفة (مع الإبقاء على السياق)"
@@ -7455,7 +7464,9 @@ export const MESSAGES = {
         : "Jarvis guardrail: tests, builds, edits and commits run freely. Every push waits for you.",
       connect: ar ? "ربط" : "Connect",
       noTarget: ar ? "اختر جلسة موجودة أو جديدة أولًا" : "Choose an existing or a new session first",
-      fillNew: ar ? "املأ الحساب وشجرة العمل والتوجيه" : "Fill in the account, worktree and brief",
+      needAccount: ar ? "اختر حسابًا" : "Choose an account",
+      needWorktree: ar ? "أدخل اسم شجرة العمل" : "Enter a worktree name",
+      needBrief: ar ? "اكتب التوجيه" : "Write a brief",
       phaseWaitingIdle: ar ? "ينتظر خمول الجلسة…" : "Waiting for the session to go idle…",
       phaseWaitingExit: ar ? "ينتظر إنهاء الجلسة…" : "Waiting for you to quit the session…",
       phaseStarted: ar ? "تم ربط الوكيل" : "Agent connected",
@@ -7470,6 +7481,7 @@ export const MESSAGES = {
         ar
           ? `إزالة ${who} من الغرفة؟ يُسحب وصوله فورًا.`
           : `Remove ${who} from the room? Their access is revoked at once.`,
+      confirmRemoveYes: ar ? "إزالة" : "Remove",
       addMember: ar ? "إضافة عضو…" : "Add member…",
       addMemberDo: ar ? "إضافة" : "Add",
       disconnect: ar ? "فصل" : "Disconnect",
@@ -7484,8 +7496,8 @@ export const MESSAGES = {
       findings: ar ? "الملاحظات" : "Findings",
       privateLine: (n: number, hosted: boolean): string =>
         ar
-          ? `خاصة · ${n} أعضاء${hosted ? " · يستضيفها أنت" : ""}`
-          : `private · ${n} members${hosted ? " · hosted by you" : ""}`,
+          ? `خاصة · ${memberCount(n, true)}${hosted ? " · يستضيفها أنت" : ""}`
+          : `private · ${memberCount(n, false)}${hosted ? " · hosted by you" : ""}`,
       closedLine: ar
         ? "أُغلقت غرفة الإصلاح: للقراءة فقط والسجل محفوظ"
         : "Fix room closed: read-only, history kept",
@@ -7499,19 +7511,23 @@ export const MESSAGES = {
       noMessages: ar ? "لا رسائل بعد" : "No messages yet",
       readFailed: ar ? "تعذّرت قراءة الغرفة" : "Could not read the room",
       postFailed: ar ? "تعذّر إرسال الرسالة" : "The message was not sent",
-      taskStatus: (s: string, blocked: boolean): string =>
-        blocked
+      taskStatus: (s: string, blocked: boolean, human = false): string =>
+        human
           ? ar
             ? "يحتاج إنسانًا"
             : "Needs human"
-          : ((
-              {
-                open: ar ? "مفتوحة" : "Open",
-                claimed: ar ? "مستلمة" : "Claimed",
-                done: ar ? "منجزة" : "Done",
-                confirmed: ar ? "مؤكدة" : "Confirmed",
-              } as Record<string, string>
-            )[s] ?? s),
+          : blocked
+            ? ar
+              ? "محجوبة"
+              : "Blocked"
+            : ((
+                {
+                  open: ar ? "مفتوحة" : "Open",
+                  claimed: ar ? "مستلمة" : "Claimed",
+                  done: ar ? "منجزة" : "Done",
+                  confirmed: ar ? "مؤكدة" : "Confirmed",
+                } as Record<string, string>
+              )[s] ?? s),
       // The push card.
       pushWants: (agent: string, n: number, branch: string, tasks: number[]): string => {
         const list = tasks.map((t) => `#${t}`).join(", ");

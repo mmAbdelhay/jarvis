@@ -253,10 +253,28 @@ export function fixRoomHeader(view: FixRoomView, actions: FixHeaderActions): HTM
     if (view.hosted && open) {
       const x = el("button", "fixroom-x", "×");
       x.type = "button";
-      x.setAttribute("aria-label", t.removeMember(`@${cleanText(login, NAME_MAX)}`));
+      const at = `@${cleanText(login, NAME_MAX)}`;
+      x.setAttribute("aria-label", t.removeMember(at));
+      // One click only asks: the row turns into "Remove @x? Remove / Cancel" (no native dialog).
       x.addEventListener("click", () => {
-        if (!window.confirm(t.confirmRemove(`@${cleanText(login, NAME_MAX)}`))) return;
-        actions.setMembers(others.filter((m) => m !== login));
+        const asking = el("span", "fixroom-confirm");
+        asking.setAttribute("role", "group");
+        const yes = el(
+          "button",
+          "people-btn people-btn--pri fixroom-confirm-yes",
+          t.confirmRemoveYes,
+        );
+        yes.type = "button";
+        yes.addEventListener("click", () => actions.setMembers(others.filter((m) => m !== login)));
+        const no = el("button", "people-btn fixroom-confirm-no", t.cancel);
+        no.type = "button";
+        no.addEventListener("click", () => {
+          asking.remove();
+          x.hidden = false;
+        });
+        asking.append(el("span", undefined, t.confirmRemove(at)), yes, no);
+        x.hidden = true;
+        row.append(asking);
       });
       row.append(x);
     }

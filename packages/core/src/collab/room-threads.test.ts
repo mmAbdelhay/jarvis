@@ -95,6 +95,22 @@ describe("fix-room markers", () => {
     expect(first(closed as RoomMarker)).toBe("🔒 Fix room closed (merged)");
   });
 
+  it("names the PR once when the room's title already carries it", () => {
+    const m: RoomMarker = {
+      kind: "open",
+      team: TEAM,
+      room: "a".repeat(32),
+      host: "you",
+      pr: "you/fixroom-sim#7",
+      members: ["gaber"],
+      title: "Fix · you/fixroom-sim#7",
+    };
+    const first = (lang: "en" | "ar"): string => formatRoomMarker(m, lang).split("\n")[0] as string;
+    expect(first("en")).toBe("🛠 Fix room opened: Fix · you/fixroom-sim#7 (host @you)");
+    expect(first("ar")).toBe("🛠 فُتحت غرفة إصلاح: Fix · you/fixroom-sim#7 (المضيف @you)");
+    expect(parseRoomMarker(formatRoomMarker(m, "en"))).toEqual(m);
+  });
+
   it("names push-held's marker line without a readable-only match", () => {
     const text = formatRoomMarker({ kind: "push-held", team: TEAM, id: ID }, "en");
     expect(text.split("\n")[1]).toMatch(/^jarvis-room-push-held:/);

@@ -278,6 +278,26 @@ describe("connect picker", () => {
     });
   });
 
+  it("names the field that is missing and hints the worktree name", async () => {
+    const api = build({
+      fixroomConnectOptions: vi.fn(async () => options({ defaultWorktree: "" })),
+    });
+    await start(api);
+    (document.querySelector("input[value=new]") as HTMLInputElement).click();
+    const wt = document.querySelector(".fixroom-worktree") as HTMLInputElement;
+    expect(wt.placeholder).toBe("e.g. fix-api-7");
+    button("Connect").click();
+    await flush();
+    expect(text()).toContain("Enter a worktree name");
+    expect(api.fixroomConnect).not.toHaveBeenCalled();
+    wt.value = "fix-api-7";
+    (document.querySelector(".fixroom-brief") as HTMLTextAreaElement).value = "";
+    button("Connect").click();
+    await flush();
+    expect(text()).toContain("Write a brief");
+    expect(MESSAGES.fixRoomUi("ar").needWorktree).toBe("أدخل اسم شجرة العمل");
+  });
+
   it("shows an error line for unknown-transcript and every connect code", async () => {
     const api = build({ fixroomConnect: vi.fn(async () => ({ error: "unknown-transcript" })) });
     vi.spyOn(window, "confirm").mockReturnValue(true);
@@ -480,6 +500,23 @@ describe("picker and dialog details", () => {
     });
   });
 
+  it("labels us PR author only when our own gh data says so", async () => {
+    const api = build({
+      fixroomOpenOptions: vi.fn(async () => ({ self: "author", members: [member("gaber")] })),
+    });
+    openFixRoomDialog(api, {
+      conv: "d1",
+      root: "m1",
+      repo: "acme/api",
+      number: 412,
+      fail: vi.fn(),
+      onOpened: vi.fn(),
+    });
+    await flush();
+    expect(text()).toContain("You · PR author · host");
+    expect(MESSAGES.fixRoomUi("ar").reason("first-tracker")).toBe("أول من تتبّع");
+  });
+
   it("localises the host chip and offers + Add a contact", async () => {
     const addContact = vi.fn();
     openFixRoomDialog(build(), {
@@ -492,7 +529,9 @@ describe("picker and dialog details", () => {
       addContact,
     });
     await flush();
-    expect(text()).toContain(`· ${T.reason("author")} · ${T.hostChip}`);
+    // The fixture's options carry no `self`: we host as whoever tracked first, not as the author.
+    expect(text()).toContain(`· ${T.reason("first-tracker")} · ${T.hostChip}`);
+    expect(text()).not.toContain("PR author");
     button("+ Add a contact").click();
     expect(addContact).toHaveBeenCalled();
   });

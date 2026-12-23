@@ -26,7 +26,7 @@ export function makeFixroom({ g, db, servers, call, you, dir, sleep }) {
     const row = db((d) =>
       d
         .prepare(
-          "SELECT team, roomId, projectKey, state FROM fix_rooms WHERE hosted = 0 ORDER BY createdAt DESC LIMIT 1",
+          "SELECT team, roomId, projectKey, repo, state FROM fix_rooms WHERE hosted = 0 ORDER BY createdAt DESC LIMIT 1",
         )
         .get(),
     );
@@ -103,7 +103,8 @@ export function makeFixroom({ g, db, servers, call, you, dir, sleep }) {
     if (r.state !== "joined")
       throw new Error(`Sim Gaber's room is ${r.state}: open a new fix room from the PR thread`);
     const bearer = session(r.team);
-    const url = await endpoint(r.projectKey);
+    // A member with no local checkout stores no project key; the room's team uses the repo's key then.
+    const url = await endpoint(r.projectKey || `github.com/${String(r.repo).toLowerCase()}`);
     return (tool, args) => call(url, bearer, tool, { room: r.roomId, ...args });
   };
 

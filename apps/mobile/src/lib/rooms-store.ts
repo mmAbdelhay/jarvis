@@ -40,6 +40,8 @@ export type RoomTask = {
   blocked: boolean;
   title: string;
   holder?: string;
+  /** A fix room's decision for a person (some task waited for it): not a finding. */
+  human?: true;
 };
 export type Selected = {
   projectKey: string;
@@ -261,6 +263,7 @@ export function parseTasksResult(
       blocked: t.blocked === true,
       title: cleanLine(t.title, 200),
       ...(typeof t.holder === "string" ? { holder: cleanLine(t.holder, 40) } : {}),
+      ...(t.human === true ? { human: true as const } : {}),
     });
   }
   return { tasks: out, people };

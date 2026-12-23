@@ -104,9 +104,10 @@ export function mountFixRoomPane(api: FixApi, o: FixPaneOpts): FixPane {
     name.append(el("span", "fixroom-finding-num mono", `#${task.number}`), " ", title);
     row.append(name);
     if (loc !== undefined) row.append(el("span", "fixroom-finding-loc mono", loc));
-    const state = task.blocked ? "blocked" : task.status;
+    const human = task.human === true;
+    const state = human ? "human" : task.blocked ? "blocked" : task.status;
     row.append(
-      el("span", `fixroom-st fixroom-st--${state}`, t.taskStatus(task.status, task.blocked)),
+      el("span", `fixroom-st fixroom-st--${state}`, t.taskStatus(task.status, task.blocked, human)),
     );
     return row;
   };
@@ -116,7 +117,7 @@ export function mountFixRoomPane(api: FixApi, o: FixPaneOpts): FixPane {
     const view = o.view();
     if (view === undefined) {
       head.replaceChildren(el("div", "fixroom-note", t.closedLine));
-      composer.hidden = true;
+      composer.remove();
       return;
     }
     head.replaceChildren(
@@ -135,7 +136,9 @@ export function mountFixRoomPane(api: FixApi, o: FixPaneOpts): FixPane {
         onThread: o.onThread,
       }),
     );
-    composer.hidden = view.state === "closed";
+    // A closed room is read-only: no composer at all (a `display` rule would beat `hidden`).
+    if (view.state === "closed") composer.remove();
+    else if (!composer.isConnected) box.append(composer);
     findings.replaceChildren(el("div", "room-lbl", t.findings));
     const g = groupTasks(tasks);
     for (const task of [...g.doing, ...g.todo, ...g.done].sort((a, b) => a.number - b.number)) {

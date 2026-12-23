@@ -5,7 +5,7 @@ import { makeFixroom } from "../packages/desktop/scripts/sim/sim-fixroom.mjs";
 type Row = Record<string, unknown> | undefined;
 
 /** Fakes: a collab.db with one joined room and no session yet, a proxy, and a room that numbers tasks. */
-function world(state = "joined", rooms = true) {
+function world(state = "joined", rooms = true, projectKey = "h/o/r") {
   const gCalls: unknown[][] = [];
   const toolCalls: [string, string, Record<string, unknown>][] = [];
   const inserts: unknown[][] = [];
@@ -15,7 +15,9 @@ function world(state = "joined", rooms = true) {
       prepare: (sql: string) => ({
         get: (..._a: unknown[]): Row => {
           if (sql.includes("FROM fix_rooms"))
-            return rooms ? { team: "j-t", roomId: "r1", projectKey: "h/o/r", state } : undefined;
+            return rooms
+              ? { team: "j-t", roomId: "r1", projectKey, repo: "You/Fixroom-Sim", state }
+              : undefined;
           return sessionBearer === undefined ? undefined : { bearer: sessionBearer };
         },
         run: (...a: unknown[]) => {
@@ -28,10 +30,11 @@ function world(state = "joined", rooms = true) {
   return { gCalls, toolCalls, inserts, db };
 }
 
-const projectTeam = `j-${createHash("sha256").update("h/o/r").digest("hex").slice(0, 12)}`;
+const teamOf = (key: string) => `j-${createHash("sha256").update(key).digest("hex").slice(0, 12)}`;
+const projectTeam = teamOf("h/o/r");
 
-function setup(state = "joined", rooms = true) {
-  const w = world(state, rooms);
+function setup(state = "joined", rooms = true, projectKey = "h/o/r") {
+  const w = world(state, rooms, projectKey);
   const toolCalls = w.toolCalls;
   let n = 0;
   const run = makeFixroom({
@@ -40,7 +43,10 @@ function setup(state = "joined", rooms = true) {
       return { ok: true };
     },
     db: w.db,
-    servers: async () => ({ [`rooms-${projectTeam}-you`]: { url: "http://p/mcp" } }),
+    servers: async () => ({
+      [`rooms-${projectTeam}-you`]: { url: "http://p/mcp" },
+      [`rooms-${teamOf("github.com/you/fixroom-sim")}-you`]: { url: "http://p/mcp" },
+    }),
     call: async (_url: string, token: string, tool: string, args: Record<string, unknown>) => {
       toolCalls.push([tool, token, args]);
       return tool === "add_task" ? `Added task #${++n}` : "ok";
@@ -62,6 +68,16 @@ describe("sim fixroom commands", () => {
     await w.run(["file", "1"]);
     expect(w.inserts).toHaveLength(1);
     expect(new Set(w.toolCalls.map((c) => c[1])).size).toBe(1);
+  });
+
+  it("a member with no checkout (no stored project key) falls back to the repo's key", async () => {
+    const w = setup("joined", true, "");
+    expect(await w.run(["file", "1"])).toEqual({ filed: [1] });
+    expect(w.toolCalls[0]?.[2]).toMatchObject({ room: "r1" });
+    expect(w.gCalls[0]).toEqual([
+      "rooms:join",
+      { projectKey: "github.com/you/fixroom-sim", host: "you" },
+    ]);
   });
 
   it("maps statuses to the room's steps", async () => {

@@ -10306,6 +10306,9 @@ button.todos-tw:hover { color: var(--text); }
 .fixroom-st--done { background: var(--warn-quiet); color: var(--warn); }
 .fixroom-st--confirmed { background: var(--good-quiet); color: var(--good); }
 .fixroom-st--blocked { background: var(--bad-quiet, var(--warn-quiet)); color: var(--bad); }
+.fixroom-st--human { background: var(--warn-quiet); color: var(--warn); }
+.fixroom-confirm { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+.room-composer[hidden] { display: none; }
 .fixroom-member--add { background: transparent; }
 
 /* Settings → Tracker (settings-tracker.ts, PR Tracker port Task 10): sub-headings per part, cards

@@ -584,6 +584,15 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
     }
   };
 
+  /** A branch-ish name to prefill when the PR's head is not known yet: `fix-<repo>-<n>`. */
+  const fallbackWorktree = (room: FixRoomRow): string => {
+    const name = (room.repo.split("/").pop() ?? "")
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, "-")
+      .replace(/^[-.]+|[-.]+$/g, "");
+    return `fix-${name === "" ? "pr" : name}-${room.number}`;
+  };
+
   const isAuthor = (room: FixRoomRow): boolean => {
     const me = deps.self();
     return me !== undefined && normalizeLogin(me) === normalizeLogin(room.author);
@@ -790,7 +799,7 @@ export function createFixSessions(deps: FixSessionsDeps): FixSessions {
       return {
         sessions,
         accounts,
-        defaultWorktree: room === undefined ? "" : headOf(room).branch,
+        defaultWorktree: room === undefined ? "" : headOf(room).branch || fallbackWorktree(room),
         brief: room === undefined ? "" : defaultBrief(room, isAuthor(room), lang()),
       };
     },
