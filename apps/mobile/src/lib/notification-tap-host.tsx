@@ -15,7 +15,7 @@ import { NOTIFICATION_NAV_WAIT_MS, planNativeTap } from "./notification-tap";
 import { parseSessionList } from "./sessions-store";
 import { pushNative } from "./push-native";
 import type { NotificationResponse, NotificationsAdapter } from "./notifications";
-import { gateTapRouter, handleNotificationTap, waitForOpen } from "./push-context-support";
+import { dropped, gateTapRouter, handleNotificationTap, waitForOpen } from "./push-context-support";
 
 export function NotificationTapHost(props: { adapter: NotificationsAdapter }): null {
   const { adapter } = props;
@@ -69,20 +69,33 @@ export function NotificationTapHost(props: { adapter: NotificationsAdapter }): n
       const owner = pushNative.owner();
       if (owner !== null) {
         const outcome = await sessions.switchTo(owner as MachineId);
-        if (outcome === "superseded" || outcome === "unknown") return;
+        if (outcome === "superseded" || outcome === "unknown") {
+          dropped(outcome === "superseded" ? "switch superseded" : "machine unknown");
+          return;
+        }
       }
       const client = sessions.current().client;
-      if (!(await waitForOpen(client, NOTIFICATION_NAV_WAIT_MS))) return;
+      if (!(await waitForOpen(client, NOTIFICATION_NAV_WAIT_MS))) {
+        dropped("not open in time");
+        return;
+      }
       let sessionIds = new Set<string>();
       if (typeof extra["kind"] === "string" && extra["kind"].startsWith("session-")) {
         const result = await client.call("sessions:list", [], { whenNotOpen: "reject" });
-        if (!result.ok) return;
+        if (!result.ok) {
+          dropped("sessions list failed");
+          return;
+        }
         sessionIds = new Set(parseSessionList(result.value).map((row) => row.id));
       }
       const plan = planNativeTap(extra, sessionIds);
       // The machine it was planned on has gone from the screen during the call.
-      if (sessions.current().client !== client) return;
+      if (sessions.current().client !== client) {
+        dropped("machine changed");
+        return;
+      }
       if (plan?.route !== undefined) tapRouter.push(plan.route);
+      else dropped(`no route: ${plan === undefined ? "unplanned" : plan.reason}`);
     };
     const run = (): void => {
       takeNativeTap().catch(() => console.warn("notifications: handling a push tap failed"));

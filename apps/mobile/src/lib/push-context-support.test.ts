@@ -1066,3 +1066,96 @@ describe("handleNotificationTap: a connected-mode notification", () => {
     expect(pushed).toEqual([`/chat?conv=${"a".repeat(22)}`]);
   });
 });
+
+describe("handleNotificationTap: a dropped tap says why, and only why", () => {
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    warn.mockRestore();
+  });
+
+  it("not open in time", async () => {
+    const h = machinesHarness();
+    await h.start();
+    const { deps } = tapHarness(h);
+    await handleNotificationTap(
+      { ...deps, waitForOpen: async () => false },
+      sessionTap("t1", deviceOf(B_ID)),
+    );
+    expect(warn.mock.calls).toEqual([["notifications: push tap dropped (not open in time)"]]);
+  });
+
+  it("switch superseded", async () => {
+    const h = machinesHarness();
+    await h.start();
+    const { deps } = tapHarness(h);
+    const sessions = { current: h.sessions.current, switchTo: async () => "superseded" as const };
+    await handleNotificationTap({ ...deps, sessions }, sessionTap("t1", deviceOf(B_ID)));
+    expect(warn.mock.calls).toEqual([["notifications: push tap dropped (switch superseded)"]]);
+  });
+
+  it("sessions list failed", async () => {
+    const h = machinesHarness();
+    await h.start();
+    const { deps } = tapHarness(h);
+    const failing = { call: async () => ({ ok: false as const, error: "x" }) };
+    const sessions = {
+      current: () => ({ ...h.sessions.current(), client: failing }) as unknown as MachineScope,
+      switchTo: h.sessions.switchTo,
+    };
+    await handleNotificationTap(
+      { ...deps, sessions, waitForOpen: async () => true },
+      sessionTap("t1"),
+    );
+    expect(warn.mock.calls).toEqual([["notifications: push tap dropped (sessions list failed)"]]);
+  });
+
+  it("machine changed", async () => {
+    const h = machinesHarness();
+    await h.start();
+    const { deps } = tapHarness(h);
+    const left = {
+      call: async () => {
+        await h.sessions.switchTo(B_ID);
+        return { ok: true as const, value: ROWS };
+      },
+    };
+    const sessions = {
+      current: () =>
+        h.sessions.current().id === A_ID
+          ? ({ ...h.sessions.current(), client: left } as unknown as MachineScope)
+          : h.sessions.current(),
+      switchTo: h.sessions.switchTo,
+    };
+    await handleNotificationTap(
+      { ...deps, sessions, waitForOpen: async () => true },
+      sessionTap("t1"),
+    );
+    expect(warn.mock.calls).toEqual([["notifications: push tap dropped (machine changed)"]]);
+  });
+
+  it("no route: the planner's reason only", async () => {
+    const h = machinesHarness();
+    await h.start();
+    await h.unlockCurrent();
+    const { deps } = tapHarness(h);
+    const tap = handleNotificationTap(deps, sessionTap("t-noroute", deviceOf(A_ID)));
+    await settle();
+    answer(h.socketOf(A_ID), "sessions:list", []);
+    await tap;
+    expect(warn.mock.calls).toEqual([
+      ["notifications: push tap dropped (no route: unknown-session)"],
+    ]);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("t-noroute");
+  });
+
+  it("an unreadable payload", async () => {
+    const h = machinesHarness();
+    await h.start();
+    const { deps } = tapHarness(h);
+    await handleNotificationTap(deps, { ...sessionTap("t1"), data: { nonsense: 1 } } as never);
+    expect(warn.mock.calls).toEqual([["notifications: push tap dropped (unreadable payload)"]]);
+  });
+});
