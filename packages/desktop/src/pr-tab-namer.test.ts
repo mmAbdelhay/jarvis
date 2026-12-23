@@ -84,6 +84,7 @@ function world(
       },
       pollNow: async () => {
         order.push("poll");
+        return { ran: true as const };
       },
     },
     prInfo: async (repo, n) => {

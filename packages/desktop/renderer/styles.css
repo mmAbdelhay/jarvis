@@ -7119,6 +7119,11 @@ html.call-pip-doc body { margin: 0; background: var(--terminal-ground); color: v
 .reviews-icon-btn:hover { color: var(--text); }
 .reviews-errors { margin: var(--s2) 20px 0; font-size: 12px; color: var(--bad); }
 .reviews-errors[hidden] { display: none; }
+.reviews-errors .reviews-muted { color: var(--text-secondary); }
+.reviews-icon-btn:disabled, .reviews-btn:disabled { opacity: 0.6; cursor: default; }
+.reviews-poll--busy svg { animation: reviews-poll-spin 1s linear infinite; }
+@keyframes reviews-poll-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .reviews-poll--busy svg { animation: none; } }
 .reviews-banner { margin: var(--s2) 20px 0; font-size: 12px; color: var(--warn); display: flex; gap: var(--s2); align-items: center; }
 .reviews-banner[hidden] { display: none; }
 .reviews-listening--stale { color: var(--warn); }

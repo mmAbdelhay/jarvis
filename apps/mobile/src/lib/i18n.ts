@@ -2406,6 +2406,10 @@ export const STRINGS = {
     en: "GitHub rate limit — retrying around {time}",
     ar: "تم بلوغ حد GitHub — إعادة المحاولة حوالي {time}",
   },
+  "reviews.truncated": {
+    en: "{repo}: more than 100 pull requests, showing the first 100",
+    ar: "{repo}: يوجد أكثر من 100 طلب دمج، وتُعرض أول 100 فقط",
+  },
   "reviews.listening": {
     en: "listening · gh {login} · checked {time}",
     ar: "يستمع · gh {login} · آخر فحص {time}",

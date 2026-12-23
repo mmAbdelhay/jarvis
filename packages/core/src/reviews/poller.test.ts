@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { createReviewPoller, type ReviewEvent } from "./poller.js";
+import {
+  createReviewPoller,
+  REVIEW_POLL_MIN_MS,
+  REVIEW_STATUS_TTL_MS,
+  type ReviewEvent,
+} from "./poller.js";
 import {
   DEFAULT_REVIEWS_CONFIG,
+  GhAuthError,
   GhRateLimitError,
   type PullRequest,
   type QueuedComment,
@@ -28,7 +34,7 @@ const comment = (id = "1", createdAt = 90, author = "other"): ReviewComment => (
   isBot: false,
   body: "Please fix",
 });
-function setup(repos = ["acme/repo", "ACME/REPO"]) {
+function setup(repos = ["acme/repo", "ACME/REPO"], over: { now?: () => number } = {}) {
   let time = 100;
   let seeded = false;
   const cursors = new Map<string, { since: number; etag?: string }>();
@@ -90,7 +96,7 @@ function setup(repos = ["acme/repo", "ACME/REPO"]) {
   const gh: ReviewsGh = {
     status: vi.fn(async () => ({ kind: "ok" as const, login: "me" })),
     repoOf: async () => undefined,
-    listPrs: vi.fn(async () => [pr]),
+    listPrs: vi.fn(async () => ({ prs: [pr], truncated: false })),
     listComments: vi.fn(async () => ({ kind: "ok" as const, comments: [comment()], etag: "v1" })),
     postComment: async () => comment(),
     replyToReviewComment: async () => comment(),
@@ -103,7 +109,7 @@ function setup(repos = ["acme/repo", "ACME/REPO"]) {
     store,
     config: () => cfg,
     repos: () => repos,
-    now: () => time,
+    now: over.now ?? (() => time),
     onEvent: (e) => events.push(e),
     schedule: (fn, ms) => {
       const cancel = vi.fn();
@@ -174,6 +180,7 @@ describe("review poller", () => {
     await t.poller.pollNow();
     const before = [...t.entries];
     vi.mocked(t.gh.status).mockResolvedValue({ kind: "logged-out" });
+    t.setTime(100 + REVIEW_STATUS_TTL_MS); // the cached ok login is re-read after the TTL
     vi.mocked(t.gh.listPrs).mockClear();
     vi.mocked(t.gh.listComments).mockClear();
     vi.mocked(t.store.setCursor).mockClear();
@@ -270,7 +277,7 @@ describe("review poller", () => {
     events.length = 0;
     vi.mocked(t.gh.listPrs).mockRejectedValue(new GhRateLimitError(700));
     await p.pollNow();
-    expect(events).toContainEqual({ kind: "prs", prs: [pr] });
+    expect(events).toContainEqual({ kind: "prs", prs: [pr], truncated: [] });
     expect(gate.block).toHaveBeenCalledWith(700);
     expect(events.some((e) => e.kind === "repo-error")).toBe(false);
     expect(events.at(-1)).toEqual({ kind: "rate-limited", until: 700 });
@@ -283,7 +290,7 @@ describe("review poller", () => {
     vi.mocked(t.gh.listComments).mockResolvedValue({ kind: "rate-limited", retryAt: 200 });
     await t.poller.pollNow();
     expect(t.events.slice(-2)).toEqual([
-      { kind: "prs", prs: [pr] },
+      { kind: "prs", prs: [pr], truncated: [] },
       { kind: "rate-limited", until: 200 },
     ]);
   });
@@ -304,17 +311,24 @@ describe("review poller", () => {
   });
   it("notifies a review request only once across ticks", async () => {
     const t = setup();
-    vi.mocked(t.gh.listPrs).mockResolvedValue([{ ...pr, role: "review-requested" }]);
+    vi.mocked(t.gh.listPrs).mockResolvedValue({
+      prs: [{ ...pr, role: "review-requested" }],
+      truncated: false,
+    });
     await t.poller.pollNow();
     await t.poller.pollNow();
     expect(t.events.filter((e) => e.kind === "review-requested")).toHaveLength(1);
-    expect(t.events).toContainEqual({ kind: "prs", prs: [{ ...pr, role: "review-requested" }] });
+    expect(t.events).toContainEqual({
+      kind: "prs",
+      prs: [{ ...pr, role: "review-requested" }],
+      truncated: [],
+    });
   });
   it("review-requested PR comments are stored as history, never queued, no comments event", async () => {
     const t = setup();
     const rr = { ...pr, number: 7, role: "review-requested" as const };
     t.cursors.set("Acme/Repo#7", { since: 1_000 });
-    vi.mocked(t.gh.listPrs).mockResolvedValue([rr]);
+    vi.mocked(t.gh.listPrs).mockResolvedValue({ prs: [rr], truncated: false });
     vi.mocked(t.gh.listComments).mockResolvedValue({
       kind: "ok",
       comments: [comment("1", 5_000, "alice"), comment("2", 6_000, "me")],
@@ -385,11 +399,14 @@ describe("review poller", () => {
     await t.poller.pollNow();
     expect((await t.store.listQueued()).map((e) => e.comment.id)).toEqual(["1"]);
     expect(t.events).toContainEqual({ kind: "repo-error", repo: "broken/repo", message: "broken" });
-    expect(t.events.at(-1)).toEqual({ kind: "prs", prs: [pr] });
+    expect(t.events.at(-1)).toEqual({ kind: "prs", prs: [pr], truncated: [] });
   });
   it("queues on an already-cursored PR after a partial first tick", async () => {
     const t = setup();
-    vi.mocked(t.gh.listPrs).mockResolvedValue([pr, { ...pr, number: 2 }]);
+    vi.mocked(t.gh.listPrs).mockResolvedValue({
+      prs: [pr, { ...pr, number: 2 }],
+      truncated: false,
+    });
     vi.mocked(t.gh.listComments)
       .mockResolvedValueOnce({ kind: "ok", comments: [comment()] })
       .mockResolvedValueOnce({ kind: "rate-limited", retryAt: 200 });
@@ -411,10 +428,13 @@ describe("review poller", () => {
       onEvent: () => {},
       schedule: () => () => {},
     });
-    vi.mocked(t.gh.listPrs).mockResolvedValue([
-      { ...pr, number: 2 },
-      { ...pr, number: 3 },
-    ]);
+    vi.mocked(t.gh.listPrs).mockResolvedValue({
+      prs: [
+        { ...pr, number: 2 },
+        { ...pr, number: 3 },
+      ],
+      truncated: false,
+    });
     vi.mocked(t.gh.listComments)
       .mockResolvedValueOnce({ kind: "ok", comments: [comment("new", 110)] })
       .mockResolvedValueOnce({ kind: "ok", comments: [comment("old", 80)] });
@@ -444,7 +464,7 @@ describe("review poller", () => {
     vi.mocked(t.gh.listComments).mockResolvedValue({ kind: "rate-limited", retryAt: 200 });
     await t.poller.pollNow();
     await t.poller.pollNow();
-    expect(t.events.at(-1)).toEqual({ kind: "prs", prs: [pr] });
+    expect(t.events.at(-1)).toEqual({ kind: "prs", prs: [pr], truncated: [] });
   });
   it("never lets a cursor's since become non-finite", async () => {
     const t = setup();
@@ -473,5 +493,61 @@ describe("review poller", () => {
     await t.poller.pollNow();
     expect(vi.mocked(t.gh.listComments).mock.calls.at(-1)?.[1].since).not.toBeNaN();
     for (const cursor of t.cursors.values()) expect(Number.isFinite(cursor.since)).toBe(true);
+  });
+
+  it("a steady ok status is re-checked only after the TTL, and quietly in between", async () => {
+    const clock = { t: 0 };
+    const t = setup(undefined, { now: () => clock.t });
+    await t.poller.pollNow();
+    clock.t = 60_000;
+    await t.poller.pollNow();
+    expect(t.gh.status).toHaveBeenCalledTimes(1);
+    expect(t.events.filter((e) => e.kind === "status")).toHaveLength(1);
+    clock.t = REVIEW_STATUS_TTL_MS;
+    await t.poller.pollNow();
+    expect(t.gh.status).toHaveBeenCalledTimes(2);
+  });
+  it("a status that was not ok is asked again on the next tick", async () => {
+    const t = setup();
+    vi.mocked(t.gh.status).mockResolvedValueOnce({ kind: "logged-out" });
+    await t.poller.pollNow();
+    await t.poller.pollNow();
+    expect(t.gh.status).toHaveBeenCalledTimes(2);
+    expect(t.gh.listPrs).toHaveBeenCalledTimes(1);
+  });
+  it("a sign-in failure while listing makes the next tick re-read the status", async () => {
+    const t = setup(["acme/repo"]);
+    await t.poller.pollNow();
+    vi.mocked(t.gh.listPrs).mockRejectedValueOnce(new GhAuthError());
+    await t.poller.pollNow();
+    expect(t.gh.status).toHaveBeenCalledTimes(1);
+    await t.poller.pollNow();
+    expect(t.gh.status).toHaveBeenCalledTimes(2);
+  });
+  it("a manual poll inside the cooldown does not tick; a scheduled one ignores it", async () => {
+    const clock = { t: 1_000 };
+    const t = setup(undefined, { now: () => clock.t });
+    expect(await t.poller.pollNow({ manual: true })).toEqual({ ran: true });
+    clock.t = 5_000;
+    expect(await t.poller.pollNow({ manual: true })).toEqual({
+      ran: false,
+      retryAt: 1_000 + REVIEW_POLL_MIN_MS,
+    });
+    expect(t.gh.listPrs).toHaveBeenCalledTimes(1);
+    await t.poller.pollNow();
+    expect(t.gh.listPrs).toHaveBeenCalledTimes(2);
+  });
+  it("a manual poll during a running tick joins it", async () => {
+    const t = setup();
+    const first = t.poller.pollNow();
+    expect(await t.poller.pollNow({ manual: true })).toEqual({ ran: true });
+    await first;
+    expect(t.gh.listPrs).toHaveBeenCalledTimes(1);
+  });
+  it("reports the repos whose listing was cut off", async () => {
+    const t = setup(["acme/repo"]);
+    vi.mocked(t.gh.listPrs).mockResolvedValue({ prs: [pr], truncated: true });
+    await t.poller.pollNow();
+    expect(t.events.find((e) => e.kind === "prs")).toMatchObject({ truncated: ["acme/repo"] });
   });
 });

@@ -206,6 +206,7 @@ import type { PopoutTerminalState } from "./popout-state.js";
 import type {
   DeliveryOutcome,
   InstructionOutcome,
+  PollOutcome,
   ReviewListItem,
   ReviewStatus,
   ReviewThread,
@@ -1814,7 +1815,8 @@ export type RendererApi = {
   reviewsSendReview(prKey: string, paneKey: string): Promise<InstructionOutcome>;
   /** Asks the linked agent to post a summary of its session on the PR. */
   reviewsPostSummary(prKey: string): Promise<InstructionOutcome>;
-  reviewsPollNow(): Promise<void>;
+  /** Check now: `{ ran: false, retryAt }` when a check ran moments ago. */
+  reviewsPollNow(): Promise<PollOutcome>;
   /** Turns a first-run `history` comment back into a queued one. */
   reviewsRequeue(prKey: string, commentId: string): Promise<boolean>;
   /** Drops a waiting "Ask agent to review" / "Post summary"; false when it is

@@ -205,6 +205,8 @@ function harness(
   const cwds = new Map<string, string>();
   const projectDirs: string[] = ["/p/app"];
   let pollNows = 0;
+  const pollArgs: ({ manual?: boolean } | undefined)[] = [];
+  let pollOutcome: { ran: true } | { ran: false; retryAt: number } = { ran: true };
   const keystrokes = new Map<string, number>();
   let agents: ExternalAgentProcess[] = [agentIn(PANE)];
   let scans = 0;
@@ -216,7 +218,7 @@ function harness(
   const gh: ReviewsGh = {
     status: async () => ({ kind: "ok", login: "me" }),
     repoOf: opts.repoOf ?? (async () => "acme/app"),
-    listPrs: async () => [],
+    listPrs: async () => ({ prs: [], truncated: false }),
     listComments: async () => ({ kind: "unchanged" }),
     postComment: async (_pr, body) => comment("own-1", now, body),
     replyToReviewComment: async (_pr, _id, body) => comment("own-2", now, body),
@@ -259,9 +261,11 @@ function harness(
       return {
         start: () => {},
         stop: () => {},
-        pollNow: async () => {
+        pollNow: async (opts) => {
           pollNows++;
+          pollArgs.push(opts);
           options.repos();
+          return pollOutcome;
         },
       };
     },
@@ -293,6 +297,10 @@ function harness(
     projectDirs,
     get pollNows() {
       return pollNows;
+    },
+    pollArgs,
+    setPollOutcome(next: { ran: true } | { ran: false; retryAt: number }) {
+      pollOutcome = next;
     },
     /** The repositories the poller would poll right now. */
     pollRepos(): string[] {
@@ -609,6 +617,25 @@ describe("review service actions", () => {
     expect((await h.service.status()).repoErrors).toEqual({});
     h.emit({ kind: "prs", prs: [] });
     expect((await h.service.status()).rateLimitedUntil).toBeNull();
+  });
+
+  it("status.truncated lists the repos whose listing was cut off, until a tick lists them whole", async () => {
+    const h = harness();
+    expect((await h.service.status()).truncated).toEqual([]);
+    h.emit({ kind: "prs", prs: [], truncated: ["acme/app"] });
+    expect((await h.service.status()).truncated).toEqual(["acme/app"]);
+    h.emit({ kind: "prs", prs: [] });
+    expect((await h.service.status()).truncated).toEqual([]);
+  });
+
+  it("pollNow passes the manual flag on and answers the poller's outcome", async () => {
+    const h = harness();
+    await h.service.whenIdle();
+    h.pollArgs.length = 0;
+    expect(await h.service.pollNow({ manual: true })).toEqual({ ran: true });
+    h.setPollOutcome({ ran: false, retryAt: 15_000 });
+    expect(await h.service.pollNow({ manual: true })).toEqual({ ran: false, retryAt: 15_000 });
+    expect(h.pollArgs).toEqual([{ manual: true }, { manual: true }]);
   });
 
   it("an unreachable status is reported as is", async () => {

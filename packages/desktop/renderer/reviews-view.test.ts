@@ -9,7 +9,12 @@ import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LinkResult, PullRequest, QueuedComment, ReviewComment } from "@jarvis/core";
 import { REVIEW_MARKER } from "@jarvis/core";
-import type { ReviewListItem, ReviewStatus, ReviewThread } from "../src/review-service.js";
+import type {
+  PollOutcome,
+  ReviewListItem,
+  ReviewStatus,
+  ReviewThread,
+} from "../src/review-service.js";
 import { MESSAGES } from "../src/messages.js";
 import { fileIconFor } from "./file-icons.js";
 import {
@@ -91,6 +96,7 @@ const OK_STATUS: ReviewStatus = {
   rateLimitedUntil: null,
   lastOkAt: null,
   intervalSeconds: 60,
+  truncated: [],
 };
 
 function fakeApi(opts: { status?: ReviewStatus; list?: ReviewListItem[]; thread?: ReviewThread }) {
@@ -112,7 +118,7 @@ function fakeApi(opts: { status?: ReviewStatus; list?: ReviewListItem[]; thread?
     reviewsPostSummary: vi.fn<ReviewsApi["reviewsPostSummary"]>(async () => ({
       sent: true as const,
     })),
-    reviewsPollNow: vi.fn<ReviewsApi["reviewsPollNow"]>(async () => {}),
+    reviewsPollNow: vi.fn<ReviewsApi["reviewsPollNow"]>(async () => ({ ran: true as const })),
     reviewsRequeue: vi.fn<ReviewsApi["reviewsRequeue"]>(async () => true),
     reviewsCancelInstruction: vi.fn<ReviewsApi["reviewsCancelInstruction"]>(async () => true),
     reviewsOpenOnGithub: vi.fn<ReviewsApi["reviewsOpenOnGithub"]>(async () => {}),
@@ -228,6 +234,7 @@ describe("Reviews page — list", () => {
         rateLimitedUntil: null,
         lastOkAt: null,
         intervalSeconds: 60,
+        truncated: [],
         paused: [],
         repos: [],
       },
@@ -1235,5 +1242,79 @@ describe("Reviews page — failures and stale data (Task 6)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("Check now", () => {
+    it("spins while running and waits out the cooldown", async () => {
+      vi.useFakeTimers();
+      try {
+        const api = fakeApi({});
+        let done!: (v: PollOutcome) => void;
+        api.reviewsPollNow.mockImplementationOnce(
+          () =>
+            new Promise<PollOutcome>((r) => {
+              done = r;
+            }),
+        );
+        await start(api);
+        const poll = document.getElementById("reviews-poll") as HTMLButtonElement;
+        poll.click();
+        expect(poll.getAttribute("aria-busy")).toBe("true");
+        expect(poll.classList.contains("reviews-poll--busy")).toBe(true);
+        expect(poll.disabled).toBe(true);
+        poll.click();
+        expect(api.reviewsPollNow).toHaveBeenCalledTimes(1);
+        done({ ran: false, retryAt: Date.now() + 10_000 });
+        await flush();
+        expect(poll.hasAttribute("aria-busy")).toBe(false);
+        expect(poll.disabled).toBe(true);
+        expect(poll.title).toBe(MESSAGES.reviewsCheckCooldown(10, "en"));
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(poll.disabled).toBe(false);
+        expect(poll.title).toBe(MESSAGES.reviewsCheckNow("en"));
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("is enabled again right after a check that ran", async () => {
+      const api = fakeApi({});
+      await start(api);
+      const poll = document.getElementById("reviews-poll") as HTMLButtonElement;
+      poll.click();
+      await flush();
+      expect(api.reviewsPollNow).toHaveBeenCalledTimes(1);
+      expect(poll.disabled).toBe(false);
+    });
+
+    it("the setup card's Check again follows the same rules", async () => {
+      vi.useFakeTimers();
+      try {
+        const api = fakeApi({
+          status: { ...OK_STATUS, gh: { kind: "logged-out" } },
+        });
+        api.reviewsPollNow.mockResolvedValueOnce({ ran: false, retryAt: Date.now() + 5_000 });
+        await start(api);
+        const again = () =>
+          document.querySelector("#reviews-setup button.reviews-btn") as HTMLButtonElement;
+        again().click();
+        await flush();
+        expect(again().disabled).toBe(true);
+        expect(again().title).toBe(MESSAGES.reviewsCheckCooldown(5, "en"));
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(again().disabled).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it("notes the repos whose listing was cut at 100, muted", async () => {
+    const api = fakeApi({ status: { ...OK_STATUS, truncated: ["mm/jarvis"] } });
+    await start(api);
+    const errors = document.getElementById("reviews-errors") as HTMLElement;
+    expect(errors.hidden).toBe(false);
+    expect(errors.textContent).toContain(MESSAGES.reviewsTruncated("mm/jarvis", "en"));
+    expect(errors.querySelector(".reviews-muted")).not.toBeNull();
   });
 });

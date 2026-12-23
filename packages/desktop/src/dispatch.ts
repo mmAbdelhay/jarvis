@@ -3287,7 +3287,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     },
     "reviews:postSummary": async ([keyArg]) =>
       deps.reviews.postSummary(reviewKey("reviews:postSummary", keyArg)),
-    "reviews:pollNow": () => deps.reviews.pollNow(),
+    "reviews:pollNow": () => deps.reviews.pollNow({ manual: true }),
     // `false` already means "nothing was requeued".
     "reviews:requeue": async ([keyArg, idArg]) => {
       if (!isReviewKey(keyArg)) return false;

@@ -181,6 +181,11 @@ export function ReviewsStatusLines(props: {
           {t(language, "reviews.rateLimited", { time: formatClockTime(until) })}
         </Text>
       )}
+      {status.truncated.map((repo) => (
+        <Text key={`truncated:${repo}`} style={styles.sub} numberOfLines={2}>
+          {t(language, "reviews.truncated", { repo })}
+        </Text>
+      ))}
       {status.repoErrors.map((error) => (
         <Text key={error.repo} style={styles.sub} numberOfLines={2}>
           {t(language, "reviews.repoError", { repo: error.repo, message: error.message })}

@@ -1,4 +1,4 @@
-import { GhRateLimitError, type PullRequest } from "@jarvis/core";
+import { GhAuthError, GhRateLimitError, type PullRequest } from "@jarvis/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGhPrState, createGhReviews } from "./gh-reviews.js";
 import type { GhRunner } from "./git.js";
@@ -135,31 +135,70 @@ describe("createGhReviews", () => {
     ).toBeUndefined();
   });
 
-  it("maps authored PRs and review requests with explicit JSON fields", async () => {
-    const gh = vi.fn<GhRunner>(async () => ({
-      code: 0,
-      stdout: JSON.stringify([
-        {
-          number: 42,
-          title: "Fix it",
-          headRefName: "fix",
-          author: { login: "alice" },
-          url: pr.url,
-          isDraft: true,
+  const listing = (cost = 1) =>
+    JSON.stringify({
+      data: {
+        mine: {
+          issueCount: 1,
+          nodes: [
+            {
+              number: 42,
+              title: "Fix it",
+              headRefName: "fix",
+              author: { login: "alice" },
+              url: pr.url,
+              isDraft: true,
+            },
+          ],
         },
-      ]),
+        requested: { issueCount: 0, nodes: [] },
+        rateLimit: { cost, remaining: 450, limit: 5000, resetAt: "2026-12-23T10:00:00Z" },
+      },
+    });
+
+  it("listPrs is one spawn per repo and refuses a bad login", async () => {
+    const gh = vi.fn<GhRunner>(async () => ({ code: 0, stdout: listing(), stderr: "" }));
+    const reviews = client(gh);
+    const listed = await reviews.listPrs(pr.repo, "alice");
+    expect(gh).toHaveBeenCalledTimes(1);
+    expect(gh.mock.calls[0]?.[0].slice(0, 2)).toEqual(["api", "graphql"]);
+    expect(listed.prs).toEqual([pr]);
+    expect(listed.truncated).toBe(false);
+    expect(listed.remainingRatio).toBeCloseTo(0.09);
+    await expect(reviews.listPrs(pr.repo, "bad login")).rejects.toThrow("Invalid login");
+    await expect(reviews.listPrs("a/b c", "alice")).rejects.toThrow("Invalid repository");
+    expect(gh).toHaveBeenCalledTimes(1);
+  });
+
+  it("logs a graphql cost above 10 once per repo per hour", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const gh = vi.fn<GhRunner>(async () => ({ code: 0, stdout: listing(12), stderr: "" }));
+    const reviews = client(gh);
+    await reviews.listPrs(pr.repo, "alice");
+    await reviews.listPrs(pr.repo, "alice");
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith(`reviews: graphql cost 12 for ${pr.repo}`);
+    log.mockClear();
+    await client(async () => ({ code: 0, stdout: listing(3), stderr: "" })).listPrs(pr.repo, "al");
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("a 401 is a GhAuthError", async () => {
+    const gh = vi.fn<GhRunner>(async () => ({
+      code: 1,
+      stdout: "",
+      stderr: "gh: Bad credentials (HTTP 401)",
+    }));
+    await expect(client(gh).listPrs(pr.repo, "alice")).rejects.toBeInstanceOf(GhAuthError);
+  });
+
+  it("a RATE_LIMITED answer on a failed exit is a GhRateLimitError", async () => {
+    const gh = vi.fn<GhRunner>(async () => ({
+      code: 1,
+      stdout: JSON.stringify({ errors: [{ type: "RATE_LIMITED" }] }),
       stderr: "",
     }));
-    expect(await client(gh).listPrs(pr.repo, "alice")).toEqual([
-      pr,
-      { ...pr, role: "review-requested" },
-    ]);
-    expect(gh.mock.calls[0]?.[0]).toEqual(
-      expect.arrayContaining(["--author", "alice", "--repo", pr.repo, "--state", "open", "--json"]),
-    );
-    expect(gh.mock.calls[1]?.[0]).toEqual(
-      expect.arrayContaining(["--search", "review-requested:alice"]),
-    );
+    await expect(client(gh).listPrs(pr.repo, "alice")).rejects.toBeInstanceOf(GhRateLimitError);
   });
 
   it("returns unchanged only when every endpoint returns 304", async () => {

@@ -297,6 +297,7 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
         rateLimitedUntil: null,
         lastOkAt: null,
         intervalSeconds: 60,
+        truncated: [],
       })),
       list: vi.fn(async () => []),
       thread: vi.fn(async () => undefined),
@@ -309,7 +310,7 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
       sendReview: vi.fn(async () => ({ sent: true as const })),
       postSummary: vi.fn(async () => ({ sent: true as const })),
       cancelInstruction: vi.fn(async () => false),
-      pollNow: vi.fn(async () => undefined),
+      pollNow: vi.fn(async () => ({ ran: true as const })),
     },
     todos: {
       snapshot: vi.fn(() => ({

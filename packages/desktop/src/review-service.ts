@@ -25,6 +25,7 @@ import {
   type LinkResult,
   type PaneFacts,
   type PaneState,
+  type PollOutcome,
   type PrKey,
   type PullRequest,
   type QueuedComment,
@@ -57,13 +58,15 @@ const REPO_MISS_TTL_MS = 60_000;
 
 type GhStatus = ReviewsGhStatus;
 
+export type { PollOutcome };
+
 /** Mirrors core's ReviewEvent (poller.ts), kept structural so this module
  *  does not depend on the poller's own export. */
 export type ReviewPollerEvent =
   | { kind: "status"; status: GhStatus }
   | { kind: "comments"; prKey: PrKey; added: number }
   | { kind: "review-requested"; pr: PullRequest }
-  | { kind: "prs"; prs: PullRequest[] }
+  | { kind: "prs"; prs: PullRequest[]; truncated?: string[] }
   | { kind: "repo-error"; repo: string; message: string }
   | { kind: "rate-limited"; until: number };
 
@@ -77,7 +80,11 @@ export type ReviewPollerOptions = {
   onEvent: (event: ReviewPollerEvent) => void;
 };
 
-export type ReviewPoller = { start(): void; stop(): void; pollNow(): Promise<void> };
+export type ReviewPoller = {
+  start(): void;
+  stop(): void;
+  pollNow(opts?: { manual?: boolean }): Promise<PollOutcome>;
+};
 
 export type ReviewNotify =
   | { kind: "review-comment"; pr: PrKey }
@@ -122,6 +129,8 @@ export type ReviewStatus = {
   lastOkAt: number | null;
   /** The poll interval from the live config, so a page can tell a dead poller from a quiet one. */
   intervalSeconds: number;
+  /** Repositories with more PRs in a role than one listing holds: only the first are shown. */
+  truncated: string[];
 };
 
 export type DeliveryOutcome = { sent: true } | { sent: false; wait: DeliveryWait };
@@ -173,7 +182,8 @@ export type ReviewService = {
   postSummary(prKey: PrKey): Promise<InstructionOutcome>;
   /** Drops a waiting instruction; false when it is not waiting any more. */
   cancelInstruction(prKey: PrKey, id: string): Promise<boolean>;
-  pollNow(): Promise<void>;
+  /** `manual` (the page's Check now) is held back within the poller's minimum gap. */
+  pollNow(opts?: { manual?: boolean }): Promise<PollOutcome>;
   /** Adds a repository to the poll set — one a pane's output named (a PR an
    *  agent opened there) that no project or pane directory led to. */
   trackRepo(repo: string): void;
@@ -222,6 +232,7 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
   let lastPruneAt: number | undefined;
   const repoErrors = new Map<string, string>();
   let rateLimitedUntil: number | null = null;
+  let truncated: string[] = [];
   let lastOkAt: number | null = null;
   /** Known PRs, keyed by lowercased prKey (gh's casing is kept on the PR).
    *  Replaced by reference on every poll, never cleared and refilled, so a
@@ -680,6 +691,7 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         return;
       case "prs": {
         rateLimitedUntil = null;
+        truncated = [...(event.truncated ?? [])];
         lastOkAt = deps.now();
         // Only repos that listed this tick lose their error; a failed repo
         // keeps its last known PRs (and so its links and queue).
@@ -757,6 +769,7 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
       rateLimitedUntil,
       lastOkAt,
       intervalSeconds: deps.config().intervalSeconds,
+      truncated,
     };
   }
 
@@ -1096,9 +1109,10 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
       });
     },
 
-    async pollNow() {
-      await poller.pollNow();
-      await requestEvaluation();
+    async pollNow(opts) {
+      const outcome = await poller.pollNow(opts);
+      if (outcome.ran) await requestEvaluation();
+      return outcome;
     },
 
     trackRepo(repo) {

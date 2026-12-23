@@ -340,6 +340,16 @@ describe("createReviewsStore", () => {
     expect(reviewsFreshness({ ...parsed!, enabled: false }, 5)).toBeUndefined();
   });
 
+  it("parses truncated, defaulting to none, ignoring junk", () => {
+    const base = { gh: { kind: "ok", login: "mm" }, enabled: true, paused: [], repoErrors: {} };
+    expect(parseReviewStatus(base)?.truncated).toEqual([]);
+    expect(parseReviewStatus({ ...base, truncated: ["a/b", 3, "c/d"] })?.truncated).toEqual([
+      "a/b",
+      "c/d",
+    ]);
+    expect(parseReviewStatus({ ...base, truncated: "a/b" })?.truncated).toEqual([]);
+  });
+
   it("records a load failure", async () => {
     const client = fakeClient([
       ok(undefined),
@@ -553,6 +563,7 @@ describe("Home truth (B6, PH-1)", () => {
     enabled: true,
     paused: [],
     repoErrors: [],
+    truncated: [],
   };
   const ITEM = parseReviewList([item])[0] as NonNullable<ReturnType<typeof parseReviewList>[0]>;
 
@@ -570,6 +581,7 @@ describe("Home truth (B6, PH-1)", () => {
       enabled: true,
       paused: [],
       repoErrors: [{ repo: "a/b", message: "x" }],
+      truncated: [],
     });
   });
   it("home model: logged-out with no PRs is a setup card, not hidden (PH-1)", () => {

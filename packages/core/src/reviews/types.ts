@@ -98,11 +98,28 @@ export class GhRateLimitError extends Error {
   }
 }
 
+/** gh answered 401 / "Bad credentials": the sign-in is gone, so the cached login is stale.
+ *  Lives here (not in platform) so the poller can recognise it without a platform import. */
+export class GhAuthError extends Error {
+  constructor(message = "GitHub sign-in failed") {
+    super(message);
+    this.name = "GhAuthError";
+  }
+}
+
 export type ReviewsGh = {
   /** Never throws: a missing gh is `no-gh`, anything unexpected is `unreachable`. */
   status(): Promise<ReviewsGhStatus>;
   repoOf(cwd: string): Promise<string | undefined>;
-  listPrs(repo: string, login: string): Promise<PullRequest[]>;
+  /** One listing call per repo. `truncated`: a role has more PRs than one page holds. */
+  listPrs(
+    repo: string,
+    login: string,
+  ): Promise<{
+    prs: PullRequest[];
+    truncated: boolean;
+    remainingRatio?: number;
+  }>;
   listComments(
     pr: PullRequest,
     cursor: { etag?: string; since?: number },

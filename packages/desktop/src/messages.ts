@@ -8659,6 +8659,16 @@ export const MESSAGES = {
     language === "ar" ? "المراجعات متوقفة من الإعدادات" : "Reviews are off in Settings",
   reviewsCheckNow: (language: "ar" | "en"): string =>
     language === "ar" ? "افحص الآن" : "Check now",
+  reviewsCheckCooldown: (seconds: number, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `فُحص للتو. حاول بعد ${seconds} ث`
+      : `Just checked. Try again in ${seconds}s`,
+  reviewsChecking: (language: "ar" | "en"): string =>
+    language === "ar" ? "جارٍ الفحص…" : "Checking…",
+  reviewsTruncated: (repo: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `${repo}: يوجد أكثر من 100 طلب دمج، وتُعرض أول 100 فقط`
+      : `${repo}: more than 100 pull requests, showing the first 100`,
   reviewsColPr: (language: "ar" | "en"): string =>
     language === "ar" ? "طلب الدمج" : "PULL REQUEST",
   reviewsColState: (language: "ar" | "en"): string => (language === "ar" ? "الحالة" : "STATE"),

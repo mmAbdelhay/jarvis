@@ -1,4 +1,5 @@
 import {
+  GhAuthError,
   type PrGhPort,
   GhRateLimitError,
   type PrRef,
@@ -9,6 +10,7 @@ import {
   type ReviewsGhStatus,
   validPrRef,
 } from "@jarvis/core";
+import { parsePrSearch, prSearchArgs } from "./gh-pr-query.js";
 import type { GhRunner } from "./git.js";
 
 type GhComment = {
@@ -22,14 +24,6 @@ type GhComment = {
   original_line?: number | null;
   diff_hunk?: string;
   in_reply_to_id?: number;
-};
-type GhPr = {
-  number: number;
-  title: string;
-  headRefName: string;
-  author: { login: string };
-  url: string;
-  isDraft: boolean;
 };
 type PageCursor = { etag?: string; next?: string };
 
@@ -77,6 +71,7 @@ function safeNext(url: string | undefined): string | undefined {
 
 const LOGGED_OUT = /HTTP 401|Bad credentials|gh auth login|not logged in|authentication required/i;
 const RATE_LIMITED = /rate limit|HTTP 429|secondary rate/i;
+const RATE_LIMIT_TEXT = /rate limit|secondary/i;
 const NETWORK =
   /HTTP 5\d\d|could not resolve|dial tcp|timed? ?out|connection (refused|reset)|network is unreachable|no such host|EAI_AGAIN|ENOTFOUND/i;
 
@@ -87,12 +82,6 @@ function classifyFailure(text: string): ReviewsGhStatus {
   if (RATE_LIMITED.test(text)) return { kind: "unreachable", reason: "rate-limited" };
   if (NETWORK.test(text)) return { kind: "unreachable", reason: "network" };
   return { kind: "unreachable", reason: "api" };
-}
-
-/** A `gh` failure that is a rate limit, as the time to wait until. GitHub's secondary limits give
- *  no reset time, so a minute is assumed. */
-function rateLimitedAt(result: Awaited<ReturnType<GhRunner>>): number | undefined {
-  return result.code !== 0 && RATE_LIMITED.test(result.stderr) ? Date.now() + 60_000 : undefined;
 }
 
 function checked(result: Awaited<ReturnType<GhRunner>>): string {
@@ -121,6 +110,7 @@ export function createGhReviews({
   stdinGh: (args: string[], cwd: string, input: string) => ReturnType<GhRunner>;
 }): ReviewsGh {
   const cwd = process.cwd();
+  const costLoggedAt = new Map<string, number>();
   async function post(endpoint: string, body: string, kind: ReviewComment["kind"]) {
     const result = await stdinGh(
       ["api", endpoint, "--method", "POST", "--input", "-"],
@@ -155,42 +145,42 @@ export function createGhReviews({
         : undefined;
     },
     async listPrs(repo, login) {
-      const prs: PullRequest[] = [];
-      for (const role of ["mine", "review-requested"] as const) {
-        const filter =
-          role === "mine" ? ["--author", login] : ["--search", `review-requested:${login}`];
-        const result = await gh(
-          [
-            "pr",
-            "list",
-            "--repo",
-            repo,
-            "--state",
-            "open",
-            ...filter,
-            "--limit",
-            "1000",
-            "--json",
-            "number,title,headRefName,author,url,isDraft",
-          ],
-          cwd,
-        );
-        const limitedAt = rateLimitedAt(result);
-        if (limitedAt !== undefined) throw new GhRateLimitError(limitedAt);
-        for (const value of JSON.parse(checked(result)) as GhPr[]) {
-          prs.push({
-            repo,
-            number: value.number,
-            title: value.title,
-            headRef: value.headRefName,
-            author: value.author.login,
-            url: value.url,
-            isDraft: value.isDraft,
-            role,
-          });
+      // One graphql spawn per repo: both roles in one call (the args are validated first).
+      const args = prSearchArgs(repo, login);
+      const result = await gh(args, cwd);
+      // gh exits non-zero for GraphQL errors but still prints the answer: read that first.
+      let parsed: ReturnType<typeof parsePrSearch> | undefined;
+      if (result.stdout.trim().startsWith("{")) {
+        try {
+          parsed = parsePrSearch(result.stdout, repo, login);
+        } catch (error) {
+          if (error instanceof GhRateLimitError) throw error;
+          if (result.code === 0) throw error;
         }
       }
-      return prs;
+      if (result.code !== 0) {
+        if (RATE_LIMIT_TEXT.test(result.stderr)) {
+          throw new GhRateLimitError(Date.now() + 60_000);
+        }
+        if (/HTTP 401|Bad credentials/i.test(result.stderr)) throw new GhAuthError();
+        throw new Error(result.stderr || `gh exited with code ${result.code}`);
+      }
+      if (parsed === undefined) throw new Error("gh returned an unreadable PR listing");
+      const now = Date.now();
+      if ((parsed.cost ?? 0) > 10) {
+        const key = repo.toLowerCase();
+        if (now - (costLoggedAt.get(key) ?? -Infinity) >= 3_600_000) {
+          costLoggedAt.set(key, now);
+          console.error(`reviews: graphql cost ${parsed.cost} for ${repo}`);
+        }
+      }
+      return {
+        prs: parsed.prs,
+        truncated: parsed.truncated,
+        ...(parsed.remaining !== undefined && parsed.limit !== undefined && parsed.limit > 0
+          ? { remainingRatio: parsed.remaining / parsed.limit }
+          : {}),
+      };
     },
     async listComments(pr, cursor) {
       validatePr(pr);

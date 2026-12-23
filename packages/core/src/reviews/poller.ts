@@ -1,5 +1,5 @@
 import { shouldTrigger } from "./trigger.js";
-import { GhRateLimitError, prKey, reviewCommentKey } from "./types.js";
+import { GhAuthError, GhRateLimitError, prKey, reviewCommentKey } from "./types.js";
 import type {
   PullRequest,
   ReviewCommentWrite,
@@ -13,7 +13,8 @@ export type ReviewEvent =
   | { kind: "status"; status: ReviewsGhStatus }
   | { kind: "comments"; prKey: string; added: number }
   | { kind: "review-requested"; pr: PullRequest }
-  | { kind: "prs"; prs: PullRequest[] }
+  /** `truncated`: repos with more PRs in a role than one listing page holds. */
+  | { kind: "prs"; prs: PullRequest[]; truncated?: string[] }
   | { kind: "repo-error"; repo: string; message: string }
   /** GitHub's rate limit holds polling back until `until` (epoch ms). */
   | { kind: "rate-limited"; until: number };
@@ -30,6 +31,12 @@ type Options = {
    *  the other back until it lifts. */
   gate?: RateGate;
 };
+
+/** The gh sign-in is re-checked at most this often while the last check was ok. */
+export const REVIEW_STATUS_TTL_MS = 600_000;
+/** A manual "Check now" within this long of the last tick's start does not tick again. */
+export const REVIEW_POLL_MIN_MS = 15_000;
+export type PollOutcome = { ran: true } | { ran: false; retryAt: number };
 
 export type RateGate = { blockedUntil(): number; block(until: number): void };
 
@@ -53,7 +60,13 @@ export function createReviewPoller({
   let inFlight: Promise<void> | undefined;
   let running = false;
   let cancel: (() => void) | undefined;
+  const lastTruncated = new Set<string>();
   let lowQuota = false;
+  let lastTickStart: number | undefined;
+  // The login from the last ok status, and when it was read.
+  let cachedLogin: string | undefined;
+  let statusCheckedAt = 0;
+  let authFailed = false;
 
   async function tick() {
     const cfg = config();
@@ -63,16 +76,29 @@ export function createReviewPoller({
       return;
     }
     let status: ReviewsGhStatus;
-    try {
-      status = await gh.status();
-    } catch {
-      status = { kind: "unreachable", reason: "api" };
+    if (
+      cachedLogin !== undefined &&
+      !authFailed &&
+      now() - statusCheckedAt < REVIEW_STATUS_TTL_MS
+    ) {
+      // Only an ok status is ever cached, so reuse it quietly: no status event.
+      status = { kind: "ok", login: cachedLogin };
+    } else {
+      try {
+        status = await gh.status();
+      } catch {
+        status = { kind: "unreachable", reason: "api" };
+      }
+      authFailed = false;
+      statusCheckedAt = now();
+      cachedLogin = status.kind === "ok" ? status.login : undefined;
+      onEvent({ kind: "status", status });
     }
-    onEvent({ kind: "status", status });
     if (status.kind !== "ok") return;
     lowQuota = false;
     const seenRepos = new Set<string>();
     const prs: PullRequest[] = [];
+    const truncated: string[] = [];
     let limitedUntil = 0;
     for (const repo of repos()) {
       const normalized = repo.toLowerCase();
@@ -86,6 +112,7 @@ export function createReviewPoller({
         continue;
       if (now() < (retryAt.get(normalized) ?? 0)) {
         prs.push(...(lastPrs.get(normalized) ?? []));
+        if (lastTruncated.has(normalized)) truncated.push(repo);
         continue;
       }
       try {
@@ -94,8 +121,12 @@ export function createReviewPoller({
         const repoKey = `repo:${normalized}`;
         const repoCursor = usable(await store.cursor(repoKey));
         let repoSince = repoCursor?.since ?? 0;
-        const listed = await gh.listPrs(repo, status.login);
+        const { prs: listed, truncated: cut } = await gh.listPrs(repo, status.login);
         lastPrs.set(normalized, listed);
+        if (cut) {
+          lastTruncated.add(normalized);
+          truncated.push(repo);
+        } else lastTruncated.delete(normalized);
         prs.push(...listed);
         let complete = true;
         for (const pr of listed) {
@@ -181,8 +212,11 @@ export function createReviewPoller({
           limitedUntil = Math.max(limitedUntil, error.retryAt);
           // Keep the repo's last PRs on the board, as the retryAt skip above does.
           prs.push(...(lastPrs.get(normalized) ?? []));
+          if (lastTruncated.has(normalized)) truncated.push(repo);
           continue;
         }
+        // A 401 means the cached login cannot be trusted: read the status again next tick.
+        if (error instanceof GhAuthError) authFailed = true;
         onEvent({
           kind: "repo-error",
           repo,
@@ -190,7 +224,7 @@ export function createReviewPoller({
         });
       }
     }
-    onEvent({ kind: "prs", prs });
+    onEvent({ kind: "prs", prs, truncated });
     // After the prs event, which clears an earlier limit: this one is from this tick.
     if (limitedUntil > 0) onEvent({ kind: "rate-limited", until: limitedUntil });
   }
@@ -207,15 +241,27 @@ export function createReviewPoller({
     );
   }
 
-  function pollNow(): Promise<void> {
-    if (inFlight) return inFlight;
+  function pollNow(opts?: { manual?: boolean }): Promise<PollOutcome> {
+    if (inFlight) return inFlight.then(() => ({ ran: true as const }));
+    if (
+      opts?.manual === true &&
+      lastTickStart !== undefined &&
+      now() - lastTickStart < REVIEW_POLL_MIN_MS
+    ) {
+      return Promise.resolve({
+        ran: false,
+        retryAt: lastTickStart + REVIEW_POLL_MIN_MS,
+      });
+    }
     cancel?.();
     cancel = undefined;
-    inFlight = tick().finally(() => {
+    lastTickStart = now();
+    const run = tick().finally(() => {
       inFlight = undefined;
       arm();
     });
-    return inFlight;
+    inFlight = run;
+    return run.then(() => ({ ran: true as const }));
   }
 
   return {

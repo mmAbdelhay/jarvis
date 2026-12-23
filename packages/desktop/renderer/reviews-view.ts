@@ -2,7 +2,12 @@ import type { DeliveryWait, LinkResult, QueuedComment } from "@jarvis/core";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { fileIcon } from "./file-icons.js";
-import type { ReviewListItem, ReviewStatus, ReviewThread } from "../src/review-service.js";
+import type {
+  PollOutcome,
+  ReviewListItem,
+  ReviewStatus,
+  ReviewThread,
+} from "../src/review-service.js";
 import { detectLanguage, formatAgo } from "./format.js";
 
 /** core's REVIEW_MARKER (reviews/types.ts), which the renderer cannot import
@@ -208,6 +213,14 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   let pushed: { key: string | null } | undefined;
   let pushTimer: ReturnType<typeof setTimeout> | undefined;
 
+  /** Check now is running (its call is pending). */
+  let pollBusy = false;
+  /** A check ran moments ago: Check now stays off until then (epoch ms). */
+  let pollBlockedUntil = 0;
+  let pollBlockTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The setup card's "Check again", rebuilt with the card; it follows the same rules. */
+  let setupPoll: HTMLButtonElement | undefined;
+
   // Static labels: the skeleton in index.html carries ids, not words.
   setText($("reviews-title"), MESSAGES.reviewsTitle(L));
   setText($("reviews-search-label"), MESSAGES.reviewsSearch(L));
@@ -230,6 +243,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   poll.setAttribute("aria-label", MESSAGES.reviewsCheckNow(L));
   poll.title = MESSAGES.reviewsCheckNow(L);
   poll.addEventListener("click", () => void pollNow());
+  syncPollButtons();
   search.addEventListener("input", () => renderList());
   repoSelect.addEventListener("change", () => renderList());
   roleSelect.addEventListener("change", () => renderList());
@@ -274,13 +288,51 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     return paneLabels.get(paneKey) ?? MESSAGES.reviewsPaneFallback(L);
   }
 
+  function syncPollButtons(): void {
+    const blocked = !pollBusy && now() < pollBlockedUntil;
+    const title = pollBusy
+      ? MESSAGES.reviewsChecking(L)
+      : blocked
+        ? MESSAGES.reviewsCheckCooldown(
+            Math.max(1, Math.ceil((pollBlockedUntil - now()) / 1000)),
+            L,
+          )
+        : MESSAGES.reviewsCheckNow(L);
+    for (const node of [poll, setupPoll]) {
+      if (node === undefined) continue;
+      const target = node as HTMLButtonElement;
+      target.disabled = pollBusy || blocked;
+      target.classList.toggle("reviews-poll--busy", pollBusy);
+      if (pollBusy) target.setAttribute("aria-busy", "true");
+      else target.removeAttribute("aria-busy");
+      target.title = title;
+    }
+  }
+
   async function pollNow(): Promise<void> {
+    if (pollBusy || now() < pollBlockedUntil) return;
+    pollBusy = true;
+    syncPollButtons();
+    let outcome: PollOutcome | undefined;
     try {
-      await api.reviewsPollNow();
+      outcome = await api.reviewsPollNow();
     } catch {
       // The status line below says what gh is doing; a failed poll is not
       // the page's to report.
     }
+    pollBusy = false;
+    if (outcome !== undefined && outcome.ran === false) {
+      pollBlockedUntil = outcome.retryAt;
+      if (pollBlockTimer !== undefined) clearTimeout(pollBlockTimer);
+      pollBlockTimer = setTimeout(
+        () => {
+          pollBlockTimer = undefined;
+          syncPollButtons();
+        },
+        Math.max(0, outcome.retryAt - now()),
+      );
+    }
+    syncPollButtons();
     await refresh(null);
   }
 
@@ -414,12 +466,15 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     errors.replaceChildren();
     const entries = Object.entries(status?.repoErrors ?? {});
     const limitedUntil = status?.rateLimitedUntil ?? null;
-    errors.hidden = entries.length === 0 && limitedUntil === null;
+    const truncated = status?.truncated ?? [];
+    errors.hidden = entries.length === 0 && limitedUntil === null && truncated.length === 0;
     if (limitedUntil !== null) {
       errors.append(el("div", undefined, MESSAGES.reviewsRateLimited(hhmm(limitedUntil), L)));
     }
     for (const [repo, message] of entries)
       errors.append(el("div", undefined, `${repo}: ${message}`));
+    for (const repo of truncated)
+      errors.append(el("div", "reviews-muted", MESSAGES.reviewsTruncated(repo, L)));
   }
 
   function renderBanner(): void {
@@ -466,7 +521,9 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     setup.append(head);
     if (hint !== "") setup.append(el("div", "reviews-setup-hint mono", hint));
     setup.append(el("div", "reviews-setup-note", MESSAGES.reviewsSetupNote(L)));
-    setup.append(button(MESSAGES.reviewsCheckAgain(L), "reviews-btn", () => void pollNow()));
+    setupPoll = button(MESSAGES.reviewsCheckAgain(L), "reviews-btn", () => void pollNow());
+    setup.append(setupPoll);
+    syncPollButtons();
   }
 
   function filtered(): ReviewListItem[] {

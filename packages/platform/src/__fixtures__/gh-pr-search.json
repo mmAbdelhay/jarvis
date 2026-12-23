@@ -1,0 +1,40 @@
+{
+  "data": {
+    "mine": {
+      "issueCount": 2,
+      "nodes": [
+        {
+          "number": 18,
+          "title": "Add the reviews page",
+          "headRefName": "feat/reviews",
+          "url": "https://github.com/mm/jarvis/pull/18",
+          "isDraft": false,
+          "author": { "login": "mmAbdelhay" }
+        },
+        {}
+      ]
+    },
+    "requested": {
+      "issueCount": 2,
+      "nodes": [
+        {
+          "number": 21,
+          "title": "Fix the poller",
+          "headRefName": "fix/poller",
+          "url": "https://github.com/mm/jarvis/pull/21",
+          "isDraft": true,
+          "author": { "login": "gaber" }
+        },
+        {
+          "number": 18,
+          "title": "Add the reviews page",
+          "headRefName": "feat/reviews",
+          "url": "https://github.com/mm/jarvis/pull/18",
+          "isDraft": false,
+          "author": { "login": "mmAbdelhay" }
+        }
+      ]
+    },
+    "rateLimit": { "cost": 1, "remaining": 4900, "limit": 5000, "resetAt": "2026-12-23T10:00:00Z" }
+  }
+}

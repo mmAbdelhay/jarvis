@@ -307,6 +307,7 @@ it("Reviews setup strings exist in both languages", () => {
     "reviews.setup.offHint",
     "reviews.setup.unreachableHint",
     "reviews.rateLimited",
+    "reviews.truncated",
     "reviews.repoError",
     "reviews.listening",
     "reviews.notChecked",

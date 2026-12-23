@@ -73,6 +73,7 @@ describe("reviews:* dispatch: routing", () => {
       rateLimitedUntil: null,
       lastOkAt: null,
       intervalSeconds: 60,
+      truncated: [],
     };
     const items = [{ pr: PULL, link: { kind: "none" }, queued: 1, delivered: 0 }];
     const table = createDispatchTable(

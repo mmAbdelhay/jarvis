@@ -308,6 +308,8 @@ export type ReviewsStatus = {
   lastOkAt?: number;
   /** The laptop's poll interval, to tell a dead poller from a quiet one. */
   intervalSeconds?: number;
+  /** Repos with more PRs in a role than one listing holds: only the first 100 are shown. */
+  truncated: string[];
 };
 
 export type ReviewsFreshness =
@@ -356,6 +358,9 @@ export function parseReviewStatus(value: unknown): ReviewsStatus | undefined {
     }
   }
   const paused = Array.isArray(raw.paused) ? raw.paused.filter(str) : [];
+  const truncated = Array.isArray(raw.truncated)
+    ? raw.truncated.filter(str).slice(0, MAX_REPO_ERRORS)
+    : [];
   const until = activity(raw.rateLimitedUntil) ? raw.rateLimitedUntil : undefined;
   const lastOkAt = activity(raw.lastOkAt) ? raw.lastOkAt : undefined;
   const intervalSeconds =
@@ -369,6 +374,7 @@ export function parseReviewStatus(value: unknown): ReviewsStatus | undefined {
     enabled: raw.enabled !== false,
     paused,
     repoErrors,
+    truncated,
     ...(until === undefined ? {} : { rateLimitedUntil: until }),
     ...(lastOkAt === undefined ? {} : { lastOkAt }),
     ...(intervalSeconds === undefined ? {} : { intervalSeconds }),
