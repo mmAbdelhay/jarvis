@@ -1840,6 +1840,26 @@ describe("review service fix rooms", () => {
     expect(await h.service.sendFindings(PR_KEY, "t1", ["101"])).toMatchObject({ ok: false });
     expect(h.deps.postToFixRoom).not.toHaveBeenCalled();
   });
+  it.each(["closed", "offered", "denied", "declined"])(
+    "sendFindings refuses a %s room",
+    async (state) => {
+      const h = harness();
+      h.deps.prThreads = () => [{ ...THREAD, fixRoom: { team: "t1", state } }];
+      h.deps.postToFixRoom = vi.fn(async () => {});
+      await h.store.applyComments(PR_KEY, [{ comment: comment("101", 5), state: "history" }]);
+      h.emit({ kind: "prs", prs: [PR] });
+      expect(await h.service.sendFindings(PR_KEY, "t1", ["101"])).toMatchObject({ ok: false });
+      expect(h.deps.postToFixRoom).not.toHaveBeenCalled();
+    },
+  );
+  it("sendFindings accepts a joined room", async () => {
+    const h = harness();
+    h.deps.prThreads = () => [{ ...THREAD, fixRoom: { team: "t1", state: "joined" } }];
+    h.deps.postToFixRoom = vi.fn(async () => {});
+    await h.store.applyComments(PR_KEY, [{ comment: comment("101", 5), state: "history" }]);
+    h.emit({ kind: "prs", prs: [PR] });
+    expect(await h.service.sendFindings(PR_KEY, "t1", ["101"])).toEqual({ ok: true });
+  });
   it("a failed post is an error outcome, not a throw", async () => {
     const h = harness();
     h.deps.prThreads = () => [{ ...THREAD, fixRoom: { team: "t1", state: "open" } }];

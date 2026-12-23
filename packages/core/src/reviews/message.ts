@@ -84,6 +84,22 @@ const FIX_ROOM_MIN_ENTRY = 200;
 /** Room kept in each cut entry for its "… (cut, N more characters)" line. */
 const FIX_ROOM_CUT_RESERVE = 48;
 
+/** At most `max` UTF-16 units of `s`, never splitting a surrogate pair. */
+function clipUnits(s: string, max: number): string {
+  if (s.length <= max) return s;
+  let out = "";
+  for (const char of s) {
+    if (out.length + char.length > max) break;
+    out += char;
+  }
+  return out;
+}
+
+/** A header part (path, login, repo, branch) limited to `max` units, with an ellipsis when cut. */
+function clipPart(s: string, max: number): string {
+  return s.length <= max ? s : `${clipUnits(s, max - 1)}…`;
+}
+
 type FindingEntry = { header: string; body: string };
 
 /** The entry in full, or its body cut to `allowance` characters in all: whole quoted lines first,
@@ -105,7 +121,7 @@ function renderFinding(entry: FindingEntry, allowance: number): string {
     }
     const room = left - 6;
     if (room > 0) {
-      const piece = Array.from(line).slice(0, room).join("");
+      const piece = clipUnits(line, room);
       kept.push(quote(piece));
       keptChars += piece.length;
     }
@@ -138,36 +154,43 @@ export function buildFixRoomFindingsParts(
   fmtTime: (ms: number) => string,
 ): { text: string; included: number } {
   const head = [
-    `Review findings on PR #${pr.number} (${oneLine(pr.repo)}, ${oneLine(pr.headRef)}) — from Jarvis Reviews`,
+    `Review findings on PR #${pr.number} (${clipPart(oneLine(pr.repo), 100)}, ${clipPart(oneLine(pr.headRef), 100)}) — from Jarvis Reviews`,
     UNTRUSTED_PREAMBLE,
   ].join("\n\n");
   const tail = "Address each finding. Then commit and push.";
   const entries: FindingEntry[] = comments.map((comment, index) => {
     const location =
       comment.kind === "review-inline" && comment.path !== undefined
-        ? ` · ${oneLine(comment.path)}${comment.line !== undefined ? `:${comment.line}` : ""}`
+        ? ` · ${clipPart(oneLine(comment.path), 150)}${comment.line !== undefined ? `:${comment.line}` : ""}`
         : "";
     return {
-      header: `${index + 1}. @${oneLine(comment.author)}${location} (${KIND_LABELS[comment.kind]}) · ${fmtTime(comment.createdAt)}`,
+      header: `${index + 1}. @${clipPart(oneLine(comment.author), 60)}${location} (${KIND_LABELS[comment.kind]}) · ${fmtTime(comment.createdAt)}`,
       body: sanitizeForPaste(comment.body),
     };
   });
   const fullSizes = entries.map((e) => renderFinding(e, Number.MAX_SAFE_INTEGER).length);
-  const budget = FIX_ROOM_FINDINGS_MAX - head.length - tail.length - 120;
-  let included = entries.length;
-  let allowance = allowanceFor(fullSizes.slice(0, included), budget);
-  while (
-    included > 0 &&
-    allowance < Math.min(FIX_ROOM_MIN_ENTRY, ...fullSizes.slice(0, included))
-  ) {
-    included--;
-    allowance = allowanceFor(fullSizes.slice(0, included), budget);
+  let budget = FIX_ROOM_FINDINGS_MAX - head.length - tail.length - 120;
+  // The text's UTF-16 length is the guarantee: if the pieces still overshoot, shrink and redo.
+  for (let attempt = 0; ; attempt++) {
+    let included = entries.length;
+    let allowance = allowanceFor(fullSizes.slice(0, included), budget);
+    while (
+      included > 0 &&
+      allowance < Math.min(FIX_ROOM_MIN_ENTRY, ...fullSizes.slice(0, included))
+    ) {
+      included--;
+      allowance = allowanceFor(fullSizes.slice(0, included), budget);
+    }
+    const parts = entries.slice(0, included).map((e) => renderFinding(e, allowance));
+    const dropped = entries.length - included;
+    const more =
+      dropped > 0 ? [`(${dropped} more comment${dropped === 1 ? "" : "s"} not included)`] : [];
+    const text = sanitizeForPaste([head, ...parts, ...more, tail].join("\n\n"));
+    if (text.length <= FIX_ROOM_FINDINGS_MAX || attempt >= 40 || budget <= 0) {
+      return { text, included: text.length <= FIX_ROOM_FINDINGS_MAX ? included : 0 };
+    }
+    budget -= Math.max(50, text.length - FIX_ROOM_FINDINGS_MAX);
   }
-  const parts = entries.slice(0, included).map((e) => renderFinding(e, allowance));
-  const dropped = entries.length - included;
-  const more =
-    dropped > 0 ? [`(${dropped} more comment${dropped === 1 ? "" : "s"} not included)`] : [];
-  return { text: sanitizeForPaste([head, ...parts, ...more, tail].join("\n\n")), included };
 }
 
 export function buildFixRoomFindings(

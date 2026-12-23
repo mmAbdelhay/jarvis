@@ -251,3 +251,52 @@ describe("buildFixRoomFindings oversize", () => {
     expect(buildFixRoomFindingsParts(pr, [], () => "x").included).toBe(0);
   });
 });
+
+describe("buildFixRoomFindings length guarantee", () => {
+  const at = (id: string, over: Partial<ReviewComment>): ReviewComment => ({
+    ...comment,
+    id,
+    ...over,
+  });
+  const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  const cases: [string, ReviewComment[]][] = [
+    ["one emoji body", [at("1", { body: "😀".repeat(9000) })]],
+    ["emoji lines", [at("1", { body: Array.from({ length: 800 }, () => "😀😀😀").join("\n") })]],
+    ["CJK bodies", [at("1", { body: "漢".repeat(9000) }), at("2", { body: "字".repeat(9000) })]],
+    [
+      "two huge paths",
+      [
+        at("1", { path: `${"a/".repeat(2500)}x.ts`, body: "short" }),
+        at("2", { path: `${"b/".repeat(2500)}y.ts`, body: "short" }),
+      ],
+    ],
+    ["huge author", [at("1", { author: "u".repeat(6000), body: "b" })]],
+    [
+      "many emoji comments",
+      Array.from({ length: 300 }, (_, i) => at(String(i), { body: `😀 ${"é".repeat(60)}` })),
+    ],
+    [
+      "many with paths",
+      Array.from({ length: 80 }, (_, i) =>
+        at(String(i), { path: "p/".repeat(400) + "f.ts", body: "x".repeat(300) }),
+      ),
+    ],
+  ];
+  it.each(cases)("%s stays within 8000 UTF-16 units, quoted, framed, no split pair", (_n, list) => {
+    const text = buildFixRoomFindings(pr, list, () => "10:00");
+    expect(text.length).toBeLessThanOrEqual(8000);
+    expect(text).toContain(UNTRUSTED_PREAMBLE);
+    expect(lone.test(text)).toBe(false);
+    for (const line of text.split("\n")) {
+      if (/^\d+\. @/.test(line) || line === "") continue;
+      const known =
+        line.startsWith("   > ") ||
+        line.startsWith("Review findings on PR") ||
+        line === UNTRUSTED_PREAMBLE ||
+        line.startsWith("(") ||
+        line.startsWith("Address each finding");
+      expect(known).toBe(true);
+    }
+    expect(buildFixRoomFindingsParts(pr, list, () => "x").included).toBeGreaterThan(0);
+  });
+});

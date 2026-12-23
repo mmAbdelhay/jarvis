@@ -1377,7 +1377,12 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
       if (pr === undefined) return { ok: false, error: "unknown PR" };
       if (deps.postToFixRoom === undefined) return { ok: false, error: "no fix room" };
       // Only this PR's own fix room: the team must be the one its tracked thread carries.
-      if (fixRoomOfPr(pr)?.team !== team) return { ok: false, error: "no fix room" };
+      const room = fixRoomOfPr(pr);
+      if (room?.team !== team) return { ok: false, error: "no fix room" };
+      // Only a joined or open room takes a post; a closed, offered or denied one does not.
+      if (room.state !== "joined" && room.state !== "open") {
+        return { ok: false, error: "the fix room is not open" };
+      }
       const wanted = new Set(commentIds);
       const comments = (await deps.store.thread(makePrKey(pr.repo, pr.number)))
         .filter(
