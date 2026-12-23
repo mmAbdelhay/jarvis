@@ -29,6 +29,10 @@ export type FixRoomMeta = {
   host: string;
   /** The host first, then the other members, each once. */
   members: string[];
+  /** Our side is the host's (only the host can tell which tasks are blockers). */
+  hosted: boolean;
+  /** The findings count the room reports (blocker tasks are not findings). */
+  total: number;
 };
 export type FixRoomNote = { fix?: FixRoomMeta };
 
@@ -44,7 +48,7 @@ export type FixRoomApi = {
   pending: FixPush["pending"];
   decidePush: FixPush["decide"];
   messages(input: { team: string; since?: number }): Promise<RoomMessagesResult & FixRoomNote>;
-  tasks(input: { team: string }): Promise<RoomTasksResult & FixRoomNote>;
+  tasks(input: { team: string }): Promise<RoomTasksResult>;
   post(input: { team: string; text: string }): Promise<{ seq: number }>;
 };
 
@@ -122,6 +126,8 @@ export function createFixRoomApi(deps: FixRoomApiDeps): FixRoomApi {
         state: view.state,
         host: view.host,
         members: [...new Set(members)],
+        hosted: view.hosted,
+        total: view.total,
       },
     };
   }
@@ -218,7 +224,6 @@ export function createFixRoomApi(deps: FixRoomApiDeps): FixRoomApi {
           ...(kept.history === undefined
             ? { notKept: true as const }
             : { asOf: kept.history.savedAt }),
-          ...note(team),
         };
       }
       const ep = await deps.rooms.fixEndpoint(team, "view");
@@ -232,7 +237,6 @@ export function createFixRoomApi(deps: FixRoomApiDeps): FixRoomApi {
           people: people(tasks.flatMap((t) => [t.holder, t.createdBy])),
           stale: false,
           status: "ready",
-          ...note(team),
         };
       }
       return {

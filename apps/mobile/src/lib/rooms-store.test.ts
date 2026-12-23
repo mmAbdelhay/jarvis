@@ -495,12 +495,15 @@ describe("fix rooms", () => {
       state: "open",
       host: "you",
       members: ["you", "sim-gaber"],
+      hosted: true,
+      total: 3,
     };
     expect(parseMessagesResult({ ...base, fix })).toMatchObject({ fix });
     expect(parseMessagesResult({ ...base, fix: { ...fix, state: "weird" } })?.fix).toBeUndefined();
+    // One odd login or an empty host is skipped; the title and live state survive.
     expect(
-      parseMessagesResult({ ...base, fix: { ...fix, members: ["a b"] } })?.fix,
-    ).toBeUndefined();
+      parseMessagesResult({ ...base, fix: { ...fix, members: ["a b", "ok"], host: "" } })?.fix,
+    ).toMatchObject({ title: fix.title, state: "open", host: "", members: ["ok"] });
     expect(parseMessagesResult({ ...base, fix: "x" })?.fix).toBeUndefined();
   });
 
@@ -508,7 +511,14 @@ describe("fix rooms", () => {
     const { store, socket } = await openLoaded();
     store.select(fixSelection("j-0123456789ab", "Fix room"));
     await flush();
-    const fix = { title: "Fix · you/r#9", state: "closed", host: "you", members: ["you"] };
+    const fix = {
+      title: "Fix · you/r#9",
+      state: "closed",
+      host: "you",
+      members: ["you"],
+      hosted: true,
+      total: 1,
+    };
     await answer(socket, "rooms:messages", { ...messages([]), fix });
     expect(store.get().fix).toEqual(fix);
     store.select(undefined);

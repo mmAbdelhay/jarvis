@@ -108,6 +108,17 @@ describe("room-view", () => {
     });
     expect(findingCount([task(1), task(2), task(3), task(4, true)])).toBe(3);
     expect(findingCount([])).toBe(0);
+    // A member's phone cannot tell which task is a blocker: it uses the room's findings total.
+    const member = {
+      title: "t",
+      state: "open" as const,
+      host: "you",
+      members: [],
+      hosted: false,
+      total: 3,
+    };
+    expect(findingCount([task(1), task(2), task(3), task(4)], member)).toBe(3);
+    expect(findingCount([task(1), task(4, true)], { ...member, hosted: true })).toBe(1);
   });
 
   it("a fix room's header shows the room's own name, else the fallback", () => {
@@ -128,6 +139,8 @@ describe("room-view", () => {
       state: "open" as const,
       host: "you",
       members: ["you", "sim-gaber"],
+      hosted: true,
+      total: 3,
     };
     const ppl: RoomPerson[] = [
       { name: "sim-gaber-agent", login: "sim-gaber", kind: "agent" },
@@ -139,8 +152,9 @@ describe("room-view", () => {
       { login: "sim-gaber", host: false, agent: false },
       { login: "sim-gaber", host: false, agent: true, name: "sim-gaber-agent" },
     ]);
-    // The host posting adds a sender ("host.user", "board") but never a row.
-    expect(fixMemberRows(fix, ppl)).toHaveLength(3);
+    // A person who only posted (or "board", the system author) is not a member: no row.
+    const withPoster: RoomPerson[] = [...ppl, { name: "host.user", login: "you", kind: "user" }];
+    expect(fixMemberRows(fix, withPoster)).toEqual(rows);
     expect(fixMemberRows(undefined, ppl)).toEqual([]);
   });
 

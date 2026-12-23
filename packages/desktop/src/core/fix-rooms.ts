@@ -252,7 +252,14 @@ type PumpStep = {
 
 /** What the row remembers besides the snapshot: tasks that already raised a `human` (once per
  *  task per room lifetime) and whether `done` was announced (once per room). */
-type PumpMeta = { humans: Set<number>; doneSent: boolean };
+type PumpMeta = {
+  humans: Set<number>;
+  doneSent: boolean;
+  /** New tasks seen once and waiting one more read before `filed`. */
+  held: Set<number>;
+  /** Reason tasks remembered without a `filed` line. */
+  silent: Set<number>;
+};
 
 export type DiffContext = {
   team: string;
@@ -264,6 +271,13 @@ export type DiffContext = {
   /** Tasks some other task waits for now (the board's structured waits): human decisions, not
    *  findings, so never counted. Recomputed on every read, never remembered. */
   reasons?: ReadonlySet<number>;
+  /** Hold a newly seen task for one read before it is filed (the pump passes this while the room
+   *  is open): a blocker's reason task exists a moment before the wait that marks it. The set is
+   *  the tasks already held once; without it nothing is held. */
+  held?: ReadonlySet<number>;
+  /** Tasks remembered without a `filed` line because they were reasons; one that stopped being a
+   *  reason is filed like a new finding. */
+  silent?: ReadonlySet<number>;
 };
 
 /** A room member's name as the thread shows it: our own agents (`host.fx-*`) are the host's
@@ -298,18 +312,28 @@ function planTasks(
   const steps: PumpStep[] = [];
 
   const filed = new Map<string, number[]>();
+  const filedNow = new Set<number>();
   for (const t of sorted) {
     // A task someone waits for is a human decision (a blocker/reason), never a filed finding.
-    if (old.has(t.number) || reasons.has(t.number)) continue;
+    if (reasons.has(t.number)) continue;
+    const wasSilent = ctx.silent?.has(t.number) === true;
+    if (old.has(t.number) && !wasSilent) continue;
+    // A brand-new task waits one read: its wait may be recorded a moment later.
+    if (!wasSilent && ctx.held !== undefined && !ctx.held.has(t.number)) continue;
     const by = name(t.createdBy);
     filed.set(by, [...(filed.get(by) ?? []), t.number]);
+    filedNow.add(t.number);
   }
   for (const [by, tasks] of filed) {
     steps.push({
       marker: { kind: "filed", team, by, tasks, confirmed, total },
       quiet: false,
-      apply: (snap) => {
-        for (const n of tasks) snap.set(n, { n, status: "open", blocked: false });
+      apply: (snap, meta) => {
+        for (const n of tasks) {
+          snap.set(n, { n, status: "open", blocked: false });
+          meta.held.delete(n);
+          meta.silent.delete(n);
+        }
       },
     });
   }
@@ -325,8 +349,8 @@ function planTasks(
         ? name(t.createdBy)
         : "someone";
   for (const t of sorted) {
-    // A blocker/reason task we never announced stays quiet until it changes after that.
-    if (reasons.has(t.number) && !old.has(t.number)) continue;
+    // A task we have not announced (held, or a blocker/reason) stays quiet until it is.
+    if (!old.has(t.number) && !filedNow.has(t.number)) continue;
     const was = base(t);
     if (was.status === t.status) continue;
     const from = LIFECYCLE.indexOf(was.status);
@@ -363,6 +387,7 @@ function planTasks(
   }
 
   for (const t of sorted) {
+    if (!old.has(t.number) && !filedNow.has(t.number)) continue;
     if (!t.blocked || base(t).blocked || ctx.humans?.has(t.number) === true) continue;
     steps.push({
       marker: { kind: "human", team, task: t.number, by: name(t.holder), reason: "blocked" },
@@ -399,12 +424,18 @@ export function diffTasks(
   return planTasks(prev, next, ctx).map((s) => s.marker);
 }
 
-type StoredBoard = { t: TaskSnap[]; humans: number[]; done: boolean };
+type StoredBoard = {
+  t: TaskSnap[];
+  humans: number[];
+  done: boolean;
+  held: number[];
+  silent: number[];
+};
 
 /** `FixRoomRow.tasks`: `{ t: snapshot, humans: [task numbers], done }` (a bare snapshot array is
  *  read too). */
 export function parseBoard(json: string): StoredBoard {
-  const empty: StoredBoard = { t: [], humans: [], done: false };
+  const empty: StoredBoard = { t: [], humans: [], done: false, held: [], silent: [] };
   try {
     const v = JSON.parse(json) as unknown;
     const list = Array.isArray(v) ? v : (v as { t?: unknown } | null)?.t;
@@ -418,11 +449,16 @@ export function parseBoard(json: string): StoredBoard {
         ["open", "claimed", "done", "confirmed"].includes((x as TaskSnap).status),
     );
     if (Array.isArray(v)) return { ...empty, t };
-    const o = v as { humans?: unknown; done?: unknown };
-    const humans = Array.isArray(o.humans)
-      ? (o.humans.filter(Number.isSafeInteger) as number[])
-      : [];
-    return { t, humans, done: o.done === true };
+    const o = v as { humans?: unknown; done?: unknown; held?: unknown; silent?: unknown };
+    const nums = (x: unknown): number[] =>
+      Array.isArray(x) ? (x.filter(Number.isSafeInteger) as number[]) : [];
+    return {
+      t,
+      humans: nums(o.humans),
+      done: o.done === true,
+      held: nums(o.held),
+      silent: nums(o.silent),
+    };
   } catch {
     return empty;
   }
@@ -913,13 +949,21 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
     }
     oversized.delete(team);
     const hostLogin = normalizeLogin(deps.self() ?? fresh.hostLogin);
-    const meta: PumpMeta = { humans: new Set(board.humans), doneSent: board.done };
+    const meta: PumpMeta = {
+      humans: new Set(board.humans),
+      doneSent: board.done,
+      held: new Set<number>(),
+      silent: new Set(board.silent),
+    };
+    const holding = fresh.state === "open";
     const steps = planTasks(prev, read.value, {
       team,
       hostLogin,
       doneSent: board.done,
       humans: meta.humans,
       reasons,
+      silent: meta.silent,
+      ...(holding ? { held: new Set(board.held) } : {}),
     });
     const snap = new Map(prev.map((t) => [t.n, t]));
     let failed = false;
@@ -951,10 +995,15 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       step.apply(snap, meta);
       if (step.quiet) openWindow(team);
     }
-    // A blocker/reason task is remembered without a `filed` line, so it is never announced later.
+    // A blocker/reason task is remembered without a `filed` line; a new task not filed yet is held
+    // for the next read (a follow-up pump is scheduled below).
     for (const t of read.value) {
-      if (reasons.has(t.number) && !snap.has(t.number)) {
+      if (snap.has(t.number)) continue;
+      if (reasons.has(t.number)) {
         snap.set(t.number, { n: t.number, status: t.status, blocked: t.blocked });
+        meta.silent.add(t.number);
+      } else if (holding) {
+        meta.held.add(t.number);
       }
     }
     // Bookkeeping without a marker: a task that is no longer blocked, and a re-block of a task
@@ -988,7 +1037,10 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
       t: list,
       humans: [...meta.humans].sort((a, b) => a - b),
       done: meta.doneSent,
+      held: [...meta.held].sort((a, b) => a - b),
+      silent: [...meta.silent].sort((a, b) => a - b),
     });
+    if (meta.held.size > 0 && !failed) schedulePump(team, TASK_WINDOW_MS);
     // Nothing changed (most polls): no write and no push.
     if (tasks === row.tasks && confirmed === row.confirmed && total === row.total) return;
     store.putFixRoom({ ...row, tasks, confirmed, total });

@@ -37,6 +37,8 @@ function harness(over: { room?: boolean; endpoint?: boolean } = {}) {
               title: "Fix · you/fixroom-sim#9",
               state: "open",
               host: "you",
+              hosted: true,
+              total: 3,
               members: ["you", "sim-gaber"],
             }
           : undefined,
@@ -67,9 +69,26 @@ describe("fix room api", () => {
       state: "open",
       host: "you",
       members: ["you", "sim-gaber"],
+      hosted: true,
+      total: 3,
     });
-    expect((await h.api.tasks({ team: TEAM })).fix?.members).toEqual(["you", "sim-gaber"]);
+    // Only the messages read carries it (the phone polls those).
+    expect("fix" in (await h.api.tasks({ team: TEAM }))).toBe(false);
     expect(JSON.stringify(msgs.fix)).not.toMatch(/tok-|http/);
+  });
+
+  it("a host's room that closes still reads, and says it is closed (live close on the phone)", async () => {
+    const h = harness();
+    vi.mocked(h.deps.rooms.viewFor).mockReturnValue({
+      title: "Fix · you/fixroom-sim#9",
+      state: "closed",
+      host: "you",
+      hosted: true,
+      total: 3,
+      members: ["you"],
+    } as never);
+    const out = await h.api.messages({ team: TEAM, since: 1 });
+    expect(out).toMatchObject({ status: "ready", fix: { state: "closed" } });
   });
 
   it("posts as the person through the user endpoint", async () => {
@@ -283,7 +302,16 @@ describe("payload rule", () => {
         },
         rooms: {
           fixEndpoint: async () => ({ url: SENTINELS[4], bearer: SENTINELS[0] }),
-          viewFor: () => undefined,
+          viewFor: () => ({
+            title: "Fix · a/b#1",
+            state: "closed",
+            host: "me",
+            hosted: true,
+            total: 1,
+            members: ["me", "sara"],
+            agents: [{ sessionId: SENTINELS[1], label: SENTINELS[2], state: "active" }],
+            pendingPush: { id: SENTINELS[3] },
+          }),
         } as never,
         sessions: {
           options: async () => ({
@@ -313,5 +341,9 @@ describe("payload rule", () => {
     ]);
     for (const s of SENTINELS) expect(all).not.toContain(s);
     expect(all).toContain("req1");
+    // The room's own note is on the messages read, and carries only its few fields.
+    expect(await api.messages({ team: TEAM })).toMatchObject({
+      fix: { state: "closed", title: "Fix · a/b#1", members: ["me", "sara"] },
+    });
   });
 });

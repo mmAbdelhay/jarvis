@@ -265,7 +265,7 @@ function RoomsScreen() {
   const fixRows = fixMemberRows(view.fix, view.people);
   const members = sel.fix !== undefined ? [] : roomMembers(view.people, view.messages);
   const memberCount = sel.fix !== undefined ? fixRows.length : members.length;
-  const taskCount = sel.fix !== undefined ? findingCount(view.tasks) : view.tasks.length;
+  const taskCount = sel.fix !== undefined ? findingCount(view.tasks, view.fix) : view.tasks.length;
   const cols = taskColumns(view.tasks);
 
   return (

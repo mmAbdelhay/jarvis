@@ -51,6 +51,10 @@ export type FixMeta = {
   host: string;
   /** The host first, then the other members (logins). */
   members: string[];
+  /** This laptop hosts the room (only the host can tell which tasks are blockers). */
+  hosted: boolean;
+  /** The findings the room reports (blocker tasks are not findings). */
+  total: number;
 };
 const FIX_STATES = new Set<string>(["open", "closed", "offered", "joined", "declined", "denied"]);
 
@@ -282,21 +286,24 @@ export function parseMessagesResult(v: unknown):
 }
 
 function parseFixMeta(v: unknown): FixMeta | undefined {
-  if (!isRecord(v) || typeof v.title !== "string" || typeof v.host !== "string") return undefined;
+  if (!isRecord(v) || typeof v.title !== "string") return undefined;
   if (typeof v.state !== "string" || !FIX_STATES.has(v.state)) return undefined;
-  if (!LOGIN.test(v.host) || !Array.isArray(v.members) || v.members.length > MAX_PEOPLE) {
-    return undefined;
-  }
+  // One odd login must not cost the room its title and live state: skip it.
   const members: string[] = [];
-  for (const m of v.members) {
-    if (typeof m !== "string" || !LOGIN.test(m)) return undefined;
-    members.push(m);
+  if (Array.isArray(v.members)) {
+    for (const m of v.members.slice(0, MAX_PEOPLE)) {
+      if (typeof m === "string" && LOGIN.test(m)) members.push(m);
+    }
   }
+  const host = typeof v.host === "string" && LOGIN.test(v.host) ? v.host : "";
   return {
     title: cleanLine(v.title, 80),
     state: v.state as FixMeta["state"],
-    host: v.host,
+    host,
     members,
+    hosted: v.hosted === true,
+    total:
+      typeof v.total === "number" && Number.isSafeInteger(v.total) && v.total >= 0 ? v.total : 0,
   };
 }
 

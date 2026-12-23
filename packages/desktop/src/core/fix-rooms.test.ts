@@ -953,6 +953,7 @@ describe("fix rooms, progress lines", () => {
     const { h, team, markers } = await opened();
     h.setBoard([1, 2, 3, 4, 5, 6, 7].map((n) => task(n)));
     await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
     expect(markers()).toEqual([
       {
         kind: "filed",
@@ -969,19 +970,49 @@ describe("fix rooms, progress lines", () => {
     expect(markers()).toHaveLength(1);
   });
 
-  it("a blocker task posts no filed line, now or when it later changes", async () => {
+  it("a blocker whose wait lands after the first read is never filed", async () => {
     const { h, team, markers } = await opened();
     h.setBoard([task(1), task(2), task(3)]);
     await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
     h.sent.length = 0;
-    // `fixroom block` files #4 as the reason and #1 waits for it.
+    // `fixroom block`: add_task files #4, a pump runs at +3 s, the waits_for edit lands later.
+    h.setBoard([task(1), task(2), task(3), task(4)]);
+    await h.svc.pump(team);
+    expect(markers()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(6_000);
     h.setBoard([task(1, { blocked: true }), task(2), task(3), task(4)]);
     h.setWaits([4]);
-    await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(20_000);
     expect(markers().filter((m) => m.kind === "filed")).toEqual([]);
     expect(h.store.fixRoom(team)).toMatchObject({ confirmed: 0, total: 3 });
+  });
+
+  it("an ordinary new finding is filed after the one-read hold", async () => {
+    const { h, team, markers } = await opened();
+    h.setBoard([task(1)]);
     await h.svc.pump(team);
+    expect(markers()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(markers()).toMatchObject([{ kind: "filed", tasks: [1], total: 1 }]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(markers().filter((m) => m.kind === "filed")).toHaveLength(1);
+  });
+
+  it("a reason task that stops being one is filed, not counted silently", async () => {
+    const { h, team, markers } = await opened();
+    h.setBoard([task(1), task(2)]);
+    await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
+    h.sent.length = 0;
+    h.setBoard([task(1), task(2), task(3)]);
+    h.setWaits([3]);
+    await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
     expect(markers().filter((m) => m.kind === "filed")).toEqual([]);
+    h.setWaits([]);
+    await h.svc.pump(team);
+    expect(markers()).toMatchObject([{ kind: "filed", tasks: [3], total: 3 }]);
   });
 
   it("diffTasks: a reason task is not filed and not counted in the filed total", () => {
@@ -1031,6 +1062,7 @@ describe("fix rooms, progress lines", () => {
     h.setBoard([task(1), task(2), task(3), task(4, { blocked: true })]);
     h.setWaits([1]);
     await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
     expect(h.store.fixRoom(team)).toMatchObject({ confirmed: 0, total: 3 });
     expect(markers().find((m) => m.kind === "filed")).toMatchObject({ confirmed: 0, total: 3 });
     await vi.advanceTimersByTimeAsync(15_000);
@@ -1103,6 +1135,7 @@ describe("fix rooms, progress lines", () => {
     const { h, team, markers } = await opened();
     h.setBoard([1, 2, 3].map((n) => task(n)));
     await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
     h.sent.length = 0;
     h.setBoard([
       task(1, { status: "claimed", holder: "gaber-agent" }),
@@ -1139,6 +1172,7 @@ describe("fix rooms, progress lines", () => {
     const { h, team, markers } = await opened();
     h.setBoard([task(1, { status: "done", holder: "gaber-agent" })]);
     await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
     h.sent.length = 0;
     h.setBoard([task(1)]);
     await h.svc.pump(team);
@@ -1152,6 +1186,7 @@ describe("fix rooms, progress lines", () => {
     const { h, team, markers } = await opened();
     h.setBoard([task(1)]);
     await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
     h.sent.length = 0;
     h.setBoard([task(1, { blocked: true })]);
     await h.svc.pump(team);
@@ -1163,6 +1198,7 @@ describe("fix rooms, progress lines", () => {
     const { h, team, markers } = await opened();
     h.setBoard([task(1), task(2)]);
     await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
     h.sent.length = 0;
     h.setBoard([task(1, { status: "confirmed" }), task(2, { status: "confirmed" })]);
     await h.svc.pump(team);
@@ -1201,6 +1237,7 @@ describe("fix rooms, progress lines", () => {
     const { h, team, markers } = await opened();
     h.setBoard([task(1), task(2)]);
     await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
     h.sent.length = 0;
     h.setBoard([task(2)]);
     await h.svc.pump(team);
@@ -1220,6 +1257,7 @@ describe("fix rooms, progress lines", () => {
     const nums = Array.from({ length: 30 }, (_, i) => i + 1);
     h.setBoard(nums.map((n) => task(n)));
     await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
     h.sent.length = 0;
     h.setBoard(nums.map((n) => task(n, { status: "claimed", holder: "gaber-agent" })));
     await h.svc.pump(team);
@@ -1235,7 +1273,10 @@ describe("fix rooms, progress lines", () => {
     h.post(team);
     await vi.advanceTimersByTimeAsync(2_900);
     expect(markers()).toEqual([]);
+    // The pump at 3 s sees a new task and holds it one read; the follow-up files it.
     await vi.advanceTimersByTimeAsync(200);
+    expect(markers()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(15_000);
     expect(markers()).toHaveLength(1);
   });
 
@@ -1245,6 +1286,7 @@ describe("fix rooms, progress lines", () => {
     await vi.advanceTimersByTimeAsync(29_000);
     expect(markers()).toEqual([]);
     await vi.advanceTimersByTimeAsync(1_500);
+    await vi.advanceTimersByTimeAsync(15_000);
     expect(markers()).toHaveLength(1);
     h.svc.close();
     void team;
@@ -1297,6 +1339,7 @@ describe("fix rooms, progress lines", () => {
     const { h, team, markers } = await opened();
     h.setBoard([task(1), task(2)]);
     await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
     h.sent.length = 0;
     h.setBoard([task(1, { status: "claimed", holder: "gaber-agent" }), task(2)]);
     await h.svc.pump(team);
@@ -1319,6 +1362,7 @@ describe("fix rooms, progress lines", () => {
     const { h, team } = await opened();
     h.setBoard([task(1)]);
     await h.svc.pump(team);
+    await vi.advanceTimersByTimeAsync(15_000);
     const n = h.pushes.length;
     await h.svc.pump(team);
     await h.svc.pump(team);
@@ -1331,11 +1375,13 @@ describe("fix rooms, progress lines", () => {
     await vi.advanceTimersByTimeAsync(31_000);
     expect(a.markers()).toEqual([]);
     await vi.advanceTimersByTimeAsync(30_000);
+    await vi.advanceTimersByTimeAsync(15_000);
     expect(a.markers()).toHaveLength(1);
     a.h.svc.close();
     const b = await opened({ hasPostEvents: false });
     b.h.setBoard([task(1)]);
     await vi.advanceTimersByTimeAsync(31_000);
+    await vi.advanceTimersByTimeAsync(15_000);
     expect(b.markers()).toHaveLength(1);
     b.h.svc.close();
   });

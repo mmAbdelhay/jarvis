@@ -91,7 +91,9 @@ export function routeRoom(
 
 /** The Tasks tab's count: findings only. A blocker/reason task (one a finding waits for) is a
  *  human decision, listed on its own and never counted (the room's "n/m confirmed" agrees). */
-export function findingCount(tasks: readonly RoomTask[]): number {
+export function findingCount(tasks: readonly RoomTask[], fix?: FixMeta): number {
+  // A member's phone cannot tell which task is a blocker: it takes the room's own findings total.
+  if (fix !== undefined && !fix.hosted) return fix.total;
   return tasks.filter((t) => t.human !== true).length;
 }
 
@@ -110,7 +112,8 @@ export function fixMemberRows(
   people: readonly RoomPerson[],
 ): FixMemberRow[] {
   if (fix === undefined) return [];
-  const rows: FixMemberRow[] = [{ login: fix.host, host: true, agent: false }];
+  const rows: FixMemberRow[] =
+    fix.host === "" ? [] : [{ login: fix.host, host: true, agent: false }];
   for (const login of fix.members) {
     if (login !== fix.host) rows.push({ login, host: false, agent: false });
   }
