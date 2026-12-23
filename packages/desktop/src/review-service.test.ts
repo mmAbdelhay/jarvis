@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_REVIEWS_CONFIG,
   reviewCommentKey,
@@ -623,6 +623,28 @@ describe("review service actions", () => {
     await h.service.reply(PR_KEY, "thanks");
     const thread = await h.service.thread(PR_KEY);
     expect(thread?.comments.map((c) => c.state)).toEqual(["own"]);
+  });
+
+  it("reply with a nested inReplyTo posts to its parent", async () => {
+    const h = harness();
+    h.emit({ kind: "prs", prs: [PR] });
+    await h.store.upsertComments(
+      PR_KEY,
+      [
+        { ...comment("100", h.now - 60_000), kind: "review-inline", path: "a.ts" },
+        {
+          ...comment("101", h.now - 60_000),
+          kind: "review-inline",
+          path: "a.ts",
+          inReplyTo: "100",
+        },
+      ],
+      "history",
+    );
+    const spy = vi.fn(h.gh.replyToReviewComment);
+    h.gh.replyToReviewComment = spy;
+    await h.service.reply(PR_KEY, "ok", "101");
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ number: 18 }), "100", "ok");
   });
 
   it("paneStateOf reports the gate's view of a pane", async () => {

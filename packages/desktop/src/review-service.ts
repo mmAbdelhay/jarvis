@@ -879,11 +879,18 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
 
     async reply(prKey, body, inReplyTo) {
       const pr = prOrThrow(prKey);
-      const posted =
-        inReplyTo === undefined
-          ? await deps.gh.postComment(pr, body)
-          : await deps.gh.replyToReviewComment(pr, inReplyTo, body);
       const canonical = makePrKey(pr.repo, pr.number);
+      // GitHub only accepts a reply to a top-level review comment: when the
+      // target is itself a reply, post to its parent.
+      let target = inReplyTo;
+      if (target !== undefined) {
+        const known = (await deps.store.thread(canonical)).find((e) => e.comment.id === target);
+        if (known?.comment.inReplyTo !== undefined) target = known.comment.inReplyTo;
+      }
+      const posted =
+        target === undefined
+          ? await deps.gh.postComment(pr, body)
+          : await deps.gh.replyToReviewComment(pr, target, body);
       await deps.store.markOwn(canonical, posted);
       changed(canonical);
       return posted;

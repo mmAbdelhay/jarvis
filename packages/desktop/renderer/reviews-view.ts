@@ -177,6 +177,8 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   let checkedAt: number | undefined;
   /** The review comment the composer answers, or top level. */
   let replyTo: { id: string; author: string } | undefined;
+  /** PRs with a reply in flight; read on render so the guard survives a patch. */
+  const sending = new Set<string>();
   /** Unsent reply text per PR, so a draft never follows the user to
    *  another PR and switching back restores it. */
   const drafts = new Map<string, string>();
@@ -707,7 +709,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     if (!own && comment.kind === "review-inline") {
       head.append(
         button(MESSAGES.reviewsReply(L), "reviews-btn reviews-btn--small", () => {
-          replyTo = { id: comment.id, author: comment.author };
+          replyTo = { id: replyTargetOf(comment), author: comment.author };
           renderThread();
           document.getElementById("reviews-reply-input")?.focus();
         }),
@@ -751,7 +753,10 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       showNotice(MESSAGES.reviewsReplyTooLong(REVIEW_REPLY_MAX, L), true);
       return;
     }
+    if (sending.has(prKey)) return;
     const target = replyTo?.id;
+    sending.add(prKey);
+    syncSending(prKey);
     try {
       await api.reviewsReply(prKey, body, target);
       drafts.delete(prKey);
@@ -763,7 +768,26 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       }
     } catch {
       showNotice(MESSAGES.reviewsReplyFailed(L), true);
+    } finally {
+      sending.delete(prKey);
+      syncSending(prKey);
     }
+  }
+
+  /** Disables the composer while a reply to this PR is posting. */
+  function syncSending(prKey: string, node?: HTMLElement): void {
+    if (selected !== prKey) return;
+    const form = node ?? document.getElementById("reviews-reply");
+    if (form === null) return;
+    const busy = sending.has(prKey);
+    const submit = form.querySelector<HTMLButtonElement>("button[type=submit]");
+    if (submit !== null) {
+      submit.disabled = busy;
+      if (busy) submit.setAttribute("aria-busy", "true");
+      else submit.removeAttribute("aria-busy");
+    }
+    const input = form.querySelector("textarea");
+    if (input !== null) input.readOnly = busy;
   }
 
   /** The "Replying to" row and the placeholder follow state; the form, its
@@ -781,6 +805,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       );
       form.prepend(target);
     }
+    if (selected !== undefined) syncSending(selected, form);
     const input = form.querySelector("textarea");
     if (input !== null) {
       const login = status?.gh?.kind === "ok" ? status.gh.login : "";
@@ -908,4 +933,9 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
 
   renderThread();
   return { refresh: () => refresh(null), open };
+}
+
+/** GitHub only takes replies to a thread's top-level comment. */
+export function replyTargetOf(comment: { id: string; inReplyTo?: string }): string {
+  return comment.inReplyTo ?? comment.id;
 }

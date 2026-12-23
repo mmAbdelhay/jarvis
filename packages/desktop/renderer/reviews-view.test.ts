@@ -308,6 +308,89 @@ describe("Reviews page — list", () => {
 });
 
 describe("Reviews page — thread", () => {
+  it("Reply on a nested inline reply targets the top-level comment", async () => {
+    const api = fakeApi({
+      thread: {
+        pr: PR,
+        link: LINKED,
+        waitReason: null,
+        comments: [
+          queued("history", { id: "100", kind: "review-inline", path: "a.ts" }),
+          queued("history", {
+            id: "101",
+            kind: "review-inline",
+            path: "a.ts",
+            inReplyTo: "100",
+            author: "other",
+          }),
+        ],
+      },
+    });
+    const { view } = await start(api);
+    await view.open(KEY);
+    const replyButtons = [
+      ...document.querySelectorAll<HTMLButtonElement>(".reviews-comment button"),
+    ].filter((b) => b.textContent === MESSAGES.reviewsReply("en"));
+    replyButtons[1]?.click();
+    type(composerField(), "ok");
+    (document.querySelector("#reviews-reply button[type=submit]") as HTMLButtonElement).click();
+    await flush();
+    expect(api.reviewsReply).toHaveBeenCalledWith(KEY, "ok", "100");
+  });
+
+  it("a second submit while the first is posting does nothing", async () => {
+    const api = fakeApi({ thread: { pr: PR, link: LINKED, waitReason: null, comments: [] } });
+    let finish!: () => void;
+    api.reviewsReply.mockImplementation(
+      () =>
+        new Promise((r) => {
+          finish = () => r(comment({ id: "r1" }));
+        }),
+    );
+    const { view } = await start(api);
+    await view.open(KEY);
+    type(composerField(), "hello");
+    const submit = document.querySelector(
+      "#reviews-reply button[type=submit]",
+    ) as HTMLButtonElement;
+    submit.click();
+    composerField().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true }));
+    submit.click();
+    expect(api.reviewsReply).toHaveBeenCalledTimes(1);
+    expect(submit.disabled).toBe(true);
+    expect(submit.getAttribute("aria-busy")).toBe("true");
+    expect(composerField().readOnly).toBe(true);
+    finish();
+    await flush();
+    expect(
+      (document.querySelector("#reviews-reply button[type=submit]") as HTMLButtonElement).disabled,
+    ).toBe(false);
+    expect(composerField().readOnly).toBe(false);
+  });
+
+  it("the in-flight guard survives a refresh mid-post", async () => {
+    const api = fakeApi({ thread: { pr: PR, link: LINKED, waitReason: null, comments: [] } });
+    let finish!: () => void;
+    api.reviewsReply.mockImplementation(
+      () =>
+        new Promise((r) => {
+          finish = () => r(comment({ id: "r1" }));
+        }),
+    );
+    const { view } = await start(api);
+    await view.open(KEY);
+    type(composerField(), "hello");
+    (document.querySelector("#reviews-reply button[type=submit]") as HTMLButtonElement).click();
+    await view.open(KEY);
+    await flush();
+    const submit = document.querySelector(
+      "#reviews-reply button[type=submit]",
+    ) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    finish();
+    await flush();
+  });
+
   it("never turns a comment body into markup", async () => {
     const evil = `<img src=x onerror="window.__pwned=1">`;
     const api = fakeApi({
