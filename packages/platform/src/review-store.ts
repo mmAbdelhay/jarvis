@@ -487,12 +487,16 @@ export function createReviewStore(
       });
     },
 
-    async prune(at) {
+    async prune(at, skipRepos = []) {
       const dropped = await mutate((data) => {
         const backfilled = backfillSeen(data, at);
         const cutoff = at - REVIEW_PRUNE_AFTER_MS;
+        const skip = new Set(skipRepos.map((repo) => repo.toLowerCase()));
         const gone = Object.entries(data.lastSeen)
-          .filter(([, seenAt]) => seenAt < cutoff)
+          .filter(([key, seenAt]) => {
+            if (seenAt >= cutoff) return false;
+            return !skip.has(key.slice(0, key.lastIndexOf("#")).toLowerCase());
+          })
           .map(([key]) => key);
         if (gone.length === 0) return backfilled ? 0 : false;
         const lower = new Set(gone.map((key) => key.toLowerCase()));

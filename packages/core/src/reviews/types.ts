@@ -175,8 +175,9 @@ export type ReviewsStore = {
   markSeen(prKeys: readonly PrKey[], at: number): Promise<void>;
   /** Drops every PR not seen for `REVIEW_PRUNE_AFTER_MS` with all it owns (comments, cursor,
    *  notified keys, manual link, instructions). `repo:` cursors and `seeded` stay. Resolves the
-   *  number of PRs dropped. */
-  prune(now: number): Promise<number>;
+   *  number of PRs dropped. `skipRepos` (lowercase `owner/name`): the PRs of these repos are not
+   *  pruned, because this tick could not list them (a failed or not yet polled repo). */
+  prune(now: number, skipRepos?: readonly string[]): Promise<number>;
   listQueued(prKey?: PrKey): Promise<QueuedComment[]>;
   /** Moves a `history` entry back to `queued`; false for any other state or unknown key. */
   requeue(key: string): Promise<boolean>;

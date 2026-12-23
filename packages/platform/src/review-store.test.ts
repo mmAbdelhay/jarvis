@@ -591,6 +591,17 @@ describe("the store is cached, batched, pruned and private", () => {
     expect(await store.wasNotified("queued|a/b#10|issue|1")).toBe(true);
   });
 
+  it("prune leaves the PRs of the skipped repos alone, whatever their case", async () => {
+    const store = createReviewStore(await tempFile());
+    await store.markSeen(["Acme/App#1", "acme/other#2", "acme/appx#3"], 0);
+    await store.markNotified("Acme/App#1");
+    expect(await store.prune(30 * DAY, ["acme/app"])).toBe(2);
+    expect(await store.wasNotified("Acme/App#1")).toBe(true);
+    // Not pruned now, so still aged: the next unrestricted prune drops it.
+    expect(await store.prune(31 * DAY)).toBe(1);
+    expect(await store.wasNotified("Acme/App#1")).toBe(false);
+  });
+
   it("a PR with no lastSeen is not pruned before it has aged from now", async () => {
     const store = createReviewStore(await tempFile());
     await store.markNotified("a/b#5");

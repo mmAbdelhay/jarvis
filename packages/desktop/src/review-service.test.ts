@@ -1331,7 +1331,7 @@ describe("review service pending instructions", () => {
       h.emit({ kind: "prs", prs: [PR] });
       await h.service.whenIdle();
       expect(h.store.prune).toHaveBeenCalledTimes(1);
-      expect(h.store.prune).toHaveBeenCalledWith(h.now);
+      expect(h.store.prune).toHaveBeenCalledWith(h.now, []);
       await h.advance(REVIEW_PRUNE_EVERY_MS - 1_000);
       h.emit({ kind: "prs", prs: [PR] });
       await h.service.whenIdle();
@@ -1340,6 +1340,27 @@ describe("review service pending instructions", () => {
       h.emit({ kind: "prs", prs: [PR] });
       await h.service.whenIdle();
       expect(h.store.prune).toHaveBeenCalledTimes(2);
+    });
+
+    it("a repo that errored this tick is left out of the prune, the others still prune", async () => {
+      const h = harness();
+      h.pollRepos(); // every configured repo has been polled
+      h.emit({ kind: "status", status: { kind: "ok", login: "me" } });
+      h.emit({ kind: "repo-error", repo: "Acme/App", message: "boom" });
+      h.emit({ kind: "prs", prs: [] });
+      await h.service.whenIdle();
+      expect(h.store.prune).toHaveBeenCalledTimes(1);
+      expect(h.store.prune).toHaveBeenCalledWith(h.now, ["acme/app"]);
+    });
+
+    it("a repo the poller has not listed yet is left out of the prune", async () => {
+      const h = harness();
+      h.pollRepos(); // the poller's read of the repo list
+      h.service.trackRepo("Acme/Late");
+      h.emit({ kind: "status", status: { kind: "ok", login: "me" } });
+      h.emit({ kind: "prs", prs: [PR] });
+      await h.service.whenIdle();
+      expect(h.store.prune).toHaveBeenCalledWith(h.now, ["acme/late"]);
     });
 
     it("a failing prune does not break the tick or retry every tick", async () => {

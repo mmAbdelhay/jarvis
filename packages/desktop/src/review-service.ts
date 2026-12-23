@@ -706,7 +706,12 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         const seenKeys = event.prs
           .filter((pr) => !erroredRepos.has(lower(pr.repo)))
           .map((pr) => makePrKey(pr.repo, pr.number));
-        void exclusive(() => markSeenAndPrune(seenKeys));
+        // A repo that failed, or that the poller has not listed yet, cannot say what is
+        // gone: its PRs stay out of the prune (the rest still prune).
+        const skipRepos = new Set(erroredRepos);
+        for (const repo of currentRepos())
+          if (!lastPolled.has(lower(repo))) skipRepos.add(lower(repo));
+        void exclusive(() => markSeenAndPrune(seenKeys, [...skipRepos]));
         const next = new Map<string, PullRequest>();
         for (const pr of [...kept, ...event.prs])
           next.set(lower(makePrKey(pr.repo, pr.number)), pr);
@@ -746,7 +751,10 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
     }
   }
 
-  async function markSeenAndPrune(seenKeys: readonly PrKey[]): Promise<void> {
+  async function markSeenAndPrune(
+    seenKeys: readonly PrKey[],
+    skipRepos: readonly string[],
+  ): Promise<void> {
     const at = deps.now();
     if (seenKeys.length > 0) await deps.store.markSeen(seenKeys, at);
     if (
@@ -756,7 +764,7 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
       return;
     // Set first: a failing prune is tried again tomorrow, not every tick.
     lastPruneAt = at;
-    await deps.store.prune(at);
+    await deps.store.prune(at, skipRepos);
   }
 
   async function buildStatus(): Promise<ReviewStatus> {
