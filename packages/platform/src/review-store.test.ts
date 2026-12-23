@@ -110,6 +110,13 @@ describe("createReviewStore", () => {
     ]);
   });
 
+  it("requeue approves a held comment", async () => {
+    const store = createReviewStore(await tempFile());
+    await store.applyComments(PR, [{ comment: comment("h1"), state: "history", held: true }]);
+    expect(await store.requeue(key(PR, comment("h1")))).toBe(true);
+    expect((await store.listQueued())[0]).not.toHaveProperty("held");
+  });
+
   it("requeues only a history entry", async () => {
     const file = await tempFile();
     const store = createReviewStore(file);

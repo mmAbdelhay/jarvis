@@ -1576,6 +1576,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     shells,
     tabs: workspace,
     reviews,
+    paneRepo: (paneKey) => reviews.repoOfPane(paneKey),
     prInfo: async (repo, number) => {
       const out = await runGh(
         ["pr", "view", String(number), "--repo", repo, "--json", "title,state,createdAt,url"],

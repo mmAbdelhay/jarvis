@@ -8778,6 +8778,16 @@ export const MESSAGES = {
     language === "ar" ? `✓ سُلّم ${time}` : `✓ delivered ${time}`,
   reviewsCommentReplied: (language: "ar" | "en"): string =>
     language === "ar" ? "تم الرد" : "replied",
+  reviewsHeld: (language: "ar" | "en"): string => (language === "ar" ? "محجوز" : "held"),
+  reviewsHeldHint: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "من خارج فريق المستودع — لم يُرسل إلى الوكيل"
+      : "From outside the repository's team — not sent to the agent",
+  reviewsTrustLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "لصق التعليقات من" : "Paste comments from",
+  reviewsTrustCollaborators: (language: "ar" | "en"): string =>
+    language === "ar" ? "المتعاونين فقط (موصى به)" : "Collaborators only (recommended)",
+  reviewsTrustAnyone: (language: "ar" | "en"): string => (language === "ar" ? "أي شخص" : "Anyone"),
   reviewsCommentHistory: (language: "ar" | "en"): string =>
     language === "ar" ? "سابق · لم يُرسل" : "earlier · not sent",
   reviewsCommentSkippedMarker: (language: "ar" | "en"): string =>

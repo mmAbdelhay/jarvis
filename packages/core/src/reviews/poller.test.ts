@@ -33,6 +33,7 @@ const comment = (id = "1", createdAt = 90, author = "other"): ReviewComment => (
   kind: "issue",
   isBot: false,
   body: "Please fix",
+  association: "MEMBER",
 });
 function setup(repos = ["acme/repo", "ACME/REPO"], over: { now?: () => number } = {}) {
   let time = 100;
@@ -141,6 +142,23 @@ describe("review poller", () => {
     expect(await t.store.listQueued()).toEqual([]);
     expect(t.gh.listPrs).toHaveBeenCalledTimes(1);
   });
+  it("an outside-association comment is held, not queued", async () => {
+    const t = setup();
+    await t.poller.pollNow();
+    vi.mocked(t.gh.listComments).mockResolvedValue({
+      kind: "ok",
+      comments: [{ ...comment("9", 120), association: "NONE" }],
+    });
+    t.setTime(130);
+    await t.poller.pollNow();
+    expect(await t.store.listQueued()).toEqual([]);
+    expect(t.store.applyComments).toHaveBeenCalledWith("Acme/Repo#1", [
+      { comment: expect.objectContaining({ id: "9" }), state: "history", held: true },
+    ]);
+    expect(t.events.filter((e) => e.kind === "comments")).toEqual([
+      { kind: "comments", prKey: "Acme/Repo#1", added: 0, held: 1 },
+    ]);
+  });
   it("queues a new comment once, emits its count, and never requeues edits", async () => {
     const t = setup();
     await t.poller.pollNow();
@@ -152,7 +170,7 @@ describe("review poller", () => {
     await t.poller.pollNow();
     expect((await t.store.listQueued()).map((e) => e.comment.id)).toEqual(["2"]);
     expect(t.events.filter((e) => e.kind === "comments")).toEqual([
-      { kind: "comments", prKey: "Acme/Repo#1", added: 1 },
+      { kind: "comments", prKey: "Acme/Repo#1", added: 1, held: 0 },
     ]);
     const queued = t.entries.get("Acme/Repo#1|issue|2");
     if (queued) queued.state = "delivered";
@@ -365,7 +383,7 @@ describe("review poller", () => {
     expect(t.store.upsertComments).not.toHaveBeenCalled();
     expect(t.store.markOwn).not.toHaveBeenCalled();
     expect(t.events.filter((e) => e.kind === "comments")).toEqual([
-      { kind: "comments", prKey: "Acme/Repo#1", added: 40 },
+      { kind: "comments", prKey: "Acme/Repo#1", added: 40, held: 0 },
     ]);
   });
   it("doubles the scheduled interval below 0.1 and cancels on stop", async () => {

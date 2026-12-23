@@ -532,6 +532,38 @@ describe("Reviews page — thread", () => {
     );
   });
 
+  it("a held comment shows why and offers Send to session", async () => {
+    const api = fakeApi({
+      thread: {
+        pr: PR,
+        link: LINKED,
+        waitReason: null,
+        pending: [],
+        comments: [{ ...queued("history", { id: "9" }), held: true }],
+      },
+    });
+    const { view } = await start(api);
+    await view.open(KEY);
+    await flush();
+    expect(document.getElementById("reviews-thread")?.textContent).toContain(
+      MESSAGES.reviewsHeld("en"),
+    );
+    const send = [...document.querySelectorAll<HTMLButtonElement>("#reviews-thread button")].find(
+      (b) => b.textContent === MESSAGES.reviewsSendToSession("en"),
+    );
+    send?.click();
+    await flush();
+    expect(api.reviewsRequeue).toHaveBeenCalledWith(KEY, "9");
+  });
+
+  it("an RLO in a PR title is stripped before display", async () => {
+    await start(fakeApi({ list: [item({ pr: { ...PR, title: "safe\u202Etxt.exe" } })] }));
+    await flush();
+    const title = document.querySelector(".reviews-row-title")?.textContent ?? "";
+    expect(title).toContain("safe");
+    expect(title).not.toContain("\u202E");
+  });
+
   it("offers Send to session on a first-run history comment", async () => {
     const api = fakeApi({
       thread: {

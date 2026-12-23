@@ -1255,6 +1255,11 @@ export function parseReviews(raw: unknown): ReviewsConfig {
     };
   }
 
+  const rawTrust = section["trust"];
+  if (rawTrust !== undefined && rawTrust !== "collaborators" && rawTrust !== "anyone") {
+    throw new Error('Config `reviews.trust` must be "collaborators" or "anyone"');
+  }
+
   return {
     enabled: reviewsBoolean(section["enabled"], "enabled", defaults.enabled),
     intervalSeconds: reviewsWhole(
@@ -1276,6 +1281,7 @@ export function parseReviews(raw: unknown): ReviewsConfig {
       3_600,
       defaults.batchSeconds,
     ),
+    trust: rawTrust ?? defaults.trust,
     notify,
   };
 }

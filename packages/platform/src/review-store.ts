@@ -431,7 +431,9 @@ export function createReviewStore(
         (await mutate((data) => {
           const existing = data.comments[key];
           if (existing === undefined || existing.state !== "history") return false;
-          data.comments[key] = { ...existing, state: "queued" };
+          // Approving a held comment: it is no longer held.
+          const { held: _held, ...rest } = existing;
+          data.comments[key] = { ...rest, state: "queued" };
           return true as const;
         })) === true
       );

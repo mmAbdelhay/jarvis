@@ -2016,8 +2016,14 @@ describe("reviews", () => {
     [{ authors: "alice" }, "Config `reviews.authors` must be an array of strings"],
     [{ requireText: 3 }, "Config `reviews.requireText` must be a string"],
     [{ notify: { comment: 1 } }, "Config `reviews.notify.comment` must be true or false"],
+    [{ trust: "x" }, 'Config `reviews.trust` must be "collaborators" or "anyone"'],
   ])("refuses %j", (reviews, message) => {
     expect(() => parseConfig({ ...base, reviews })).toThrow(message);
+  });
+
+  it("trust defaults to collaborators and accepts anyone", () => {
+    expect(parseConfig({ ...base, reviews: {} }).reviews?.trust).toBe("collaborators");
+    expect(parseConfig({ ...base, reviews: { trust: "anyone" } }).reviews?.trust).toBe("anyone");
   });
 });
 

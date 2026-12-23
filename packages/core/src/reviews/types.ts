@@ -15,11 +15,29 @@ export type PullRequest = {
   role: "mine" | "review-requested";
 };
 
+export type AuthorAssociation =
+  | "OWNER"
+  | "MEMBER"
+  | "COLLABORATOR"
+  | "CONTRIBUTOR"
+  | "FIRST_TIME_CONTRIBUTOR"
+  | "FIRST_TIMER"
+  | "MANNEQUIN"
+  | "NONE";
+
+/** Associations whose comments are pasted to the agent without approval. */
+export const TRUSTED_ASSOCIATIONS: ReadonlySet<AuthorAssociation> = new Set([
+  "OWNER",
+  "MEMBER",
+  "COLLABORATOR",
+]);
+
 export type ReviewComment = {
   id: string;
   kind: "issue" | "review-inline" | "review-body";
   author: string;
   isBot: boolean;
+  association?: AuthorAssociation;
   body: string;
   path?: string;
   line?: number;
@@ -64,6 +82,8 @@ export type ReviewsConfig = {
   ignoreBots: boolean;
   autoLink: boolean;
   batchSeconds: number;
+  /** Whose comments are pasted to the agent: the repository team only, or anyone. */
+  trust: "collaborators" | "anyone";
   notify: { comment: boolean; queued: boolean; requested: boolean };
 };
 
@@ -76,6 +96,7 @@ export const DEFAULT_REVIEWS_CONFIG: ReviewsConfig = {
   ignoreBots: true,
   autoLink: true,
   batchSeconds: 30,
+  trust: "collaborators",
   notify: { comment: true, queued: true, requested: true },
 };
 

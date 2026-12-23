@@ -155,6 +155,30 @@ describe("parseReviewThread", () => {
     expect(thread?.comments[0]?.comment.path).toBe("trigger.ts");
   });
 
+  it("parses held, and strips bidi and zero-width characters from displayed text", () => {
+    const raw = { pr, link: { kind: "none" }, comments: [] };
+    expect(
+      parseReviewThread({ ...raw, comments: [{ ...comment, state: "history", held: true }] })
+        ?.comments[0]?.held,
+    ).toBe(true);
+    expect(
+      parseReviewThread({
+        ...raw,
+        pr: { ...pr, title: "a\u202Eb", headRef: "x\u200By", author: "z\u2066w" },
+        comments: [
+          {
+            ...comment,
+            state: "history",
+            comment: { ...comment.comment, body: "a\u202Eb", path: "p\u200Bq", author: "c\u061Cd" },
+          },
+        ],
+      }),
+    ).toMatchObject({
+      pr: { title: "ab", headRef: "xy", author: "zw" },
+      comments: [{ comment: { body: "ab", path: "pq", author: "cd" } }],
+    });
+  });
+
   it("parses pending, defaulting to none from an old laptop", () => {
     const raw = { pr, link: { kind: "none" }, comments: [] };
     expect(parseReviewThread({ ...raw })?.pending).toEqual([]);
@@ -428,6 +452,23 @@ describe("createReviewsStore", () => {
     expect(client.call).toHaveBeenCalledWith("reviews:reply", ["owner/jarvis#18", "Thanks", "c1"]);
     expect(await store.deliverNow()).toBe(true);
     expect(client.call).toHaveBeenCalledWith("reviews:deliverNow", ["owner/jarvis#18"]);
+  });
+
+  it("requeue approves a held comment and re-reads the thread", async () => {
+    const thread = { pr, link: { kind: "none" }, comments: [comment] };
+    const client = fakeClient([ok(thread), ok(true), ok(thread)]);
+    const store = createReviewsStore({ client: client as never });
+    await store.openThread("owner/jarvis#18");
+    expect(await store.requeue("c1")).toBe(true);
+    expect(client.call).toHaveBeenCalledWith("reviews:requeue", ["owner/jarvis#18", "c1"]);
+  });
+
+  it("requeue answers false when nothing was requeued", async () => {
+    const thread = { pr, link: { kind: "none" }, comments: [comment] };
+    const client = fakeClient([ok(thread), ok(false)]);
+    const store = createReviewsStore({ client: client as never });
+    await store.openThread("owner/jarvis#18");
+    expect(await store.requeue("c1")).toBe(false);
   });
 
   it("cancels a pending instruction and re-reads the thread", async () => {

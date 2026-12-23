@@ -2374,6 +2374,12 @@ export const STRINGS = {
   "reviews.state.skippedMarker": { en: "skipped · Jarvis marker", ar: "تم التخطي · علامة Jarvis" },
   "reviews.state.replied": { en: "replied", ar: "تم الرد" },
   "reviews.now": { en: "now", ar: "الآن" },
+  "reviews.held": { en: "held", ar: "محجوز" },
+  "reviews.heldHint": {
+    en: "From outside the repository's team — not sent to the agent",
+    ar: "من خارج فريق المستودع — لم يُرسل إلى الوكيل",
+  },
+  "reviews.sendToSession": { en: "Send to session", ar: "أرسل إلى الجلسة" },
   "reviews.deliverNow": { en: "Deliver now", ar: "سلّم الآن" },
   "reviews.replyLabel": { en: "Reply on GitHub", ar: "رد على GitHub" },
   "reviews.replyPlaceholder": { en: "Reply on GitHub…", ar: "رد على GitHub…" },

@@ -45,6 +45,7 @@ function world(
   opts: {
     prInfo?: (repo: string, n: number) => Promise<PrInfo | undefined>;
     manual?: string[];
+    paneRepo?: (paneKey: string) => Promise<string | undefined>;
   } = {},
 ) {
   const state: WorkspaceState = { tabs: [tab("t1"), tab("t2")], activeTabId: "t1" };
@@ -87,6 +88,7 @@ function world(
         return { ran: true as const };
       },
     },
+    paneRepo: opts.paneRepo ?? (async () => "acme/app"),
     prInfo: async (repo, n) => {
       lookups++;
       return opts.prInfo === undefined ? info(n) : opts.prInfo(repo, n);
@@ -143,6 +145,23 @@ describe("PR tab namer", () => {
     expect(w.order).toEqual(["track", "poll", "link"]);
     expect(w.namer.isPrNamedTab("t1")).toBe(true);
     expect(w.namer.isPrNamedTab("t2")).toBe(false);
+  });
+
+  it("a PR URL from another repo renames the tab but neither tracks nor links", async () => {
+    const w = world({ paneRepo: async () => "mm/jarvis" });
+    w.print("t1", `see ${URL_42}\r\n`);
+    await w.namer.whenIdle();
+    expect(w.renames).toEqual([["t1", "PR #42 · Fix the header"]]);
+    expect(w.tracked).toEqual([]);
+    expect(w.links).toEqual([]);
+  });
+
+  it("a pane outside any repository only renames", async () => {
+    const w = world({ paneRepo: async () => undefined });
+    w.print("t1", `see ${URL_42}\r\n`);
+    await w.namer.whenIdle();
+    expect(w.tracked).toEqual([]);
+    expect(w.links).toEqual([]);
   });
 
   it("maps a split pane to its tab", async () => {

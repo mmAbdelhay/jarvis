@@ -293,6 +293,14 @@ describe("createGhReviews", () => {
     expect(stdinGh).not.toHaveBeenCalled();
   });
 
+  it("maps author_association", async () => {
+    const gh = vi.fn<GhRunner>(async () =>
+      response(200, [{ ...raw, author_association: "CONTRIBUTOR" }]),
+    );
+    const result = await client(gh).listComments(pr, {});
+    expect(result.kind === "ok" && result.comments[0]?.association).toBe("CONTRIBUTOR");
+  });
+
   it("maps all comment kinds, drops empty reviews and reports remaining ratio", async () => {
     const gh = vi.fn<GhRunner>(async (args) =>
       response(

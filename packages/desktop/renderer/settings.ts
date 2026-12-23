@@ -528,6 +528,7 @@ function defaultReviews(): ReviewsConfig {
     ignoreBots: true,
     autoLink: true,
     batchSeconds: 30,
+    trust: "collaborators",
     notify: { comment: true, queued: true, requested: true },
   };
 }
@@ -723,6 +724,23 @@ function renderReviews(): void {
     },
     "@jarvis",
   );
+  const trust = document.createElement("select");
+  trust.id = "settings-reviews-trust";
+  for (const value of ["collaborators", "anyone"] as const) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent =
+      value === "anyone"
+        ? MESSAGES.reviewsTrustAnyone(language)
+        : MESSAGES.reviewsTrustCollaborators(language);
+    trust.append(option);
+  }
+  trust.value = cfg.trust;
+  trust.addEventListener("change", () => {
+    const section = reviewsDraft();
+    if (section !== undefined)
+      section.trust = trust.value === "anyone" ? "anyone" : "collaborators";
+  });
   const pushOn = cfg.notify.comment || cfg.notify.queued || cfg.notify.requested;
 
   host.replaceChildren(
@@ -760,6 +778,7 @@ function renderReviews(): void {
         },
       ),
     ),
+    reviewsField(MESSAGES.reviewsTrustLabel(language), trust, trust.id),
     reviewsNote(MESSAGES.reviewsSettingsDeliveryNote(cfg.batchSeconds, language)),
     reviewsField(
       MESSAGES.reviewsSettingsPush(language),

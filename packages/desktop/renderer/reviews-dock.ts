@@ -12,6 +12,7 @@
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { detectLanguage } from "./format.js";
+import { cleanText } from "./collab-text.js";
 import { renderReviewBody } from "./review-markdown.js";
 import type { ReviewListItem, ReviewThread, ReviewWaitReason } from "../src/review-service.js";
 
@@ -58,11 +59,13 @@ function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 /** Text and direction together, so an Arabic author, path or comment reads RTL. */
-function setText(node: HTMLElement, text: string): void {
-  const language = detectLanguage(text);
+function setText(node: HTMLElement, raw: string): void {
+  // SEC-3: titles, logins, paths and branches come from other people.
+  const clean = cleanText(raw);
+  const language = detectLanguage(clean);
   node.dir = language === "ar" ? "rtl" : "ltr";
   node.classList.toggle("arabic", language === "ar");
-  node.textContent = text;
+  node.textContent = clean;
 }
 
 // ------------------------------------------------------------------ dock
@@ -181,7 +184,7 @@ export function createReviewsDock(deps: ReviewsDockDeps): ReviewsDock {
       else expandedBodies.add(expandKey);
       render();
     };
-    const rendered = renderReviewBody(entry.comment.body, {
+    const rendered = renderReviewBody(cleanText(entry.comment.body), {
       onLink: (href) => {
         deps.api.plansOpenLink?.(href).catch(() => undefined);
       },

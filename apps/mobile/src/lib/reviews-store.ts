@@ -104,6 +104,8 @@ export type ReviewCommentState = "queued" | "delivered" | "own" | "history";
 export type ReviewThreadComment = {
   comment: ReviewCommentData;
   state: ReviewCommentState;
+  /** From outside the repository's team: kept out of the agent until Send to session. */
+  held?: true;
   deliveredTo?: string;
   deliveredAt?: number;
 };
@@ -146,6 +148,12 @@ function activity(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
+/** core's cleanInvisible (reviews/message.ts), mirrored: the app does not import @jarvis/core
+ *  values. Drops bidi controls and zero-width characters from text written by other people. */
+export function cleanInvisible(text: string): string {
+  return text.replace(/[\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, "");
+}
+
 function parsePr(value: unknown): ReviewPr | undefined {
   const raw = record(value);
   if (raw === undefined) return undefined;
@@ -156,7 +164,16 @@ function parsePr(value: unknown): ReviewPr | undefined {
   if (!str(url) || typeof isDraft !== "boolean") return undefined;
   if (role !== "mine" && role !== "review-requested") return undefined;
   if (!isPrKey(`${repo}#${number}`)) return undefined;
-  return { repo, number, title, headRef, author, url, isDraft, role };
+  return {
+    repo,
+    number,
+    title: cleanInvisible(title),
+    headRef: cleanInvisible(headRef),
+    author: cleanInvisible(author),
+    url,
+    isDraft,
+    role,
+  };
 }
 
 function parseLink(value: unknown): ReviewLink | undefined {
@@ -224,11 +241,11 @@ function parseComment(value: unknown): ReviewCommentData | undefined {
   return {
     id,
     kind,
-    author,
+    author: cleanInvisible(author),
     isBot,
-    body,
+    body: cleanInvisible(body),
     createdAt,
-    ...(path === undefined ? {} : { path }),
+    ...(path === undefined ? {} : { path: cleanInvisible(path) }),
     ...(line === undefined ? {} : { line }),
     ...(inReplyTo === undefined ? {} : { inReplyTo }),
   };
@@ -248,6 +265,7 @@ function parseThreadComment(value: unknown): ReviewThreadComment | undefined {
   return {
     comment,
     state,
+    ...(raw.held === true ? { held: true as const } : {}),
     ...(deliveredTo === undefined ? {} : { deliveredTo }),
     ...(deliveredAt === undefined ? {} : { deliveredAt }),
   };
@@ -572,6 +590,8 @@ export type ReviewsStore = {
   openThread(key: string): Promise<void>;
   reply(body: string, inReplyTo?: string): Promise<boolean>;
   deliverNow(): Promise<boolean>;
+  /** Send to session: approves a held or earlier comment on the open thread. */
+  requeue(commentId: string): Promise<boolean>;
   /** Drops a waiting instruction on the open thread; false when it was not waiting any more. */
   cancelInstruction(id: string): Promise<boolean>;
   clearError(): void;
@@ -728,6 +748,19 @@ export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
     return mutate("reviews:deliverNow", [threadKey], "deliverFailed");
   }
 
+  async function requeue(commentId: string): Promise<boolean> {
+    if (threadKey === undefined) return false;
+    state.error = undefined;
+    const result = await deps.client.call("reviews:requeue", [threadKey, commentId]);
+    if (!result.ok) {
+      state.error = rpcError(result, "deliverFailed");
+      emit();
+      return false;
+    }
+    await openThread(threadKey);
+    return result.value === true;
+  }
+
   async function cancelInstruction(id: string): Promise<boolean> {
     if (threadKey === undefined) return false;
     state.error = undefined;
@@ -788,6 +821,7 @@ export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
     openThread,
     reply,
     deliverNow,
+    requeue,
     cancelInstruction,
     clearError,
     subscribe,

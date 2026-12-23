@@ -1,4 +1,5 @@
 import {
+  type AuthorAssociation,
   GhAuthError,
   type PrGhPort,
   GhRateLimitError,
@@ -16,6 +17,7 @@ import type { GhRunner } from "./git.js";
 type GhComment = {
   id: number;
   user: { login: string; type: string };
+  author_association?: string;
   body: string | null;
   created_at?: string;
   submitted_at?: string;
@@ -38,12 +40,26 @@ function validatePr(pr: PullRequest): void {
   validatePathPart(String(pr.number), /^\d+$/, "PR number");
 }
 
+const ASSOCIATIONS: ReadonlySet<string> = new Set([
+  "OWNER",
+  "MEMBER",
+  "COLLABORATOR",
+  "CONTRIBUTOR",
+  "FIRST_TIME_CONTRIBUTOR",
+  "FIRST_TIMER",
+  "MANNEQUIN",
+  "NONE",
+]);
+
 function comment(value: GhComment, kind: ReviewComment["kind"]): ReviewComment {
   return {
     id: String(value.id),
     kind,
     author: value.user.login,
     isBot: value.user.type === "Bot",
+    ...(value.author_association !== undefined && ASSOCIATIONS.has(value.author_association)
+      ? { association: value.author_association as AuthorAssociation }
+      : {}),
     body: value.body ?? "",
     createdAt: Date.parse((kind === "review-body" ? value.submitted_at : value.created_at) ?? ""),
     ...(kind === "review-inline"

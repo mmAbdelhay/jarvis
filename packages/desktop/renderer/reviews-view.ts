@@ -9,6 +9,7 @@ import type {
   ReviewThread,
 } from "../src/review-service.js";
 import { detectLanguage, formatAgo } from "./format.js";
+import { cleanText } from "./collab-text.js";
 import { renderReviewBody } from "./review-markdown.js";
 
 /** core's REVIEW_MARKER (reviews/types.ts), which the renderer cannot import
@@ -110,11 +111,13 @@ function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 /** Text and direction together, so an Arabic title or comment reads RTL. */
-function setText(node: HTMLElement, text: string): void {
-  const language = detectLanguage(text);
+function setText(node: HTMLElement, raw: string): void {
+  // SEC-3: titles, logins, paths and branches come from other people.
+  const clean = cleanText(raw);
+  const language = detectLanguage(clean);
   node.dir = language === "ar" ? "rtl" : "ltr";
   node.classList.toggle("arabic", language === "ar");
-  node.textContent = text;
+  node.textContent = clean;
 }
 
 /** A chip whose message carries one outside name: only that name is isolated. */
@@ -1035,7 +1038,16 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       // Never queued (core trigger.ts): Jarvis's own marker, so no Send.
       head.append(el("span", "mono reviews-muted", MESSAGES.reviewsCommentSkippedMarker(L)));
     } else if (state === "history") {
-      head.append(el("span", "mono reviews-muted", MESSAGES.reviewsCommentHistory(L)));
+      if (entry.held === true) {
+        const chip = el("span", "mono reviews-chip reviews-held", MESSAGES.reviewsHeld(L));
+        chip.title = MESSAGES.reviewsHeldHint(L);
+        head.append(
+          chip,
+          el("span", "reviews-muted reviews-held-hint", MESSAGES.reviewsHeldHint(L)),
+        );
+      } else {
+        head.append(el("span", "mono reviews-muted", MESSAGES.reviewsCommentHistory(L)));
+      }
       head.append(
         button(
           MESSAGES.reviewsSendToSession(L),
@@ -1070,7 +1082,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
               ? "reviews-hunk-del"
               : undefined,
         );
-        span.textContent = `${line}\n`;
+        span.textContent = `${cleanText(line)}\n`;
         hunk.append(span);
       }
       article.append(hunk);
@@ -1082,7 +1094,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       else expandedBodies.add(expandKey);
       renderThread();
     };
-    const rendered = renderReviewBody(comment.body, {
+    const rendered = renderReviewBody(cleanText(comment.body), {
       onLink: (href) => {
         api.plansOpenLink(href).catch(() => showNotice(MESSAGES.reviewsActionFailed(L), true));
       },

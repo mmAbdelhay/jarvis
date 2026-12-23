@@ -64,7 +64,7 @@ export type { PollOutcome };
  *  does not depend on the poller's own export. */
 export type ReviewPollerEvent =
   | { kind: "status"; status: GhStatus }
-  | { kind: "comments"; prKey: PrKey; added: number }
+  | { kind: "comments"; prKey: PrKey; added: number; held?: number }
   | { kind: "review-requested"; pr: PullRequest }
   | { kind: "prs"; prs: PullRequest[]; truncated?: string[] }
   | { kind: "repo-error"; repo: string; message: string }
@@ -177,6 +177,8 @@ export type ReviewService = {
   link(prKey: PrKey, paneKey: string | null): Promise<void>;
   pause(paneKey: string, paused: boolean): Promise<void>;
   requeue(prKey: PrKey, commentId: string): Promise<boolean>;
+  /** The `owner/name` of the repository a pane works in (SEC-4). */
+  repoOfPane(paneKey: string): Promise<string | undefined>;
   deliverNow(prKey: PrKey): Promise<DeliveryOutcome>;
   sendReview(prKey: PrKey, paneKey: string): Promise<InstructionOutcome>;
   postSummary(prKey: PrKey): Promise<InstructionOutcome>;
@@ -1077,6 +1079,11 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
       await exclusive(() => deps.store.setPaused(paneKey, paused));
       changed(null);
       await requestEvaluation();
+    },
+
+    async repoOfPane(paneKey) {
+      const cwd = deps.terminal.paneCwd(paneKey);
+      return cwd === undefined ? undefined : repoOf(cwd);
     },
 
     async requeue(prKey, commentId) {

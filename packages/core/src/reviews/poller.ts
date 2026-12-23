@@ -1,4 +1,4 @@
-import { shouldTrigger } from "./trigger.js";
+import { triggerDecision } from "./trigger.js";
 import { GhAuthError, GhRateLimitError, prKey, reviewCommentKey } from "./types.js";
 import type {
   PullRequest,
@@ -11,7 +11,7 @@ import type {
 
 export type ReviewEvent =
   | { kind: "status"; status: ReviewsGhStatus }
-  | { kind: "comments"; prKey: string; added: number }
+  | { kind: "comments"; prKey: string; added: number; held: number }
   | { kind: "review-requested"; pr: PullRequest }
   /** `truncated`: repos with more PRs in a role than one listing page holds. */
   | { kind: "prs"; prs: PullRequest[]; truncated?: string[] }
@@ -164,6 +164,7 @@ export function createReviewPoller({
             ),
           );
           let added = 0;
+          let held = 0;
           let since = previousSince ?? 0;
           // Every comment of the PR goes to the store in one call (one file write).
           const writes: ReviewCommentWrite[] = [];
@@ -185,11 +186,17 @@ export function createReviewPoller({
               writes.push({ comment, state: "history" });
             } else if (own) {
               writes.push({ comment, state: "own" });
-            } else if (shouldTrigger(comment, status.login, cfg)) {
-              writes.push({ comment, state: "queued" });
-              added++;
             } else {
-              writes.push({ comment, state: "history" });
+              const decision = triggerDecision(comment, status.login, cfg);
+              if (decision === "queue") {
+                writes.push({ comment, state: "queued" });
+                added++;
+              } else if (decision === "hold") {
+                writes.push({ comment, state: "history", held: true });
+                held++;
+              } else {
+                writes.push({ comment, state: "history" });
+              }
             }
             existing.add(id);
           }
@@ -199,7 +206,7 @@ export function createReviewPoller({
             etag: result.etag,
           });
           repoSince = Math.max(repoSince, since);
-          if (added > 0) onEvent({ kind: "comments", prKey: key, added });
+          if (added + held > 0) onEvent({ kind: "comments", prKey: key, added, held });
         }
         if (complete) {
           await store.setCursor(repoKey, { since: repoSince });

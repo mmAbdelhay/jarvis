@@ -99,6 +99,12 @@ export default function ReviewThreadRoute() {
       setTarget(undefined);
     }
   };
+  const approve = async (commentId: string) => {
+    if (busy) return;
+    setBusy(true);
+    await store.requeue(commentId);
+    setBusy(false);
+  };
   const deliver = async () => {
     if (busy) return;
     setBusy(true);
@@ -198,6 +204,7 @@ export default function ReviewThreadRoute() {
                       entry={entry}
                       busy={busy}
                       onDeliver={() => void deliver()}
+                      onSend={() => void approve(entry.comment.id)}
                       onReply={() =>
                         setTarget({ id: entry.comment.id, author: entry.comment.author })
                       }
@@ -325,6 +332,7 @@ function CommentCard(props: {
   expanded: boolean;
   onToggle(): void;
   onDeliver(): void;
+  onSend(): void;
   onReply(): void;
 }) {
   const { language, entry } = props;
@@ -333,7 +341,9 @@ function CommentCard(props: {
     ? { key: "reviews.state.replied" as MessageKey, tone: "success" as ChipTone }
     : entry.skipped
       ? { key: "reviews.state.skippedMarker" as MessageKey, tone: "muted" as ChipTone }
-      : STATE_CHIP[entry.state];
+      : entry.held === true
+        ? { key: "reviews.held" as MessageKey, tone: "warning" as ChipTone }
+        : STATE_CHIP[entry.state];
   const body = collapsedBody(comment.body, props.expanded, comment.isBot);
   const where =
     comment.path === undefined
@@ -353,6 +363,7 @@ function CommentCard(props: {
         <View style={styles.spacer} />
         <ReviewChip label={t(language, chip.key)} tone={chip.tone} />
       </View>
+      {entry.held === true && <Text style={styles.meta}>{t(language, "reviews.heldHint")}</Text>}
       {comment.isBot && !props.expanded ? (
         <Text style={styles.meta}>
           {t(language, "reviews.botCollapsed", { author: comment.author })}
@@ -393,6 +404,16 @@ function CommentCard(props: {
             style={[styles.action, props.busy && styles.sendDisabled]}
           >
             <Text style={styles.actionText}>{t(language, "reviews.deliverNow")}</Text>
+          </Pressable>
+        )}
+        {entry.state === "history" && !entry.skipped && (
+          <Pressable
+            accessibilityRole="button"
+            disabled={props.busy}
+            onPress={props.onSend}
+            style={[styles.action, props.busy && styles.sendDisabled]}
+          >
+            <Text style={styles.actionText}>{t(language, "reviews.sendToSession")}</Text>
           </Pressable>
         )}
         {comment.kind === "review-inline" && entry.state !== "own" && (
