@@ -183,9 +183,11 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   /** Change link picker open for the selected PR. */
   let picking = false;
   let notice: { text: string; bad: boolean } | undefined;
-  /** Bumped by every refresh and thread load; an answer that is no longer
+  /** Bumped by every refresh (list, status, badge); an answer that is no longer
    *  the newest request is dropped, so a slow old read never overwrites. */
-  let requestSeq = 0;
+  let listSeq = 0;
+  /** Bumped by every thread load, apart from the list's, so neither cancels the other. */
+  let threadSeq = 0;
   /** The PR the thread pane was last built for: the same PR is patched in
    *  place (reply box, scroll, picker survive), another is rebuilt. */
   let renderedPr: string | undefined;
@@ -256,7 +258,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     changed: string | null = null,
     options: { panes?: boolean } = {},
   ): Promise<void> {
-    const seq = ++requestSeq;
+    const seq = ++listSeq;
     // Panes change rarely: a push naming one PR does not re-read them.
     const withPanes = changed === null || options.panes === true;
     try {
@@ -265,7 +267,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
         api.reviewsList(),
         withPanes ? deps.panes().catch(() => [] as ReviewsPane[]) : Promise.resolve(undefined),
       ]);
-      if (seq !== requestSeq) return;
+      if (seq !== listSeq) return;
       status = nextStatus;
       items = nextItems;
       if (panes !== undefined)
@@ -283,13 +285,13 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   }
 
   async function loadThread(prKey: string): Promise<void> {
-    const seq = ++requestSeq;
+    const seq = ++threadSeq;
     try {
       const next = await api.reviewsThread(prKey);
-      if (selected !== prKey || seq !== requestSeq) return;
+      if (selected !== prKey || seq !== threadSeq) return;
       thread = next;
     } catch {
-      if (selected !== prKey || seq !== requestSeq) return;
+      if (selected !== prKey || seq !== threadSeq) return;
       thread = undefined;
     }
     renderThread();

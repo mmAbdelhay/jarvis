@@ -981,4 +981,19 @@ describe("review service pushes only real changes (B2, B3, B12, PERF-5)", () => 
     expect(h.service.prUrl("acme/app#18")).toBe(PR.url);
     expect(h.service.prUrl("x/y#1")).toBeUndefined();
   });
+
+  it("a status-only change reaches the view on the next poll", async () => {
+    const h = harness();
+    h.emit({ kind: "prs", prs: [PR] });
+    await h.service.whenIdle();
+    const pushes: (string | null)[] = [];
+    h.service.onChanged((k) => pushes.push(k));
+    h.config.enabled = false; // Settings toggled Reviews off: no event of its own
+    h.emit({ kind: "prs", prs: [PR] });
+    await h.service.whenIdle();
+    expect(pushes).toEqual([null]);
+    h.emit({ kind: "status", status: { kind: "no-gh" } });
+    await h.service.whenIdle();
+    expect(pushes).toEqual([null, null]);
+  });
 });

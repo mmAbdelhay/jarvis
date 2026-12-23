@@ -792,4 +792,49 @@ describe("Reviews page — pushes and a thread that keeps its state", () => {
       vi.useRealTimers();
     }
   });
+
+  it("an unrelated push resolving first does not strand the opened thread", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = fakeApi({});
+      const { view } = await start(api);
+      let releaseThread!: (t: ReviewThread) => void;
+      api.reviewsThread.mockImplementationOnce(
+        () =>
+          new Promise((r) => {
+            releaseThread = r;
+          }),
+      );
+      const opening = view.open(KEY);
+      await flush();
+      api.changed("mm/jarvis#19"); // another PR: reloads the list, not this thread
+      await vi.advanceTimersByTimeAsync(REVIEWS_VIEW_DEBOUNCE_MS);
+      await flush();
+      releaseThread({ pr: PR, link: LINKED, waitReason: null, comments: [] });
+      await opening;
+      await flush();
+      expect(document.getElementById("reviews-thread")?.textContent).toContain(PR.title);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opening a PR during an in-flight refresh does not drop the list, status or badge", async () => {
+    const api = fakeApi({ thread: { pr: PR, link: LINKED, waitReason: null, comments: [] } });
+    const { view } = await start(api);
+    let release!: (v: ReviewListItem[]) => void;
+    api.reviewsList.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          release = r;
+        }),
+    );
+    const refreshing = view.refresh();
+    await flush();
+    await view.open(KEY);
+    release([item({ queued: 7 })]);
+    await refreshing;
+    await flush();
+    expect(document.getElementById("nav-reviews-count")?.textContent).toBe("7");
+  });
 });
