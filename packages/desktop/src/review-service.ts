@@ -66,7 +66,7 @@ export type ReviewPollerEvent =
   | { kind: "status"; status: GhStatus }
   | { kind: "comments"; prKey: PrKey; added: number; held?: number }
   | { kind: "review-requested"; pr: PullRequest }
-  | { kind: "prs"; prs: PullRequest[]; truncated?: string[] }
+  | { kind: "prs"; prs: PullRequest[]; truncated?: string[]; unlisted?: string[] }
   | { kind: "repo-error"; repo: string; message: string }
   | { kind: "rate-limited"; until: number };
 
@@ -710,7 +710,9 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
           .map((pr) => makePrKey(pr.repo, pr.number));
         // A repo that failed, or that the poller has not listed yet, cannot say what is
         // gone: its PRs stay out of the prune (the rest still prune).
-        const skipRepos = new Set(erroredRepos);
+        // Repos the poller carried over without listing (a rate limit) are skipped too.
+        const unlisted = new Set((event.unlisted ?? []).map(lower));
+        const skipRepos = new Set([...erroredRepos, ...unlisted]);
         for (const repo of currentRepos())
           if (!lastPolled.has(lower(repo))) skipRepos.add(lower(repo));
         void exclusive(() => markSeenAndPrune(seenKeys, [...skipRepos]));
@@ -723,7 +725,12 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         for (const item of [...pending.values()]) {
           const repo = lower(item.prKey.slice(0, item.prKey.lastIndexOf("#")));
           // Only a repo that listed this tick (polled, no error) can say it is gone.
-          if (!next.has(lower(item.prKey)) && !erroredRepos.has(repo) && lastPolled.has(repo)) {
+          if (
+            !next.has(lower(item.prKey)) &&
+            !erroredRepos.has(repo) &&
+            !unlisted.has(repo) &&
+            lastPolled.has(repo)
+          ) {
             void exclusive(async () => {
               // Not a newer request that took this one's place.
               if (pending.get(item.id) === item) await dropInstruction(item);

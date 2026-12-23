@@ -159,6 +159,18 @@ describe("review poller", () => {
       { kind: "comments", prKey: "Acme/Repo#1", added: 0, held: 1 },
     ]);
   });
+  it("reports repos it did not freshly list (rate-limited listPrs, retryAt skip) as unlisted", async () => {
+    const t = setup();
+    vi.mocked(t.gh.listPrs).mockRejectedValueOnce(new GhRateLimitError(1_000_000));
+    await t.poller.pollNow();
+    const first = t.events.filter((e) => e.kind === "prs");
+    expect(first[0]).toMatchObject({ unlisted: ["acme/repo"] });
+    // The retryAt skip on the next tick is reported the same way.
+    await t.poller.pollNow();
+    const second = t.events.filter((e) => e.kind === "prs");
+    expect(second[1]).toMatchObject({ unlisted: ["acme/repo"] });
+  });
+
   it("queues a new comment once, emits its count, and never requeues edits", async () => {
     const t = setup();
     await t.poller.pollNow();
@@ -295,7 +307,12 @@ describe("review poller", () => {
     events.length = 0;
     vi.mocked(t.gh.listPrs).mockRejectedValue(new GhRateLimitError(700));
     await p.pollNow();
-    expect(events).toContainEqual({ kind: "prs", prs: [pr], truncated: [] });
+    expect(events).toContainEqual({
+      kind: "prs",
+      prs: [pr],
+      truncated: [],
+      unlisted: ["Acme/Repo"],
+    });
     expect(gate.block).toHaveBeenCalledWith(700);
     expect(events.some((e) => e.kind === "repo-error")).toBe(false);
     expect(events.at(-1)).toEqual({ kind: "rate-limited", until: 700 });
@@ -482,7 +499,12 @@ describe("review poller", () => {
     vi.mocked(t.gh.listComments).mockResolvedValue({ kind: "rate-limited", retryAt: 200 });
     await t.poller.pollNow();
     await t.poller.pollNow();
-    expect(t.events.at(-1)).toEqual({ kind: "prs", prs: [pr], truncated: [] });
+    expect(t.events.at(-1)).toEqual({
+      kind: "prs",
+      prs: [pr],
+      truncated: [],
+      unlisted: ["acme/repo"],
+    });
   });
   it("never lets a cursor's since become non-finite", async () => {
     const t = setup();

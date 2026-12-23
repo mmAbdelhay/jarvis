@@ -14,7 +14,14 @@ export type ReviewEvent =
   | { kind: "comments"; prKey: string; added: number; held: number }
   | { kind: "review-requested"; pr: PullRequest }
   /** `truncated`: repos with more PRs in a role than one listing page holds. */
-  | { kind: "prs"; prs: PullRequest[]; truncated?: string[] }
+  | {
+      kind: "prs";
+      prs: PullRequest[];
+      truncated?: string[];
+      /** Repos this tick did not freshly list (rate-limited, or waiting out a retry time):
+       *  their PRs are carried over from memory, so nothing may be pruned or dropped for them. */
+      unlisted?: string[];
+    }
   | { kind: "repo-error"; repo: string; message: string }
   /** GitHub's rate limit holds polling back until `until` (epoch ms). */
   | { kind: "rate-limited"; until: number };
@@ -99,6 +106,7 @@ export function createReviewPoller({
     const seenRepos = new Set<string>();
     const prs: PullRequest[] = [];
     const truncated: string[] = [];
+    const unlisted: string[] = [];
     let limitedUntil = 0;
     for (const repo of repos()) {
       const normalized = repo.toLowerCase();
@@ -111,6 +119,7 @@ export function createReviewPoller({
       )
         continue;
       if (now() < (retryAt.get(normalized) ?? 0)) {
+        unlisted.push(repo);
         prs.push(...(lastPrs.get(normalized) ?? []));
         if (lastTruncated.has(normalized)) truncated.push(repo);
         continue;
@@ -219,6 +228,7 @@ export function createReviewPoller({
           limitedUntil = Math.max(limitedUntil, error.retryAt);
           // Keep the repo's last PRs on the board, as the retryAt skip above does.
           prs.push(...(lastPrs.get(normalized) ?? []));
+          unlisted.push(repo);
           if (lastTruncated.has(normalized)) truncated.push(repo);
           continue;
         }
@@ -231,7 +241,7 @@ export function createReviewPoller({
         });
       }
     }
-    onEvent({ kind: "prs", prs, truncated });
+    onEvent({ kind: "prs", prs, truncated, ...(unlisted.length > 0 ? { unlisted } : {}) });
     // After the prs event, which clears an earlier limit: this one is from this tick.
     if (limitedUntil > 0) onEvent({ kind: "rate-limited", until: limitedUntil });
   }

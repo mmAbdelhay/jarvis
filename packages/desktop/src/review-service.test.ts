@@ -1397,6 +1397,19 @@ describe("review service pending instructions", () => {
       expect(h.store.prune).toHaveBeenCalledWith(h.now, ["acme/app"]);
     });
 
+    it("a repo the poller could not list (first-tick rate limit) keeps its PRs and requests", async () => {
+      const h = harness();
+      h.setAgents([]);
+      h.pollRepos();
+      h.emit({ kind: "prs", prs: [PR] });
+      await h.service.postSummary(PR_KEY);
+      h.emit({ kind: "status", status: { kind: "ok", login: "me" } });
+      h.emit({ kind: "prs", prs: [], unlisted: ["Acme/App"] });
+      await h.service.whenIdle();
+      expect(h.store.prune).toHaveBeenCalledWith(h.now, ["acme/app"]);
+      expect(await h.store.instructions()).toHaveLength(1);
+    });
+
     it("a repo the poller has not listed yet is left out of the prune", async () => {
       const h = harness();
       h.pollRepos(); // the poller's read of the repo list
