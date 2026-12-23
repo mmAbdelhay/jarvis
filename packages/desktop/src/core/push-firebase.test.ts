@@ -128,6 +128,56 @@ describe("firebase store", () => {
     expect(store.account()).toBeUndefined();
   });
 
+  describe("a failed save leaves the laptop as it was", () => {
+    const SA2 = { ...SA, private_key_id: "b".repeat(40) };
+    const working = async (fail: boolean) => {
+      const secrets = createMemorySecretStore();
+      let failing = false;
+      const store = createFirebaseStore({
+        secrets,
+        writeSummary: async () => (failing ? { ok: false, detail: "disk" } : { ok: true }),
+        summary: () => undefined,
+      });
+      await store.save({ appConfig: GS_OK, serviceAccount: JSON.stringify(SA) });
+      failing = fail;
+      return { secrets, store };
+    };
+
+    it("bad upload keeps the old account and secret", async () => {
+      const { secrets, store } = await working(false);
+      const before = await secrets.get(FIREBASE_SECRET_KEY);
+      expect(await store.save({ appConfig: GS_OK, serviceAccount: "{" })).toEqual({
+        ok: false,
+        code: "not-json",
+      });
+      expect(store.account()?.keyId).toBe("a".repeat(40));
+      expect(await secrets.get(FIREBASE_SECRET_KEY)).toBe(before);
+    });
+
+    it("summary write failure restores the previous secret and account", async () => {
+      const { secrets, store } = await working(true);
+      const before = await secrets.get(FIREBASE_SECRET_KEY);
+      expect(await store.save({ appConfig: GS_OK, serviceAccount: JSON.stringify(SA2) })).toEqual({
+        ok: false,
+        code: "write-failed",
+      });
+      expect(store.account()?.keyId).toBe("a".repeat(40));
+      expect(await secrets.get(FIREBASE_SECRET_KEY)).toBe(before);
+    });
+
+    it("on an empty store a write failure deletes the secret", async () => {
+      const secrets = createMemorySecretStore();
+      const store = createFirebaseStore({
+        secrets,
+        writeSummary: async () => ({ ok: false, detail: "disk" }),
+        summary: () => undefined,
+      });
+      await store.save({ appConfig: GS_OK, serviceAccount: JSON.stringify(SA2) });
+      expect(await secrets.get(FIREBASE_SECRET_KEY)).toBeUndefined();
+      expect(store.account()).toBeUndefined();
+    });
+  });
+
   it("load restores the account; remove clears secret, summary and account", async () => {
     const secrets = createMemorySecretStore();
     const writes: unknown[] = [];

@@ -185,7 +185,7 @@ export function createFirebaseStore(deps: {
       return current;
     },
     async save(input) {
-      current = undefined;
+      // A failed save leaves everything as it was: `current` only changes on success.
       const rec = obj(input);
       const appConfig = rec?.["appConfig"];
       const serviceAccount = rec?.["serviceAccount"];
