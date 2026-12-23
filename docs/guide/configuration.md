@@ -309,6 +309,53 @@ file could not be read"), rather than treating it as missing. A `sessions.json` 
 One that reads but does not parse is treated as empty, which only means every
 device signs in again.
 
+## `reviews:` — the pull request watcher
+
+The whole section is optional. Every key has a default, and most are in **Settings → Reviews**. See [Reviews](reviews.md).
+
+```yaml
+reviews:
+  enabled: true
+  intervalSeconds: 60
+  repos:
+    acme/storefront: true
+    acme/old-service: false
+  authors: []
+  requireText: ""
+  ignoreBots: true
+  autoLink: true
+  batchSeconds: 30
+  trust: collaborators
+  notify:
+    comment: true
+    queued: true
+    requested: true
+    ciFailed: true
+    approved: true
+    conflicts: true
+    stale: true
+  quietHours:
+    from: "22:00"
+    to: "08:00"
+```
+
+| Key | Default | What it does |
+|---|---|---|
+| `enabled` | `true` | Watches your pull requests. Off shows "Reviews are off". |
+| `intervalSeconds` | `60` | Seconds between checks. A whole number from 15 to 86400. |
+| `repos` | `{}` | `owner/name: true or false`. Repositories of your projects and open Terminal tabs are watched unless set to `false`. |
+| `authors` | `[]` | Only queue comments from these GitHub logins. Empty is anyone except you. |
+| `requireText` | `""` | Only queue comments that contain this text. |
+| `ignoreBots` | `true` | Skip comments from bots. |
+| `autoLink` | `true` | Link a PR to the Terminal pane on its repository and branch. |
+| `batchSeconds` | `30` | Comments within this many seconds go in one message. A whole number from 0 to 3600. |
+| `trust` | `collaborators` | `collaborators` pastes only comments from owners, members and collaborators and holds the rest. `anyone` pastes all. |
+| `notify.comment`, `notify.queued`, `notify.requested` | `true` | New comment, comment waiting with no session, review requested. Settings sets all three with **push notifications**. |
+| `notify.ciFailed`, `notify.approved`, `notify.conflicts`, `notify.stale` | `true` | CI failed, approved, conflicts, review request waiting over two days. |
+| `quietHours` | off | `from` and `to` as `"HH:MM"` in 24-hour local time, and they must differ. No notices in the window. Leave the key out to turn it off. |
+
+A value of the wrong type stops Jarvis reading the file and names the key. Cursors, queued comments and links are not here. They are kept in `~/.config/jarvis/reviews.json`.
+
 ## Notes that are easy to get wrong
 
 **`projects` maps a name to a path.** The name is what you say out loud, what
