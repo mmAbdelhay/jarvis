@@ -20,6 +20,15 @@ export type PullRequest = {
     state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED";
     at: number;
   };
+  /** The head commit's CI roll-up; absent when GitHub reports none. */
+  checks?: "success" | "failure" | "pending";
+  mergeable?: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
+  additions?: number;
+  deletions?: number;
+  changedFiles?: number;
+  /** Epoch ms. */
+  createdAt?: number;
+  updatedAt?: number;
 };
 
 export type ReviewComment = {

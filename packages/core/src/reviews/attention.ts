@@ -31,6 +31,16 @@ export const STUCK_WAITS: ReadonlySet<DeliveryWait> = new Set<DeliveryWait>([
   "unsupported",
 ]);
 
+/** A review request nobody has touched for this long is stale. */
+export const REVIEW_STALE_MS = 2 * 86_400_000;
+
+/** A review request of mine that I have not answered and that has sat untouched for two days. */
+export function isStaleRequest(pr: PullRequest, now: number): boolean {
+  if (pr.role !== "review-requested" || pr.myReview !== undefined) return false;
+  const touched = pr.updatedAt ?? pr.createdAt;
+  return touched !== undefined && now - touched > REVIEW_STALE_MS;
+}
+
 /** First match wins. */
 export function reviewGroup(pr: PullRequest): ReviewGroup {
   if (pr.isDraft) return "drafts";

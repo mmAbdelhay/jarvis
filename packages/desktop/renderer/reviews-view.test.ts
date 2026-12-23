@@ -85,6 +85,7 @@ function item(over: Partial<ReviewListItem> = {}): ReviewListItem {
     pending: 0,
     group: "waiting",
     attention: null,
+    stale: false,
     ...over,
   };
 }
@@ -201,6 +202,43 @@ describe("Reviews page — list", () => {
       MESSAGES.reviewsChipLinked("jarvis-reviews — Terminal", "en"),
     );
     expect(rows[1]?.textContent).toContain(MESSAGES.reviewsStateDelivered("en"));
+  });
+
+  it("a row shows CI, conflicts, size and age in words", async () => {
+    await start(
+      fakeApi({
+        list: [
+          item({
+            pr: {
+              ...PR,
+              checks: "failure",
+              mergeable: "CONFLICTING",
+              additions: 120,
+              deletions: 30,
+              changedFiles: 4,
+              createdAt: Date.now() - 3 * 86_400_000,
+              updatedAt: Date.now() - 2 * 3_600_000,
+            },
+          }),
+        ],
+      }),
+    );
+    const row = document.querySelector(".reviews-row")?.textContent ?? "";
+    expect(row).toContain(MESSAGES.reviewsCi("failure", "en"));
+    expect(row).toContain(MESSAGES.reviewsConflicts("en"));
+    expect(row).toContain("+120 −30 · 4");
+    expect(row).toContain(MESSAGES.reviewsOpened("3d ago", "en"));
+    expect(row).toContain(MESSAGES.reviewsUpdated("2h ago", "en"));
+    expect(row).not.toContain(MESSAGES.reviewsStaleRequest("en"));
+  });
+
+  it("a row with no signals shows none, and a stale request is marked", async () => {
+    await start(fakeApi({ list: [item({ stale: true })] }));
+    const row = document.querySelector(".reviews-row");
+    expect(row?.textContent).not.toContain(MESSAGES.reviewsConflicts("en"));
+    expect(row?.textContent).not.toContain("CI");
+    expect(row?.classList.contains("reviews-row--stale")).toBe(true);
+    expect(row?.textContent).toContain(MESSAGES.reviewsStaleRequest("en"));
   });
 
   it("the badge counts PRs that need you, not queued comments", async () => {

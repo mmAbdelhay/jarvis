@@ -7163,6 +7163,11 @@ button.reviews-group-head[aria-expanded="true"]::before { content: "\25BE"; }
 .reviews-chip { padding: 0 7px; border-radius: 6px; border: 1px solid var(--text-faint); font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); }
 .reviews-chip--linked { border-color: var(--accent); color: var(--accent-text); }
 .reviews-chip--ambiguous { border-color: var(--warn); color: var(--warn); }
+.reviews-chip--ci-success { border-color: var(--good); color: var(--good); }
+.reviews-chip--ci-failure, .reviews-chip--conflicts { border-color: var(--bad); color: var(--bad); }
+.reviews-chip--ci-pending, .reviews-chip--stale { border-color: var(--warn); color: var(--warn); }
+.reviews-signals { display: flex; flex-wrap: wrap; gap: 4px 10px; font-family: var(--font-mono); font-size: 11px; color: var(--text-dim); }
+.reviews-row--stale { border-inline-start-color: var(--warn); }
 .reviews-state { display: flex; align-items: center; gap: 6px; align-self: start; font-size: 12px; }
 .reviews-wait { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
 .reviews-state--queued { color: var(--warn); }

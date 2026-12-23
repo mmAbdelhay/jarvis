@@ -7,6 +7,27 @@ const fixture = (): string =>
   readFileSync(new URL("./__fixtures__/gh-pr-search.json", import.meta.url), "utf8");
 
 describe("gh PR search", () => {
+  it("maps CI, mergeable, size and times", () => {
+    expect(
+      parsePrSearch(fixture(), "mm/jarvis", "me").prs.find((p) => p.number === 18),
+    ).toMatchObject({
+      checks: "failure",
+      mergeable: "CONFLICTING",
+      additions: 120,
+      deletions: 30,
+      changedFiles: 4,
+      createdAt: Date.parse("2026-12-20T09:00:00Z"),
+      updatedAt: Date.parse("2026-12-23T07:00:00Z"),
+    });
+  });
+
+  it("leaves the signals out when GitHub sends none", () => {
+    const pr = parsePrSearch(fixture(), "mm/jarvis", "me").prs.find((p) => p.number === 21);
+    expect(pr).not.toHaveProperty("checks");
+    expect(pr).not.toHaveProperty("mergeable");
+    expect(pr).not.toHaveProperty("additions");
+  });
+
   it("builds raw-string variables, never -F", () => {
     const args = prSearchArgs("mm/jarvis", "mmAbdelhay");
     expect(args.slice(0, 2)).toEqual(["api", "graphql"]);

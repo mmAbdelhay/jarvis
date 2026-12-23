@@ -6,6 +6,8 @@ import {
   type ReviewAttention,
   type ReviewGroup,
   reviewAttention,
+  isStaleRequest,
+  REVIEW_STALE_MS,
   reviewGroup,
   STUCK_WAITS,
 } from "./attention.js";
@@ -99,5 +101,31 @@ describe("review attention", () => {
       r("approved", null, 2, 5),
     ];
     expect(rows.sort(compareReviewItems).map((x) => x.lastActivity)).toEqual([5, 30, 10]);
+  });
+});
+
+describe("isStaleRequest", () => {
+  const REQ: PullRequest = { ...PR, role: "review-requested" };
+  const now = Date.parse("2026-12-23T10:00:00Z");
+  it("a request untouched for two days is stale; one I reviewed is not", () => {
+    expect(isStaleRequest({ ...REQ, updatedAt: now - REVIEW_STALE_MS - 1 }, now)).toBe(true);
+    expect(isStaleRequest({ ...REQ, updatedAt: now - REVIEW_STALE_MS }, now)).toBe(false);
+    expect(
+      isStaleRequest(
+        {
+          ...REQ,
+          updatedAt: now - REVIEW_STALE_MS - 1,
+          myReview: { state: "COMMENTED", at: 1 },
+        },
+        now,
+      ),
+    ).toBe(false);
+  });
+  it("falls back to createdAt, and a PR with no times is never stale", () => {
+    expect(isStaleRequest({ ...REQ, createdAt: now - REVIEW_STALE_MS - 1 }, now)).toBe(true);
+    expect(isStaleRequest(REQ, now)).toBe(false);
+  });
+  it("only a request of mine to review can be stale", () => {
+    expect(isStaleRequest({ ...PR, updatedAt: 0 }, now)).toBe(false);
   });
 });

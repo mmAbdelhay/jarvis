@@ -13,6 +13,7 @@ import {
   reviewAge,
   reviewCardA11yLabel,
   reviewCardModel,
+  reviewSignals,
   reviewsFreshness,
   sortReviewItems,
 } from "@/lib/reviews-store";
@@ -77,6 +78,39 @@ function cardSubtitle(language: Language, item: ReviewListItem, model: ReviewCar
   return parts.join(" · ");
 }
 
+const CI_MARK = { success: "✓", failure: "✗", pending: "●" } as const;
+const CI_TONE = { success: "success", failure: "danger", pending: "warning" } as const;
+
+/** Size and age under the subtitle: "+120 −30 · 4 files · opened 3d · updated 2h". Digits stay Latin. */
+function signalsLine(
+  language: Language,
+  now: number,
+  signals: ReturnType<typeof reviewSignals>,
+): string {
+  const parts: string[] = [];
+  if (signals.size !== undefined) {
+    const { additions, deletions, files } = signals.size;
+    parts.push(
+      t(language, files === 1 ? "reviews.sizeOne" : "reviews.size", {
+        add: additions,
+        del: deletions,
+        files,
+      }),
+    );
+  }
+  if (signals.openedAt !== undefined) {
+    parts.push(
+      t(language, "reviews.opened", { ago: formatReviewAge(language, now, signals.openedAt) }),
+    );
+  }
+  if (signals.updatedAt !== undefined) {
+    parts.push(
+      t(language, "reviews.updated", { ago: formatReviewAge(language, now, signals.updatedAt) }),
+    );
+  }
+  return parts.join(" · ");
+}
+
 const GROUP_KEYS: Record<ReviewGroup, MessageKey> = {
   "needs-review": "reviews.group.needsReview",
   "changes-requested": "reviews.group.changesRequested",
@@ -122,7 +156,10 @@ export function ReviewCard(props: {
   const chip = chipFor(language, model.chip);
   const title = `#${item.pr.number} ${item.pr.title}`;
   const showLinked = model.linked && !props.compact;
-  const showAge = !model.linked && item.lastActivity !== undefined && !props.compact;
+  const signals = reviewSignals(item);
+  const line = props.compact ? "" : signalsLine(language, props.now, signals);
+  const ageAt = signals.updatedAt ?? item.lastActivity;
+  const showAge = !model.linked && ageAt !== undefined && !props.compact;
   return (
     <Pressable
       accessibilityRole="button"
@@ -138,12 +175,27 @@ export function ReviewCard(props: {
         <Text style={styles.sub} numberOfLines={1}>
           {cardSubtitle(language, item, model)}
         </Text>
+        {line !== "" && (
+          <Text style={styles.sub} numberOfLines={1}>
+            {line}
+          </Text>
+        )}
       </View>
       <View style={styles.chips}>
+        {signals.ci !== undefined && (
+          <ReviewChip
+            label={`${CI_MARK[signals.ci]} ${t(language, `reviews.ci.${signals.ci}`)}`}
+            tone={CI_TONE[signals.ci]}
+          />
+        )}
+        {signals.conflicts && <ReviewChip label={t(language, "reviews.conflicts")} tone="danger" />}
+        {signals.stale && (
+          <ReviewChip label={t(language, "reviews.staleRequest")} tone="warning" outlined />
+        )}
         {showLinked && <ReviewChip label={t(language, "reviews.linked")} tone="accent" outlined />}
         {model.chip.kind !== "none" && <ReviewChip label={chip.label} tone={chip.tone} />}
-        {showAge && item.lastActivity !== undefined && (
-          <Text style={styles.age}>{formatReviewAge(language, props.now, item.lastActivity)}</Text>
+        {showAge && ageAt !== undefined && (
+          <Text style={styles.age}>{formatReviewAge(language, props.now, ageAt)}</Text>
         )}
       </View>
     </Pressable>

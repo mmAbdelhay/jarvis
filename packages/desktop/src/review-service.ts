@@ -9,6 +9,7 @@
 import {
   AGENT_INPUT_MARKERS,
   compareReviewItems,
+  isStaleRequest,
   reviewAttention,
   reviewGroup,
   type ReviewAttention,
@@ -114,6 +115,8 @@ export type ReviewListItem = {
   group: ReviewGroup;
   /** Why it needs you now, or null. The nav badge counts the non-null ones. */
   attention: ReviewAttention;
+  /** A review request of mine nobody has touched for two days. */
+  stale: boolean;
 };
 
 export type ReviewThread = {
@@ -872,6 +875,7 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         pending: instructionsOf(key).length,
         group: reviewGroup(pr),
         attention: reviewAttention({ pr, queued, linked: link.kind === "linked", waitReason }),
+        stale: isStaleRequest(pr, deps.now()),
       });
       stamps.set(key, { canonical, stamp: threadStamp(thread) });
     }

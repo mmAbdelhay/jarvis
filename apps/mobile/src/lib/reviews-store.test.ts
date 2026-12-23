@@ -21,6 +21,7 @@ import {
   needsYouCount,
   isolate,
   reviewCardA11yLabel,
+  reviewSignals,
   paneLabelOf,
   threadActions,
   type ReviewThread,
@@ -894,5 +895,42 @@ describe("grouped by what needs you (Task 12)", () => {
   it("a paused wait with queued comments is a stuck card on the phone too", () => {
     const [row] = parseReviewList([{ ...item, waitReason: "paused", queued: 2 }]);
     expect(row && reviewCardModel(row).tone).toBe("danger");
+  });
+});
+
+describe("row signals (T13)", () => {
+  it("signals from a new laptop, nothing from an old one", () => {
+    const fresh = parseReviewList([
+      { ...item, pr: { ...pr, checks: "success", additions: 1, deletions: 2, changedFiles: 3 } },
+    ])[0];
+    expect(fresh && reviewSignals(fresh)).toMatchObject({
+      ci: "success",
+      size: { additions: 1, deletions: 2, files: 3 },
+      conflicts: false,
+      stale: false,
+    });
+    const old = parseReviewList([item])[0];
+    expect(old && reviewSignals(old)).toEqual({ conflicts: false, stale: false });
+  });
+
+  it("conflicts, stale and times come through; junk is dropped", () => {
+    const row = parseReviewList([
+      {
+        ...item,
+        stale: true,
+        pr: { ...pr, mergeable: "CONFLICTING", checks: "bogus", createdAt: 5, updatedAt: "x" },
+      },
+    ])[0];
+    expect(row && reviewSignals(row)).toEqual({ conflicts: true, stale: true, openedAt: 5 });
+  });
+
+  it("the screen-reader label says CI, conflicts and stale in words", () => {
+    const row = parseReviewList([
+      { ...item, stale: true, pr: { ...pr, checks: "failure", mergeable: "CONFLICTING" } },
+    ])[0];
+    const label = row ? reviewCardA11yLabel("en", row) : "";
+    expect(label).toContain("CI failing");
+    expect(label).toContain("Conflicts");
+    expect(label).toContain("Review request is stale");
   });
 });

@@ -151,6 +151,8 @@ function dot(state: string): HTMLElement {
   return el("span", `reviews-dot reviews-dot--${state}`);
 }
 
+const CI_GLYPH = { success: "✓", failure: "✗", pending: "●" } as const;
+
 function hhmm(ms: number): string {
   const d = new Date(ms);
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
@@ -768,7 +770,44 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     const chips = el("span", "reviews-chips");
     chips.append(isolated("reviews-repo mono", repoName(item.pr.repo)), linkChip(item));
     if (item.pr.isDraft) chips.append(el("span", "reviews-chip", MESSAGES.reviewsDraft(L)));
+    const ci = item.pr.checks;
+    if (ci !== undefined) {
+      chips.append(
+        el(
+          "span",
+          `reviews-chip reviews-chip--ci-${ci}`,
+          `${CI_GLYPH[ci]} ${MESSAGES.reviewsCi(ci, L)}`,
+        ),
+      );
+    }
+    if (item.pr.mergeable === "CONFLICTING") {
+      chips.append(
+        el("span", "reviews-chip reviews-chip--conflicts", MESSAGES.reviewsConflicts(L)),
+      );
+    }
+    if (item.stale) {
+      row.classList.add("reviews-row--stale");
+      chips.append(el("span", "reviews-chip reviews-chip--stale", MESSAGES.reviewsStaleRequest(L)));
+    }
     main.append(title, chips);
+    const signals = el("span", "reviews-signals");
+    const { additions, deletions, changedFiles, createdAt, updatedAt } = item.pr;
+    if (additions !== undefined && deletions !== undefined && changedFiles !== undefined) {
+      signals.append(
+        el("span", undefined, MESSAGES.reviewsSize(additions, deletions, changedFiles, L)),
+      );
+    }
+    if (createdAt !== undefined) {
+      signals.append(
+        el("span", undefined, MESSAGES.reviewsOpened(formatAgo(createdAt, now(), L), L)),
+      );
+    }
+    if (updatedAt !== undefined) {
+      signals.append(
+        el("span", undefined, MESSAGES.reviewsUpdated(formatAgo(updatedAt, now(), L), L)),
+      );
+    }
+    if (signals.childNodes.length > 0) main.append(signals);
 
     const state = stateOf(item);
     const stateCell = el("span", `reviews-state mono reviews-state--${state.kind}`);

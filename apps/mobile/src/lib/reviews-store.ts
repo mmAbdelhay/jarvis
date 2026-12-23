@@ -57,6 +57,14 @@ export type ReviewPr = {
   isDraft: boolean;
   role: "mine" | "review-requested" | "reviewed";
   reviewDecision?: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED";
+  /** From a laptop that reads them; absent from an older one. */
+  checks?: "success" | "failure" | "pending";
+  mergeable?: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
+  additions?: number;
+  deletions?: number;
+  changedFiles?: number;
+  createdAt?: number;
+  updatedAt?: number;
 };
 
 /** The list sections, in the order shown; mirrors core's `ReviewGroup`. */
@@ -108,6 +116,8 @@ export type ReviewListItem = {
   group?: ReviewGroup;
   /** `null` is the laptop saying nothing is asked of you; absent means it did not say. */
   attention?: ReviewAttention;
+  /** A review request nobody has touched for two days; absent from an older laptop. */
+  stale?: boolean;
 };
 
 export type ReviewCommentData = {
@@ -184,6 +194,19 @@ function parsePr(value: unknown): ReviewPr | undefined {
     decision === "APPROVED" || decision === "CHANGES_REQUESTED" || decision === "REVIEW_REQUIRED"
       ? decision
       : undefined;
+  const checks =
+    raw.checks === "success" || raw.checks === "failure" || raw.checks === "pending"
+      ? raw.checks
+      : undefined;
+  const mergeable =
+    raw.mergeable === "MERGEABLE" || raw.mergeable === "CONFLICTING" || raw.mergeable === "UNKNOWN"
+      ? raw.mergeable
+      : undefined;
+  const additions = count(raw.additions) ? raw.additions : undefined;
+  const deletions = count(raw.deletions) ? raw.deletions : undefined;
+  const changedFiles = count(raw.changedFiles) ? raw.changedFiles : undefined;
+  const createdAt = activity(raw.createdAt) ? raw.createdAt : undefined;
+  const updatedAt = activity(raw.updatedAt) ? raw.updatedAt : undefined;
   return {
     repo,
     number,
@@ -194,6 +217,13 @@ function parsePr(value: unknown): ReviewPr | undefined {
     isDraft,
     role,
     ...(reviewDecision === undefined ? {} : { reviewDecision }),
+    ...(checks === undefined ? {} : { checks }),
+    ...(mergeable === undefined ? {} : { mergeable }),
+    ...(additions === undefined ? {} : { additions }),
+    ...(deletions === undefined ? {} : { deletions }),
+    ...(changedFiles === undefined ? {} : { changedFiles }),
+    ...(createdAt === undefined ? {} : { createdAt }),
+    ...(updatedAt === undefined ? {} : { updatedAt }),
   };
 }
 
@@ -247,6 +277,7 @@ function parseItem(value: unknown): ReviewListItem | undefined {
     ...(lastActivity === undefined ? {} : { lastActivity }),
     ...(group === undefined ? {} : { group }),
     ...(attention === undefined ? {} : { attention }),
+    ...(raw.stale === true ? { stale: true } : {}),
   };
 }
 
@@ -571,6 +602,37 @@ export function isolate(text: string): string {
   return `\u2068${text}\u2069`;
 }
 
+const CI_KEYS = {
+  success: "reviews.ci.success",
+  failure: "reviews.ci.failure",
+  pending: "reviews.ci.pending",
+} as const;
+
+export type ReviewRowSignals = {
+  ci?: "success" | "failure" | "pending";
+  conflicts: boolean;
+  size?: { additions: number; deletions: number; files: number };
+  openedAt?: number;
+  updatedAt?: number;
+  stale: boolean;
+};
+
+/** What a row can say beyond its state: CI, conflicts, size, age, a stale request.
+ *  An older laptop sends none of it, and the row shows none. */
+export function reviewSignals(item: ReviewListItem): ReviewRowSignals {
+  const { checks, mergeable, additions, deletions, changedFiles, createdAt, updatedAt } = item.pr;
+  return {
+    ...(checks === undefined ? {} : { ci: checks }),
+    conflicts: mergeable === "CONFLICTING",
+    ...(additions !== undefined && deletions !== undefined && changedFiles !== undefined
+      ? { size: { additions, deletions, files: changedFiles } }
+      : {}),
+    ...(createdAt === undefined ? {} : { openedAt: createdAt }),
+    ...(updatedAt === undefined ? {} : { updatedAt }),
+    stale: item.stale === true,
+  };
+}
+
 /** What the card says to a screen reader: the state and the link, not only the title. */
 export function reviewCardA11yLabel(language: Language, item: ReviewListItem): string {
   const model = reviewCardModel(item);
@@ -583,6 +645,10 @@ export function reviewCardA11yLabel(language: Language, item: ReviewListItem): s
     parts.push(t(language, "reviews.waiting", { count: model.chip.count }));
   } else if (model.chip.kind === "delivered") parts.push(t(language, "reviews.delivered"));
   if (model.linked) parts.push(t(language, "reviews.linked"));
+  const signals = reviewSignals(item);
+  if (signals.ci !== undefined) parts.push(t(language, CI_KEYS[signals.ci]));
+  if (signals.conflicts) parts.push(t(language, "reviews.conflicts"));
+  if (signals.stale) parts.push(t(language, "reviews.staleRequest"));
   return parts.join(", ");
 }
 

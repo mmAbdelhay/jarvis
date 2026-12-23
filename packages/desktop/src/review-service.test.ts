@@ -1037,6 +1037,26 @@ describe("review service pushes only real changes (B2, B3, B12, PERF-5)", () => 
     expect(pushes).toEqual([null]);
   });
 
+  it("two identical listings 60 s apart push nothing, even with CI and age signals", async () => {
+    const h = harness({ start: 10 * 86_400_000 });
+    const req: PullRequest = {
+      ...PR,
+      role: "review-requested",
+      checks: "success",
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    h.emit({ kind: "prs", prs: [req] });
+    await h.service.whenIdle();
+    const pushes: (string | null)[] = [];
+    h.service.onChanged((k) => pushes.push(k));
+    await h.advance(60_000);
+    h.emit({ kind: "prs", prs: [{ ...req }] });
+    await h.service.whenIdle();
+    expect(pushes).toEqual([]);
+    expect((await h.service.list())[0]?.stale).toBe(true);
+  });
+
   it("a repeated repo error with the same message pushes once", async () => {
     const h = harness();
     const pushes: (string | null)[] = [];

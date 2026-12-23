@@ -36,6 +36,7 @@ function item(overrides: Partial<ReviewListItem> = {}): ReviewListItem {
     pending: 0,
     group: "waiting",
     attention: null,
+    stale: false,
     ...overrides,
   };
 }
