@@ -214,6 +214,11 @@ describe("rooms-store", () => {
       asOf: 1700000000000,
     });
     expect(parseMessagesResult({ ...base, notKept: true })).toMatchObject({ notKept: true });
+    // A round-0 copy has no time, but the room is still closed: keyed on the flag, not asOf.
+    expect(parseMessagesResult({ ...base, asOf: 0, closed: true })).toEqual({
+      ...base,
+      closed: true,
+    });
     const plain = parseMessagesResult({ ...base, asOf: "soon", notKept: "yes" });
     expect(plain).toEqual({ messages: [], people: [], stale: false, status: "ready" });
   });

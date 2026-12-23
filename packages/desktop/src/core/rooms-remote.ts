@@ -65,6 +65,8 @@ export const ROOM_PEOPLE_MAX = 100;
 
 /** A fix room the host closed, read on a member's side from the copy kept while joined. */
 export type RoomHistoryNote = {
+  /** The room is closed and this is the member's kept copy (set whatever the copy holds). */
+  closed?: true;
   /** When the copy was last refreshed (ms): "History as of …". */
   asOf?: number;
   /** Nothing was ever kept for this room on this device. */

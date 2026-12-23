@@ -142,6 +142,7 @@ export function createFixRoomApi(deps: FixRoomApiDeps): FixRoomApi {
           people: people(messages.map((m) => m.from)),
           stale: false,
           status: "ready",
+          closed: true as const,
           ...(h === undefined ? { notKept: true as const } : { asOf: h.savedAt }),
         };
       }
@@ -176,6 +177,7 @@ export function createFixRoomApi(deps: FixRoomApiDeps): FixRoomApi {
           people: people(list.flatMap((t) => [t.holder, t.createdBy])),
           stale: false,
           status: "ready",
+          closed: true as const,
           ...(kept.history === undefined
             ? { notKept: true as const }
             : { asOf: kept.history.savedAt }),

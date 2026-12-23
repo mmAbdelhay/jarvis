@@ -414,10 +414,7 @@ function RoomsScreen() {
       {sel.fix !== undefined && (
         <Text style={[styles.meta, styles.pad]}>{t(language, "fix.room.onLaptop")}</Text>
       )}
-      {!(
-        sel.fix !== undefined &&
-        (params.closed === "1" || view.historyAsOf !== undefined || view.historyNotKept)
-      ) && (
+      {!(sel.fix !== undefined && (params.closed === "1" || view.historyClosed === true)) && (
         <View style={styles.composer}>
           <Text style={styles.chipOn}>{t(language, "rooms.postAsMe")}</Text>
           {view.postError !== undefined && (

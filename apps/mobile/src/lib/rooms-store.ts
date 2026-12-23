@@ -84,6 +84,7 @@ export type RoomsState = {
   error?: MessageKey;
   /** A closed fix room's kept copy: when it was taken, or that none was kept. */
   historyAsOf?: number;
+  historyClosed?: boolean;
   historyNotKept?: boolean;
 };
 
@@ -235,6 +236,8 @@ export function parseMessagesResult(v: unknown):
       status: RoomStatus;
       /** A closed fix room read from the laptop's kept copy: when it was taken (ms). */
       asOf?: number;
+      /** The room is closed (a member's kept copy is being shown). */
+      closed?: true;
       /** Nothing was kept for this closed fix room. */
       notKept?: true;
     }
@@ -257,6 +260,7 @@ export function parseMessagesResult(v: unknown):
     stale: v.stale,
     status: v.status as RoomStatus,
     ...(typeof v.asOf === "number" && v.asOf > 0 ? { asOf: v.asOf } : {}),
+    ...(v.closed === true ? { closed: true as const } : {}),
     ...(v.notKept === true ? { notKept: true as const } : {}),
   };
 }
@@ -423,6 +427,7 @@ export function createRoomsStore(deps: {
       stale: parsed.stale,
       status: parsed.status,
       historyAsOf: parsed.asOf,
+      historyClosed: parsed.closed === true,
       historyNotKept: parsed.notKept === true,
     });
   }
@@ -480,6 +485,7 @@ export function createRoomsStore(deps: {
         stale: false,
         status: "ready",
         historyAsOf: undefined,
+        historyClosed: false,
         historyNotKept: false,
         postError: undefined,
         postDetail: undefined,

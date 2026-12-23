@@ -1223,6 +1223,9 @@ export function createFixRoomsService(deps: FixRoomsDeps): FixRoomsService {
         } catch (e) {
           log(`fix rooms: final pump: ${e instanceof Error ? e.message : "error"}`);
         }
+        // A pass already running asked for one more: let it finish, then forget the room.
+        while (pumping.has(room.team)) await new Promise((r) => setTimeout(r, 50));
+        finalPumps.delete(room.team);
         try {
           await rooms.closeFixRoom(room.team, room.roomId);
         } catch (e) {

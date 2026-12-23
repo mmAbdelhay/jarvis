@@ -123,7 +123,7 @@ describe("fix room api", () => {
       tasks: JSON.stringify({ history: { ...history, savedAt: 4242 } }),
     });
     const msgs = await h.api.messages({ team: TEAM, since: 1 });
-    expect(msgs).toMatchObject({ stale: false, status: "ready", asOf: 4242 });
+    expect(msgs).toMatchObject({ stale: false, status: "ready", asOf: 4242, closed: true });
     expect(msgs.messages.map((m) => m.text)).toEqual(["second"]);
     const tasks = await h.api.tasks({ team: TEAM });
     expect(tasks).toMatchObject({ stale: false, status: "ready" });
@@ -141,9 +141,14 @@ describe("fix room api", () => {
       people: [],
       stale: false,
       status: "ready",
+      closed: true,
       notKept: true,
     });
-    expect(await h.api.messages({ team: TEAM })).toMatchObject({ notKept: true, messages: [] });
+    expect(await h.api.messages({ team: TEAM })).toMatchObject({
+      notKept: true,
+      closed: true,
+      messages: [],
+    });
   });
 
   it("while joined, each good read refreshes the member's copy: the newest 200 messages", async () => {

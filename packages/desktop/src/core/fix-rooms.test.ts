@@ -1020,6 +1020,17 @@ describe("fix rooms, progress lines", () => {
     expect(markers().map((m) => m.kind)).toEqual(expect.arrayContaining(["done", "closed"]));
   });
 
+  it("the final pump's room is forgotten afterwards: later passes skip the closed room", async () => {
+    const { h, team } = await opened();
+    h.setBoard([task(1)]);
+    h.svc.onPrStatus(CONV, ROOT, "merged");
+    await vi.advanceTimersByTimeAsync(200);
+    const reads = h.tasksCalls.length;
+    expect(reads).toBeGreaterThan(0);
+    await h.svc.pump(team);
+    expect(h.tasksCalls.length).toBe(reads);
+  });
+
   it("three status changes read together give one task marker", async () => {
     const { h, team, markers } = await opened();
     h.setBoard([1, 2, 3].map((n) => task(n)));
