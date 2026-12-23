@@ -985,6 +985,8 @@ export type ReviewsError = { code: ReviewsErrorCode; detail?: string; wait?: Rev
 
 export type ReviewsState = {
   items?: ReviewListItem[];
+  /** When `items` was last read successfully (this phone's clock): what a failed refresh is stale by. */
+  itemsAt?: number;
   status?: ReviewsStatus;
   /** The laptop has no `reviews:status` (old build) or a policy forbids it. */
   statusUnsupported?: boolean;
@@ -1028,6 +1030,7 @@ export type ReviewsStore = {
 
 export type ReviewsStoreDeps = {
   client: Pick<RpcClient, "call" | "onPush" | "subscribe" | "unsubscribe">;
+  now?: () => number;
 };
 
 function rpcError(result: RpcResult, code: ReviewsErrorCode): ReviewsError {
@@ -1060,6 +1063,40 @@ export const REVIEWS_STATUS_POLL_MS = 30_000;
 
 /** A reviews:changed push waits this long, so a burst becomes one load. */
 export const REVIEWS_PUSH_DEBOUNCE_MS = 150;
+
+/** The longest reply the phone sends (the laptop's own cap). */
+export const REVIEW_REPLY_MAX = 65_536;
+
+/** "hh:mm" of when the list on screen was read; "—" when it never was. */
+export function reviewsDataFrom(at: number | undefined): string {
+  if (at === undefined) return "—";
+  const d = new Date(at);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/** The search and repo filter: `#n`, title, repo and head branch, case-insensitive. */
+export function filterReviewItems(
+  items: readonly ReviewListItem[],
+  f: { query: string; repo: string },
+): ReviewListItem[] {
+  const query = f.query.trim().toLowerCase();
+  return items.filter((item) => {
+    if (f.repo !== "" && item.pr.repo !== f.repo) return false;
+    if (query === "") return true;
+    const hay = `#${item.pr.number} ${item.pr.title} ${item.pr.repo} ${item.pr.headRef}`;
+    return hay.toLowerCase().includes(query);
+  });
+}
+
+// Unsent reply text per PR, kept for the app session (not across restarts), like the laptop's.
+const replyDrafts = new Map<string, string>();
+export function reviewDraft(key: PrKey): string {
+  return replyDrafts.get(key) ?? "";
+}
+export function setReviewDraft(key: PrKey, text: string): void {
+  if (text === "") replyDrafts.delete(key);
+  else replyDrafts.set(key, text);
+}
 
 export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
   const state: ReviewsState = {};
@@ -1112,6 +1149,7 @@ export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
     if (!result.ok) state.error = rpcError(result, "loadFailed");
     else {
       state.items = parseReviewList(result.value);
+      state.itemsAt = (deps.now ?? Date.now)();
       if (state.error?.code === "loadFailed") state.error = undefined;
     }
     emit();

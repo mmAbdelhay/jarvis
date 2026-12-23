@@ -69,7 +69,28 @@ export type Prefs = {
   // The browser's other machines, as links (web-machines.ts). At most 16, and a
   // bad entry is dropped alone. The native app ignores it.
   machineLinks: MachineLink[];
+  // Reviews: the tab, search text and repo filter the list was left on. Absent until set;
+  // a stored object with an unknown tab is dropped whole.
+  reviews?: ReviewsPrefs;
 };
+
+export type ReviewsPrefs = {
+  tab: "mine" | "review-requested" | "reviewed";
+  query: string;
+  repo: string;
+};
+
+const REVIEWS_PREF_MAX = 200;
+
+function parseReviewsPrefs(value: unknown): ReviewsPrefs | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const raw = value as Record<string, unknown>;
+  if (raw.tab !== "mine" && raw.tab !== "review-requested" && raw.tab !== "reviewed") {
+    return undefined;
+  }
+  const text = (v: unknown): string => (typeof v === "string" ? v.slice(0, REVIEWS_PREF_MAX) : "");
+  return { tab: raw.tab, query: text(raw.query), repo: text(raw.repo) };
+}
 
 export type MachineFlags = { refreshTokenStored: boolean; pushRegistered: boolean };
 
@@ -211,7 +232,10 @@ export async function loadPrefs(store: PrefsStore, localeTag: string): Promise<P
     ? { changesDiffMode: raw.changesDiffMode }
     : {};
 
+  const reviews = parseReviewsPrefs(raw.reviews);
+
   return {
+    ...(reviews === undefined ? {} : { reviews }),
     ...changesDiffMode,
     ...welcomeSeen,
     ...keepConnected,
@@ -279,4 +303,22 @@ export async function setDiffMode(
 ): Promise<void> {
   const current = await loadPrefs(store, localeTag);
   await savePrefs(store, { ...current, changesDiffMode });
+}
+
+/** The Reviews list's saved tab, search and repo (undefined when none is saved). */
+export async function loadReviewsPrefs(
+  store: PrefsStore,
+  localeTag: string,
+): Promise<ReviewsPrefs | undefined> {
+  return (await loadPrefs(store, localeTag)).reviews;
+}
+
+/** Saves the Reviews list's tab, search and repo (load, change one key, save). */
+export async function setReviewsPrefs(
+  store: PrefsStore,
+  localeTag: string,
+  reviews: ReviewsPrefs,
+): Promise<void> {
+  const current = await loadPrefs(store, localeTag);
+  await savePrefs(store, { ...current, reviews });
 }

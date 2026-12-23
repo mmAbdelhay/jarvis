@@ -29,6 +29,11 @@ import {
   paneLabelOf,
   threadActions,
   type ReviewThread,
+  filterReviewItems,
+  reviewDraft,
+  setReviewDraft,
+  REVIEW_REPLY_MAX,
+  reviewsDataFrom,
 } from "./reviews-store";
 
 function ok(value: unknown): RpcResult {
@@ -1197,5 +1202,51 @@ describe("prThreadLabelKey", () => {
       ])[0]!,
     });
     expect(label).toContain("PR thread · your turn");
+  });
+});
+
+describe("phone list filter, drafts and stale data", () => {
+  const mk = (number: number, repo: string, title: string, headRef: string) =>
+    parseReviewList([{ ...item, pr: { ...item.pr, number, repo, title, headRef } }])[0]!;
+  const ITEMS = [
+    mk(18, "mm/jarvis", "PR comment listener", "feat/reviews"),
+    mk(7, "mm/api", "Fix auth", "fix/AUTH-1"),
+  ];
+  it("filters by number, title, repo and branch", () => {
+    expect(filterReviewItems(ITEMS, { query: "#18", repo: "" }).map((i) => i.pr.number)).toEqual([
+      18,
+    ]);
+    expect(filterReviewItems(ITEMS, { query: "", repo: "mm/api" }).map((i) => i.pr.number)).toEqual(
+      [7],
+    );
+    expect(filterReviewItems(ITEMS, { query: "LISTENER", repo: "" })).toHaveLength(1);
+    expect(filterReviewItems(ITEMS, { query: "auth-1", repo: "" })).toHaveLength(1);
+    expect(filterReviewItems(ITEMS, { query: "", repo: "" })).toHaveLength(2);
+  });
+  it("a draft survives leaving and reopening the thread", () => {
+    setReviewDraft("a/b#1", "half");
+    expect(reviewDraft("a/b#1")).toBe("half");
+    expect(reviewDraft("a/b#2")).toBe("");
+    setReviewDraft("a/b#1", "");
+    expect(reviewDraft("a/b#1")).toBe("");
+  });
+  it("caps a reply at 65536", () => {
+    expect(REVIEW_REPLY_MAX).toBe(65_536);
+  });
+  it("a failed load keeps the time of the last good one", async () => {
+    const client = fakeClient([
+      ok({}),
+      ok([item]),
+      ok({}),
+      { ok: false, error: { kind: "network" } } as never,
+    ]);
+    const store = createReviewsStore({ client: client as never, now: () => 1000 });
+    await store.load();
+    expect(store.state.itemsAt).toBe(1000);
+    await store.load();
+    expect(store.state.error?.code).toBe("loadFailed");
+    expect(store.state.itemsAt).toBe(1000);
+    expect(reviewsDataFrom(store.state.itemsAt)).toMatch(/^\d\d:\d\d$/);
+    expect(reviewsDataFrom(undefined)).toBe("—");
   });
 });

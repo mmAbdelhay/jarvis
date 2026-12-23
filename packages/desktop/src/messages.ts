@@ -8717,6 +8717,8 @@ export const MESSAGES = {
     language === "ar"
       ? `تعذّر التحديث، البيانات من ${time}`
       : `Couldn't refresh, showing data from ${time}`,
+  reviewsShowMoreRows: (n: number, language: "ar" | "en"): string =>
+    language === "ar" ? `عرض ${n} صفوف أخرى` : `Show ${n} more`,
   reviewsRetry: (language: "ar" | "en"): string => (language === "ar" ? "أعد المحاولة" : "Retry"),
   reviewsThreadFailed: (language: "ar" | "en"): string =>
     language === "ar" ? "تعذّر تحميل التعليقات." : "Couldn't load the comments.",

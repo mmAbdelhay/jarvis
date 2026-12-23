@@ -3,6 +3,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -29,7 +30,10 @@ import {
   isolate,
   paneLabelOf,
   prKeyFromParam,
+  REVIEW_REPLY_MAX,
+  reviewDraft,
   safeGithubUrl,
+  setReviewDraft,
   type ReviewCardModel,
   type ReviewsPaneOption,
   type ReviewThread,
@@ -86,7 +90,15 @@ export default function ReviewThreadRoute() {
   const wide = useLayoutClass().kind === "wide";
   const store = useMemo(() => createReviewsStore({ client }), [client]);
   const [state, setState] = useState<ReviewsState>({ ...store.state });
-  const [draft, setDraft] = useState("");
+  // The unsent reply is kept per PR for the app session, so leaving the thread keeps it.
+  const [draft, setDraftText] = useState(() => (key === undefined ? "" : reviewDraft(key)));
+  const setDraft = (text: string) => {
+    setDraftText(text);
+    if (key !== undefined) setReviewDraft(key, text);
+  };
+  const [tooLong, setTooLong] = useState(false);
+  // "Now" for the relative times: refreshed every 30 s while the screen is focused.
+  const [clock, setClock] = useState(() => Date.now());
   const [target, setTarget] = useState<ReplyTarget | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [hideBots, setHideBots] = useState(false);
@@ -106,7 +118,12 @@ export default function ReviewThreadRoute() {
         void store.refreshStatus();
         void store.loadPanes();
       }
-      return unsubscribe;
+      setClock(Date.now());
+      const clockTimer = setInterval(() => setClock(Date.now()), 30_000);
+      return () => {
+        clearInterval(clockTimer);
+        unsubscribe();
+      };
     }, [store, key]),
   );
   const thread = state.thread;
@@ -114,6 +131,11 @@ export default function ReviewThreadRoute() {
   useWidePanelTitle(thread === undefined ? undefined : title);
   const send = async () => {
     if (busy || draft.trim().length === 0) return;
+    // Refused here, before the RPC: the laptop would refuse it too.
+    if (draft.length > REVIEW_REPLY_MAX) {
+      setTooLong(true);
+      return;
+    }
     setBusy(true);
     const ok = await store.reply(draft, target?.id);
     setBusy(false);
@@ -282,6 +304,7 @@ export default function ReviewThreadRoute() {
                 <PrHeader
                   language={language}
                   pr={thread.pr}
+                  now={clock}
                   showDescription={showDescription}
                   onToggleDescription={() => setShowDescription((on) => !on)}
                 />
@@ -379,6 +402,18 @@ export default function ReviewThreadRoute() {
                         style={styles.action}
                       >
                         <Text style={styles.actionText}>{t(language, "reviews.openPrThread")}</Text>
+                      </Pressable>
+                    )}
+                    {safeGithubUrl(thread.pr.url) !== undefined && (
+                      <Pressable
+                        accessibilityRole="link"
+                        onPress={() => {
+                          const url = safeGithubUrl(thread.pr.url);
+                          if (url !== undefined) void Linking.openURL(url).catch(() => undefined);
+                        }}
+                        style={styles.action}
+                      >
+                        <Text style={styles.actionText}>{t(language, "reviews.openGithub")}</Text>
                       </Pressable>
                     )}
                     <Pressable accessibilityRole="button" onPress={copyLink} style={styles.action}>
@@ -495,6 +530,7 @@ export default function ReviewThreadRoute() {
                   value={draft}
                   onChangeText={(text) => {
                     setDraft(text);
+                    if (tooLong) setTooLong(false);
                     if (actionError !== undefined) store.clearError();
                   }}
                   placeholder={t(language, "reviews.replyPlaceholder")}
@@ -502,6 +538,7 @@ export default function ReviewThreadRoute() {
                   accessibilityLabel={t(language, "reviews.replyLabel")}
                   style={styles.input}
                   multiline
+                  maxLength={REVIEW_REPLY_MAX}
                   editable={!busy}
                 />
                 <Pressable
@@ -513,6 +550,18 @@ export default function ReviewThreadRoute() {
                   <Text style={styles.sendText}>{t(language, "reviews.send")}</Text>
                 </Pressable>
               </View>
+              {(tooLong || draft.length > REVIEW_REPLY_MAX - 1000) && (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={[styles.counter, tooLong && styles.error]}
+                >
+                  {tooLong
+                    ? t(language, "reviews.replyTooLong")
+                    : t(language, "reviews.charsLeft", {
+                        count: Math.max(0, REVIEW_REPLY_MAX - draft.length),
+                      })}
+                </Text>
+              )}
             </View>
           )}
           <Sheet
@@ -702,6 +751,7 @@ function DiffHunk(props: { hunk: string }) {
 function PrHeader(props: {
   language: Language;
   pr: ReviewThread["pr"];
+  now: number;
   showDescription: boolean;
   onToggleDescription(): void;
 }) {
@@ -723,7 +773,7 @@ function PrHeader(props: {
         {pr.lastCommitAt !== undefined && (
           <Text style={styles.meta}>
             {t(language, "reviews.lastPushed", {
-              ago: formatReviewAge(language, Date.now(), pr.lastCommitAt),
+              ago: formatReviewAge(language, props.now, pr.lastCommitAt),
             })}
           </Text>
         )}
@@ -968,6 +1018,7 @@ const styles = StyleSheet.create({
     borderTopColor: theme.colors.hairline,
     backgroundColor: theme.colors.ground,
   },
+  counter: { ...theme.type.body, color: theme.colors.textMuted, alignSelf: "flex-end" },
   replying: { flexDirection: "row", alignItems: "center", gap: 8 },
   replyingText: { ...theme.type.meta, color: theme.colors.textMuted, flex: 1 },
   replyingCancel: { ...theme.type.meta, color: theme.colors.link },

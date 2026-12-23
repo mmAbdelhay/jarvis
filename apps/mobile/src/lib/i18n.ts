@@ -2351,6 +2351,18 @@ export const STRINGS = {
   "reviews.noRequests": { en: "No review requests.", ar: "لا توجد طلبات مراجعة." },
   "reviews.noComments": { en: "No comments yet.", ar: "لا توجد تعليقات بعد." },
   "reviews.loadFailed": { en: "Couldn't load reviews.", ar: "تعذّر تحميل المراجعات." },
+  "reviews.loadFailedAt": {
+    en: "Couldn't refresh. Showing data from {time}.",
+    ar: "تعذّر التحديث. البيانات من {time}.",
+  },
+  "reviews.search": { en: "Search pull requests", ar: "ابحث في طلبات الدمج" },
+  "reviews.allRepos": { en: "All repos", ar: "كل المستودعات" },
+  "reviews.openGithub": { en: "Open on GitHub", ar: "افتح على GitHub" },
+  "reviews.replyTooLong": {
+    en: "That reply is too long to send.",
+    ar: "الرد أطول من أن يُرسل.",
+  },
+  "reviews.charsLeft": { en: "{count} characters left", ar: "تبقّى {count} حرف" },
   "reviews.notFound": {
     en: "This pull request isn't being watched.",
     ar: "طلب الدمج هذا غير مُتابَع.",

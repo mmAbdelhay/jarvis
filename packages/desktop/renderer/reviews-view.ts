@@ -63,6 +63,8 @@ export type ReviewsViewDeps = {
   /** Shows the People thread of a tracked PR. */
   openPrThread?(conv: string, root: string): void;
   now?(): number;
+  /** Where the page keeps its view state (default: window.localStorage). */
+  storage?: Pick<Storage, "getItem" | "setItem">;
 };
 
 export type ReviewsView = {
@@ -101,6 +103,13 @@ export const REVIEWS_VIEW_DEBOUNCE_MS = 150;
 /** While the page is visible, `reviewsStatus` is re-read this often (the
  *  listening line and the banners only), so a dead poller reads stale. */
 export const REVIEWS_STATUS_POLL_MS = 30_000;
+/** localStorage: { search, repo, tab, selected, collapsed: ReviewGroup[], hideBots }. */
+export const REVIEWS_VIEW_STATE_KEY = "jarvis.reviews.view.v1";
+export const REVIEWS_SEARCH_DEBOUNCE_MS = 120;
+/** Rows drawn before "Show more"; each press adds this many again. */
+export const REVIEWS_RENDER_CAP = 200;
+/** While the page is visible, relative times are rewritten this often. */
+export const REVIEWS_TICK_MS = 30_000;
 const L = PRIMARY_LANGUAGE;
 
 const $ = (id: string): HTMLElement => {
@@ -203,6 +212,63 @@ function hhmm(ms: number): string {
 
 function keyOf(item: { pr: { repo: string; number: number } }): string {
   return `${item.pr.repo}#${item.pr.number}`;
+}
+
+function safeLocalStorage(): Pick<Storage, "getItem" | "setItem"> | undefined {
+  try {
+    return window.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+const VIEW_TABS = ["", "mine", "review-requested", "reviewed"] as const;
+const VIEW_GROUPS: readonly string[] = [
+  "needs-review",
+  "changes-requested",
+  "approved",
+  "waiting",
+  "reviewed",
+  "drafts",
+];
+
+type ViewState = {
+  search: string;
+  repo: string;
+  tab: (typeof VIEW_TABS)[number];
+  selected: string | undefined;
+  collapsed: string[];
+  hideBots: boolean;
+};
+
+/** What the page saved last time; anything malformed is ignored field by field. */
+function readViewState(
+  storage: Pick<Storage, "getItem" | "setItem"> | undefined,
+): ViewState | undefined {
+  let raw: unknown;
+  try {
+    const text = storage?.getItem(REVIEWS_VIEW_STATE_KEY);
+    if (text === null || text === undefined) return undefined;
+    raw = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const r = raw as Record<string, unknown>;
+  const tab = VIEW_TABS.find((t) => t === r.tab) ?? "";
+  return {
+    search: typeof r.search === "string" ? r.search.slice(0, 200) : "",
+    repo: typeof r.repo === "string" ? r.repo.slice(0, 200) : "",
+    tab,
+    selected:
+      typeof r.selected === "string" && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+$/.test(r.selected)
+        ? r.selected
+        : undefined,
+    collapsed: Array.isArray(r.collapsed)
+      ? r.collapsed.filter((g): g is string => typeof g === "string" && VIEW_GROUPS.includes(g))
+      : ["drafts"],
+    hideBots: r.hideBots === true,
+  };
 }
 
 function repoName(repo: string): string {
@@ -308,6 +374,16 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   /** Comments the reader expanded (`prKey:id`), kept across renders; bots hidden outright. */
   const expandedBodies = new Set<string>();
   let hideBots = false;
+  /** Rows shown before "Show more"; reset whenever the filters change. */
+  let renderCap = REVIEWS_RENDER_CAP;
+  /** The repo set the select was last built for, so it is rebuilt only on change. */
+  let repoSetKey: string | undefined;
+  /** A restored repo waits here until the select has its options. */
+  let pendingRepo: string | undefined;
+  /** A restored selection is checked against the first list, then dropped if gone. */
+  let selectionUnverified = false;
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
+  const storage = deps.storage ?? safeLocalStorage();
   let notice: { text: string; bad: boolean } | undefined;
   /** The inline confirm step (approve / request changes / check out) open for one PR. */
   let confirming: { kind: "approve" | "request-changes" | "checkout"; prKey: string } | undefined;
@@ -348,8 +424,75 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   poll.title = MESSAGES.reviewsCheckNow(L);
   poll.addEventListener("click", () => void pollNow());
   syncPollButtons();
-  search.addEventListener("input", () => renderList());
-  repoSelect.addEventListener("change", () => renderList());
+  const restored = readViewState(storage);
+  if (restored !== undefined) {
+    search.value = restored.search;
+    pendingRepo = restored.repo;
+    roleTab = restored.tab;
+    hideBots = restored.hideBots;
+    draftsOpen = !restored.collapsed.includes("drafts");
+    if (restored.selected !== undefined) {
+      selected = restored.selected;
+      cursor = restored.selected;
+      selectionUnverified = true;
+    }
+  }
+  function saveViewState(): void {
+    try {
+      storage?.setItem(
+        REVIEWS_VIEW_STATE_KEY,
+        JSON.stringify({
+          search: search.value,
+          repo: repoSelect.value,
+          tab: roleTab,
+          selected,
+          collapsed: draftsOpen ? [] : ["drafts"],
+          hideBots,
+        }),
+      );
+    } catch {
+      // Storage full or blocked: the page just forgets next time.
+    }
+  }
+  search.addEventListener("input", () => {
+    if (searchTimer !== undefined) clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      searchTimer = undefined;
+      renderCap = REVIEWS_RENDER_CAP;
+      renderList();
+      saveViewState();
+    }, REVIEWS_SEARCH_DEBOUNCE_MS);
+  });
+  repoSelect.addEventListener("change", () => {
+    renderCap = REVIEWS_RENDER_CAP;
+    renderList();
+    saveViewState();
+  });
+  // UX-15: relative times move on their own while the page is on show.
+  setInterval(() => {
+    if (document.getElementById("view-reviews")?.hidden !== false) return;
+    if (document.visibilityState === "hidden") return;
+    for (const node of document.querySelectorAll<HTMLElement>("#view-reviews [data-at]")) {
+      node.textContent = agoText(node.dataset.kind ?? "last", Number(node.dataset.at));
+    }
+  }, REVIEWS_TICK_MS);
+  function agoText(kind: string, at: number): string {
+    const ago = formatAgo(at, now(), L);
+    return kind === "opened"
+      ? MESSAGES.reviewsOpened(ago, L)
+      : kind === "updated"
+        ? MESSAGES.reviewsUpdated(ago, L)
+        : kind === "pushed"
+          ? MESSAGES.reviewsLastPushed(ago, L)
+          : ago;
+  }
+  /** A span whose text is a relative time and carries what the tick needs to redo it. */
+  function agoNode(kind: string, at: number, className?: string): HTMLElement {
+    const node = el("span", className, agoText(kind, at));
+    node.dataset.at = String(at);
+    node.dataset.kind = kind;
+    return node;
+  }
 
   api.onReviewsChanged((prKey) => {
     pushed = pushed === undefined ? { key: prKey } : { key: pushed.key === prKey ? prKey : null };
@@ -468,6 +611,15 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       renderBanner();
       return;
     }
+    // A selection restored from last time that is no longer listed: dropped, no notice.
+    if (selectionUnverified) {
+      selectionUnverified = false;
+      if (selected !== undefined && !items.some((item) => keyOf(item) === selected)) {
+        selected = undefined;
+        cursor = undefined;
+        saveViewState();
+      }
+    }
     // A PR that is gone from the list loses its selection.
     if (
       selected !== undefined &&
@@ -517,7 +669,9 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       threadError = undefined;
     }
     selected = prKey;
+    selectionUnverified = false;
     cursor = prKey;
+    saveViewState();
     renderList();
     await loadThread(prKey);
   }
@@ -651,7 +805,12 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
 
   function renderRepoOptions(): void {
     const repos = [...new Set(items.map((item) => item.pr.repo))].sort();
-    const current = repoSelect.value;
+    const setKey = repos.join("\n");
+    if (setKey === repoSetKey) return;
+    repoSetKey = setKey;
+    const current = pendingRepo ?? repoSelect.value;
+    // A restored repo is only trusted once there are repos to check it against.
+    if (items.length > 0) pendingRepo = undefined;
     repoSelect.replaceChildren();
     const all = el("option", undefined, MESSAGES.reviewsAllRepos(L));
     all.value = "";
@@ -694,6 +853,8 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
 
   function selectTab(role: RoleTab, focus = false): void {
     roleTab = role;
+    renderCap = REVIEWS_RENDER_CAP;
+    saveViewState();
     renderList();
     if (focus) document.querySelector<HTMLElement>("#reviews-tabs [aria-selected=true]")?.focus();
   }
@@ -774,6 +935,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     box.setAttribute("role", "listbox");
     box.setAttribute("aria-label", MESSAGES.reviewsListLabel(L));
     list.append(box);
+    let drawn = 0;
     for (const group of REVIEW_GROUP_ORDER) {
       const members = rows.filter((item) => item.group === group);
       if (members.length === 0) continue;
@@ -785,6 +947,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       if (group === "drafts") {
         const toggle = button(title, "reviews-group-head", () => {
           draftsOpen = !draftsOpen;
+          saveViewState();
           renderList();
           document
             .querySelector<HTMLElement>(".reviews-group--drafts .reviews-group-head")
@@ -797,7 +960,23 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       }
       box.append(section);
       if (collapsed) continue;
-      for (const item of members) section.append(renderRow(item));
+      for (const item of members.slice(0, Math.max(0, renderCap - drawn))) {
+        section.append(renderRow(item));
+        drawn += 1;
+      }
+    }
+    const hidden = rows.filter((item) => item.group !== "drafts" || draftsOpen).length - drawn;
+    if (hidden > 0) {
+      const more = button(
+        MESSAGES.reviewsShowMoreRows(Math.min(REVIEWS_RENDER_CAP, hidden), L),
+        "reviews-btn reviews-more",
+        () => {
+          renderCap += REVIEWS_RENDER_CAP;
+          renderList();
+          document.querySelector<HTMLElement>(".reviews-more")?.focus();
+        },
+      );
+      list.append(more);
     }
     syncRows(hadFocus);
   }
@@ -856,14 +1035,10 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       );
     }
     if (createdAt !== undefined) {
-      signals.append(
-        el("span", undefined, MESSAGES.reviewsOpened(formatAgo(createdAt, now(), L), L)),
-      );
+      signals.append(agoNode("opened", createdAt));
     }
     if (updatedAt !== undefined) {
-      signals.append(
-        el("span", undefined, MESSAGES.reviewsUpdated(formatAgo(updatedAt, now(), L), L)),
-      );
+      signals.append(agoNode("updated", updatedAt));
     }
     if (signals.childNodes.length > 0) main.append(signals);
 
@@ -871,11 +1046,10 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     const stateCell = el("span", `reviews-state mono reviews-state--${state.kind}`);
     stateCell.append(dot(state.kind), el("span", undefined, state.text));
 
-    const last = el(
-      "span",
-      "reviews-last mono",
-      item.lastActivity === 0 ? "—" : formatAgo(item.lastActivity, now(), L),
-    );
+    const last =
+      item.lastActivity === 0
+        ? el("span", "reviews-last mono", "—")
+        : agoNode("last", item.lastActivity, "reviews-last mono");
     row.append(main, stateCell, last);
     return row;
   }
@@ -1336,13 +1510,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       );
     }
     if (pr.lastCommitAt !== undefined) {
-      line.append(
-        el(
-          "span",
-          "reviews-muted",
-          MESSAGES.reviewsLastPushed(formatAgo(pr.lastCommitAt, now(), L), L),
-        ),
-      );
+      line.append(agoNode("pushed", pr.lastCommitAt, "reviews-muted"));
     }
     meta.append(line);
     const labels = pr.labels ?? [];
@@ -1572,6 +1740,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     }
     const bots = button(MESSAGES.reviewsHideBots(L), "reviews-btn reviews-btn--small", () => {
       hideBots = !hideBots;
+      saveViewState();
       renderThread();
     });
     bots.setAttribute("aria-pressed", String(hideBots));
