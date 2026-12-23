@@ -7166,6 +7166,7 @@ html.call-pip-doc body { margin: 0; background: var(--terminal-ground); color: v
 .reviews-linkbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px var(--s4); border-bottom: 1px solid var(--hairline); background: var(--surface-dim); font-size: 13px; }
 .reviews-linkbar .reviews-chip { padding: 1px 8px; font-size: 12px; }
 .reviews-pickrow { flex: 1 0 100%; display: flex; align-items: center; gap: 10px; }
+.reviews-pending { flex: 1 0 100%; display: flex; align-items: center; gap: 10px; }
 .reviews-picker { height: 30px; font-size: 13px; }
 .reviews-btn { height: 32px; padding: 0 var(--s3); border-radius: 8px; border: 1px solid var(--border); background: var(--surface-alt); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
 .reviews-btn:hover { border-color: var(--accent-dim); }

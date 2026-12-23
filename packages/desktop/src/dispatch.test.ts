@@ -308,6 +308,7 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
       deliverNow: vi.fn(async () => ({ sent: true as const })),
       sendReview: vi.fn(async () => ({ sent: true as const })),
       postSummary: vi.fn(async () => ({ sent: true as const })),
+      cancelInstruction: vi.fn(async () => false),
       pollNow: vi.fn(async () => undefined),
     },
     todos: {

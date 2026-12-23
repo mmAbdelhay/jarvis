@@ -8745,6 +8745,21 @@ export const MESSAGES = {
     language === "ar"
       ? "في الانتظار — سيُرسل عندما يتوقف الوكيل"
       : "Queued — will send when the agent is idle",
+  /** A kept "Ask agent to review" waiting for the agent (time = when it was asked). */
+  reviewsPendingReview: (time: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `في انتظار اللصق: اطلب المراجعة من الجلسة · ${time}`
+      : `Waiting to paste: Ask agent to review · ${time}`,
+  reviewsPendingSummary: (time: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `في انتظار اللصق: انشر ملخص الجلسة · ${time}`
+      : `Waiting to paste: Post session summary · ${time}`,
+  reviewsCancelPending: (language: "ar" | "en"): string =>
+    language === "ar" ? "إلغاء الطلب" : "Cancel",
+  reviewsAlreadyWaiting: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "هذا الطلب في الانتظار بالفعل — سيُلصق عندما يتوقف الوكيل"
+      : "Already waiting — it will be pasted when the agent is idle",
   reviewsRequeued: (language: "ar" | "en"): string =>
     language === "ar" ? "أُضيف إلى انتظار الجلسة." : "Queued for the session.",
   reviewsCommentQueued: (time: string, language: "ar" | "en"): string =>

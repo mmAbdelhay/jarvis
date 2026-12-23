@@ -9,6 +9,7 @@
 import {
   AGENT_INPUT_MARKERS,
   buildCommentsMessage,
+  instructionId,
   planDelivery,
   prKey as makePrKey,
   readAgentInputState,
@@ -16,6 +17,7 @@ import {
   resolveLink,
   reviewCommentKey,
   reviewInstruction,
+  REVIEW_INSTRUCTION_TTL_MS,
   summaryInstruction,
   type AgentConfig,
   type DeliveryWait,
@@ -26,6 +28,7 @@ import {
   type PullRequest,
   type QueuedComment,
   type ReviewComment,
+  type ReviewInstruction,
   type ReviewsConfig,
   type ReviewsGh,
   type ReviewsGhStatus,
@@ -92,6 +95,8 @@ export type ReviewListItem = {
   waitReason: ReviewWaitReason | null;
   /** Newest comment or delivery, epoch ms; 0 when the PR has none. */
   lastActivity: number;
+  /** Instructions (review request, summary) still waiting to be pasted. */
+  pending: number;
 };
 
 export type ReviewThread = {
@@ -99,6 +104,8 @@ export type ReviewThread = {
   link: LinkResult;
   waitReason: ReviewWaitReason | null;
   comments: QueuedComment[];
+  /** Instructions waiting to be pasted for this PR, oldest first. */
+  pending: { id: string; kind: "review" | "summary"; at: number; paneKey?: string }[];
 };
 
 export type ReviewStatus = {
@@ -117,6 +124,12 @@ export type ReviewStatus = {
 };
 
 export type DeliveryOutcome = { sent: true } | { sent: false; wait: DeliveryWait };
+
+/** What asking for an instruction answers: pasted now, or kept (`pendingId`)
+ *  until the gate opens. `duplicate`: one of that kind was already waiting. */
+export type InstructionOutcome =
+  | { sent: true }
+  | { sent: false; wait: DeliveryWait; pendingId: string; duplicate: boolean };
 
 export type ReviewServiceDeps = {
   shells: Pick<ShellManager, "panes" | "log" | "write" | "onOutput" | "onShellExit">;
@@ -155,8 +168,10 @@ export type ReviewService = {
   pause(paneKey: string, paused: boolean): Promise<void>;
   requeue(prKey: PrKey, commentId: string): Promise<boolean>;
   deliverNow(prKey: PrKey): Promise<DeliveryOutcome>;
-  sendReview(prKey: PrKey, paneKey: string): Promise<DeliveryOutcome>;
-  postSummary(prKey: PrKey): Promise<DeliveryOutcome>;
+  sendReview(prKey: PrKey, paneKey: string): Promise<InstructionOutcome>;
+  postSummary(prKey: PrKey): Promise<InstructionOutcome>;
+  /** Drops a waiting instruction; false when it is not waiting any more. */
+  cancelInstruction(prKey: PrKey, id: string): Promise<boolean>;
   pollNow(): Promise<void>;
   /** Adds a repository to the poll set — one a pane's output named (a PR an
    *  agent opened there) that no project or pane directory led to. */
@@ -175,14 +190,6 @@ export type ReviewService = {
   /** Resolves once no evaluation is running or queued. */
   whenIdle(): Promise<void>;
   dispose(): void;
-};
-
-/** An instruction (review request, session summary) waiting for the gate. */
-type PendingInstruction = {
-  prKey: PrKey;
-  /** A fixed target pane, or the PR's linked pane at delivery time. */
-  paneKey?: string;
-  text: string;
 };
 
 function defaultTime(ms: number): string {
@@ -226,7 +233,10 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
   let derivedDirty = false;
   const links = new Map<string, LinkResult>();
   const waits = new Map<string, ReviewWaitReason>();
-  const pending = new Map<string, PendingInstruction>();
+  /** Instructions waiting for the gate, by id; loaded from the store at start. */
+  const pending = new Map<string, ReviewInstruction>();
+  /** Why each waiting instruction was last held back. */
+  const instructionWaits = new Map<string, DeliveryWait>();
 
   const lastOutput = new Map<string, number>();
   /** Panes pasted into that have printed nothing since, with the paste time. */
@@ -441,7 +451,8 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
 
   /** The same gate for an instruction: one synthetic, already-batched item. */
   async function deliverInstruction(
-    item: PendingInstruction,
+    item: ReviewInstruction,
+    pr: PullRequest,
     link: LinkResult,
   ): Promise<DeliveryOutcome> {
     const target: LinkResult =
@@ -473,7 +484,8 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
     });
     if ("wait" in plan) return { sent: false, wait: plan.wait };
     if (target.kind !== "linked") return { sent: false, wait: "no-link" };
-    return paste(target.paneKey, item.text) ? { sent: true } : { sent: false, wait: "busy" };
+    const text = item.kind === "review" ? reviewInstruction(pr) : summaryInstruction(pr);
+    return paste(target.paneKey, text) ? { sent: true } : { sent: false, wait: "busy" };
   }
 
   async function trackQueuedNotify(
@@ -511,9 +523,41 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
     }
   }
 
+  /** Forgets an instruction (memory first, so a read never shows it again),
+   *  then removes it from the store. Pushes the PR's change. */
+  async function dropInstruction(item: ReviewInstruction): Promise<boolean> {
+    const had = pending.delete(item.id);
+    instructionWaits.delete(item.id);
+    let stored = false;
+    try {
+      stored = await deps.store.dropInstruction(item.id);
+    } catch (error) {
+      console.error(
+        `reviews: could not remove an instruction: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    if (had || stored) changed(item.prKey);
+    return had || stored;
+  }
+
+  /** Drops every instruction asked for more than a day ago. */
+  async function expireInstructions(): Promise<void> {
+    const now = deps.now();
+    for (const item of [...pending.values()]) {
+      if (now - item.at > REVIEW_INSTRUCTION_TTL_MS) await dropInstruction(item);
+    }
+  }
+
+  function instructionsOf(key: string): ReviewInstruction[] {
+    return [...pending.values()]
+      .filter((i) => lower(i.prKey) === key)
+      .sort((a, b) => a.at - b.at || (a.kind < b.kind ? -1 : 1));
+  }
+
   /** One pass over every PR; `forceKey` is a lowercased prKey for "Deliver now". */
   async function evaluate(forceKey?: string): Promise<DeliveryOutcome | undefined> {
     let forced: DeliveryOutcome | undefined;
+    await expireInstructions();
     const cfg = deps.config();
     // Listen off: nothing is pasted, whatever is queued (read live each pass).
     if (!cfg.enabled) return forceKey === undefined ? undefined : { sent: false, wait: "paused" };
@@ -557,10 +601,10 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         if (outcome.sent) changed(canonical);
       }
 
-      const instruction = pending.get(key);
-      if (instruction !== undefined) {
-        const outcome = await deliverInstruction(instruction, link);
-        if (outcome.sent) pending.delete(key);
+      for (const instruction of instructionsOf(key)) {
+        const outcome = await deliverInstruction(instruction, pr, link);
+        if (outcome.sent) await dropInstruction(instruction);
+        else instructionWaits.set(instruction.id, outcome.wait);
       }
 
       if (JSON.stringify([links.get(key), waits.get(key)]) !== before) changed(canonical);
@@ -640,11 +684,20 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
           if (!tickErrors.has(lower(repo))) repoErrors.delete(repo);
         }
         const kept = [...prs.values()].filter((pr) => tickErrors.has(lower(pr.repo)));
+        const erroredRepos = new Set(tickErrors);
         tickErrors.clear();
         const next = new Map<string, PullRequest>();
         for (const pr of [...kept, ...event.prs])
           next.set(lower(makePrKey(pr.repo, pr.number)), pr);
         prs = next;
+        // A PR gone from a listing that worked takes its waiting instructions
+        // with it; a repo that failed this tick keeps them.
+        for (const item of [...pending.values()]) {
+          const repo = lower(item.prKey.slice(0, item.prKey.lastIndexOf("#")));
+          if (!next.has(lower(item.prKey)) && !erroredRepos.has(repo)) {
+            void exclusive(() => dropInstruction(item));
+          }
+        }
         // The pushes follow the evaluation that reads the new map, and only
         // for what differs from the last push (syncDerived).
         derivedDirty = true;
@@ -754,6 +807,7 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         delivered: thread.filter((q) => q.state === "delivered").length,
         waitReason: waits.get(key) ?? null,
         lastActivity,
+        pending: instructionsOf(key).length,
       });
       stamps.set(key, { canonical, stamp: threadStamp(thread) });
     }
@@ -818,6 +872,16 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
     );
     await deps.store.forgetPanes((key) => !live.has(key));
   });
+  // Instructions that were still waiting when the app last closed.
+  const instructionsLoaded = exclusive(async () => {
+    try {
+      for (const item of await deps.store.instructions()) pending.set(item.id, item);
+    } catch (error) {
+      console.error(
+        `reviews: could not read waiting instructions: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  });
   poller.start();
   armSafety();
   // Project repositories are learned up front; the first results should
@@ -836,23 +900,41 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
     return pr;
   }
 
-  async function queueInstruction(item: PendingInstruction): Promise<DeliveryOutcome> {
+  async function queueInstruction(
+    kind: ReviewInstruction["kind"],
+    pr: PullRequest,
+    paneKey?: string,
+  ): Promise<InstructionOutcome> {
     return exclusive(async () => {
-      const key = lower(item.prKey);
-      // Listen off: kept for when it is back on, never pasted now.
-      if (!deps.config().enabled) {
-        pending.set(key, item);
-        return { sent: false, wait: "paused" } as const;
+      const prKey = makePrKey(pr.repo, pr.number);
+      const key = lower(prKey);
+      const id = instructionId(kind, prKey);
+      // One per kind per PR: a repeat changes nothing and says so.
+      if (pending.has(id)) {
+        return {
+          sent: false,
+          wait: instructionWaits.get(id) ?? "busy",
+          pendingId: id,
+          duplicate: true,
+        } as const;
       }
-      const pr = prs.get(key);
-      const link =
-        pr === undefined
-          ? { kind: "none" as const }
-          : (links.get(key) ?? { kind: "none" as const });
-      const outcome = await deliverInstruction(item, link);
-      if (outcome.sent) pending.delete(key);
-      else pending.set(key, item);
-      return outcome;
+      const item: ReviewInstruction = {
+        id,
+        prKey,
+        kind,
+        ...(paneKey === undefined ? {} : { paneKey }),
+        at: deps.now(),
+      };
+      // Listen off: kept for when it is back on, never pasted now.
+      const outcome: DeliveryOutcome = !deps.config().enabled
+        ? { sent: false, wait: "paused" }
+        : await deliverInstruction(item, pr, links.get(key) ?? { kind: "none" });
+      if (outcome.sent) return { sent: true } as const;
+      await deps.store.putInstruction(item);
+      pending.set(id, item);
+      instructionWaits.set(id, outcome.wait);
+      changed(prKey);
+      return { sent: false, wait: outcome.wait, pendingId: id, duplicate: false } as const;
     });
   }
 
@@ -868,12 +950,14 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
       // The snapshot is taken before the first await: a prs event arriving
       // during the reads replaces the map, it does not tear this listing.
       const snapshot = [...prs];
+      await instructionsLoaded;
       return (await derive(snapshot)).items;
     },
 
     prUrl: (prKey) => prs.get(lower(prKey))?.url,
 
     async thread(prKey) {
+      await instructionsLoaded;
       const key = lower(prKey);
       const pr = prs.get(key);
       if (pr === undefined) return undefined;
@@ -882,6 +966,12 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         link: links.get(key) ?? { kind: "none" },
         waitReason: waits.get(key) ?? null,
         comments: await deps.store.thread(makePrKey(pr.repo, pr.number)),
+        pending: instructionsOf(key).map(({ id, kind, at, paneKey }) => ({
+          id,
+          kind,
+          at,
+          ...(paneKey === undefined ? {} : { paneKey }),
+        })),
       };
     },
 
@@ -944,19 +1034,19 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
     },
 
     sendReview(prKey, paneKey) {
-      const pr = prOrThrow(prKey);
-      return queueInstruction({
-        prKey: makePrKey(pr.repo, pr.number),
-        paneKey,
-        text: reviewInstruction(pr),
-      });
+      return queueInstruction("review", prOrThrow(prKey), paneKey);
     },
 
     postSummary(prKey) {
-      const pr = prOrThrow(prKey);
-      return queueInstruction({
-        prKey: makePrKey(pr.repo, pr.number),
-        text: summaryInstruction(pr),
+      return queueInstruction("summary", prOrThrow(prKey));
+    },
+
+    cancelInstruction(prKey, id) {
+      return exclusive(async () => {
+        const item = pending.get(id);
+        // The id must belong to the PR the caller named.
+        if (item === undefined || lower(item.prKey) !== lower(prKey)) return false;
+        return dropInstruction(item);
       });
     },
 

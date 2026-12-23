@@ -100,6 +100,27 @@ export type ReviewsGh = {
   replyToReviewComment(pr: PullRequest, commentId: string, body: string): Promise<ReviewComment>;
 };
 
+/** A request to paste an instruction into an agent ("Ask agent to review",
+ *  "Post summary") that is waiting for the delivery gate. Only the kind, the
+ *  target pane and the request time are kept: the text is rebuilt from the PR
+ *  at delivery. At most one per kind per PR (the id is the dedupe key). */
+export type ReviewInstruction = {
+  id: string;
+  prKey: PrKey;
+  kind: "review" | "summary";
+  /** A fixed target pane; absent: the PR's linked pane at delivery time. */
+  paneKey?: string;
+  /** When it was asked for (epoch ms). */
+  at: number;
+};
+
+/** A waiting instruction is dropped after this long. */
+export const REVIEW_INSTRUCTION_TTL_MS = 86_400_000;
+
+export function instructionId(kind: ReviewInstruction["kind"], prKey: PrKey): string {
+  return `${kind}:${prKey.toLowerCase()}`;
+}
+
 /** File-backed operations resolve after the serialized read or write completes. */
 export type ReviewsStore = {
   cursor(prKey: PrKey): Promise<{ etag?: string; since: number } | undefined>;
@@ -127,4 +148,10 @@ export type ReviewsStore = {
   forgetPanes(isGone: (paneKey: string) => boolean): Promise<void>;
   wasNotified(key: string): Promise<boolean>;
   markNotified(key: string): Promise<void>;
+  /** Instructions still waiting to be pasted, oldest first. */
+  instructions(): Promise<ReviewInstruction[]>;
+  /** Stores an instruction, replacing one with the same id. */
+  putInstruction(instruction: ReviewInstruction): Promise<void>;
+  /** Removes an instruction; false when there was none. */
+  dropInstruction(id: string): Promise<boolean>;
 };

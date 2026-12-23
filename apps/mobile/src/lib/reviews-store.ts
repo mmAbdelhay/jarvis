@@ -107,12 +107,17 @@ export type ReviewThreadComment = {
   deliveredAt?: number;
 };
 
+/** An "Ask agent to review" / "Post summary" the laptop is holding until the agent is idle. */
+export type ReviewPending = { id: string; kind: "review" | "summary"; at: number };
+
 export type ReviewThread = {
   key: PrKey;
   pr: ReviewPr;
   link: ReviewLink;
   waitReason?: ReviewWaitReason;
   comments: ReviewThreadComment[];
+  /** Waiting instructions; none from a laptop that does not keep them. */
+  pending: ReviewPending[];
 };
 
 type Raw = Record<string, unknown>;
@@ -247,6 +252,19 @@ function parseThreadComment(value: unknown): ReviewThreadComment | undefined {
   };
 }
 
+function parsePending(value: unknown): ReviewPending[] {
+  if (!Array.isArray(value)) return [];
+  const out: ReviewPending[] = [];
+  for (const entry of value) {
+    const raw = record(entry);
+    if (raw === undefined) continue;
+    if (!str(raw.id) || !time(raw.at)) continue;
+    if (raw.kind !== "review" && raw.kind !== "summary") continue;
+    out.push({ id: raw.id, kind: raw.kind, at: raw.at });
+  }
+  return out;
+}
+
 /** `reviews:thread`'s value; undefined when the PR or link is malformed. */
 export function parseReviewThread(value: unknown): ReviewThread | undefined {
   const raw = record(value);
@@ -268,6 +286,7 @@ export function parseReviewThread(value: unknown): ReviewThread | undefined {
     link,
     ...(waitReason === undefined ? {} : { waitReason }),
     comments,
+    pending: parsePending(raw.pending),
   };
 }
 
@@ -504,6 +523,7 @@ export type ReviewsErrorCode =
   | "notFound"
   | "replyFailed"
   | "deliverFailed"
+  | "cancelFailed"
   | "deliverWaiting";
 /** `deliverWaiting` carries why the laptop held the paste (shown with the wait labels). */
 export type ReviewsError = { code: ReviewsErrorCode; detail?: string; wait?: ReviewWaitReason };
@@ -525,6 +545,8 @@ export type ReviewsStore = {
   openThread(key: string): Promise<void>;
   reply(body: string, inReplyTo?: string): Promise<boolean>;
   deliverNow(): Promise<boolean>;
+  /** Drops a waiting instruction on the open thread; false when it was not waiting any more. */
+  cancelInstruction(id: string): Promise<boolean>;
   clearError(): void;
   subscribe(cb: () => void): () => void;
 };
@@ -679,6 +701,19 @@ export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
     return mutate("reviews:deliverNow", [threadKey], "deliverFailed");
   }
 
+  async function cancelInstruction(id: string): Promise<boolean> {
+    if (threadKey === undefined) return false;
+    state.error = undefined;
+    const result = await deps.client.call("reviews:cancelInstruction", [threadKey, id]);
+    if (!result.ok) {
+      state.error = rpcError(result, "cancelFailed");
+      emit();
+      return false;
+    }
+    await openThread(threadKey);
+    return result.value === true;
+  }
+
   function clearError(): void {
     if (state.error === undefined) return;
     state.error = undefined;
@@ -719,5 +754,15 @@ export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
     };
   }
 
-  return { state, load, refreshStatus, openThread, reply, deliverNow, clearError, subscribe };
+  return {
+    state,
+    load,
+    refreshStatus,
+    openThread,
+    reply,
+    deliverNow,
+    cancelInstruction,
+    clearError,
+    subscribe,
+  };
 }

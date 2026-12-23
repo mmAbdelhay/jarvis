@@ -613,6 +613,7 @@ export type DispatchDeps = {
     | "deliverNow"
     | "sendReview"
     | "postSummary"
+    | "cancelInstruction"
     | "pollNow"
   >;
   // Todos: todo-service.ts's createTodoService, built once in compose.ts.
@@ -1079,6 +1080,9 @@ export const MAX_REVIEW_BODY_CHARS = 65_536;
 /** A GitHub comment id as the store keeps it: decimal digits only, so it
  *  can never smuggle a path segment into a `gh api` route. */
 const REVIEW_COMMENT_ID = /^\d{1,20}$/;
+
+/** A waiting instruction's id: `review:` or `summary:` plus a PR key. */
+const INSTRUCTION_ID = /^(review|summary):[\w.-]+\/[\w.-]+#\d+$/;
 
 /** A reviews:* `prKey`: @jarvis/wire's own `owner/name#N` check (the one
  *  a push's `pr` passes), plus no owner or name made only of dots — `..`
@@ -3289,6 +3293,18 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       if (!isReviewKey(keyArg)) return false;
       if (typeof idArg !== "string" || !REVIEW_COMMENT_ID.test(idArg)) return false;
       return deps.reviews.requeue(keyArg, idArg);
+    },
+    "reviews:cancelInstruction": async ([keyArg, idArg]) => {
+      const key = reviewKey("reviews:cancelInstruction", keyArg);
+      if (
+        typeof idArg !== "string" ||
+        idArg.length > 160 ||
+        !INSTRUCTION_ID.test(idArg) ||
+        /(^|[:/])\.+(\/|#)/.test(idArg)
+      ) {
+        throw new Error("reviews:cancelInstruction: invalid id");
+      }
+      return deps.reviews.cancelInstruction(key, idArg);
     },
     // Desktop-only by policy. The URL comes from the poller's own record
     // of the PR, never the caller, and only a github.com one is opened —

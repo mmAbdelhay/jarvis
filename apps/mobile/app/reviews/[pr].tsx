@@ -105,7 +105,9 @@ export default function ReviewThreadRoute() {
   const missing = key === undefined || (thread === undefined && state.error?.code === "notFound");
   const loadFailed = thread === undefined && state.error?.code === "loadFailed";
   const actionError =
-    state.error?.code === "replyFailed" || state.error?.code === "deliverFailed"
+    state.error?.code === "replyFailed" ||
+    state.error?.code === "deliverFailed" ||
+    state.error?.code === "cancelFailed"
       ? state.error.code
       : undefined;
   return (
@@ -133,6 +135,28 @@ export default function ReviewThreadRoute() {
             {thread !== undefined && (
               <>
                 <LinkCard language={language} thread={thread} />
+                {thread.pending.map((waiting) => (
+                  <View key={waiting.id} style={styles.pendingRow}>
+                    <Text style={styles.pendingText}>
+                      {t(
+                        language,
+                        waiting.kind === "review"
+                          ? "reviews.pending.review"
+                          : "reviews.pending.summary",
+                        { time: formatClockTime(waiting.at) },
+                      )}
+                    </Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => void store.cancelInstruction(waiting.id)}
+                      hitSlop={8}
+                    >
+                      <Text style={styles.replyingCancel}>
+                        {t(language, "reviews.pending.cancel")}
+                      </Text>
+                    </Pressable>
+                  </View>
+                ))}
                 {thread.comments.length === 0 && (
                   <Text style={styles.empty}>{t(language, "reviews.noComments")}</Text>
                 )}
@@ -161,7 +185,9 @@ export default function ReviewThreadRoute() {
                   language,
                   actionError === "replyFailed"
                     ? "reviews.error.replyFailed"
-                    : "reviews.error.deliverFailed",
+                    : actionError === "cancelFailed"
+                      ? "reviews.error.cancelFailed"
+                      : "reviews.error.deliverFailed",
                 )}
               </Text>
             )}
@@ -353,6 +379,13 @@ const styles = StyleSheet.create({
   linkText: { flex: 1, minWidth: 0, gap: 2 },
   linkName: { ...theme.type.rowTitle, color: theme.colors.text },
   linkWait: { ...theme.type.meta },
+  pendingRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  pendingText: { ...theme.type.meta, flex: 1, color: theme.colors.textDim },
   metaRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   author: { ...theme.type.rowTitle, color: theme.colors.text, flexShrink: 1 },
   meta: { ...theme.type.mono, color: theme.colors.textMuted, flexShrink: 1 },

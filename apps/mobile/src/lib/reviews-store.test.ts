@@ -153,6 +153,25 @@ describe("parseReviewThread", () => {
     expect(thread?.comments[0]?.comment.path).toBe("trigger.ts");
   });
 
+  it("parses pending, defaulting to none from an old laptop", () => {
+    const raw = { pr, link: { kind: "none" }, comments: [] };
+    expect(parseReviewThread({ ...raw })?.pending).toEqual([]);
+    expect(
+      parseReviewThread({
+        ...raw,
+        pending: [
+          { id: "summary:a/b#1", kind: "summary", at: 5 },
+          { id: "review:a/b#1", kind: "review", at: 6, paneKey: "tab-1" },
+          { id: 3 },
+          { id: "x", kind: "other", at: 1 },
+        ],
+      })?.pending,
+    ).toEqual([
+      { id: "summary:a/b#1", kind: "summary", at: 5 },
+      { id: "review:a/b#1", kind: "review", at: 6 },
+    ]);
+  });
+
   it("answers undefined for a thread whose pr is malformed", () => {
     expect(parseReviewThread({ pr: {}, link: { kind: "none" }, comments: [] })).toBeUndefined();
   });
@@ -397,6 +416,35 @@ describe("createReviewsStore", () => {
     expect(client.call).toHaveBeenCalledWith("reviews:reply", ["owner/jarvis#18", "Thanks", "c1"]);
     expect(await store.deliverNow()).toBe(true);
     expect(client.call).toHaveBeenCalledWith("reviews:deliverNow", ["owner/jarvis#18"]);
+  });
+
+  it("cancels a pending instruction and re-reads the thread", async () => {
+    const waiting = {
+      ...{ pr, link: { kind: "none" }, comments: [] },
+      pending: [{ id: "summary:owner/jarvis#18", kind: "summary", at: 5 }],
+    };
+    const client = fakeClient([ok(waiting), ok(true), ok({ ...waiting, pending: [] })]);
+    const store = createReviewsStore({ client: client as never });
+    await store.openThread("owner/jarvis#18");
+    expect(store.state.thread?.pending).toHaveLength(1);
+    expect(await store.cancelInstruction("summary:owner/jarvis#18")).toBe(true);
+    expect(client.call).toHaveBeenCalledWith("reviews:cancelInstruction", [
+      "owner/jarvis#18",
+      "summary:owner/jarvis#18",
+    ]);
+    expect(store.state.thread?.pending).toEqual([]);
+  });
+
+  it("reports a cancel that the laptop refused", async () => {
+    const thread = { pr, link: { kind: "none" }, comments: [] };
+    const client = fakeClient([
+      ok(thread),
+      { ok: false, error: { kind: "remote", code: "internal", text: "boom" } } as RpcResult,
+    ]);
+    const store = createReviewsStore({ client: client as never });
+    await store.openThread("owner/jarvis#18");
+    expect(await store.cancelInstruction("summary:owner/jarvis#18")).toBe(false);
+    expect(store.state.error).toEqual({ code: "cancelFailed", detail: "boom" });
   });
 
   it("reports a refused delivery", async () => {

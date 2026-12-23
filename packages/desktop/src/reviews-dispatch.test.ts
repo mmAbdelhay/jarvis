@@ -231,3 +231,34 @@ describe("reviews:* dispatch: argument checks", () => {
     expect(deps.reviews.pause).not.toHaveBeenCalled();
   });
 });
+
+describe("reviews:cancelInstruction", () => {
+  it("validates its prKey and id, then routes to the service", async () => {
+    const deps = withReviews({ cancelInstruction: vi.fn(async () => true) });
+    const table = createDispatchTable(deps);
+    const bad: unknown[] = [
+      "../x",
+      "",
+      7,
+      undefined,
+      "other:acme/web#18",
+      "review:acme/web",
+      "review:../x#1",
+      "summary:acme/web#18;rm",
+      `review:${"a".repeat(160)}/b#1`,
+    ];
+    for (const id of bad) {
+      await expect(
+        callAs(table, REMOTE_ORIGIN, "reviews:cancelInstruction", PR, id),
+      ).rejects.toThrow("reviews:cancelInstruction: invalid id");
+    }
+    await expect(
+      callAs(table, REMOTE_ORIGIN, "reviews:cancelInstruction", "nope", "review:acme/web#18"),
+    ).rejects.toThrow("reviews:cancelInstruction: invalid prKey");
+    expect(deps.reviews.cancelInstruction).not.toHaveBeenCalled();
+    expect(
+      await callAs(table, REMOTE_ORIGIN, "reviews:cancelInstruction", PR, "summary:acme/web#18"),
+    ).toBe(true);
+    expect(deps.reviews.cancelInstruction).toHaveBeenCalledWith(PR, "summary:acme/web#18");
+  });
+});

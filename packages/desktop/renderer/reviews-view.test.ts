@@ -77,6 +77,7 @@ function item(over: Partial<ReviewListItem> = {}): ReviewListItem {
     delivered: 0,
     waitReason: null,
     lastActivity: Date.now() - 60_000,
+    pending: 0,
     ...over,
   };
 }
@@ -113,6 +114,7 @@ function fakeApi(opts: { status?: ReviewStatus; list?: ReviewListItem[]; thread?
     })),
     reviewsPollNow: vi.fn<ReviewsApi["reviewsPollNow"]>(async () => {}),
     reviewsRequeue: vi.fn<ReviewsApi["reviewsRequeue"]>(async () => true),
+    reviewsCancelInstruction: vi.fn<ReviewsApi["reviewsCancelInstruction"]>(async () => true),
     reviewsOpenOnGithub: vi.fn<ReviewsApi["reviewsOpenOnGithub"]>(async () => {}),
     onReviewsChanged: vi.fn<ReviewsApi["onReviewsChanged"]>((cb) => {
       onChanged = cb;
@@ -294,7 +296,9 @@ describe("Reviews page — list", () => {
   });
 
   it("re-reads the list and the open thread on reviews:changed", async () => {
-    const api = fakeApi({ thread: { pr: PR, link: LINKED, waitReason: null, comments: [] } });
+    const api = fakeApi({
+      thread: { pr: PR, link: LINKED, waitReason: null, comments: [], pending: [] },
+    });
     const { view } = await start(api);
     await view.open(KEY);
     await flush();
@@ -319,6 +323,7 @@ describe("Reviews page — thread", () => {
         pr: PR,
         link: LINKED,
         waitReason: null,
+        pending: [],
         comments: [
           queued("history", { id: "100", kind: "review-inline", path: "a.ts" }),
           queued("history", {
@@ -344,7 +349,9 @@ describe("Reviews page — thread", () => {
   });
 
   it("a second submit while the first is posting does nothing", async () => {
-    const api = fakeApi({ thread: { pr: PR, link: LINKED, waitReason: null, comments: [] } });
+    const api = fakeApi({
+      thread: { pr: PR, link: LINKED, waitReason: null, comments: [], pending: [] },
+    });
     let finish!: () => void;
     api.reviewsReply.mockImplementation(
       () =>
@@ -374,7 +381,9 @@ describe("Reviews page — thread", () => {
   });
 
   it("the in-flight guard survives a refresh mid-post", async () => {
-    const api = fakeApi({ thread: { pr: PR, link: LINKED, waitReason: null, comments: [] } });
+    const api = fakeApi({
+      thread: { pr: PR, link: LINKED, waitReason: null, comments: [], pending: [] },
+    });
     let finish!: () => void;
     api.reviewsReply.mockImplementation(
       () =>
@@ -403,6 +412,7 @@ describe("Reviews page — thread", () => {
         pr: PR,
         link: LINKED,
         waitReason: null,
+        pending: [],
         comments: [queued("queued", { body: evil })],
       },
     });
@@ -420,6 +430,7 @@ describe("Reviews page — thread", () => {
         pr: PR,
         link: LINKED,
         waitReason: null,
+        pending: [],
         comments: [queued("queued", { kind: "review-inline", path: "src/app.ts", line: 3 })],
       },
     });
@@ -438,6 +449,7 @@ describe("Reviews page — thread", () => {
         pr: PR,
         link: LINKED,
         waitReason: null,
+        pending: [],
         comments: [
           queued("delivered", { id: "a" }),
           queued("own", { id: "b", author: "mmAbdelhay" }),
@@ -465,6 +477,7 @@ describe("Reviews page — thread", () => {
           pr: PR,
           link: LINKED,
           waitReason: reason as ReviewThread["waitReason"],
+          pending: [],
           comments: [queued("queued")],
         },
       });
@@ -486,7 +499,13 @@ describe("Reviews page — thread", () => {
 
   it("shows why Deliver now did not send", async () => {
     const api = fakeApi({
-      thread: { pr: PR, link: LINKED, waitReason: null, comments: [queued("queued")] },
+      thread: {
+        pr: PR,
+        link: LINKED,
+        waitReason: null,
+        comments: [queued("queued")],
+        pending: [],
+      },
     });
     api.reviewsDeliverNow.mockResolvedValue({ sent: false, wait: "approval-prompt" });
     const { view } = await start(api);
@@ -511,6 +530,7 @@ describe("Reviews page — thread", () => {
         pr: PR,
         link: LINKED,
         waitReason: null,
+        pending: [],
         comments: [queued("history", { id: "h1" })],
       },
     });
@@ -534,6 +554,7 @@ describe("Reviews page — thread", () => {
         pr: PR,
         link: LINKED,
         waitReason: null,
+        pending: [],
         comments: [queued("history", { id: "m1", body: `Done. ${REVIEW_MARKER}` })],
       },
     });
@@ -558,6 +579,7 @@ describe("Reviews page — thread", () => {
         pr: PR,
         link: { kind: "ambiguous", paneKeys: ["tab-1", "tab-2"] },
         waitReason: "ambiguous",
+        pending: [],
         comments: [queued("queued")],
       },
     });
@@ -582,7 +604,7 @@ describe("Reviews page — thread", () => {
 
   it("Change link lists the open panes and Unlink clears the link", async () => {
     const api = fakeApi({
-      thread: { pr: PR, link: LINKED, waitReason: null, comments: [] },
+      thread: { pr: PR, link: LINKED, waitReason: null, comments: [], pending: [] },
     });
     const { view } = await start(api);
     await view.open(KEY);
@@ -609,7 +631,9 @@ describe("Reviews page — thread", () => {
   });
 
   it("Open tab focuses the linked pane", async () => {
-    const api = fakeApi({ thread: { pr: PR, link: LINKED, waitReason: null, comments: [] } });
+    const api = fakeApi({
+      thread: { pr: PR, link: LINKED, waitReason: null, comments: [], pending: [] },
+    });
     const { view, openPane } = await start(api);
     await view.open(KEY);
     await flush();
@@ -622,7 +646,9 @@ describe("Reviews page — thread", () => {
   });
 
   it("posts the composer's reply on GitHub", async () => {
-    const api = fakeApi({ thread: { pr: PR, link: LINKED, waitReason: null, comments: [] } });
+    const api = fakeApi({
+      thread: { pr: PR, link: LINKED, waitReason: null, comments: [], pending: [] },
+    });
     const { view } = await start(api);
     await view.open(KEY);
     await flush();
@@ -642,7 +668,9 @@ describe("Reviews page — thread", () => {
   });
 
   it("is a multi-line field: Enter is a newline, Cmd/Ctrl+Enter sends", async () => {
-    const api = fakeApi({ thread: { pr: PR, link: LINKED, waitReason: null, comments: [] } });
+    const api = fakeApi({
+      thread: { pr: PR, link: LINKED, waitReason: null, comments: [], pending: [] },
+    });
     const { view } = await start(api);
     await view.open(KEY);
     await flush();
@@ -670,6 +698,7 @@ describe("Reviews page — thread", () => {
       link: LINKED,
       waitReason: null,
       comments: [],
+      pending: [],
     }));
     const { view } = await start(api);
     await view.open(KEY);
@@ -691,7 +720,9 @@ describe("Reviews page — thread", () => {
   });
 
   it("refuses a reply longer than GitHub allows, before any IPC", async () => {
-    const api = fakeApi({ thread: { pr: PR, link: LINKED, waitReason: null, comments: [] } });
+    const api = fakeApi({
+      thread: { pr: PR, link: LINKED, waitReason: null, comments: [], pending: [] },
+    });
     const { view } = await start(api);
     await view.open(KEY);
     await flush();
@@ -713,7 +744,9 @@ describe("Reviews page — thread", () => {
   });
 
   it("Post session summary and Open on GitHub call their channels", async () => {
-    const api = fakeApi({ thread: { pr: PR, link: LINKED, waitReason: null, comments: [] } });
+    const api = fakeApi({
+      thread: { pr: PR, link: LINKED, waitReason: null, comments: [], pending: [] },
+    });
     const { view } = await start(api);
     await view.open(KEY);
     await flush();
@@ -728,8 +761,15 @@ describe("Reviews page — thread", () => {
     expect(text("reviews-notice")).toBe(MESSAGES.reviewsSent("en"));
   });
   it("says a session summary that cannot go out now is queued, not lost", async () => {
-    const api = fakeApi({ thread: { pr: PR, link: LINKED, waitReason: null, comments: [] } });
-    api.reviewsPostSummary.mockResolvedValue({ sent: false, wait: "busy" });
+    const api = fakeApi({
+      thread: { pr: PR, link: LINKED, waitReason: null, comments: [], pending: [] },
+    });
+    api.reviewsPostSummary.mockResolvedValue({
+      sent: false,
+      wait: "busy",
+      pendingId: "summary:mm/jarvis#18",
+      duplicate: false,
+    });
     const { view } = await start(api);
     await view.open(KEY);
     await flush();
@@ -745,6 +785,88 @@ describe("Reviews page — thread", () => {
     expect(MESSAGES.reviewsInstructionQueued("ar")).not.toBe(
       MESSAGES.reviewsInstructionQueued("en"),
     );
+  });
+});
+
+describe("Reviews page — pending instructions", () => {
+  const hhmmLocal = (ms: number): string => {
+    const d = new Date(ms);
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  };
+
+  it("a pending instruction is listed with Cancel", async () => {
+    const at = Date.UTC(2026, 11, 23, 14, 5);
+    const api = fakeApi({
+      thread: {
+        pr: PR,
+        link: LINKED,
+        waitReason: null,
+        comments: [],
+        pending: [
+          { id: "summary:mm/jarvis#18", kind: "summary", at },
+          { id: "review:mm/jarvis#18", kind: "review", at, paneKey: "tab-1" },
+        ],
+      },
+    });
+    const { view } = await start(api);
+    await view.open(KEY);
+    expect(text("reviews-thread")).toContain(MESSAGES.reviewsPendingSummary(hhmmLocal(at), "en"));
+    expect(text("reviews-thread")).toContain(MESSAGES.reviewsPendingReview(hhmmLocal(at), "en"));
+    const cancels = [
+      ...document.querySelectorAll<HTMLButtonElement>("#reviews-thread button"),
+    ].filter((b) => b.textContent === MESSAGES.reviewsCancelPending("en"));
+    expect(cancels).toHaveLength(2);
+    cancels[0]?.click();
+    await flush();
+    expect(api.reviewsCancelInstruction).toHaveBeenCalledWith(KEY, "summary:mm/jarvis#18");
+  });
+
+  it("says a repeated request is already waiting, and has Arabic for every new string", async () => {
+    const api = fakeApi({
+      thread: { pr: PR, link: LINKED, waitReason: null, comments: [], pending: [] },
+    });
+    api.reviewsPostSummary.mockResolvedValue({
+      sent: false,
+      wait: "busy",
+      pendingId: "summary:mm/jarvis#18",
+      duplicate: true,
+    });
+    const { view } = await start(api);
+    await view.open(KEY);
+    [...document.querySelectorAll<HTMLButtonElement>("#reviews-thread button")]
+      .find((b) => b.textContent === MESSAGES.reviewsPostSummary("en"))
+      ?.click();
+    await flush();
+    expect(text("reviews-notice")).toBe(MESSAGES.reviewsAlreadyWaiting("en"));
+    for (const m of [
+      (l: "en" | "ar") => MESSAGES.reviewsPendingReview("14:05", l),
+      (l: "en" | "ar") => MESSAGES.reviewsPendingSummary("14:05", l),
+      (l: "en" | "ar") => MESSAGES.reviewsCancelPending(l),
+      (l: "en" | "ar") => MESSAGES.reviewsAlreadyWaiting(l),
+    ]) {
+      expect(m("ar")).not.toBe(m("en"));
+      expect(m("ar")).toMatch(/[\u0600-\u06FF]/);
+    }
+  });
+
+  it("a failed cancel says so", async () => {
+    const api = fakeApi({
+      thread: {
+        pr: PR,
+        link: LINKED,
+        waitReason: null,
+        comments: [],
+        pending: [{ id: "summary:mm/jarvis#18", kind: "summary", at: 1 }],
+      },
+    });
+    api.reviewsCancelInstruction.mockRejectedValue(new Error("x"));
+    const { view } = await start(api);
+    await view.open(KEY);
+    [...document.querySelectorAll<HTMLButtonElement>("#reviews-thread button")]
+      .find((b) => b.textContent === MESSAGES.reviewsCancelPending("en"))
+      ?.click();
+    await flush();
+    expect(text("reviews-notice")).toBe(MESSAGES.reviewsActionFailed("en"));
   });
 });
 
@@ -788,6 +910,7 @@ describe("Reviews page — pushes and a thread that keeps its state", () => {
           pr: PR,
           link: LINKED,
           waitReason: null,
+          pending: [],
           comments: Array.from({ length: 30 }, (_, i) => queued("history", { id: String(i) })),
         },
       });
@@ -859,7 +982,7 @@ describe("Reviews page — pushes and a thread that keeps its state", () => {
     vi.useFakeTimers();
     try {
       const api = fakeApi({
-        thread: { pr: PR, link: { kind: "none" }, waitReason: null, comments: [] },
+        thread: { pr: PR, link: { kind: "none" }, waitReason: null, comments: [], pending: [] },
       });
       const { view } = await start(api);
       await view.open(KEY);
@@ -898,7 +1021,7 @@ describe("Reviews page — pushes and a thread that keeps its state", () => {
       api.changed("mm/jarvis#19"); // another PR: reloads the list, not this thread
       await vi.advanceTimersByTimeAsync(REVIEWS_VIEW_DEBOUNCE_MS);
       await flush();
-      releaseThread({ pr: PR, link: LINKED, waitReason: null, comments: [] });
+      releaseThread({ pr: PR, link: LINKED, waitReason: null, comments: [], pending: [] });
       await opening;
       await flush();
       expect(document.getElementById("reviews-thread")?.textContent).toContain(PR.title);
@@ -908,7 +1031,9 @@ describe("Reviews page — pushes and a thread that keeps its state", () => {
   });
 
   it("opening a PR during an in-flight refresh does not drop the list, status or badge", async () => {
-    const api = fakeApi({ thread: { pr: PR, link: LINKED, waitReason: null, comments: [] } });
+    const api = fakeApi({
+      thread: { pr: PR, link: LINKED, waitReason: null, comments: [], pending: [] },
+    });
     const { view } = await start(api);
     let release!: (v: ReviewListItem[]) => void;
     api.reviewsList.mockImplementationOnce(
@@ -928,7 +1053,13 @@ describe("Reviews page — pushes and a thread that keeps its state", () => {
 });
 
 describe("Reviews page — failures and stale data (Task 6)", () => {
-  const THREAD: ReviewThread = { pr: PR, link: LINKED, waitReason: null, comments: [] };
+  const THREAD: ReviewThread = {
+    pr: PR,
+    link: LINKED,
+    waitReason: null,
+    comments: [],
+    pending: [],
+  };
 
   it("a dead poller reads stale, not fresh", async () => {
     const now = Date.UTC(2026, 11, 23, 10, 0);

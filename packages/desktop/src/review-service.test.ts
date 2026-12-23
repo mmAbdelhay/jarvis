@@ -7,6 +7,7 @@ import {
   type PullRequest,
   type QueuedComment,
   type ReviewComment,
+  type ReviewInstruction,
   type ReviewsConfig,
   type ReviewsGh,
   type ReviewsStore,
@@ -95,9 +96,17 @@ function memoryStore(): ReviewsStore & {
   const manual = new Map<PrKey, string | null>();
   const paused = new Set<string>();
   const notified = new Set<string>();
+  const stored = new Map<string, ReviewInstruction>();
   return {
     entries,
     notified,
+    instructions: async () => [...stored.values()],
+    async putInstruction(i) {
+      stored.set(i.id, i);
+    },
+    async dropInstruction(id) {
+      return stored.delete(id);
+    },
     cursor: async () => undefined,
     setCursor: async () => {},
     isFirstRun: async () => false,
@@ -601,7 +610,11 @@ describe("review service actions", () => {
     h.logs.set(PANE, BUSY_TAIL);
     h.emit({ kind: "prs", prs: [PR] });
     await h.advance(3_000);
-    expect(await h.service.postSummary(PR_KEY)).toEqual({ sent: false, wait: "busy" });
+    expect(await h.service.postSummary(PR_KEY)).toMatchObject({
+      sent: false,
+      wait: "busy",
+      duplicate: false,
+    });
     expect(h.writes).toHaveLength(0);
     h.logs.set(PANE, IDLE_TAIL);
     await h.advance(6_000);
@@ -670,7 +683,7 @@ describe("review service fix round 1", () => {
     const h = harness();
     h.logs.set(PANE, BUSY_TAIL);
     await withQueued(h);
-    expect(await h.service.sendReview(PR_KEY, PANE)).toEqual({ sent: false, wait: "busy" });
+    expect(await h.service.sendReview(PR_KEY, PANE)).toMatchObject({ sent: false, wait: "busy" });
     h.logs.set(PANE, IDLE_TAIL);
     await h.advance(5_000);
     expect(h.writes).toHaveLength(1);
@@ -812,7 +825,10 @@ describe("review service final-review fixes", () => {
     h.config.enabled = false;
     await withQueued(h);
     await h.advance(10_000);
-    expect(await h.service.sendReview(PR_KEY, PANE)).toEqual({ sent: false, wait: "paused" });
+    expect(await h.service.sendReview(PR_KEY, PANE)).toMatchObject({
+      sent: false,
+      wait: "paused",
+    });
     expect(await h.service.deliverNow(PR_KEY)).toEqual({ sent: false, wait: "paused" });
     await h.advance(10_000);
     expect(h.writes).toHaveLength(0);
@@ -1029,5 +1045,112 @@ describe("status freshness (Task 6)", () => {
     const at = h.now;
     h.advance(89_000);
     expect(await h.service.status()).toMatchObject({ lastOkAt: at, intervalSeconds: 60 });
+  });
+});
+
+describe("review service pending instructions", () => {
+  /** A new service over the same store: what an app restart does. */
+  const restart = (h: Harness) => harness({ store: h.store, start: h.now });
+
+  it("Ask agent to review and Post summary both wait, survive a restart, and can be cancelled", async () => {
+    const h = harness();
+    h.setAgents([]); // tab-1 is live but runs no agent: both wait
+    h.emit({ kind: "prs", prs: [PR] });
+    await h.service.sendReview(PR_KEY, PANE);
+    await h.service.postSummary(PR_KEY);
+    expect((await h.service.thread(PR_KEY))?.pending.map((p) => p.kind)).toEqual([
+      "review",
+      "summary",
+    ]);
+    expect((await h.service.list())[0]?.pending).toBe(2);
+    expect(await h.service.sendReview(PR_KEY, PANE)).toMatchObject({
+      sent: false,
+      duplicate: true,
+      pendingId: "review:acme/app#18",
+    });
+    expect(h.writes).toHaveLength(0);
+
+    const h2 = restart(h);
+    h2.setAgents([]);
+    h2.emit({ kind: "prs", prs: [PR] });
+    expect((await h2.service.thread(PR_KEY))?.pending).toHaveLength(2);
+    expect(await h2.service.cancelInstruction(PR_KEY, "review:acme/app#18")).toBe(true);
+    expect(await h2.service.cancelInstruction(PR_KEY, "review:acme/app#18")).toBe(false);
+    expect((await h2.service.thread(PR_KEY))?.pending.map((p) => p.kind)).toEqual(["summary"]);
+    expect(await h2.store.instructions()).toHaveLength(1);
+  });
+
+  it("pushes a change for the PR when an instruction is added, cancelled and delivered", async () => {
+    const h = harness();
+    h.setAgents([]);
+    h.emit({ kind: "prs", prs: [PR] });
+    await h.service.whenIdle();
+    const pushed: (PrKey | null)[] = [];
+    h.service.onChanged((k) => pushed.push(k));
+    await h.service.postSummary(PR_KEY);
+    expect(pushed).toContain(PR_KEY);
+    pushed.length = 0;
+    await h.service.cancelInstruction(PR_KEY, "summary:acme/app#18");
+    expect(pushed).toContain(PR_KEY);
+    await h.service.sendReview(PR_KEY, PANE);
+    pushed.length = 0;
+    h.setAgents([agentIn(PANE)]);
+    await h.advance(6_000);
+    expect(h.writes).toHaveLength(1);
+    expect(pushed).toContain(PR_KEY);
+    expect((await h.service.thread(PR_KEY))?.pending).toEqual([]);
+    expect(await h.store.instructions()).toEqual([]);
+  });
+
+  it("drops an instruction after 24 hours", async () => {
+    const h = harness();
+    h.setAgents([]);
+    h.emit({ kind: "prs", prs: [PR] });
+    await h.service.postSummary(PR_KEY);
+    await h.advance(86_400_000 - 10_000);
+    expect(await h.store.instructions()).toHaveLength(1);
+    await h.advance(20_000);
+    expect(await h.store.instructions()).toEqual([]);
+    expect((await h.service.thread(PR_KEY))?.pending).toEqual([]);
+  });
+
+  it("a PR gone from a clean listing drops its instructions; an errored repo keeps them", async () => {
+    const h = harness();
+    h.setAgents([]);
+    h.emit({ kind: "prs", prs: [PR] });
+    await h.service.postSummary(PR_KEY);
+    h.emit({ kind: "repo-error", repo: "Acme/App", message: "x" });
+    h.emit({ kind: "prs", prs: [] });
+    await h.service.whenIdle();
+    expect(await h.store.instructions()).toHaveLength(1);
+    h.emit({ kind: "prs", prs: [] });
+    await h.service.whenIdle();
+    expect(await h.store.instructions()).toEqual([]);
+  });
+
+  it("keeps instructions loaded from the store when the first listing errored", async () => {
+    const h = harness();
+    h.setAgents([]);
+    h.emit({ kind: "prs", prs: [PR] });
+    await h.service.postSummary(PR_KEY);
+    const h2 = restart(h);
+    h2.emit({ kind: "repo-error", repo: "acme/app", message: "x" });
+    h2.emit({ kind: "prs", prs: [] });
+    await h2.service.whenIdle();
+    expect(await h2.store.instructions()).toHaveLength(1);
+  });
+
+  it("keeps an instruction while Listen is off and does not paste it", async () => {
+    const h = harness();
+    h.config.enabled = false;
+    h.emit({ kind: "prs", prs: [PR] });
+    expect(await h.service.postSummary(PR_KEY)).toMatchObject({
+      sent: false,
+      wait: "paused",
+      duplicate: false,
+    });
+    expect(await h.service.postSummary(PR_KEY)).toMatchObject({ duplicate: true });
+    expect(await h.store.instructions()).toHaveLength(1);
+    expect(h.writes).toHaveLength(0);
   });
 });

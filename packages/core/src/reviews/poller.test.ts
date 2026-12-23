@@ -68,6 +68,9 @@ function setup(repos = ["acme/repo", "ACME/REPO"]) {
     setPaused: async () => {},
     forgetPanes: async () => {},
     requeue: async () => false,
+    instructions: async () => [],
+    putInstruction: async () => {},
+    dropInstruction: async () => false,
   };
   const gh: ReviewsGh = {
     status: vi.fn(async () => ({ kind: "ok" as const, login: "me" })),

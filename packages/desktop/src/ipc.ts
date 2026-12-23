@@ -205,6 +205,7 @@ import type { OpenResult } from "./popout.js";
 import type { PopoutTerminalState } from "./popout-state.js";
 import type {
   DeliveryOutcome,
+  InstructionOutcome,
   ReviewListItem,
   ReviewStatus,
   ReviewThread,
@@ -1810,12 +1811,15 @@ export type RendererApi = {
    *  past the agent-idle gate; `wait` says why nothing was sent. */
   reviewsDeliverNow(prKey: string): Promise<DeliveryOutcome>;
   /** Asks the agent in `paneKey` to review the PR. */
-  reviewsSendReview(prKey: string, paneKey: string): Promise<DeliveryOutcome>;
+  reviewsSendReview(prKey: string, paneKey: string): Promise<InstructionOutcome>;
   /** Asks the linked agent to post a summary of its session on the PR. */
-  reviewsPostSummary(prKey: string): Promise<DeliveryOutcome>;
+  reviewsPostSummary(prKey: string): Promise<InstructionOutcome>;
   reviewsPollNow(): Promise<void>;
   /** Turns a first-run `history` comment back into a queued one. */
   reviewsRequeue(prKey: string, commentId: string): Promise<boolean>;
+  /** Drops a waiting "Ask agent to review" / "Post summary"; false when it is
+   *  not waiting any more. */
+  reviewsCancelInstruction(prKey: string, id: string): Promise<boolean>;
   /** Desktop-only: the PR in the laptop's own browser. */
   reviewsOpenOnGithub(prKey: string): Promise<void>;
   /** A PR's review state changed (`null`: possibly any PR's). Re-read with

@@ -577,6 +577,7 @@ export const CHANNEL_POLICY = {
   "reviews:postSummary": "remote",
   "reviews:pollNow": "remote",
   "reviews:requeue": "remote",
+  "reviews:cancelInstruction": "remote",
   // Desktop-only: opens the laptop's own browser, plans:openLink's reason.
   "reviews:openOnGithub": "desktop-only",
   // Tracker (D10): desktop only. Every channel, reads included, is refused on the bridge: the
@@ -963,6 +964,7 @@ export const REMOTE_EFFECT = {
   "reviews:postSummary": "mutate",
   "reviews:pollNow": "mutate",
   "reviews:requeue": "mutate",
+  "reviews:cancelInstruction": "mutate",
   // Todos: the reads and the remote-legal writes (which persist to todos.db).
   "todos:snapshot": "read",
   "todos:detail": "read",

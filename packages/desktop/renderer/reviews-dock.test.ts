@@ -33,6 +33,7 @@ function item(overrides: Partial<ReviewListItem> = {}): ReviewListItem {
     delivered: 1,
     waitReason: "approval-prompt",
     lastActivity: 1,
+    pending: 0,
     ...overrides,
   };
 }
@@ -41,6 +42,7 @@ const thread: ReviewThread = {
   pr,
   link: { kind: "linked", paneKey: "tab-1", how: "auto" },
   waitReason: "approval-prompt",
+  pending: [],
   comments: [
     {
       prKey: "me/jarvis#18",

@@ -2,7 +2,13 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { reviewCommentKey } from "@jarvis/core";
-import type { PrKey, QueuedComment, ReviewComment, ReviewsStore } from "@jarvis/core";
+import type {
+  PrKey,
+  QueuedComment,
+  ReviewComment,
+  ReviewInstruction,
+  ReviewsStore,
+} from "@jarvis/core";
 
 /** The port plus `requeue`, which the controller adds to `ReviewsStore`. */
 export type ReviewStore = ReviewsStore & {
@@ -21,6 +27,8 @@ type FileShape = {
   manualLinks: Record<PrKey, string | null>;
   paused: string[];
   notified: string[];
+  /** Absent in files written before instructions were kept: read as none. */
+  instructions?: ReviewInstruction[];
 };
 
 function emptyFile(): FileShape {
@@ -93,7 +101,20 @@ function isFileShape(value: unknown): value is FileShape {
     isRecord(value.manualLinks) &&
     Object.values(value.manualLinks).every((link) => link === null || typeof link === "string") &&
     isStringArray(value.paused) &&
-    isStringArray(value.notified)
+    isStringArray(value.notified) &&
+    (value.instructions === undefined ||
+      (Array.isArray(value.instructions) && value.instructions.every(isInstruction)))
+  );
+}
+
+function isInstruction(value: unknown): value is ReviewInstruction {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.prKey === "string" &&
+    (value.kind === "review" || value.kind === "summary") &&
+    typeof value.at === "number" &&
+    (value.paneKey === undefined || typeof value.paneKey === "string")
   );
 }
 
@@ -325,6 +346,32 @@ export function createReviewStore(filePath: string, now: () => number = Date.now
       return modify((data) => {
         if (data.notified.includes(key)) return false;
         data.notified.push(key);
+      });
+    },
+
+    instructions() {
+      return read((data) =>
+        [...(data.instructions ?? [])].sort((a, b) => a.at - b.at).map((i) => ({ ...i })),
+      );
+    },
+
+    putInstruction(instruction) {
+      return modify((data) => {
+        data.instructions = [
+          ...(data.instructions ?? []).filter((i) => i.id !== instruction.id),
+          { ...instruction },
+        ];
+      });
+    },
+
+    dropInstruction(id) {
+      return enqueue(async () => {
+        const data = await readAll();
+        const rest = (data.instructions ?? []).filter((i) => i.id !== id);
+        if (rest.length === (data.instructions ?? []).length) return false;
+        data.instructions = rest;
+        await writeAll(data);
+        return true;
       });
     },
   };

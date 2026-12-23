@@ -2417,6 +2417,19 @@ export const STRINGS = {
   },
   "reviews.repoError": { en: "{repo}: {message}", ar: "{repo} — {message}" },
   "reviews.error.replyFailed": { en: "Couldn't post the reply.", ar: "تعذّر نشر الرد." },
+  "reviews.pending.review": {
+    en: "Waiting to paste: Ask agent to review · {time}",
+    ar: "في انتظار اللصق: اطلب المراجعة من الجلسة · {time}",
+  },
+  "reviews.pending.summary": {
+    en: "Waiting to paste: Post session summary · {time}",
+    ar: "في انتظار اللصق: انشر ملخص الجلسة · {time}",
+  },
+  "reviews.pending.cancel": { en: "Cancel", ar: "إلغاء الطلب" },
+  "reviews.error.cancelFailed": {
+    en: "Couldn't cancel the request.",
+    ar: "تعذّر إلغاء الطلب.",
+  },
   "reviews.error.deliverFailed": {
     en: "Couldn't deliver the comments.",
     ar: "تعذّر تسليم التعليقات.",

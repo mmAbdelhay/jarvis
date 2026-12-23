@@ -27,6 +27,7 @@ export type ReviewsApi = Pick<
   | "reviewsPostSummary"
   | "reviewsPollNow"
   | "reviewsRequeue"
+  | "reviewsCancelInstruction"
   | "reviewsOpenOnGithub"
   | "onReviewsChanged"
 >;
@@ -582,17 +583,31 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   /** Runs a delivery action and says whether it went out, or why not. An
    *  instruction (`queues`) that cannot go out now stays queued and pastes later. */
   async function deliver(
-    run: () => Promise<{ sent: true } | { sent: false; wait: DeliveryWait }>,
+    run: () => Promise<
+      { sent: true } | { sent: false; wait: DeliveryWait; pendingId?: string; duplicate?: boolean }
+    >,
     queues = false,
   ) {
     try {
       const outcome = await run();
       if (outcome.sent) showNotice(MESSAGES.reviewsSent(L), false);
-      else if (queues) showNotice(MESSAGES.reviewsInstructionQueued(L), false);
+      else if (queues && outcome.duplicate === true) {
+        showNotice(MESSAGES.reviewsAlreadyWaiting(L), false);
+      } else if (queues) showNotice(MESSAGES.reviewsInstructionQueued(L), false);
       else showNotice(MESSAGES.reviewsNotSent(MESSAGES.reviewsWait(outcome.wait, L), L), true);
     } catch {
       showNotice(MESSAGES.reviewsActionFailed(L), true);
     }
+  }
+
+  async function cancelPending(prKey: string, id: string): Promise<void> {
+    try {
+      await api.reviewsCancelInstruction(prKey, id);
+    } catch {
+      showNotice(MESSAGES.reviewsActionFailed(L), true);
+      return;
+    }
+    await refresh(prKey);
   }
 
   async function link(prKey: string, paneKey: string | null): Promise<void> {
@@ -664,6 +679,22 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
         el("span", undefined, MESSAGES.reviewsWait(current.waitReason, L)),
       );
       bar.append(wait);
+    }
+    for (const waiting of current.pending) {
+      const row = el("div", "reviews-pending");
+      row.append(
+        el(
+          "span",
+          "reviews-muted",
+          waiting.kind === "review"
+            ? MESSAGES.reviewsPendingReview(hhmm(waiting.at), L)
+            : MESSAGES.reviewsPendingSummary(hhmm(waiting.at), L),
+        ),
+        button(MESSAGES.reviewsCancelPending(L), "reviews-link", () => {
+          void cancelPending(prKey, waiting.id);
+        }),
+      );
+      bar.append(row);
     }
     bar.append(el("span", "reviews-spacer"));
     if (linkResult.kind === "linked") {

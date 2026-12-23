@@ -316,4 +316,49 @@ describe("createReviewStore", () => {
 
     expect(await readdir(dirname(file))).toEqual([basename(file)]);
   });
+
+  it("instructions persist, dedupe by id and load from a file without the field", async () => {
+    const file = await tempFile();
+    // Today's file shape: no `instructions` key.
+    await writeFile(
+      file,
+      JSON.stringify({
+        v: 1,
+        cursors: {},
+        seeded: {},
+        comments: {},
+        manualLinks: {},
+        paused: [],
+        notified: [],
+      }),
+    );
+    const store = createReviewStore(file);
+    expect(await store.instructions()).toEqual([]);
+    const i = { id: "review:mm/jarvis#18", prKey: "mm/jarvis#18", kind: "review" as const, at: 1 };
+    await store.putInstruction(i);
+    await store.putInstruction({ ...i, at: 2 });
+    expect(await createReviewStore(file).instructions()).toEqual([{ ...i, at: 2 }]);
+    expect(await store.dropInstruction("summary:mm/jarvis#18")).toBe(false);
+    expect(await store.dropInstruction(i.id)).toBe(true);
+    expect(await createReviewStore(file).instructions()).toEqual([]);
+  });
+
+  it("treats a malformed instruction as a corrupt file", async () => {
+    const file = await tempFile();
+    await writeFile(
+      file,
+      JSON.stringify({
+        v: 1,
+        cursors: {},
+        seeded: {},
+        comments: {},
+        manualLinks: {},
+        paused: [],
+        notified: [],
+        instructions: [{ id: 3 }],
+      }),
+    );
+    expect(await createReviewStore(file).instructions()).toEqual([]);
+    expect((await readdir(dirname(file))).some((f) => f.includes(".bad-"))).toBe(true);
+  });
 });
