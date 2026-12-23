@@ -65,7 +65,9 @@ export type NotificationsModule = {
 };
 
 export type DeviceModule = { isDevice: boolean };
-export type ConstantsModule = { expoConfig?: { extra?: { eas?: { projectId?: string } } } };
+export type ConstantsModule = {
+  expoConfig?: { extra?: { eas?: { projectId?: string }; push?: { bakedFirebase?: boolean } } };
+};
 export type PlatformModule = { OS: string };
 
 export type NativeModules = {
@@ -131,6 +133,10 @@ export function buildNotificationsAdapter(getModules: () => NativeModules): Noti
 
     projectId(): string | undefined {
       return getProjectId(getModules());
+    },
+
+    bakedFirebase(): boolean {
+      return getModules().Constants.expoConfig?.extra?.push?.bakedFirebase === true;
     },
 
     async ensureAndroidChannel(name: string): Promise<void> {

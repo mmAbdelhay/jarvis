@@ -25,6 +25,10 @@ export type NotificationsAdapter = {
   requestPermission(): Promise<PushPermission>;
   isDevice(): boolean;
   projectId(): string | undefined;
+  /** True only when this build was made with google-services.json: Expo's push token needs it.
+   *  Without it the phone-push native module may still start Firebase at runtime, which would
+   *  make an Expo token fetch succeed and register over the laptop's FCM registration. */
+  bakedFirebase(): boolean;
   ensureAndroidChannel(name: string): Promise<void>;
   getExpoPushToken(projectId: string): Promise<string>;
   onTokenChanged(cb: () => void): () => void;

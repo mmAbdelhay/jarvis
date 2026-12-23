@@ -79,3 +79,13 @@ export function planNavigation(data: unknown, sessionIds: ReadonlySet<string>): 
       return { route: undefined, reason: "dashboard" };
   }
 }
+
+/** A tap that launched the app from a native push notification (the extras are flat strings the
+ *  native service copied off the sealed payload). Treated as hostile like any tap: the same
+ *  validation as `planNavigation`. `undefined` when there was no tap. */
+export function planNativeTap(
+  extra: Record<string, string> | null,
+  sessionIds: ReadonlySet<string>,
+): TapPlan | undefined {
+  return extra === null ? undefined : planNavigation(extra, sessionIds);
+}

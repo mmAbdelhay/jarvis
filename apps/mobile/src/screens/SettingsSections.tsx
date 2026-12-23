@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AppSwitch } from "@/components/AppSwitch";
 import { connectedService } from "@/lib/connected-service";
 import { ChatPrefsSection } from "./ChatPrefsSection";
@@ -17,7 +17,8 @@ import {
   notificationsSwitchValue,
   showsNotificationsSetting,
 } from "@/lib/push-screen";
-import { type SettingsScope, sectionScope } from "@/lib/settings-sections";
+import { machineStore } from "@/lib/machine-store-instance";
+import { type SettingsScope, modeHelp, modeLine, sectionScope } from "@/lib/settings-sections";
 import { connectionStateKey, type SettingsStore, type SettingsView } from "@/lib/settings-store";
 import { theme } from "@/lib/theme";
 import { textDirection } from "@/lib/voice-screen";
@@ -48,6 +49,28 @@ type Props = {
 };
 
 export function SettingsSections(props: Props): React.JSX.Element {
+  // Names of the held laptops, only to say which one push comes from.
+  const [laptopNames, setLaptopNames] = useState<ReadonlyMap<string, string>>(new Map());
+  const elsewhere = props.view.notifications.firebase?.mode === "elsewhere";
+  useEffect(() => {
+    if (!elsewhere) return;
+    let cancelled = false;
+    void machineStore
+      .listReadable()
+      .then((entries) => {
+        if (cancelled) return;
+        const names = new Map<string, string>();
+        for (const e of entries) {
+          const name = e.record.laptopName;
+          if (name !== undefined && name !== "") names.set(e.id, name);
+        }
+        setLaptopNames(names);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [elsewhere]);
   // M10 Task 6, rule 3: the "error" phase's status line shows the
   // laptop's own bilingual text verbatim, in its own direction, when
   // present — same discipline as voice.tsx's server-text notice — and
@@ -169,12 +192,27 @@ export function SettingsSections(props: Props): React.JSX.Element {
               {notificationsText}
             </Text>
           )}
-          {props.view.notifications.phase === "on" &&
-            props.view.notifications.connected === true && (
-              <>
+          {props.view.notifications.phase === "on" && (
+            <>
+              <Text style={styles.cardLine}>
+                {modeLine(props.view.notifications, laptopNames, props.language)}
+              </Text>
+              {modeHelp(props.view.notifications, props.language) !== undefined && (
                 <Text style={styles.cardLine}>
-                  {t(props.language, "settings.notifications.noPush")}
+                  {modeHelp(props.view.notifications, props.language)}
                 </Text>
+              )}
+            </>
+          )}
+          {props.view.notifications.phase === "on" &&
+            (props.view.notifications.connected === true ||
+              props.view.notifications.via === "firebase") && (
+              <>
+                {props.view.notifications.connected === true && (
+                  <Text style={styles.cardLine}>
+                    {t(props.language, "settings.notifications.noPush")}
+                  </Text>
+                )}
                 {Platform.OS === "android" && (
                   <View style={styles.switchRow}>
                     <Text style={styles.switchHint}>

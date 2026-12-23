@@ -1,6 +1,6 @@
 // task-5-brief.md, "Tests: notification-tap.test.ts" and rule 8.
 import { describe, expect, test } from "vitest";
-import { NOTIFICATION_NAV_WAIT_MS, planNavigation } from "./notification-tap";
+import { NOTIFICATION_NAV_WAIT_MS, planNativeTap, planNavigation } from "./notification-tap";
 
 describe("planNavigation (rule 8)", () => {
   test("a session-* kind whose sessionId is in the given set -> /session/<id>", () => {
@@ -130,4 +130,26 @@ describe("planNavigation: review pushes without a pr", () => {
 
 test("NOTIFICATION_NAV_WAIT_MS is 15_000", () => {
   expect(NOTIFICATION_NAV_WAIT_MS).toBe(15_000);
+});
+
+describe("planNativeTap", () => {
+  test("hostile tap extras route only to allowed routes", () => {
+    expect(planNativeTap({ kind: "chat", conv: "../../x" }, new Set())).toEqual({
+      route: "/people",
+    });
+    expect(planNativeTap({ kind: "session-done", sessionId: "nope" }, new Set())).toEqual({
+      route: undefined,
+      reason: "unknown-session",
+    });
+    expect(planNativeTap({ kind: "evil" }, new Set())).toEqual({
+      route: undefined,
+      reason: "invalid",
+    });
+    expect(planNativeTap(null, new Set())).toBeUndefined();
+  });
+  test("a real chat tap opens its conversation", () => {
+    expect(planNativeTap({ kind: "chat", conv: "c1" }, new Set())).toEqual({
+      route: "/chat?conv=c1",
+    });
+  });
 });

@@ -21,7 +21,7 @@
 // keychain failure becomes a typed outcome instead of an unhandled rejection.
 
 import { PUSH_UNREGISTER_CHANNEL } from "@jarvis/wire";
-import type { ConnectedPrefs } from "./connected-prefs";
+import { type ConnectedPrefs, effectiveKeepConnected } from "./connected-prefs";
 import type { ConnectStoredOutcome } from "./connect-stored";
 import type { Clock } from "./clock";
 import type { ConnectionStore, ConnectionView } from "./connection-store";
@@ -195,13 +195,19 @@ export function createSettingsStore(deps: SettingsStoreDeps): SettingsStore {
     }
   }
 
+  // What was chosen: undefined until the person chooses. The view shows the effective value.
+  let storedKeep: boolean | undefined = deps.connectedPrefs.get().keepConnected;
+
   let view: SettingsView = {
     language: undefined,
     restartRequired: false,
     speakReplies: true,
     idleLockMinutes: DEFAULT_IDLE_LOCK_MINUTES,
     keepSignedIn: false,
-    keepConnected: deps.connectedPrefs.get().keepConnected,
+    keepConnected: effectiveKeepConnected(
+      deps.connectedPrefs.get().keepConnected,
+      deps.push.get().via === "firebase",
+    ),
     notificationPreviews: deps.connectedPrefs.get().notificationPreviews,
     notifications: deps.push.get(),
     hasOtherMachines: hasOtherMachines(),
@@ -270,7 +276,10 @@ export function createSettingsStore(deps: SettingsStoreDeps): SettingsStore {
   function armPushListener(): void {
     if (unsubscribePush !== undefined) return;
     unsubscribePush = deps.push.subscribe((notifications) => {
-      setView({ notifications });
+      setView({
+        notifications,
+        keepConnected: effectiveKeepConnected(storedKeep, notifications.via === "firebase"),
+      });
     });
   }
 
@@ -295,12 +304,13 @@ export function createSettingsStore(deps: SettingsStoreDeps): SettingsStore {
 
   async function loadLanguage(): Promise<void> {
     const prefs = await loadPrefs(deps.prefs, deps.localeTag);
+    storedKeep = prefs.keepConnected;
     setView({
       language: prefs.language,
       speakReplies: prefs.speakReplies,
       idleLockMinutes: prefs.idleLockMinutes,
       keepSignedIn: prefs.keepSignedIn,
-      keepConnected: prefs.keepConnected !== false,
+      keepConnected: effectiveKeepConnected(storedKeep, view.notifications.via === "firebase"),
       notificationPreviews: prefs.notificationPreviews !== false,
     });
   }
@@ -370,6 +380,7 @@ export function createSettingsStore(deps: SettingsStoreDeps): SettingsStore {
 
   async function setKeepConnected(on: boolean): Promise<void> {
     await deps.connectedPrefs.set({ keepConnected: on });
+    storedKeep = on;
     setView({ keepConnected: on });
   }
 

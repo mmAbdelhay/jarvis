@@ -199,6 +199,26 @@ export const PHONE2_STRINGS = {
     en: "Notifications that reach a closed app need push from Firebase, which this build does not have. Until then, Jarvis notifies you while it is connected.",
     ar: "الإشعارات التي تصل إلى تطبيق مغلق تحتاج إلى Firebase، وهذا الإصدار لا يحتويه. حتى ذلك الحين ينبّهك Jarvis أثناء اتصاله.",
   },
+  // ---- Phone push through the laptop's Firebase ----
+  "settings.mode.push": {
+    en: "Push via your laptop's Firebase",
+    ar: "إشعارات عبر Firebase الخاص بالكمبيوتر",
+  },
+  "settings.mode.pushHelp": {
+    en: "Works when the app is closed. A force-stopped app gets nothing until you open it.",
+    ar: "تعمل والتطبيق مغلق. التطبيق الذي أُوقف بالقوة لا يتلقى شيئًا حتى تفتحه.",
+  },
+  "settings.mode.elsewhere": {
+    en: "Connected mode · push comes from {name}",
+    ar: "وضع الاتصال · الإشعارات تأتي من {name}",
+  },
+  "settings.mode.connected": { en: "Connected mode", ar: "وضع الاتصال" },
+  "settings.mode.otherLaptop": { en: "another laptop", ar: "كمبيوتر آخر" },
+  "notify.pushFallbackTitle": { en: "Jarvis", ar: "جارفيس" },
+  "notify.pushFallbackBody": {
+    en: "Open Jarvis to see what's new",
+    ar: "افتح Jarvis لتعرف الجديد",
+  },
   "settings.keepConnected": {
     en: 'Stay connected in the background (shows a quiet "Jarvis is connected" notification)',
     ar: "البقاء متصلًا في الخلفية (يعرض إشعارًا هادئًا «Jarvis متصل»)",

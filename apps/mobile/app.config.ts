@@ -228,6 +228,8 @@ const config: ExpoConfig = {
     "./plugins/android-push.cjs",
   ],
   extra: {
+    // The build has google-services.json, so Expo's push token works (push-registration.ts).
+    push: { bakedFirebase: HAS_GOOGLE_SERVICES },
     router: {
       origin: false,
     },

@@ -14,6 +14,7 @@
 // push-context-support.ts, not here — see that file's own header for why.
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type React from "react";
+import { createFirebasePush } from "./firebase-push";
 import { t } from "./i18n";
 import { useLanguage } from "./language-context";
 import { machineStore } from "./machine-store-instance";
@@ -21,6 +22,7 @@ import { ConnectedModeHost } from "./connected-mode-host";
 import { createNativeNotificationsAdapter } from "./native-notifications";
 import type { NotificationsAdapter } from "./notifications";
 import { filePrefsStore } from "./prefs-file";
+import { pushNative } from "./push-native";
 import { NO_MACHINE_PUSH_FLAG, createPrefsFacade, loadPushSeed } from "./push-context-support";
 import type { PushPrefs, PushRegistration } from "./push-registration";
 import { createPushRegistration } from "./push-registration";
@@ -77,13 +79,38 @@ export function PushProvider(props: { children: React.ReactNode }): React.JSX.El
   // top of the *next* render, not synchronously inside the effect's own
   // cleanup — a one-tick gap that instance already accepts.
   const disposedRef = useRef(true);
+  const firebaseRef = useRef<ReturnType<typeof createFirebasePush> | undefined>(undefined);
+  const languageRef = useRef(language);
+  languageRef.current = language;
+  // The native service posts this generic note when a push cannot be opened.
+  useEffect(() => {
+    pushNative.setFallback(
+      t(language, "notify.pushFallbackTitle"),
+      t(language, "notify.pushFallbackBody"),
+    );
+  }, [language]);
   const registrationRef = useRef<PushRegistration | undefined>(undefined);
   if (prefsSeed !== undefined && (registrationRef.current === undefined || disposedRef.current)) {
     const localeTag = Intl.DateTimeFormat().resolvedOptions().locale;
+    const prefs = createPrefsFacade(filePrefsStore, localeTag, prefsSeed, pushFlag);
+    // Phone push through the laptop's own Firebase; never reached without a paired machine.
+    const firebase =
+      machineId === null
+        ? undefined
+        : createFirebasePush({
+            client,
+            native: pushNative,
+            machineId,
+            language: () => languageRef.current,
+            enabled: () => prefs.get().notifications,
+            log: (line) => console.log(line),
+          });
+    firebaseRef.current = firebase;
     registrationRef.current = createPushRegistration({
       client,
       adapter,
-      prefs: createPrefsFacade(filePrefsStore, localeTag, prefsSeed, pushFlag),
+      prefs,
+      ...(firebase === undefined ? {} : { firebase }),
       language: () => language,
       channelName: () => t(language, "notifications.channelName"),
       log: (line) => console.log(line),
@@ -99,6 +126,7 @@ export function PushProvider(props: { children: React.ReactNode }): React.JSX.El
     if (registration === undefined) return;
     return () => {
       registration.dispose();
+      firebaseRef.current?.dispose();
       disposedRef.current = true;
     };
   }, [registration]);

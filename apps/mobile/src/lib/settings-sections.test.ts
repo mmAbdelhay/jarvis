@@ -4,6 +4,8 @@ import {
   SETTINGS_SCOPES,
   settingsScopes,
   settingsSections,
+  modeHelp,
+  modeLine,
   settingsWideLayout,
 } from "./settings-sections";
 
@@ -96,5 +98,36 @@ describe("settingsScopes", () => {
   it("opens on This browser", () => {
     expect(SETTINGS_SCOPES[0]).toBe("browser");
     expect(sectionScope("security")).toBe("browser");
+  });
+});
+
+describe("modeLine", () => {
+  const base = { phase: "on", laptopEnabled: undefined, registered: false } as const;
+  const names = new Map([["m0", "Work Mac"]]);
+  it("says where push comes from, in both languages", () => {
+    const push = {
+      ...base,
+      connected: false,
+      via: "firebase",
+      firebase: { mode: "push", projectId: "jarvis-5f4f5" },
+    } as const;
+    expect(modeLine(push, names, "en")).toBe("Push via your laptop's Firebase");
+    expect(modeLine(push, names, "ar")).toBe("إشعارات عبر Firebase الخاص بالكمبيوتر");
+    expect(modeHelp(push, "en")).toBe(
+      "Works when the app is closed. A force-stopped app gets nothing until you open it.",
+    );
+    expect(modeHelp(push, "ar")).toMatch(/\S/);
+  });
+  it("names the laptop that owns push, else plain connected mode", () => {
+    const elsewhere = {
+      ...base,
+      connected: true,
+      firebase: { mode: "elsewhere", owner: "m0" },
+    } as never;
+    expect(modeLine(elsewhere, names, "en")).toBe("Connected mode · push comes from Work Mac");
+    expect(modeLine(elsewhere, names, "ar")).toBe("وضع الاتصال · الإشعارات تأتي من Work Mac");
+    expect(modeLine({ ...base, connected: true }, names, "en")).toBe("Connected mode");
+    expect(modeLine({ ...base, connected: true }, names, "ar")).toBe("وضع الاتصال");
+    expect(modeHelp({ ...base, connected: true }, "en")).toBeUndefined();
   });
 });

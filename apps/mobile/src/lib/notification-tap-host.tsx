@@ -4,12 +4,16 @@
 // Every decision is `handleNotificationTap`'s (push-context-support.ts).
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useRef } from "react";
+import { AppState } from "react-native";
 import { dialogs } from "./dialog";
 import { t } from "./i18n";
 import { useLanguage } from "./language-context";
 import { useMachineSessions, useNavigatorGate } from "./machine-context";
 import { machineStore } from "./machine-store-instance";
-import { NOTIFICATION_NAV_WAIT_MS } from "./notification-tap";
+import type { MachineId } from "./machine-index";
+import { NOTIFICATION_NAV_WAIT_MS, planNativeTap } from "./notification-tap";
+import { parseSessionList } from "./sessions-store";
+import { pushNative } from "./push-native";
 import type { NotificationResponse, NotificationsAdapter } from "./notifications";
 import { gateTapRouter, handleNotificationTap, waitForOpen } from "./push-context-support";
 
@@ -54,6 +58,41 @@ export function NotificationTapHost(props: { adapter: NotificationsAdapter }): n
       unsubscribe();
     };
   }, [adapter, sessions, tapRouter, handledIds, language]);
+
+  // A tap on a push the phone's own native service posted (a closed or backgrounded app): the
+  // service keeps the tap for JS to take, so look on mount and each time the app comes forward.
+  useEffect(() => {
+    const takeNativeTap = async (): Promise<void> => {
+      const extra = pushNative.takePendingTap();
+      if (extra === null) return;
+      // Only the owner laptop's pushes exist, so the tap belongs to it.
+      const owner = pushNative.owner();
+      if (owner !== null) {
+        const outcome = await sessions.switchTo(owner as MachineId);
+        if (outcome === "superseded" || outcome === "unknown") return;
+      }
+      const client = sessions.current().client;
+      if (!(await waitForOpen(client, NOTIFICATION_NAV_WAIT_MS))) return;
+      let sessionIds = new Set<string>();
+      if (typeof extra["kind"] === "string" && extra["kind"].startsWith("session-")) {
+        const result = await client.call("sessions:list", [], { whenNotOpen: "reject" });
+        if (!result.ok) return;
+        sessionIds = new Set(parseSessionList(result.value).map((row) => row.id));
+      }
+      const plan = planNativeTap(extra, sessionIds);
+      // The machine it was planned on has gone from the screen during the call.
+      if (sessions.current().client !== client) return;
+      if (plan?.route !== undefined) tapRouter.push(plan.route);
+    };
+    const run = (): void => {
+      takeNativeTap().catch(() => console.warn("notifications: handling a push tap failed"));
+    };
+    run();
+    const sub = AppState.addEventListener("change", (s) => {
+      if (s === "active") run();
+    });
+    return () => sub.remove();
+  }, [sessions, tapRouter]);
 
   return null;
 }
