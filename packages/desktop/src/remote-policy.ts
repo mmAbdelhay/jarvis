@@ -584,6 +584,8 @@ export const CHANNEL_POLICY = {
   "reviews:checkout": "remote",
   // Desktop-only: opens the laptop's own browser, plans:openLink's reason.
   "reviews:openOnGithub": "desktop-only",
+  // Desktop-only: it posts PR comment text into a fix room as the user (R23).
+  "reviews:sendFindings": "desktop-only",
   // Tracker (D10): desktop only. Every channel, reads included, is refused on the bridge: the
   // Tracker has no phone screen, and its settings name GitHub accounts and tokens.
   "tracker:getSettings": "desktop-only",

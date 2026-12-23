@@ -15,6 +15,7 @@ import {
   type ReviewAttention,
   type ReviewGroup,
   buildCommentsMessage,
+  buildFixRoomFindings,
   instructionId,
   planDelivery,
   prKey as makePrKey,
@@ -126,6 +127,8 @@ export type ReviewListItem = {
   stale: boolean;
   /** The tracked people thread for this PR, when there is one. */
   prThread?: ReviewPrThread;
+  /** The PR's fix room, only when it has a tracked thread and a room exists for it. */
+  fixRoom?: { team: string; state: string };
 };
 
 export type ReviewPrThread = {
@@ -133,6 +136,8 @@ export type ReviewPrThread = {
   root: string;
   status: string;
   turn: "me" | "them" | "none";
+  /** Present (false) when this machine cannot host a fix room for the PR. */
+  canOpenFixRoom?: false;
 };
 
 export type ReviewThread = {
@@ -148,6 +153,8 @@ export type ReviewThread = {
   checkoutProject?: string;
   /** The tracked people thread for this PR, when there is one. */
   prThread?: ReviewPrThread;
+  /** The PR's fix room, only when it has a tracked thread and a room exists for it. */
+  fixRoom?: { team: string; state: string };
 };
 
 export type ReviewActionOutcome = { ok: true } | { ok: false; error: string };
@@ -214,7 +221,10 @@ export type ReviewServiceDeps = {
     status?: string;
     turn?: "me" | "them" | "none";
     fixRoom?: { team: string; state: string };
+    canOpenFixRoom?: false;
   }[];
+  /** Posts text to a PR fix room as the user (the fix-room API's post, bound late). */
+  postToFixRoom?(team: string, text: string): Promise<void>;
 };
 
 export type ReviewService = {
@@ -241,6 +251,12 @@ export type ReviewService = {
     body: string,
   ): Promise<ReviewActionOutcome>;
   resolveThread(prKey: PrKey, threadId: string, resolved: boolean): Promise<ReviewActionOutcome>;
+  /** Posts the chosen queued/history comments of a PR to its fix room, framed as untrusted. */
+  sendFindings(
+    prKey: PrKey,
+    team: string,
+    commentIds: readonly string[],
+  ): Promise<ReviewActionOutcome>;
   /** Opens a Terminal tab on the PR's project, types `gh pr checkout N` and links the pane. */
   checkout(
     prKey: PrKey,
@@ -982,7 +998,22 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
     if (hit === undefined) return undefined;
     const status = hit.status ?? "none";
     const done = status === "merged" || status === "closed";
-    return { conv: hit.conv, root: hit.root, status, turn: done ? "none" : (hit.turn ?? "none") };
+    return {
+      conv: hit.conv,
+      root: hit.root,
+      status,
+      turn: done ? "none" : (hit.turn ?? "none"),
+      ...(hit.canOpenFixRoom === false ? { canOpenFixRoom: false as const } : {}),
+    };
+  }
+
+  /** The PR's fix room, from its tracked thread: one source with the thread itself. */
+  function fixRoomOfPr(pr: PullRequest): { team: string; state: string } | undefined {
+    const wanted = `${pr.repo}#${pr.number}`.toLowerCase();
+    const hit = deps.prThreads?.().find((t) => `${t.repo}#${t.number}`.toLowerCase() === wanted);
+    return hit?.fixRoom === undefined
+      ? undefined
+      : { team: hit.fixRoom.team, state: hit.fixRoom.state };
   }
 
   /** The list's items and each PR's thread stamp, from one thread read per PR
@@ -1007,6 +1038,7 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
       const queued = thread.filter((q) => q.state === "queued").length;
       const waitReason = waits.get(key) ?? null;
       const prThread = prThreadOf(pr);
+      const fixRoom = prThread === undefined ? undefined : fixRoomOfPr(pr);
       items.push({
         pr,
         link,
@@ -1025,6 +1057,7 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         }),
         stale: isStaleRequest(pr, deps.now()),
         ...(prThread === undefined ? {} : { prThread }),
+        ...(fixRoom === undefined ? {} : { fixRoom }),
       });
       stamps.set(key, { canonical, stamp: threadStamp(thread) });
     }
@@ -1282,9 +1315,11 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         : undefined;
       const checkoutProject = await projectFor(pr);
       const prThread = prThreadOf(pr);
+      const fixRoom = prThread === undefined ? undefined : fixRoomOfPr(pr);
       return {
         pr,
         ...(prThread === undefined ? {} : { prThread }),
+        ...(fixRoom === undefined ? {} : { fixRoom }),
         link: links.get(key) ?? { kind: "none" },
         waitReason: waits.get(key) ?? null,
         comments,
@@ -1332,6 +1367,33 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
     async repoOfPane(paneKey) {
       const cwd = deps.terminal.paneCwd(paneKey);
       return cwd === undefined ? undefined : repoOf(cwd);
+    },
+
+    async sendFindings(prKey, team, commentIds) {
+      const pr = prs.get(lower(prKey));
+      if (pr === undefined) return { ok: false, error: "unknown PR" };
+      if (deps.postToFixRoom === undefined) return { ok: false, error: "no fix room" };
+      // Only this PR's own fix room: the team must be the one its tracked thread carries.
+      if (fixRoomOfPr(pr)?.team !== team) return { ok: false, error: "no fix room" };
+      const wanted = new Set(commentIds);
+      const comments = (await deps.store.thread(makePrKey(pr.repo, pr.number)))
+        .filter(
+          (q) =>
+            wanted.has(q.comment.id) &&
+            (q.state === "queued" || q.state === "history") &&
+            q.held !== true,
+        )
+        .map((q) => q.comment);
+      if (comments.length === 0) return { ok: false, error: "nothing to send" };
+      try {
+        await deps.postToFixRoom(team, buildFixRoomFindings(pr, comments, fmtTime));
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: (error instanceof Error ? error.message : "").slice(0, 300) || "post failed",
+        };
+      }
     },
 
     async requeue(prKey, commentId) {

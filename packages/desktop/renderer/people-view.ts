@@ -56,6 +56,8 @@ export function mountPeopleView(
   openMessage(conv: string, messageId: string): void;
   /** That conversation with the thread's panel open (Reviews → Open PR thread). */
   openThread(conv: string, root: string): void;
+  /** That conversation's PR thread, with its fix room pane shown (Reviews → Open fix room). */
+  openFixRoom(conv: string, root: string): void;
   /** The Activity log, as its bell opens it. */
   openActivity(): void;
   /** The conversation shown now, when the view is in sight. */
@@ -193,6 +195,11 @@ export function mountPeopleView(
         if (pending?.conv === summary.id) {
           delete s.pendingThread;
           thread.openThread(pending.root);
+          const room = s.pendingFixRoom;
+          if (room?.conv === summary.id && room.root === pending.root) {
+            delete s.pendingFixRoom;
+            thread.openFixRoom(pending.root);
+          }
         }
         const want2 = s.pendingMessage;
         if (want2?.conv === summary.id) {
@@ -554,6 +561,11 @@ export function mountPeopleView(
     open: openTarget,
     openMessage: (conv, id) => ctx.openMessage(conv, id),
     openThread: (conv, root) => ctx.openThread(conv, root),
+    openFixRoom: (conv, root) => {
+      // Selecting a conversation always reloads it, and that load carries this request.
+      s.pendingFixRoom = { conv, root };
+      ctx.openThread(conv, root);
+    },
     openActivity: () => list.openActivity(),
     viewing: viewingNow,
     viewingThread: viewingThreadNow,

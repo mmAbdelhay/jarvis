@@ -120,7 +120,11 @@ export type ReviewListItem = {
   stale?: boolean;
   /** The laptop's tracked people thread for this PR; absent when none or malformed. */
   prThread?: ReviewPrThread;
+  /** The PR's fix room; absent when none or malformed. */
+  fixRoom?: ReviewFixRoom;
 };
+
+export type ReviewFixRoom = { team: string; state: string };
 
 export type ReviewPrThread = {
   conv: string;
@@ -168,6 +172,7 @@ export type ReviewThread = {
   /** The laptop project Check out would open a terminal in; absent when none matches. */
   checkoutProject?: string;
   prThread?: ReviewPrThread;
+  fixRoom?: ReviewFixRoom;
 };
 
 /** One GitHub review thread: Resolve acts on `id`, shown on the comment `rootCommentId`. */
@@ -334,6 +339,7 @@ function parseItem(value: unknown): ReviewListItem | undefined {
     ? (raw.group as ReviewGroup)
     : undefined;
   const prThread = parsePrThread(raw.prThread);
+  const fixRoom = parseFixRoom(raw.fixRoom);
   const attention =
     raw.attention === null ||
     raw.attention === "stuck" ||
@@ -353,6 +359,28 @@ function parseItem(value: unknown): ReviewListItem | undefined {
     ...(attention === undefined ? {} : { attention }),
     ...(raw.stale === true ? { stale: true } : {}),
     ...(prThread === undefined ? {} : { prThread }),
+    ...(fixRoom === undefined ? {} : { fixRoom }),
+  };
+}
+
+function parseFixRoom(value: unknown): ReviewFixRoom | undefined {
+  const raw = record(value);
+  if (raw === undefined) return undefined;
+  const { team, state } = raw;
+  if (!str(team) || team === "" || team.length > 100 || !str(state) || state === "") {
+    return undefined;
+  }
+  return { team, state };
+}
+
+/** The room screen for a PR's fix room (the same route the chat's PR card takes). */
+export function fixRoomRoute(room: ReviewFixRoom): {
+  pathname: "/rooms";
+  params: { fix: string; closed?: string };
+} {
+  return {
+    pathname: "/rooms",
+    params: room.state === "closed" ? { fix: room.team, closed: "1" } : { fix: room.team },
   };
 }
 
@@ -449,6 +477,7 @@ export function parseReviewThread(value: unknown): ReviewThread | undefined {
   const waitReason = parseWait(raw.waitReason);
   const threads = parseThreads(raw.threads);
   const prThread = parsePrThread(raw.prThread);
+  const fixRoom = parseFixRoom(raw.fixRoom);
   return {
     key: `${pr.repo}#${pr.number}`,
     pr,
@@ -461,6 +490,7 @@ export function parseReviewThread(value: unknown): ReviewThread | undefined {
       ? { checkoutProject: raw.checkoutProject }
       : {}),
     ...(prThread === undefined ? {} : { prThread }),
+    ...(fixRoom === undefined ? {} : { fixRoom }),
   };
 }
 
@@ -757,6 +787,11 @@ export function reviewCardA11yLabel(language: Language, item: ReviewListItem): s
   if (signals.conflicts) parts.push(t(language, "reviews.conflicts"));
   if (signals.stale) parts.push(t(language, "reviews.staleRequest"));
   if (item.prThread !== undefined) parts.push(t(language, prThreadLabelKey(item.prThread)));
+  if (item.fixRoom !== undefined) {
+    parts.push(
+      t(language, item.fixRoom.state === "closed" ? "reviews.fixRoom.closed" : "reviews.fixRoom"),
+    );
+  }
   return parts.join(", ");
 }
 

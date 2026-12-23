@@ -656,6 +656,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // Set once the fix-room services exist (further down); unset, no session gets fix args.
   let fixSessionsRef: FixSessions | undefined;
   let fixRoomsRef: FixRoomsService | undefined;
+  let fixRoomApiRef: FixRoomApi | undefined;
   let fixPushRef: FixPush | undefined;
   const sessions = new SessionManager(
     createPtySpawner(() => agentEnv, {
@@ -1540,6 +1541,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     platform,
   );
   const reviews = createReviewService({
+    postToFixRoom: async (team, text) => {
+      if (fixRoomApiRef === undefined) throw new Error("PR fix rooms are not available");
+      await fixRoomApiRef.post({ team, text });
+    },
     prThreads: () =>
       (peoplePrs?.list("all") ?? []).map(({ conv, root, view }) => ({
         conv,
@@ -1549,6 +1554,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         status: view.status ?? "none",
         turn: view.turn,
         fixRoom: view.fixRoom && { team: view.fixRoom.team, state: view.fixRoom.state },
+        ...(view.canOpenFixRoom === false ? { canOpenFixRoom: false as const } : {}),
       })),
     shells,
     screenText: (paneKey) => paneScreens.screenText(paneKey),
@@ -3877,6 +3883,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     push: fixPush,
     api: fixRoomsApi,
   });
+  fixRoomApiRef = fixRoomApi;
   // Rooms restore their member-side proxies once the sweep and the rooms host warm are done.
   void fixStartup.then(() =>
     fixRooms.restore().catch((error: unknown) => {

@@ -125,6 +125,9 @@ function fakeApi(opts: { status?: ReviewStatus; list?: ReviewListItem[]; thread?
     reviewsRequeue: vi.fn<ReviewsApi["reviewsRequeue"]>(async () => true),
     reviewsCancelInstruction: vi.fn<ReviewsApi["reviewsCancelInstruction"]>(async () => true),
     reviewsOpenOnGithub: vi.fn<ReviewsApi["reviewsOpenOnGithub"]>(async () => {}),
+    reviewsSendFindings: vi.fn<ReviewsApi["reviewsSendFindings"]>(async () => ({
+      ok: true as const,
+    })),
     reviewsSubmitReview: vi.fn<ReviewsApi["reviewsSubmitReview"]>(async () => ({
       ok: true as const,
     })),
@@ -1995,5 +1998,116 @@ describe("Reviews page — PR thread link", () => {
     expect(MESSAGES.reviewsPrThread("none", "en", "merged")).toBe("PR thread · done");
     expect(MESSAGES.reviewsPrThread("none", "en", "closed")).toBe("PR thread · done");
     expect(MESSAGES.reviewsPrThread("none", "ar", "waiting-review")).toBe("سلسلة PR");
+  });
+});
+
+describe("Reviews page — fix rooms", () => {
+  const TEAM = "j-0123456789ab";
+  const PRT = { conv: "c1", root: "r1", status: "waiting-review", turn: "me" as const };
+  const ROOM = { team: TEAM, state: "open" };
+  const buttonNamed = (name: string) =>
+    [...document.querySelectorAll("button")].find((b) => b.textContent === name);
+
+  it("a row with a fix room shows its chip", async () => {
+    const api = fakeApi({ list: [item({ prThread: PRT, fixRoom: ROOM })] });
+    await start(api);
+    expect(document.body.textContent).toContain(MESSAGES.reviewsFixRoom("open", "en"));
+  });
+
+  it("Send findings sends the selected ids, or all sendable ones, to the room", async () => {
+    const api = fakeApi({
+      thread: {
+        pr: PR,
+        link: LINKED,
+        waitReason: null,
+        pending: [],
+        comments: [
+          queued("history", { id: "101", body: "fix the null check" }),
+          queued("queued", { id: "102" }),
+          { ...queued("history", { id: "103" }), held: true },
+          queued("delivered", { id: "104" }),
+        ],
+        prThread: PRT,
+        fixRoom: ROOM,
+      },
+    });
+    const view = initReviews({ api, panes: async () => [], openPane: vi.fn() });
+    await view.open(KEY);
+    buttonNamed(MESSAGES.reviewsSendFindings(2, "en"))?.click();
+    await flush();
+    expect(api.reviewsSendFindings).toHaveBeenCalledWith(KEY, TEAM, ["101", "102"]);
+    api.reviewsSendFindings.mockClear();
+    const boxes = document.querySelectorAll<HTMLInputElement>("input.reviews-pick");
+    expect(boxes).toHaveLength(2);
+    boxes[0]?.click();
+    buttonNamed(MESSAGES.reviewsSendFindings(1, "en"))?.click();
+    await flush();
+    expect(api.reviewsSendFindings).toHaveBeenCalledWith(KEY, TEAM, ["101"]);
+  });
+
+  it("a failed send says so, in the notice", async () => {
+    const api = fakeApi({
+      thread: {
+        pr: PR,
+        link: LINKED,
+        waitReason: null,
+        pending: [],
+        comments: [queued("history", { id: "101" })],
+        prThread: PRT,
+        fixRoom: ROOM,
+      },
+    });
+    api.reviewsSendFindings.mockResolvedValueOnce({ ok: false, error: "The host is offline" });
+    const view = initReviews({ api, panes: async () => [], openPane: vi.fn() });
+    await view.open(KEY);
+    buttonNamed(MESSAGES.reviewsSendFindings(1, "en"))?.click();
+    await flush();
+    expect(document.getElementById("reviews-notice")?.textContent).toContain("The host is offline");
+  });
+
+  it("Open fix room opens the room of the PR thread", async () => {
+    const openFixRoom = vi.fn();
+    const api = fakeApi({
+      thread: {
+        pr: PR,
+        link: LINKED,
+        waitReason: null,
+        pending: [],
+        comments: [],
+        prThread: PRT,
+        fixRoom: ROOM,
+      },
+    });
+    const view = initReviews({ api, panes: async () => [], openPane: vi.fn(), openFixRoom });
+    await view.open(KEY);
+    buttonNamed(MESSAGES.reviewsOpenFixRoom("en"))?.click();
+    expect(openFixRoom).toHaveBeenCalledWith("c1", "r1");
+  });
+
+  const startCase = async (over: Partial<ReviewThread>) => {
+    const startFixRoom = vi.fn();
+    const api = fakeApi({
+      thread: { pr: PR, link: LINKED, waitReason: null, pending: [], comments: [], ...over },
+    });
+    const view = initReviews({ api, panes: async () => [], openPane: vi.fn(), startFixRoom });
+    await view.open(KEY);
+    return { startFixRoom, start: buttonNamed(MESSAGES.reviewsStartFixRoom("en")) };
+  };
+
+  it("Start fix room opens the dialog for the PR thread", async () => {
+    const { startFixRoom, start } = await startCase({ prThread: PRT });
+    start?.click();
+    expect(startFixRoom).toHaveBeenCalledWith(
+      expect.objectContaining({ conv: "c1", root: "r1", repo: PR.repo, number: PR.number }),
+    );
+  });
+
+  it.each([
+    ["no PR thread", {}],
+    ["a room exists", { prThread: PRT, fixRoom: ROOM }],
+    ["this laptop cannot host", { prThread: { ...PRT, canOpenFixRoom: false as const } }],
+    ["the PR is done", { prThread: { ...PRT, status: "merged", turn: "none" as const } }],
+  ])("Start fix room is hidden when %s", async (_name, over) => {
+    expect((await startCase(over)).start).toBeUndefined();
   });
 });

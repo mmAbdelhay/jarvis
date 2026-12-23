@@ -618,6 +618,7 @@ export type DispatchDeps = {
     | "submitReview"
     | "resolveThread"
     | "checkout"
+    | "sendFindings"
     | "pollNow"
   >;
   // Todos: todo-service.ts's createTodoService, built once in compose.ts.
@@ -3355,6 +3356,25 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     },
     "reviews:checkout": async ([keyArg]) =>
       deps.reviews.checkout(reviewKey("reviews:checkout", keyArg)),
+    // Desktop-only by policy and refused again here by origin (the table does not enforce policy):
+    // it posts PR comment text into a fix room as the user. The service re-checks that the team is
+    // this PR's own room and builds the text itself from the stored comments.
+    "reviews:sendFindings": async ([keyArg, teamArg, idsArg], origin) => {
+      if (origin.kind === "remote") throw new Error("This is the laptop's own action");
+      const key = reviewKey("reviews:sendFindings", keyArg);
+      if (typeof teamArg !== "string" || !FIX_TEAM_RE.test(teamArg)) {
+        throw new Error("reviews:sendFindings: invalid team");
+      }
+      if (
+        !Array.isArray(idsArg) ||
+        idsArg.length === 0 ||
+        idsArg.length > 200 ||
+        !idsArg.every((id) => typeof id === "string" && REVIEW_COMMENT_ID.test(id))
+      ) {
+        throw new Error("reviews:sendFindings: invalid ids");
+      }
+      return deps.reviews.sendFindings(key, teamArg, idsArg as string[]);
+    },
     // Desktop-only by policy. The URL comes from the poller's own record
     // of the PR, never the caller, and only a github.com one is opened —
     // the service knows no other (GHE) host to allow.

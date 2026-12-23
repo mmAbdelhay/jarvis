@@ -1844,6 +1844,12 @@ export type RendererApi = {
   ): Promise<{ ok: true; paneKey: string } | { ok: false; reason: "no-project" | "failed" }>;
   /** Desktop-only: the PR in the laptop's own browser. */
   reviewsOpenOnGithub(prKey: string): Promise<void>;
+  /** Desktop-only: posts the chosen comments of a PR to its fix room, framed as untrusted. */
+  reviewsSendFindings(
+    prKey: string,
+    team: string,
+    commentIds: string[],
+  ): Promise<ReviewActionOutcome>;
   /** A PR's review state changed (`null`: possibly any PR's). Re-read with
    *  reviewsList/reviewsThread on receipt. */
   onReviewsChanged(cb: (prKey: string | null) => void): void;

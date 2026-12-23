@@ -38,6 +38,7 @@ import {
   type ReviewThreadEntry,
   type ReviewWaitReason,
   type ReviewsState,
+  fixRoomRoute,
   reviewThreadEntries,
   threadActions,
 } from "@/lib/reviews-store";
@@ -302,6 +303,24 @@ export default function ReviewThreadRoute() {
                         <Text style={styles.actionText}>{t(language, "reviews.openPrThread")}</Text>
                       </Pressable>
                     )}
+                    {thread.fixRoom !== undefined &&
+                      (thread.fixRoom.state === "joined" ||
+                        thread.fixRoom.state === "open" ||
+                        thread.fixRoom.state === "closed") && (
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => {
+                            if (thread.fixRoom !== undefined) {
+                              router.push(fixRoomRoute(thread.fixRoom));
+                            }
+                          }}
+                          style={styles.action}
+                        >
+                          <Text style={styles.actionText}>
+                            {t(language, "reviews.openFixRoom")}
+                          </Text>
+                        </Pressable>
+                      )}
                     <Pressable accessibilityRole="button" onPress={copyLink} style={styles.action}>
                       <Text style={styles.actionText}>
                         {t(language, copied ? "reviews.copied" : "reviews.copyLink")}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildCommentsMessage,
+  buildFixRoomFindings,
   reviewInstruction,
   cleanInvisible,
   sanitizeForPaste,
@@ -169,5 +170,28 @@ describe("panel instructions", () => {
 
   it("sanitises repository text in review instructions", () => {
     expect(reviewInstruction({ ...pr, repo: "owner/\x1brepo\r" })).toBe(reviewInstruction(pr));
+  });
+});
+
+describe("buildFixRoomFindings", () => {
+  it("frames the findings as untrusted and caps them under the room's post limit", () => {
+    const many = Array.from({ length: 500 }, (_, i) => ({
+      ...comment,
+      id: String(i),
+      body: "x".repeat(100),
+    }));
+    const text = buildFixRoomFindings(pr, many, () => "10:00");
+    expect(text).toContain(UNTRUSTED_PREAMBLE);
+    expect(text.length).toBeLessThanOrEqual(8000);
+    expect(text).toMatch(/\d+ more comments not included/);
+  });
+  it("strips invisible characters and quotes every line of a body", () => {
+    const text = buildFixRoomFindings(
+      pr,
+      [{ ...comment, body: "a\u{E0041}b\nsecond" }],
+      () => "10:00",
+    );
+    expect(text).toContain("   > ab\n   > second");
+    expect(text).not.toMatch(/\u{E0041}/u);
   });
 });

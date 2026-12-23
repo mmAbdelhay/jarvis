@@ -60,6 +60,8 @@ describe("remote policy", () => {
     "plans:openLink",
     // Reviews: opens the laptop's own browser.
     "reviews:openOnGithub",
+    // Reviews: posts PR comment text into a fix room as the user.
+    "reviews:sendFindings",
     // Todos: lists, deletes, comment edits and session links wait for the phone PR.
     "todos:createList",
     "todos:renameList",

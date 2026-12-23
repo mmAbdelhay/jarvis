@@ -8757,6 +8757,21 @@ export const MESSAGES = {
   },
   reviewsOpenPrThread: (language: "ar" | "en"): string =>
     language === "ar" ? "فتح سلسلة PR" : "Open PR thread",
+  reviewsFixRoom: (state: string, language: "ar" | "en"): string => {
+    const closed = state === "closed";
+    if (language === "ar") return closed ? "غرفة إصلاح · مغلقة" : "غرفة إصلاح";
+    return closed ? "Fix room · closed" : "Fix room";
+  },
+  reviewsOpenFixRoom: (language: "ar" | "en"): string =>
+    language === "ar" ? "فتح غرفة الإصلاح" : "Open fix room",
+  reviewsSendFindings: (count: number, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `إرسال هذه الملاحظات إلى غرفة الإصلاح (${count})`
+      : `Send these findings to the fix room (${count})`,
+  reviewsFindingsSent: (language: "ar" | "en"): string =>
+    language === "ar" ? "أُرسلت الملاحظات إلى غرفة الإصلاح" : "Findings sent to the fix room",
+  reviewsStartFixRoom: (language: "ar" | "en"): string =>
+    language === "ar" ? "بدء غرفة إصلاح" : "Start fix room",
   reviewsListeningAt: (login: string, time: string, language: "ar" | "en"): string =>
     language === "ar"
       ? `يستمع · gh ${login} · آخر فحص ${time}`

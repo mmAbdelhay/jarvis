@@ -200,6 +200,16 @@ export function ReviewCard(props: {
             outlined
           />
         )}
+        {item.fixRoom !== undefined && (
+          <ReviewChip
+            label={t(
+              language,
+              item.fixRoom.state === "closed" ? "reviews.fixRoom.closed" : "reviews.fixRoom",
+            )}
+            tone="accent"
+            outlined
+          />
+        )}
         {showLinked && <ReviewChip label={t(language, "reviews.linked")} tone="accent" outlined />}
         {model.chip.kind !== "none" && <ReviewChip label={chip.label} tone={chip.tone} />}
         {showAge && ageAt !== undefined && (

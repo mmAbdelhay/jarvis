@@ -386,6 +386,8 @@ export const INVOKE_CHANNELS = {
   reviewsCheckout: "reviews:checkout",
   // Desktop-only: opens the PR in the laptop's own browser.
   reviewsOpenOnGithub: "reviews:openOnGithub",
+  // Desktop-only: posts review comments into a fix room as the user.
+  reviewsSendFindings: "reviews:sendFindings",
   // Todos: the todo service's surface. Policy per channel in remote-policy.ts;
   // dispatch.ts checks every argument first regardless of origin.
   todosSnapshot: "todos:snapshot",

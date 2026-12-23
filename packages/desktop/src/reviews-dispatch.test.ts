@@ -388,3 +388,37 @@ describe("reviews:pollNow wait", () => {
     }
   });
 });
+
+const TEAM = "j-0123456789ab";
+
+describe("reviews:sendFindings", () => {
+  it("is desktop-only by policy and refused for a phone by the handler itself", async () => {
+    expect(CHANNEL_POLICY["reviews:sendFindings"]).toBe("desktop-only");
+    const deps = withReviews({});
+    const table = createDispatchTable(deps);
+    await expect(
+      callAs(table, REMOTE_ORIGIN, "reviews:sendFindings", PR, TEAM, ["101"]),
+    ).rejects.toThrow();
+    expect(deps.reviews.sendFindings).not.toHaveBeenCalled();
+  });
+
+  it("checks the key, the team and the ids, then routes for the desktop", async () => {
+    const deps = withReviews({});
+    const table = createDispatchTable(deps);
+    const bad: [unknown, unknown, unknown, string][] = [
+      ["nope", TEAM, ["101"], "invalid prKey"],
+      [PR, 7, ["101"], "invalid team"],
+      [PR, "j-zz;", ["101"], "invalid team"],
+      [PR, TEAM, ["c1"], "invalid ids"],
+      [PR, TEAM, [], "invalid ids"],
+      [PR, TEAM, "101", "invalid ids"],
+      [PR, TEAM, Array.from({ length: 201 }, () => "1"), "invalid ids"],
+    ];
+    for (const [k, t, ids, msg] of bad) {
+      await expect(call(table, "reviews:sendFindings", k, t, ids)).rejects.toThrow(msg);
+    }
+    expect(deps.reviews.sendFindings).not.toHaveBeenCalled();
+    await call(table, "reviews:sendFindings", PR, TEAM, ["101"]);
+    expect(deps.reviews.sendFindings).toHaveBeenCalledWith(PR, TEAM, ["101"]);
+  });
+});

@@ -75,6 +75,46 @@ export function buildCommentsMessage(
   );
 }
 
+/** What a fix room's post may carry: the room's own MAX_POST_TEXT (8000) is the limit, so the text
+ *  stays under it and a PR with many comments loses its oldest-last entries, never the framing. */
+export const FIX_ROOM_FINDINGS_MAX = 8000;
+
+/** The review comments of a PR as one message for its fix room: the same untrusted framing and
+ *  invisible-character cleaning as buildCommentsMessage, capped; entries that do not fit are
+ *  counted in a closing line instead of being cut mid-entry. */
+export function buildFixRoomFindings(
+  pr: PullRequest,
+  comments: readonly ReviewComment[],
+  fmtTime: (ms: number) => string,
+): string {
+  const head = [
+    `Review findings on PR #${pr.number} (${oneLine(pr.repo)}, ${oneLine(pr.headRef)}) — from Jarvis Reviews`,
+    UNTRUSTED_PREAMBLE,
+  ].join("\n\n");
+  const tail = "Address each finding. Then commit and push.";
+  const parts: string[] = [];
+  let used = head.length + tail.length + 80;
+  let left = comments.length;
+  for (const [index, comment] of comments.entries()) {
+    const location =
+      comment.kind === "review-inline" && comment.path !== undefined
+        ? ` · ${oneLine(comment.path)}${comment.line !== undefined ? `:${comment.line}` : ""}`
+        : "";
+    const header = `${index + 1}. @${oneLine(comment.author)}${location} (${KIND_LABELS[comment.kind]}) · ${fmtTime(comment.createdAt)}`;
+    const body = sanitizeForPaste(comment.body)
+      .split("\n")
+      .map((line) => `   > ${line}`)
+      .join("\n");
+    const entry = `${header}\n${body}`;
+    if (used + entry.length + 2 > FIX_ROOM_FINDINGS_MAX) break;
+    parts.push(entry);
+    used += entry.length + 2;
+    left--;
+  }
+  const more = left > 0 ? [`(${left} more comment${left === 1 ? "" : "s"} not included)`] : [];
+  return sanitizeForPaste([head, ...parts, ...more, tail].join("\n\n"));
+}
+
 export function summaryInstruction(pr: PullRequest): string {
   return sanitizeForPaste(
     `Post a PR comment on #${pr.number} summarising what changed in this session and why, via gh, ending with ${REVIEW_MARKER}.`,

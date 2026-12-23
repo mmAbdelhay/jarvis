@@ -6,6 +6,7 @@ import {
   REVIEWS_PUSH_DEBOUNCE_MS,
   parseReviewList,
   prThreadLabelKey,
+  fixRoomRoute,
   prKeyFromParam,
   parseReviewStatus,
   cleanInvisible,
@@ -1114,5 +1115,42 @@ describe("prThreadLabelKey", () => {
       ])[0]!,
     });
     expect(label).toContain("PR thread · your turn");
+  });
+});
+
+describe("fixRoom", () => {
+  it("phone parses fixRoom and drops a malformed one", () => {
+    expect(
+      parseReviewList([{ ...item, fixRoom: { team: "t1", state: "open" } }])[0]?.fixRoom,
+    ).toEqual({ team: "t1", state: "open" });
+    expect(parseReviewList([{ ...item, fixRoom: { team: 1 } }])[0]?.fixRoom).toBeUndefined();
+    expect(
+      parseReviewList([{ ...item, fixRoom: { team: "", state: "open" } }])[0]?.fixRoom,
+    ).toBeUndefined();
+    expect(parseReviewList([item])[0]?.fixRoom).toBeUndefined();
+  });
+  it("the thread carries it too", () => {
+    const raw = { pr, link: { kind: "none" }, comments: [] };
+    expect(
+      parseReviewThread({ ...raw, fixRoom: { team: "t1", state: "closed" } })?.fixRoom,
+    ).toEqual({ team: "t1", state: "closed" });
+    expect(parseReviewThread({ ...raw, fixRoom: "t1" })?.fixRoom).toBeUndefined();
+  });
+  it("routes the room screen with the closed flag only for a closed room", () => {
+    expect(fixRoomRoute({ team: "t1", state: "open" })).toEqual({
+      pathname: "/rooms",
+      params: { fix: "t1" },
+    });
+    expect(fixRoomRoute({ team: "t1", state: "closed" })).toEqual({
+      pathname: "/rooms",
+      params: { fix: "t1", closed: "1" },
+    });
+  });
+});
+
+describe("fix room a11y", () => {
+  it("the card's screen-reader label names the fix room", () => {
+    const [it0] = parseReviewList([{ ...item, fixRoom: { team: "t1", state: "open" } }]);
+    expect(it0 && reviewCardA11yLabel("en", it0)).toContain("Fix room");
   });
 });

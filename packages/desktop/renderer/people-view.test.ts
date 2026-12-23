@@ -3128,6 +3128,37 @@ describe("people view: PR review threads", () => {
       expect(head(root).textContent).toContain("Room · 3/7 confirmed");
     });
 
+    it("openFixRoom opens the PR thread and shows its room pane", async () => {
+      const fx = fixApi();
+      const extra = {
+        ...fx,
+        roomsMessages: vi.fn(async () => ({
+          messages: [],
+          people: [],
+          stale: false,
+          status: "ready",
+        })),
+        roomsTasks: vi.fn(async () => ({ tasks: [], people: [], stale: false, status: "ready" })),
+      };
+      const built = await open(
+        [
+          msg("m1", {
+            text: link,
+            pr: tracked({ fixRoom: room() }),
+            replies: 1,
+            lastReplyAt: NOW,
+            repliers: ["bob"],
+          }),
+          reply("r1"),
+        ],
+        extra,
+      );
+      expect(built.root.querySelector(".fixroom-pane")).toBeNull();
+      built.view.openFixRoom("d1", "m1");
+      await flush();
+      expect(built.root.querySelector(".fixroom-pane")).not.toBeNull();
+    });
+
     it("quiet room lines have no unread dot", async () => {
       const { root } = await withThread(tracked({ fixRoom: room() }), [
         reply("r1", {

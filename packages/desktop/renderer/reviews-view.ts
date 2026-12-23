@@ -39,6 +39,7 @@ export type ReviewsApi = Pick<
   | "reviewsSubmitReview"
   | "reviewsResolveThread"
   | "reviewsCheckout"
+  | "reviewsSendFindings"
   | "plansOpenLink"
   | "onReviewsChanged"
 >;
@@ -55,6 +56,17 @@ export type ReviewsViewDeps = {
   openSettings?(): void;
   /** Shows the People thread of a tracked PR. */
   openPrThread?(conv: string, root: string): void;
+  /** Shows that PR thread's fix room pane (People route). */
+  openFixRoom?(conv: string, root: string): void;
+  /** Opens the People "open fix room" dialog for a PR thread; `onOpened` runs once a room exists. */
+  startFixRoom?(o: {
+    conv: string;
+    root: string;
+    repo: string;
+    number: number;
+    fail(text: string): void;
+    onOpened(team: string): void;
+  }): void;
   now?(): number;
 };
 
@@ -303,6 +315,8 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   /** Comments the reader expanded (`prKey:id`), kept across renders; bots hidden outright. */
   const expandedBodies = new Set<string>();
   let hideBots = false;
+  /** Comments ticked for "Send these findings to the fix room", for one PR at a time. */
+  let pickedFindings: { prKey: string; ids: Set<string> } | undefined;
   let notice: { text: string; bad: boolean } | undefined;
   /** The inline confirm step (approve / request changes / check out) open for one PR. */
   let confirming: { kind: "approve" | "request-changes" | "checkout"; prKey: string } | undefined;
@@ -838,6 +852,15 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
         ),
       );
     }
+    if (item.fixRoom !== undefined) {
+      chips.append(
+        el(
+          "span",
+          `reviews-chip reviews-chip--fixroom reviews-chip--fixroom-${item.fixRoom.state}`,
+          MESSAGES.reviewsFixRoom(item.fixRoom.state, L),
+        ),
+      );
+    }
     if (item.stale) {
       row.classList.add("reviews-row--stale");
       chips.append(el("span", "reviews-chip reviews-chip--stale", MESSAGES.reviewsStaleRequest(L)));
@@ -1331,6 +1354,20 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       ),
     );
     head.append(el("span", "reviews-spacer"));
+    if (thread?.fixRoom !== undefined && sendableFinding(entry)) {
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.className = "reviews-pick";
+      box.checked = pickedFindings?.prKey === prKey && pickedFindings.ids.has(comment.id);
+      box.setAttribute("aria-label", MESSAGES.reviewsSendFindings(1, L));
+      box.addEventListener("change", () => {
+        if (pickedFindings?.prKey !== prKey) pickedFindings = { prKey, ids: new Set() };
+        if (box.checked) pickedFindings.ids.add(comment.id);
+        else pickedFindings.ids.delete(comment.id);
+        renderThread();
+      });
+      head.append(box);
+    }
 
     if (state === "queued") {
       head.append(
@@ -1478,6 +1515,41 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     } catch {
       showNotice(MESSAGES.reviewsActionFailed(L), true);
     }
+  }
+
+  /** A comment the fix room may be sent: waiting or history, not held back, not Jarvis's own. */
+  function sendableFinding(entry: QueuedComment): boolean {
+    return (
+      (entry.state === "queued" || entry.state === "history") &&
+      entry.held !== true &&
+      !entry.comment.body.includes(JARVIS_MARKER)
+    );
+  }
+
+  /** The ids to send: those ticked, else every sendable comment. */
+  function findingIds(prKey: string, entries: readonly QueuedComment[]): string[] {
+    const sendable = entries.filter(sendableFinding).map((e) => e.comment.id);
+    const ticked = pickedFindings?.prKey === prKey ? pickedFindings.ids : undefined;
+    const chosen = sendable.filter((id) => ticked?.has(id) === true);
+    return chosen.length > 0 ? chosen : sendable;
+  }
+
+  async function sendFindings(prKey: string, team: string, ids: string[]): Promise<void> {
+    if (ids.length === 0 || actionBusy) return;
+    actionBusy = true;
+    try {
+      const outcome = await api.reviewsSendFindings(prKey, team, ids);
+      if (outcome.ok) {
+        pickedFindings = undefined;
+        showNotice(MESSAGES.reviewsFindingsSent(L), false);
+      } else {
+        showNotice(outcome.error === "" ? MESSAGES.reviewsActionFailed(L) : outcome.error, true);
+      }
+    } catch {
+      showNotice(MESSAGES.reviewsActionFailed(L), true);
+    }
+    actionBusy = false;
+    renderThread();
   }
 
   async function sendReply(prKey: string, input: HTMLTextAreaElement): Promise<void> {
@@ -1645,6 +1717,50 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
       head.append(
         button(MESSAGES.reviewsOpenPrThread(L), "reviews-btn", () =>
           open(prThread.conv, prThread.root),
+        ),
+      );
+    }
+    const room = current.fixRoom;
+    if (prThread !== undefined && room !== undefined) {
+      if (room.state === "joined" || room.state === "open" || room.state === "closed") {
+        const openRoom = deps.openFixRoom;
+        if (openRoom !== undefined) {
+          head.append(
+            button(MESSAGES.reviewsOpenFixRoom(L), "reviews-btn", () =>
+              openRoom(prThread.conv, prThread.root),
+            ),
+          );
+        }
+      }
+      if (room.state === "joined" || room.state === "open") {
+        const ids = findingIds(prKey, current.comments);
+        if (ids.length > 0) {
+          head.append(
+            button(MESSAGES.reviewsSendFindings(ids.length, L), "reviews-btn", () => {
+              void sendFindings(prKey, room.team, ids);
+            }),
+          );
+        }
+      }
+    } else if (
+      prThread !== undefined &&
+      room === undefined &&
+      prThread.canOpenFixRoom !== false &&
+      prThread.status !== "merged" &&
+      prThread.status !== "closed" &&
+      deps.startFixRoom !== undefined
+    ) {
+      const start = deps.startFixRoom;
+      head.append(
+        button(MESSAGES.reviewsStartFixRoom(L), "reviews-btn", () =>
+          start({
+            conv: prThread.conv,
+            root: prThread.root,
+            repo: current.pr.repo,
+            number: current.pr.number,
+            fail: (text) => showNotice(text, true),
+            onOpened: () => void refresh(prKey),
+          }),
         ),
       );
     }
