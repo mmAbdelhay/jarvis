@@ -341,17 +341,17 @@ These appear under **Settings → Remote access → Phone push (Firebase)** afte
 | That file is not a service-account key. | Use Project settings → Service accounts → Generate new private key, not `google-services.json`. |
 | The key belongs to a different Firebase project than google-services.json. | Both files must come from the same project. |
 | The private key in the file is not usable. | Generate a new key and load it again. |
-| Could not save the setup on this laptop. | Check that the Jarvis data folder is writable and the disk is not full, then Save again. |
+| Could not save the setup on this laptop. | Check that Jarvis's config folder and `jarvis.yaml` are writable and the disk is not full, then Save again. |
 | Firebase is not set up. | Save both files first. |
-| Google refused the key. Generate a new one. | The key was deleted or disabled. Generate a new private key and Save. |
+| Google refused the key. Generate a new one. | The key was deleted or disabled, or the laptop's clock is wrong. Check the clock, then generate a new private key and Save. |
 | No phone is registered yet. On the phone: Settings → Notifications on. | Turn notifications on in the phone app while it is connected to this laptop. |
-| Phone notifications are switched off above. | Turn on the phone notifications switch in Remote access, then test again. |
+| Phone notifications are switched off above. | Turn on **push notifications** in Settings → Remote access (above Phone push), then test again. |
 
 **Ready, but nothing arrives.** Work through these in order:
 
 1. Allow unrestricted battery for Jarvis on the phone (Settings → Notifications → **Allow unrestricted battery**). On Samsung also use **Samsung: remove Jarvis from Sleeping apps**.
 2. The laptop must be awake and online; it sends the push.
-3. The phone notifications switch in Remote access must be on.
+3. **push notifications** in Settings → Remote access (above Phone push) must be on.
 4. A force-stopped app gets nothing until opened. After a phone restart, unlock it once.
 
 ## On Windows, `claude` is not recognised in a terminal

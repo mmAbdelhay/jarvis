@@ -1,6 +1,6 @@
 # Phone notifications
 
-The Jarvis phone app (Android) can tell you about new messages, incoming and missed calls and requests in two ways. Which one you get depends on how the app was built.
+The Jarvis phone app (Android) can tell you about new messages, incoming and missed calls and requests in two ways. Which one you get depends on whether your laptop has a Firebase setup (below).
 
 | | Connected mode | Push via your laptop's Firebase |
 |---|---|---|
@@ -20,7 +20,7 @@ While connected the app shows:
 
 Busy keeps messages silent and Do not disturb shows none, the same as on the laptop. The conversation you have open is never notified.
 
-**Stay connected in the background** (on by default, Android) runs a foreground service with one quiet notification, "Jarvis is connected", so the connection survives when you leave the app. It uses the `remoteMessaging` foreground service type with the `FOREGROUND_SERVICE_REMOTE_MESSAGING` permission (Android 14 requires a type; this one has no six-hour limit like `dataSync`). Turn it off in Settings → Notifications; notifications then arrive only while the app is open. Android may still stop background apps on some phones: allow Jarvis to run unrestricted in the phone's battery settings if messages are late.
+**Stay connected in the background** (Android; on by default without push) runs a foreground service with one quiet notification, "Jarvis is connected", so the connection survives when you leave the app. It uses the `remoteMessaging` foreground service type with the `FOREGROUND_SERVICE_REMOTE_MESSAGING` permission (Android 14 requires a type; this one has no six-hour limit like `dataSync`). Turn it off in Settings → Notifications; notifications then arrive only while the app is open. In this mode, after a phone restart without a live connection the phone posts "Jarvis is not connected" ("Tap to reconnect to your laptop"). It does not start the connection or the "Jarvis is connected" service by itself; tap the note to open Jarvis. Android may still stop background apps on some phones: allow Jarvis to run unrestricted in the phone's battery settings if messages are late.
 
 ## Push via your laptop's Firebase
 
@@ -43,8 +43,8 @@ Google sees only the **kind** of notification (message, call, request) and its *
 ### How the two modes interact
 
 - The first laptop that registers a phone wins. Another laptop's setup does not take over; the phone shows "Connected mode · push comes from …" for it.
-- With push registered the app does not run connected mode, and **Stay connected in the background** defaults to off. Turn it on if you also want the quiet "Jarvis is connected" notification.
-- After the phone restarts without a live connection it posts "Jarvis is not connected · tap to reconnect". It does not reconnect by itself. Push still works without it.
+- With push registered, background notifications come by push; the app's own notifier posts only while the app is open, and **Stay connected in the background** defaults to off, unless you changed it earlier. Turn it on if you also want the quiet "Jarvis is connected" notification.
+- With push there is no restart note: push wakes the app.
 
 ### Limits
 
@@ -62,4 +62,4 @@ If you build the APK yourself, you can instead put your `google-services.json` a
 - **The switch turns off with "Permission denied" or "Blocked in system settings"**: allow Jarvis notifications in Android's app settings.
 - **No call rings over the lock screen**: Android 14+ → Settings → Notifications in Jarvis → **Allow full-screen calls**.
 - **Nothing arrives after a while in the background**: turn on Stay connected in the background, and set Jarvis to unrestricted battery use.
-- **Ready, but nothing arrives**: on the phone allow unrestricted battery use and remove Jarvis from Sleeping apps (Samsung); make sure the laptop is awake and online; check that the phone notifications switch above the Phone push section is on; confirm the app was not force-stopped; after a restart, unlock the phone once. Then use **Send test notification**. Errors from Save and Send test are listed in [Troubleshooting](./troubleshooting.md#phone-push-firebase-errors).
+- **Ready, but nothing arrives**: see [Ready, but nothing arrives](./troubleshooting.md#phone-push-firebase-errors) in Troubleshooting.
