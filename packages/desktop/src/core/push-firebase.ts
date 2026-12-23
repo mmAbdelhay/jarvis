@@ -1,0 +1,231 @@
+// Laptop-side Firebase settings for phone push. The service-account private
+// key is the one secret here: it is written only to the 0600 secret file,
+// and never logged, returned, or put in an error — every failure is a bare
+// code, and caught exceptions are discarded unread.
+import { createPrivateKey } from "node:crypto";
+import type { SecretStore } from "@jarvis/platform/tracker";
+import {
+  FIREBASE_API_KEY_PATTERN,
+  FIREBASE_APP_ID_PATTERN,
+  FIREBASE_PROJECT_ID_PATTERN,
+  FIREBASE_SENDER_ID_PATTERN,
+  type FirebaseClientOptions,
+} from "@jarvis/wire";
+import type { SettingsWriteResult } from "../settings-io.js";
+
+export const FIREBASE_PACKAGE = "dev.jarvis.mobile";
+export const FIREBASE_SECRET_KEY = "firebase-service-account";
+export const FIREBASE_FILE_MAX_BYTES = 65_536;
+
+export type FirebaseErrorCode =
+  | "too-large"
+  | "not-json"
+  | "no-android-app"
+  | "bad-field"
+  | "not-service-account"
+  | "project-mismatch"
+  | "bad-private-key"
+  | "write-failed"
+  | "not-set-up"
+  | "oauth-refused"
+  | "no-phones"
+  | "push-off";
+
+export type ServiceAccount = {
+  projectId: string;
+  clientEmail: string;
+  keyId: string;
+  privateKey: string;
+};
+export type FirebaseSummary = FirebaseClientOptions & { clientEmail: string };
+
+const CLIENT_EMAIL_PATTERN = /^[^@\s]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$/;
+const KEY_ID_PATTERN = /^[0-9a-f]{40}$/;
+
+type Json = Record<string, unknown>;
+const obj = (v: unknown): Json | undefined =>
+  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Json) : undefined;
+
+function readJson(
+  text: string,
+): { ok: true; value: unknown } | { ok: false; code: FirebaseErrorCode } {
+  if (typeof text !== "string" || Buffer.byteLength(text, "utf8") > FIREBASE_FILE_MAX_BYTES) {
+    return { ok: false, code: "too-large" };
+  }
+  try {
+    return { ok: true, value: JSON.parse(text) as unknown };
+  } catch {
+    return { ok: false, code: "not-json" };
+  }
+}
+
+export function parseGoogleServices(
+  text: string,
+): { ok: true; options: FirebaseClientOptions } | { ok: false; code: FirebaseErrorCode } {
+  const parsed = readJson(text);
+  if (!parsed.ok) return parsed;
+  const root = obj(parsed.value);
+  const info = obj(root?.["project_info"]);
+  const clients = root?.["client"];
+  if (!root || !info || !Array.isArray(clients)) return { ok: false, code: "bad-field" };
+  const client = clients
+    .map(obj)
+    .find(
+      (c) =>
+        obj(obj(c?.["client_info"])?.["android_client_info"])?.["package_name"] ===
+        FIREBASE_PACKAGE,
+    );
+  if (!client) return { ok: false, code: "no-android-app" };
+  const keys = client["api_key"];
+  const apiKey = Array.isArray(keys) ? obj(keys[0])?.["current_key"] : undefined;
+  const appId = obj(client["client_info"])?.["mobilesdk_app_id"];
+  const projectId = info["project_id"];
+  const senderId = info["project_number"];
+  const ok =
+    typeof projectId === "string" &&
+    FIREBASE_PROJECT_ID_PATTERN.test(projectId) &&
+    typeof senderId === "string" &&
+    FIREBASE_SENDER_ID_PATTERN.test(senderId) &&
+    typeof appId === "string" &&
+    FIREBASE_APP_ID_PATTERN.test(appId) &&
+    typeof apiKey === "string" &&
+    FIREBASE_API_KEY_PATTERN.test(apiKey);
+  if (!ok) return { ok: false, code: "bad-field" };
+  return { ok: true, options: { projectId, senderId, appId, apiKey } };
+}
+
+export function parseServiceAccount(
+  text: string,
+  projectId: string,
+): { ok: true; account: ServiceAccount } | { ok: false; code: FirebaseErrorCode } {
+  const parsed = readJson(text);
+  if (!parsed.ok) return parsed;
+  const raw = obj(parsed.value);
+  if (raw?.["type"] !== "service_account") return { ok: false, code: "not-service-account" };
+  if (raw["project_id"] !== projectId) return { ok: false, code: "project-mismatch" };
+  const clientEmail = raw["client_email"];
+  const keyId = raw["private_key_id"];
+  const privateKey = raw["private_key"];
+  if (typeof clientEmail !== "string" || !CLIENT_EMAIL_PATTERN.test(clientEmail)) {
+    return { ok: false, code: "bad-field" };
+  }
+  if (typeof keyId !== "string" || !KEY_ID_PATTERN.test(keyId)) {
+    return { ok: false, code: "bad-field" };
+  }
+  if (typeof privateKey !== "string") return { ok: false, code: "bad-private-key" };
+  try {
+    if (createPrivateKey(privateKey).asymmetricKeyType !== "rsa") {
+      return { ok: false, code: "bad-private-key" };
+    }
+  } catch {
+    return { ok: false, code: "bad-private-key" };
+  }
+  return { ok: true, account: { projectId, clientEmail, keyId, privateKey } };
+}
+
+export type FirebaseInfo =
+  | { state: "off" }
+  | { state: "ready"; projectId: string; clientEmail: string; phones: number }
+  | {
+      state: "error";
+      projectId: string;
+      clientEmail: string;
+      phones: number;
+      reason: FirebaseErrorCode;
+    };
+
+export type FirebaseStore = {
+  load(): Promise<ServiceAccount | undefined>;
+  save(
+    input: unknown,
+  ): Promise<{ ok: true; summary: FirebaseSummary } | { ok: false; code: FirebaseErrorCode }>;
+  remove(): Promise<void>;
+  /** In memory, for the core only — never sent to a renderer. */
+  account(): ServiceAccount | undefined;
+};
+
+export function createFirebaseStore(deps: {
+  secrets: SecretStore;
+  writeSummary(summary: FirebaseSummary | undefined): Promise<SettingsWriteResult>;
+  summary(): FirebaseSummary | undefined;
+}): FirebaseStore {
+  let current: ServiceAccount | undefined;
+
+  const decode = (text: string): ServiceAccount | undefined => {
+    try {
+      const v = obj(JSON.parse(text));
+      if (
+        v &&
+        typeof v["projectId"] === "string" &&
+        typeof v["clientEmail"] === "string" &&
+        typeof v["keyId"] === "string" &&
+        typeof v["privateKey"] === "string"
+      ) {
+        return {
+          projectId: v["projectId"],
+          clientEmail: v["clientEmail"],
+          keyId: v["keyId"],
+          privateKey: v["privateKey"],
+        };
+      }
+    } catch {
+      // unreadable secret: treated as absent, content never surfaced
+    }
+    return undefined;
+  };
+
+  return {
+    async load() {
+      try {
+        const text = await deps.secrets.get(FIREBASE_SECRET_KEY);
+        current = text === undefined ? undefined : decode(text);
+      } catch {
+        current = undefined;
+      }
+      return current;
+    },
+    async save(input) {
+      current = undefined;
+      const rec = obj(input);
+      const appConfig = rec?.["appConfig"];
+      const serviceAccount = rec?.["serviceAccount"];
+      if (typeof appConfig !== "string" || typeof serviceAccount !== "string") {
+        return { ok: false, code: "bad-field" };
+      }
+      const gs = parseGoogleServices(appConfig);
+      if (!gs.ok) return gs;
+      const sa = parseServiceAccount(serviceAccount, gs.options.projectId);
+      if (!sa.ok) return sa;
+      const summary: FirebaseSummary = { ...gs.options, clientEmail: sa.account.clientEmail };
+      const previous = await deps.secrets.get(FIREBASE_SECRET_KEY).catch(() => undefined);
+      try {
+        await deps.secrets.set(FIREBASE_SECRET_KEY, JSON.stringify(sa.account));
+      } catch {
+        return { ok: false, code: "write-failed" };
+      }
+      let written: SettingsWriteResult;
+      try {
+        written = await deps.writeSummary(summary);
+      } catch {
+        written = { ok: false, detail: "write" };
+      }
+      if (!written.ok) {
+        try {
+          if (previous === undefined) await deps.secrets.delete(FIREBASE_SECRET_KEY);
+          else await deps.secrets.set(FIREBASE_SECRET_KEY, previous);
+        } catch {
+          // best effort; the failure code below is the answer either way
+        }
+        return { ok: false, code: "write-failed" };
+      }
+      current = sa.account;
+      return { ok: true, summary };
+    },
+    async remove() {
+      current = undefined;
+      await deps.secrets.delete(FIREBASE_SECRET_KEY);
+      await deps.writeSummary(undefined);
+    },
+    account: () => current,
+  };
+}

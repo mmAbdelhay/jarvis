@@ -1486,6 +1486,22 @@ describe("remote", () => {
     expect(parseConfig({ ...base, remote }).remote).toEqual(remote);
   });
 
+  it("round-trips remote.push.firebase and rejects a bad field", () => {
+    const firebase = {
+      projectId: "jarvis-5f4f5",
+      senderId: "123456789012",
+      appId: "1:123456789012:android:0123456789abcdef",
+      apiKey: `AIza${"A".repeat(35)}`,
+      clientEmail: "jarvis@jarvis-5f4f5.iam.gserviceaccount.com",
+    };
+    const push = { enabled: true, includeProjectNames: false, firebase };
+    expect(parseConfig({ ...base, remote: { push } }).remote.push).toEqual(push);
+    expect(parseConfig(base).remote.push.firebase).toBeUndefined();
+    expect(() =>
+      parseConfig({ ...base, remote: { push: { firebase: { ...firebase, projectId: "x?y" } } } }),
+    ).toThrow("Config `remote.push.firebase.projectId` is invalid");
+  });
+
   it("accepts IPv6 literals and the every-interface addresses", () => {
     for (const bindAddress of ["::1", "fd7a:115c:a1e0::1", "0.0.0.0", "::"]) {
       expect(parseConfig({ ...base, remote: { bindAddress } }).remote.bindAddress).toBe(
