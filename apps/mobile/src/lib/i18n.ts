@@ -2338,6 +2338,7 @@ export const STRINGS = {
   "reviews.prThread.me": { en: "PR thread · your turn", ar: "سلسلة PR · دورك" },
   "reviews.prThread.them": { en: "PR thread · their turn", ar: "سلسلة PR · دورهم" },
   "reviews.prThread.none": { en: "PR thread · done", ar: "سلسلة PR · منتهية" },
+  "reviews.prThread.open": { en: "PR thread", ar: "سلسلة PR" },
   "reviews.openPrThread": { en: "Open PR thread", ar: "فتح سلسلة PR" },
   "reviews.queued": { en: "{count} queued", ar: "{count} في الانتظار" },
   "reviews.waiting": { en: "{count} waiting", ar: "{count} معلّقة" },

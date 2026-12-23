@@ -725,6 +725,21 @@ export function reviewSignals(item: ReviewListItem): ReviewRowSignals {
   };
 }
 
+/** The row chip's i18n key: "done" only for a merged or closed thread. */
+export function prThreadLabelKey(
+  link: ReviewPrThread,
+):
+  | "reviews.prThread.me"
+  | "reviews.prThread.them"
+  | "reviews.prThread.none"
+  | "reviews.prThread.open" {
+  if (link.turn === "me") return "reviews.prThread.me";
+  if (link.turn === "them") return "reviews.prThread.them";
+  return link.status === "merged" || link.status === "closed"
+    ? "reviews.prThread.none"
+    : "reviews.prThread.open";
+}
+
 /** What the card says to a screen reader: the state and the link, not only the title. */
 export function reviewCardA11yLabel(language: Language, item: ReviewListItem): string {
   const model = reviewCardModel(item);
@@ -741,6 +756,7 @@ export function reviewCardA11yLabel(language: Language, item: ReviewListItem): s
   if (signals.ci !== undefined) parts.push(t(language, CI_KEYS[signals.ci]));
   if (signals.conflicts) parts.push(t(language, "reviews.conflicts"));
   if (signals.stale) parts.push(t(language, "reviews.staleRequest"));
+  if (item.prThread !== undefined) parts.push(t(language, prThreadLabelKey(item.prThread)));
   return parts.join(", ");
 }
 

@@ -7166,7 +7166,7 @@ button.reviews-group-head[aria-expanded="true"]::before { content: "\25BE"; }
 .reviews-chip--ambiguous { border-color: var(--warn); color: var(--warn); }
 .reviews-chip--ci-success { border-color: var(--good); color: var(--good); }
 .reviews-chip--ci-failure, .reviews-chip--conflicts { border-color: var(--bad); color: var(--bad); }
-.reviews-chip--ci-pending, .reviews-chip--stale { border-color: var(--warn); color: var(--warn); }
+.reviews-chip--ci-pending, .reviews-chip--stale, .reviews-chip--prthread-me { border-color: var(--warn); color: var(--warn); }
 .reviews-signals { display: flex; flex-wrap: wrap; gap: 4px 10px; font-family: var(--font-mono); font-size: 11px; color: var(--text-dim); }
 .reviews-row--stale { border-inline-start-color: var(--warn); }
 .reviews-state { display: flex; align-items: center; gap: 6px; align-self: start; font-size: 12px; }

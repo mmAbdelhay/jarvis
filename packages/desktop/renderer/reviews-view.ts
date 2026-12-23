@@ -834,7 +834,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
         el(
           "span",
           `reviews-chip reviews-chip--prthread-${item.prThread.turn}`,
-          MESSAGES.reviewsPrThread(item.prThread.turn, L),
+          MESSAGES.reviewsPrThread(item.prThread.turn, L, item.prThread.status),
         ),
       );
     }

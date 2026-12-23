@@ -9,6 +9,7 @@ import {
   type ReviewsHomeModel,
   type ReviewsState,
   isolate,
+  prThreadLabelKey,
   itemAttention,
   reviewAge,
   reviewCardA11yLabel,
@@ -194,7 +195,7 @@ export function ReviewCard(props: {
         )}
         {item.prThread !== undefined && (
           <ReviewChip
-            label={t(language, `reviews.prThread.${item.prThread.turn}`)}
+            label={t(language, prThreadLabelKey(item.prThread))}
             tone={item.prThread.turn === "me" ? "warning" : "accent"}
             outlined
           />

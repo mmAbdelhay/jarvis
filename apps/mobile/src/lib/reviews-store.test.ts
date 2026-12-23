@@ -5,6 +5,7 @@ import {
   isPrKey,
   REVIEWS_PUSH_DEBOUNCE_MS,
   parseReviewList,
+  prThreadLabelKey,
   prKeyFromParam,
   parseReviewStatus,
   cleanInvisible,
@@ -1091,5 +1092,27 @@ describe("parseReviewList prThread", () => {
         { ...item, prThread: { conv: "c", root: "r", status: "x", turn: "bogus" } },
       ])[0]?.prThread,
     ).toBeUndefined();
+  });
+});
+
+describe("prThreadLabelKey", () => {
+  it("says done only for merged or closed", () => {
+    expect(prThreadLabelKey({ conv: "c", root: "r", status: "merged", turn: "none" })).toBe(
+      "reviews.prThread.none",
+    );
+    expect(prThreadLabelKey({ conv: "c", root: "r", status: "waiting-review", turn: "none" })).toBe(
+      "reviews.prThread.open",
+    );
+    expect(prThreadLabelKey({ conv: "c", root: "r", status: "x", turn: "me" })).toBe(
+      "reviews.prThread.me",
+    );
+  });
+  it("the card's screen-reader label includes the PR thread", () => {
+    const label = reviewCardA11yLabel("en", {
+      ...parseReviewList([
+        { ...item, prThread: { conv: "c", root: "r", status: "x", turn: "me" } },
+      ])[0]!,
+    });
+    expect(label).toContain("PR thread · your turn");
   });
 });
