@@ -1,8 +1,8 @@
 import { shouldTrigger } from "./trigger.js";
 import { GhRateLimitError, prKey, reviewCommentKey } from "./types.js";
 import type {
-  ReviewComment,
   PullRequest,
+  ReviewCommentWrite,
   ReviewsConfig,
   ReviewsGh,
   ReviewsGhStatus,
@@ -134,37 +134,35 @@ export function createReviewPoller({
           );
           let added = 0;
           let since = previousSince ?? 0;
-          const history: ReviewComment[] = [];
-          const ownLater: ReviewComment[] = [];
+          // Every comment of the PR goes to the store in one call (one file write).
+          const writes: ReviewCommentWrite[] = [];
           for (const comment of result.comments) {
             const timed = Number.isFinite(comment.createdAt);
             if (timed) since = Math.max(since, comment.createdAt);
             const id = reviewCommentKey(key, comment.kind, comment.id);
-            // Upsert refreshes edited text while preserving the stored state.
+            // The store refreshes edited text while preserving the stored state.
             // PRs you were asked to review keep their discussion as history only (R5).
             const own = comment.author.toLowerCase() === status.login.toLowerCase();
             if (!mine) {
-              if (own) ownLater.push(comment);
-              else history.push(comment);
+              writes.push({ comment, state: own ? "own" : "history" });
             } else if (
               existing.has(id) ||
               !timed ||
               previousSince === undefined ||
               comment.createdAt <= previousSince
             ) {
-              history.push(comment);
+              writes.push({ comment, state: "history" });
             } else if (own) {
-              await store.markOwn(key, comment);
+              writes.push({ comment, state: "own" });
             } else if (shouldTrigger(comment, status.login, cfg)) {
-              await store.upsertComments(key, [comment], "queued");
+              writes.push({ comment, state: "queued" });
               added++;
             } else {
-              history.push(comment);
+              writes.push({ comment, state: "history" });
             }
             existing.add(id);
           }
-          if (history.length > 0) await store.upsertComments(key, history, "history");
-          for (const comment of ownLater) await store.markOwn(key, comment);
+          if (writes.length > 0) await store.applyComments(key, writes);
           await store.setCursor(key, {
             since,
             etag: result.etag,

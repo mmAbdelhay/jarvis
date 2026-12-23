@@ -1,9 +1,16 @@
+import { existsSync, readFileSync, statSync } from "node:fs";
+import * as realFs from "node:fs/promises";
 import { chmod, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { ReviewComment } from "@jarvis/core";
-import { describe, expect, it } from "vitest";
-import { createReviewStore } from "./review-store.js";
+import {
+  REVIEW_PRUNE_AFTER_MS,
+  REVIEW_PRUNE_EVERY_MS,
+  type ReviewCommentWrite,
+} from "@jarvis/core";
+import { describe, expect, it, vi } from "vitest";
+import { createReviewStore, type ReviewStoreFs } from "./review-store.js";
 
 // The controller-ruled composite key: `${prKey}|${kind}|${id}`.
 function key(prKey: string, c: ReviewComment): string {
@@ -361,5 +368,265 @@ describe("createReviewStore", () => {
     );
     expect(await createReviewStore(file).instructions()).toEqual([good]);
     expect((await readdir(dirname(file))).some((f) => f.includes(".bad-"))).toBe(false);
+  });
+});
+
+type Spy = ReturnType<typeof vi.fn<(...args: never[]) => Promise<unknown>>>;
+
+/** The real fs with call counters (overloaded fs signatures defeat vi.fn's typing, hence the cast). */
+function spyFs(): ReviewStoreFs &
+  Record<"readFile" | "writeFile" | "rename" | "stat" | "chmod", Spy> {
+  const wrap = (fn: unknown) => vi.fn(fn as (...args: never[]) => Promise<unknown>);
+  return {
+    readFile: wrap(realFs.readFile),
+    writeFile: wrap(realFs.writeFile),
+    rename: wrap(realFs.rename),
+    rm: realFs.rm,
+    mkdir: realFs.mkdir,
+    stat: wrap(realFs.stat),
+    chmod: wrap(realFs.chmod),
+  } as never;
+}
+
+const DAY = 86_400_000;
+const REPO_CURSOR = { since: 123 };
+const history = (id: string): ReviewCommentWrite => ({ comment: comment(id), state: "history" });
+
+describe("the store is cached, batched, pruned and private", () => {
+  it("exposes the prune constants", () => {
+    expect(REVIEW_PRUNE_AFTER_MS).toBe(14 * DAY);
+    expect(REVIEW_PRUNE_EVERY_MS).toBe(DAY);
+  });
+
+  it("a v1 file from master loads intact and is chmodded 0600", async () => {
+    const path = await tempFile();
+    await writeFile(
+      path,
+      readFileSync(new URL("./__fixtures__/reviews-v1-master.json", import.meta.url)),
+      {
+        mode: 0o644,
+      },
+    );
+    await chmod(path, 0o644);
+    const store = createReviewStore(path, () => 1_000, spyFs());
+    const thread = await store.thread("mm/jarvis#18");
+    expect(thread.map((q) => q.state).sort()).toEqual(["delivered", "history", "own", "queued"]);
+    expect(thread.find((q) => q.state === "delivered")).toMatchObject({
+      deliveredTo: "pane-1",
+      deliveredAt: 1700000250000,
+    });
+    expect(await store.cursor("mm/jarvis#18")).toEqual({ etag: 'W/"abc"', since: 1700000300000 });
+    expect(await store.cursor("repo:mm/jarvis")).toEqual({ since: 1700000300000 });
+    expect(await store.isFirstRun("mm/jarvis")).toBe(false);
+    expect(await store.manualLinks()).toEqual(
+      new Map([
+        ["mm/jarvis#18", "pane-1"],
+        ["mm/jarvis#19", null],
+      ]),
+    );
+    expect(await store.paused()).toEqual(new Set(["pane-2"]));
+    expect(await store.wasNotified("mm/jarvis#19")).toBe(true);
+    expect(await store.wasNotified("queued|mm/jarvis#18|issue|1")).toBe(true);
+    expect(existsSync(`${path}.bad-1000`)).toBe(false);
+    if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
+  });
+
+  it("keeps everything from a master file through the first write", async () => {
+    const path = await tempFile();
+    await writeFile(
+      path,
+      readFileSync(new URL("./__fixtures__/reviews-v1-master.json", import.meta.url)),
+    );
+    const store = createReviewStore(path, () => 5_000);
+    await store.setPaused("pane-3", true);
+    const onDisk = JSON.parse(await readFile(path, "utf8"));
+    expect(Object.keys(onDisk.comments)).toHaveLength(4);
+    expect(onDisk.manualLinks).toEqual({ "mm/jarvis#18": "pane-1", "mm/jarvis#19": null });
+    expect(onDisk.paused).toEqual(["pane-2", "pane-3"]);
+    expect(onDisk.notified).toEqual(["mm/jarvis#19", "queued|mm/jarvis#18|issue|1"]);
+    // An old file gets lastSeen = now for its PRs on first load.
+    expect(onDisk.lastSeen).toEqual({ "mm/jarvis#18": 5_000, "mm/jarvis#19": 5_000 });
+    if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
+  });
+
+  it("writes a new file 0600 and sorts notified on disk", async () => {
+    const path = await tempFile();
+    const store = createReviewStore(path);
+    await store.markNotified("b");
+    await store.markNotified("a");
+    expect(JSON.parse(await readFile(path, "utf8")).notified).toEqual(["a", "b"]);
+    if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
+  });
+
+  it("list reads the file once for N PRs", async () => {
+    const path = await tempFile();
+    await createReviewStore(path).applyComments("mm/jarvis#1", [history("1")]);
+    const fs = spyFs();
+    const store = createReviewStore(path, Date.now, fs);
+    const many = await store.threads(["mm/jarvis#1", "mm/jarvis#2", "mm/jarvis#3"]);
+    await store.threads(["mm/jarvis#1"]);
+    expect(fs.readFile).toHaveBeenCalledTimes(1);
+    expect(many.get("mm/jarvis#1")).toHaveLength(1);
+    expect(many.get("mm/jarvis#2")).toEqual([]);
+    expect([...many.keys()]).toEqual(["mm/jarvis#1", "mm/jarvis#2", "mm/jarvis#3"]);
+  });
+
+  it("40 comments are one write", async () => {
+    const fs = spyFs();
+    const store = createReviewStore(await tempFile(), Date.now, fs);
+    await store.applyComments(
+      "mm/jarvis#1",
+      Array.from({ length: 40 }, (_, i) => history(String(i))),
+    );
+    expect(fs.rename).toHaveBeenCalledTimes(1);
+    expect(await store.thread("mm/jarvis#1")).toHaveLength(40);
+  });
+
+  it("applyComments keeps an existing entry's state except for own", async () => {
+    const store = createReviewStore(await tempFile());
+    await store.upsertComments(PR, [comment("c1"), comment("c2")], "queued");
+    await store.markDelivered([key(PR, comment("c1"))], "pane-1", 500);
+    await store.applyComments(PR, [
+      { comment: comment("c1", { body: "edited" }), state: "history" },
+      { comment: comment("c2"), state: "own" },
+      { comment: comment("c3"), state: "queued", held: true },
+    ]);
+    expect(await store.thread(PR)).toEqual([
+      {
+        prKey: PR,
+        comment: comment("c1", { body: "edited" }),
+        state: "delivered",
+        deliveredTo: "pane-1",
+        deliveredAt: 500,
+      },
+      { prKey: PR, comment: comment("c2"), state: "own" },
+      { prKey: PR, comment: comment("c3"), state: "queued", held: true },
+    ]);
+  });
+
+  it("an empty applyComments writes nothing", async () => {
+    const fs = spyFs();
+    const store = createReviewStore(await tempFile(), Date.now, fs);
+    await store.applyComments(PR, []);
+    expect(fs.rename).not.toHaveBeenCalled();
+  });
+
+  it("a failed rename leaves cache and disk unchanged", async () => {
+    const path = await tempFile();
+    const fs = spyFs();
+    const store = createReviewStore(path, Date.now, fs);
+    fs.rename.mockRejectedValueOnce(new Error("EIO"));
+    await expect(
+      store.applyComments("mm/jarvis#1", [{ comment: comment("9"), state: "queued" }]),
+    ).rejects.toThrow("EIO");
+    expect(await store.listQueued()).toEqual([]);
+    expect(await createReviewStore(path).listQueued()).toEqual([]);
+    expect((await readdir(dirname(path))).filter((f) => f.includes(".tmp-"))).toEqual([]);
+  });
+
+  it("returned values are copies", async () => {
+    const store = createReviewStore(await tempFile());
+    await store.applyComments(PR, [{ comment: comment("1"), state: "queued" }]);
+    (await store.thread(PR))[0]!.comment.body = "mutated";
+    (await store.listQueued())[0]!.comment.body = "mutated";
+    (await store.threads([PR])).get(PR)![0]!.comment.body = "mutated";
+    expect((await store.thread(PR))[0]!.comment.body).toBe("body 1");
+  });
+
+  it("another writer's change is picked up", async () => {
+    const path = await tempFile();
+    const store = createReviewStore(path);
+    await store.listQueued();
+    await createReviewStore(path).applyComments("a/b#1", [
+      { comment: comment("1"), state: "queued" },
+    ]);
+    expect(await store.listQueued()).toHaveLength(1);
+  });
+
+  it("a file deleted behind the cache reads empty again", async () => {
+    const path = await tempFile();
+    const store = createReviewStore(path);
+    await store.markNotified("x");
+    await realFs.rm(path);
+    expect(await store.wasNotified("x")).toBe(false);
+  });
+
+  it("prune drops only PRs unseen for 14 days, with everything they own", async () => {
+    const store = createReviewStore(await tempFile());
+    await store.setCursor("repo:a/b", REPO_CURSOR);
+    await store.markSeeded("a/b", 9);
+    for (const k of ["a/b#1", "a/b#2"]) {
+      await store.applyComments(k, [history("1")]);
+      await store.setCursor(k, { since: 5 });
+      await store.setManualLink(k, "pane-1");
+      await store.putInstruction({ id: `review:${k}`, prKey: k, kind: "review", at: 1 });
+      await store.markNotified(k);
+      await store.markNotified(`queued|${k}|issue|1`);
+    }
+    await store.markSeen(["a/b#1", "a/b#2"], 0);
+    await store.markSeen(["a/b#2"], 13 * DAY);
+    expect(await store.prune(15 * DAY)).toBeGreaterThan(0);
+    expect(await store.wasNotified("a/b#1")).toBe(false);
+    expect(await store.wasNotified("queued|a/b#1|issue|1")).toBe(false);
+    expect(await store.wasNotified("a/b#2")).toBe(true);
+    expect(await store.thread("a/b#1")).toEqual([]);
+    expect(await store.thread("a/b#2")).toHaveLength(1);
+    expect(await store.cursor("a/b#1")).toBeUndefined();
+    expect((await store.manualLinks()).has("a/b#1")).toBe(false);
+    expect((await store.instructions()).map((i) => i.prKey)).toEqual(["a/b#2"]);
+    expect(await store.cursor("repo:a/b")).toEqual(REPO_CURSOR);
+    expect(await store.isFirstRun("a/b")).toBe(false);
+  });
+
+  it("prune does not confuse a#1 with a#10", async () => {
+    const store = createReviewStore(await tempFile());
+    await store.markNotified("a/b#10");
+    await store.markNotified("queued|a/b#10|issue|1");
+    await store.markSeen(["a/b#1", "a/b#10"], 0);
+    await store.markSeen(["a/b#10"], 20 * DAY);
+    await store.markNotified("a/b#1");
+    await store.prune(21 * DAY);
+    expect(await store.wasNotified("a/b#1")).toBe(false);
+    expect(await store.wasNotified("a/b#10")).toBe(true);
+    expect(await store.wasNotified("queued|a/b#10|issue|1")).toBe(true);
+  });
+
+  it("a PR with no lastSeen is not pruned before it has aged from now", async () => {
+    const store = createReviewStore(await tempFile());
+    await store.markNotified("a/b#5");
+    expect(await store.prune(30 * DAY)).toBe(0);
+    expect(await store.wasNotified("a/b#5")).toBe(true);
+    expect(await store.prune(30 * DAY + 14 * DAY + 1)).toBe(1);
+    expect(await store.wasNotified("a/b#5")).toBe(false);
+  });
+
+  it("a PR still listed keeps its notified key", async () => {
+    const store = createReviewStore(await tempFile());
+    await store.markSeen(["a/b#2"], 0);
+    await store.markNotified("a/b#2");
+    for (let d = 1; d <= 20; d++) await store.markSeen(["a/b#2"], d * DAY);
+    await store.prune(20 * DAY + 1);
+    expect(await store.wasNotified("a/b#2")).toBe(true);
+  });
+
+  it("ignores a malformed lastSeen and unknown fields", async () => {
+    const path = await tempFile();
+    await writeFile(
+      path,
+      JSON.stringify({
+        v: 1,
+        cursors: {},
+        seeded: {},
+        comments: {},
+        manualLinks: {},
+        paused: [],
+        notified: ["n"],
+        lastSeen: "nope",
+        future: 1,
+      }),
+    );
+    const store = createReviewStore(path);
+    expect(await store.wasNotified("n")).toBe(true);
+    expect((await readdir(dirname(path))).some((f) => f.includes(".bad-"))).toBe(false);
   });
 });

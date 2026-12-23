@@ -38,7 +38,22 @@ export type QueuedComment = {
   state: "queued" | "delivered" | "own" | "history";
   deliveredTo?: string;
   deliveredAt?: number;
+  /** Kept out of delivery (set at arrival); older builds ignore it. */
+  held?: true;
 };
+
+/** One comment to store, with the state a *new* entry starts in. An existing
+ *  entry keeps its state and delivery fields unless `state` is `own`. */
+export type ReviewCommentWrite = {
+  comment: ReviewComment;
+  state: "queued" | "history" | "own";
+  held?: true;
+};
+
+/** Entries unseen in a listing for this long are pruned from the store file. */
+export const REVIEW_PRUNE_AFTER_MS = 14 * 86_400_000;
+/** The store is pruned at most this often. */
+export const REVIEW_PRUNE_EVERY_MS = 86_400_000;
 
 export type ReviewsConfig = {
   enabled: boolean;
@@ -135,6 +150,16 @@ export type ReviewsStore = {
   /** IDs are reviewCommentKey values. */
   markDelivered(ids: readonly string[], paneKey: string, at: number): Promise<void>;
   markOwn(prKey: PrKey, comment: ReviewComment): Promise<void>;
+  /** Every comment of one PR in a single write; see `ReviewCommentWrite`. */
+  applyComments(prKey: PrKey, writes: readonly ReviewCommentWrite[]): Promise<void>;
+  /** The threads of many PRs from one read; every asked key is in the map. */
+  threads(prKeys: readonly PrKey[]): Promise<Map<PrKey, QueuedComment[]>>;
+  /** Records that these PRs were listed at `at`, so `prune` keeps them. */
+  markSeen(prKeys: readonly PrKey[], at: number): Promise<void>;
+  /** Drops every PR not seen for `REVIEW_PRUNE_AFTER_MS` with all it owns (comments, cursor,
+   *  notified keys, manual link, instructions). `repo:` cursors and `seeded` stay. Resolves the
+   *  number of PRs dropped. */
+  prune(now: number): Promise<number>;
   listQueued(prKey?: PrKey): Promise<QueuedComment[]>;
   /** Moves a `history` entry back to `queued`; false for any other state or unknown key. */
   requeue(key: string): Promise<boolean>;

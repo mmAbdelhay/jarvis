@@ -4,9 +4,11 @@ import {
   reviewCommentKey,
   type AgentConfig,
   type PrKey,
+  REVIEW_PRUNE_EVERY_MS,
   type PullRequest,
   type QueuedComment,
   type ReviewComment,
+  type ReviewCommentWrite,
   type ReviewInstruction,
   type ReviewsConfig,
   type ReviewsGh,
@@ -91,15 +93,34 @@ function comment(id: string, createdAt: number, body = `body ${id}`): ReviewComm
 function memoryStore(): ReviewsStore & {
   entries: Map<string, QueuedComment>;
   notified: Set<string>;
+  markSeen: ReturnType<typeof vi.fn<ReviewsStore["markSeen"]>>;
+  prune: ReturnType<typeof vi.fn<ReviewsStore["prune"]>>;
+  threads: ReturnType<typeof vi.fn<ReviewsStore["threads"]>>;
 } {
   const entries = new Map<string, QueuedComment>();
   const manual = new Map<PrKey, string | null>();
   const paused = new Set<string>();
   const notified = new Set<string>();
   const stored = new Map<string, ReviewInstruction>();
+  const upsertAll = (prKey: PrKey, writes: readonly ReviewCommentWrite[]) => {
+    for (const { comment: c, state } of writes) {
+      const key = reviewCommentKey(prKey, c.kind, c.id);
+      if (state === "own") entries.set(key, { prKey, comment: c, state });
+      else if (!entries.has(key)) entries.set(key, { prKey, comment: c, state });
+    }
+  };
   return {
     entries,
     notified,
+    async applyComments(prKey, writes) {
+      upsertAll(prKey, writes);
+    },
+    threads: vi.fn(
+      async (keys: readonly PrKey[]) =>
+        new Map(keys.map((k) => [k, [...entries.values()].filter((e) => e.prKey === k)])),
+    ),
+    markSeen: vi.fn(async () => {}),
+    prune: vi.fn(async () => 0),
     instructions: async () => [...stored.values()],
     async putInstruction(i) {
       stored.set(i.id, i);
@@ -1226,5 +1247,84 @@ describe("review service pending instructions", () => {
     h2.emit({ kind: "prs", prs: [PR] });
     expect((await h2.service.thread(PR_KEY))?.pending[0]?.paneKey).toBeUndefined();
     expect((await h2.store.instructions())[0]?.paneKey).toBeUndefined();
+  });
+
+  describe("the store's cache, batching and pruning", () => {
+    it("list reads every PR's thread in one threads() call", async () => {
+      const h = harness();
+      const PR2: PullRequest = { ...PR, number: 19 };
+      h.emit({ kind: "prs", prs: [PR, PR2] });
+      await h.service.whenIdle();
+      h.store.threads.mockClear();
+      const readOne = vi.spyOn(h.store, "thread");
+      await h.service.list();
+      expect(h.store.threads).toHaveBeenCalledTimes(1);
+      expect(h.store.threads.mock.calls[0]?.[0]).toEqual(["Acme/App#18", "Acme/App#19"]);
+      expect(readOne).not.toHaveBeenCalled();
+    });
+
+    it("a repo-error tick marks nothing of that repo seen", async () => {
+      const h = harness();
+      h.emit({ kind: "repo-error", repo: "Acme/App", message: "x" });
+      h.emit({ kind: "prs", prs: [] });
+      await h.service.whenIdle();
+      expect(h.store.markSeen).not.toHaveBeenCalledWith(
+        expect.arrayContaining([PR_KEY]),
+        expect.anything(),
+      );
+    });
+
+    it("a failed repo's kept PRs are not marked seen, a listed one is, at now", async () => {
+      const h = harness();
+      const OTHER: PullRequest = { ...PR, repo: "Acme/Other", number: 3 };
+      h.emit({ kind: "prs", prs: [PR, OTHER] });
+      await h.service.whenIdle();
+      h.store.markSeen.mockClear();
+      h.emit({ kind: "repo-error", repo: "Acme/Other", message: "boom" });
+      h.emit({ kind: "prs", prs: [PR] });
+      await h.service.whenIdle();
+      expect(h.store.markSeen).toHaveBeenCalledWith([PR_KEY], h.now);
+    });
+
+    it("a clean prs event marks every listed PR seen at now", async () => {
+      const h = harness();
+      const PR2: PullRequest = { ...PR, number: 19 };
+      await h.advance(6_000);
+      h.emit({ kind: "prs", prs: [PR, PR2] });
+      await h.service.whenIdle();
+      expect(h.store.markSeen).toHaveBeenCalledWith(["Acme/App#18", "Acme/App#19"], h.now);
+    });
+
+    it("prunes once a day, only after a tick with gh ok", async () => {
+      const h = harness();
+      h.emit({ kind: "prs", prs: [PR] }); // gh status not known yet
+      await h.service.whenIdle();
+      expect(h.store.prune).not.toHaveBeenCalled();
+      h.emit({ kind: "status", status: { kind: "ok", login: "me" } });
+      h.emit({ kind: "prs", prs: [PR] });
+      await h.service.whenIdle();
+      expect(h.store.prune).toHaveBeenCalledTimes(1);
+      expect(h.store.prune).toHaveBeenCalledWith(h.now);
+      await h.advance(REVIEW_PRUNE_EVERY_MS - 1_000);
+      h.emit({ kind: "prs", prs: [PR] });
+      await h.service.whenIdle();
+      expect(h.store.prune).toHaveBeenCalledTimes(1);
+      await h.advance(2_000);
+      h.emit({ kind: "prs", prs: [PR] });
+      await h.service.whenIdle();
+      expect(h.store.prune).toHaveBeenCalledTimes(2);
+    });
+
+    it("a failing prune does not break the tick or retry every tick", async () => {
+      const h = harness();
+      h.store.prune.mockRejectedValue(new Error("disk"));
+      h.emit({ kind: "status", status: { kind: "ok", login: "me" } });
+      h.emit({ kind: "prs", prs: [PR] });
+      await h.service.whenIdle();
+      h.emit({ kind: "prs", prs: [PR] });
+      await h.service.whenIdle();
+      expect(h.store.prune).toHaveBeenCalledTimes(1);
+      expect((await h.service.list()).map((i) => i.pr.number)).toEqual([18]);
+    });
   });
 });

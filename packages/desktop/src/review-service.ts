@@ -18,6 +18,7 @@ import {
   reviewCommentKey,
   reviewInstruction,
   REVIEW_INSTRUCTION_TTL_MS,
+  REVIEW_PRUNE_EVERY_MS,
   summaryInstruction,
   type AgentConfig,
   type DeliveryWait,
@@ -217,6 +218,8 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
   const notifyListeners = new Set<(e: ReviewNotify) => void>();
 
   let ghStatus: GhStatus | null = null;
+  /** When the store was last pruned; unset until the first clean tick. */
+  let lastPruneAt: number | undefined;
   const repoErrors = new Map<string, string>();
   let rateLimitedUntil: number | null = null;
   let lastOkAt: number | null = null;
@@ -686,6 +689,12 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         const kept = [...prs.values()].filter((pr) => tickErrors.has(lower(pr.repo)));
         const erroredRepos = new Set(tickErrors);
         tickErrors.clear();
+        // What listed without error is seen now (a failed repo's kept PRs are
+        // not, or an outage would age them); a tick with gh ok may prune.
+        const seenKeys = event.prs
+          .filter((pr) => !erroredRepos.has(lower(pr.repo)))
+          .map((pr) => makePrKey(pr.repo, pr.number));
+        void exclusive(() => markSeenAndPrune(seenKeys));
         const next = new Map<string, PullRequest>();
         for (const pr of [...kept, ...event.prs])
           next.set(lower(makePrKey(pr.repo, pr.number)), pr);
@@ -723,6 +732,19 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
         // A newer poller's event kind this service does not know: ignored.
         return;
     }
+  }
+
+  async function markSeenAndPrune(seenKeys: readonly PrKey[]): Promise<void> {
+    const at = deps.now();
+    if (seenKeys.length > 0) await deps.store.markSeen(seenKeys, at);
+    if (
+      ghStatus?.kind !== "ok" ||
+      (lastPruneAt !== undefined && at - lastPruneAt < REVIEW_PRUNE_EVERY_MS)
+    )
+      return;
+    // Set first: a failing prune is tried again tomorrow, not every tick.
+    lastPruneAt = at;
+    await deps.store.prune(at);
   }
 
   async function buildStatus(): Promise<ReviewStatus> {
@@ -797,9 +819,12 @@ export function createReviewService(deps: ReviewServiceDeps): ReviewService {
   }> {
     const items: ReviewListItem[] = [];
     const stamps = new Map<string, { canonical: PrKey; stamp: string }>();
+    const threads = await deps.store.threads(
+      snapshot.map(([, pr]) => makePrKey(pr.repo, pr.number)),
+    );
     for (const [key, pr] of snapshot) {
       const canonical = makePrKey(pr.repo, pr.number);
-      const thread = await deps.store.thread(canonical);
+      const thread = threads.get(canonical) ?? [];
       let lastActivity = 0;
       for (const q of thread) {
         lastActivity = Math.max(lastActivity, q.comment.createdAt, q.deliveredAt ?? 0);

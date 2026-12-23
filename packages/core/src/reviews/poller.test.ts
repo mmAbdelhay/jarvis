@@ -54,6 +54,21 @@ function setup(repos = ["acme/repo", "ACME/REPO"]) {
       const id = `${key}|${c.kind}|${c.id}`;
       if (!entries.has(id)) entries.set(id, { prKey: key, comment: c, state: "own" });
     }),
+    applyComments: vi.fn(async (key, writes) => {
+      for (const { comment: c, state } of writes) {
+        const id = `${key}|${c.kind}|${c.id}`;
+        const old = entries.get(id);
+        entries.set(id, {
+          prKey: key,
+          comment: c,
+          state: state === "own" ? "own" : (old?.state ?? state),
+        });
+      }
+    }),
+    threads: async (keys) =>
+      new Map(keys.map((k) => [k, [...entries.values()].filter((e) => e.prKey === k)])),
+    markSeen: async () => {},
+    prune: async () => 0,
     listQueued: async (key) =>
       [...entries.values()].filter((e) => e.state === "queued" && (!key || key === e.prKey)),
     thread: async (key) => [...entries.values()].filter((e) => e.prKey === key),
@@ -313,8 +328,31 @@ describe("review poller", () => {
       ["2", "own"],
     ]);
     expect(t.events.some((e) => e.kind === "comments")).toBe(false);
-    expect(t.store.upsertComments).toHaveBeenCalledTimes(1);
+    expect(t.store.applyComments).toHaveBeenCalledTimes(1);
+    expect(t.store.applyComments).toHaveBeenCalledWith("Acme/Repo#7", [
+      { comment: comment("1", 5_000, "alice"), state: "history" },
+      { comment: comment("2", 6_000, "me"), state: "own" },
+    ]);
     expect(t.cursors.get("Acme/Repo#7")).toEqual({ since: 6_000, etag: "v1" });
+  });
+  it("one PR with 40 new comments makes one applyComments call", async () => {
+    const t = setup();
+    t.cursors.set("Acme/Repo#1", { since: 50 });
+    vi.mocked(t.gh.listComments).mockResolvedValueOnce({
+      kind: "ok",
+      comments: Array.from({ length: 40 }, (_, i) => comment(String(i), 100 + i)),
+      etag: "v2",
+    });
+    await t.poller.pollNow();
+    expect(t.store.applyComments).toHaveBeenCalledTimes(1);
+    const writes = vi.mocked(t.store.applyComments).mock.calls[0]?.[1];
+    expect(writes).toHaveLength(40);
+    expect(writes?.every((w) => w.state === "queued")).toBe(true);
+    expect(t.store.upsertComments).not.toHaveBeenCalled();
+    expect(t.store.markOwn).not.toHaveBeenCalled();
+    expect(t.events.filter((e) => e.kind === "comments")).toEqual([
+      { kind: "comments", prKey: "Acme/Repo#1", added: 40 },
+    ]);
   });
   it("doubles the scheduled interval below 0.1 and cancels on stop", async () => {
     const t = setup();
