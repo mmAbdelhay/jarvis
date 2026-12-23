@@ -83,6 +83,9 @@ function item(over: Partial<ReviewListItem> = {}): ReviewListItem {
     waitReason: null,
     lastActivity: Date.now() - 60_000,
     pending: 0,
+    group: "waiting",
+    attention: null,
+    stale: false,
     ...over,
   };
 }
@@ -211,15 +214,157 @@ describe("Reviews page — list", () => {
     expect(rows[1]?.textContent).toContain(MESSAGES.reviewsStateDelivered("en"));
   });
 
-  it("shows the queued total as the nav badge", async () => {
-    const api = fakeApi({
-      list: [item({ queued: 2 }), item({ pr: { ...PR, number: 3 }, queued: 1 })],
-    });
-    await start(api);
+  it("a row shows CI, conflicts, size and age in words", async () => {
+    await start(
+      fakeApi({
+        list: [
+          item({
+            pr: {
+              ...PR,
+              checks: "failure",
+              mergeable: "CONFLICTING",
+              additions: 120,
+              deletions: 30,
+              changedFiles: 4,
+              createdAt: Date.now() - 3 * 86_400_000,
+              updatedAt: Date.now() - 2 * 3_600_000,
+            },
+          }),
+        ],
+      }),
+    );
+    const row = document.querySelector(".reviews-row")?.textContent ?? "";
+    expect(row).toContain(MESSAGES.reviewsCi("failure", "en"));
+    expect(row).toContain(MESSAGES.reviewsConflicts("en"));
+    expect(row).toContain("+120 −30 · 4");
+    expect(row).toContain(MESSAGES.reviewsOpened("3d ago", "en"));
+    expect(row).toContain(MESSAGES.reviewsUpdated("2h ago", "en"));
+    expect(row).not.toContain(MESSAGES.reviewsStaleRequest("en"));
+  });
 
+  it("a row with no signals shows none, and a stale request is marked", async () => {
+    await start(fakeApi({ list: [item({ stale: true })] }));
+    const row = document.querySelector(".reviews-row");
+    expect(row?.textContent).not.toContain(MESSAGES.reviewsConflicts("en"));
+    expect(row?.textContent).not.toContain("CI");
+    expect(row?.classList.contains("reviews-row--stale")).toBe(true);
+    expect(row?.textContent).toContain(MESSAGES.reviewsStaleRequest("en"));
+  });
+
+  it("the badge counts PRs that need you, not queued comments", async () => {
+    await start(
+      fakeApi({
+        list: [
+          item({ queued: 5, attention: null, group: "waiting" }),
+          item({
+            pr: { ...PR, number: 21, role: "review-requested" },
+            queued: 0,
+            attention: "needs-review",
+            group: "needs-review",
+          }),
+        ],
+      }),
+    );
     const badge = document.getElementById("nav-reviews-count");
     expect(badge?.hidden).toBe(false);
-    expect(badge?.textContent).toBe("3");
+    expect(badge?.textContent).toBe("1");
+    expect(badge?.closest("button")?.getAttribute("aria-label")).toBe(
+      `${MESSAGES.reviewsTitle("en")} (${MESSAGES.reviewsNeedsYou(1, "en")})`,
+    );
+  });
+
+  it("hides the badge when nothing needs you", async () => {
+    await start(fakeApi({ list: [item({ queued: 5, attention: null })] }));
+    expect(document.getElementById("nav-reviews-count")?.hidden).toBe(true);
+  });
+
+  it("renders group headers in order and role tabs with counts", async () => {
+    await start(
+      fakeApi({
+        list: [
+          item({ pr: { ...PR, number: 1, isDraft: true }, group: "drafts", attention: null }),
+          item({
+            pr: { ...PR, number: 2, role: "review-requested" },
+            group: "needs-review",
+            attention: "needs-review",
+          }),
+        ],
+      }),
+    );
+    expect([...document.querySelectorAll(".reviews-group-head")].map((n) => n.textContent)).toEqual(
+      [
+        `${MESSAGES.reviewsGroup("needs-review", "en")} · 1`,
+        `${MESSAGES.reviewsGroup("drafts", "en")} · 1`,
+      ],
+    );
+    expect(
+      [...document.querySelectorAll("#reviews-tabs [role=tab]")].map((n) => n.textContent),
+    ).toEqual([
+      MESSAGES.reviewsTabAll(2, "en"),
+      MESSAGES.reviewsTabMine(1, "en"),
+      MESSAGES.reviewsTabRequests(1, "en"),
+      MESSAGES.reviewsTabReviewed(0, "en"),
+    ]);
+    expect(document.querySelector(".reviews-group--drafts .reviews-row")).toBeNull();
+    expect(document.querySelector(".reviews-group--needs-review .reviews-row")).not.toBeNull();
+    expect(document.querySelector(".reviews-group--needs-review")?.getAttribute("role")).toBe(
+      "group",
+    );
+  });
+
+  it("a header click opens the drafts group, whose rows carry the draft chip", async () => {
+    await start(
+      fakeApi({
+        list: [item({ pr: { ...PR, number: 1, isDraft: true }, group: "drafts", attention: null })],
+      }),
+    );
+    (document.querySelector(".reviews-group-head") as HTMLElement).click();
+    const row = document.querySelector(".reviews-group--drafts .reviews-row");
+    expect(row?.textContent).toContain(MESSAGES.reviewsDraft("en"));
+    (document.querySelector(".reviews-group-head") as HTMLElement).click();
+    expect(document.querySelector(".reviews-group--drafts .reviews-row")).toBeNull();
+  });
+
+  it("a refresh keeps focus on the tab or the drafts header", async () => {
+    const list = [
+      item({ pr: { ...PR, number: 1, isDraft: true }, group: "drafts", attention: null }),
+      item({ pr: { ...PR, number: 2 }, group: "waiting" }),
+    ];
+    const { view } = await start(fakeApi({ list }));
+    const tab = document.querySelectorAll<HTMLElement>("#reviews-tabs [role=tab]")[1];
+    tab?.focus();
+    await view.refresh();
+    expect((document.activeElement as HTMLElement | null)?.dataset.role).toBe("mine");
+    const head = document.querySelector<HTMLElement>(".reviews-group--drafts .reviews-group-head");
+    head?.focus();
+    await view.refresh();
+    expect(document.activeElement?.classList.contains("reviews-group-head")).toBe(true);
+    expect(document.activeElement?.closest(".reviews-group--drafts")).not.toBeNull();
+  });
+
+  it("a role tab filters the rows and marks itself selected", async () => {
+    await start(
+      fakeApi({
+        list: [
+          item({ pr: { ...PR, number: 1 }, group: "waiting" }),
+          item({
+            pr: { ...PR, number: 2, role: "review-requested" },
+            group: "needs-review",
+            attention: "needs-review",
+          }),
+        ],
+      }),
+    );
+    const tabs = [...document.querySelectorAll<HTMLElement>("#reviews-tabs [role=tab]")];
+    expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
+    tabs[2]?.click();
+    const rows = [...document.querySelectorAll("#reviews-list .reviews-row")];
+    expect(rows.length).toBe(1);
+    expect(rows[0]?.textContent).toContain("#2");
+    expect(
+      document.querySelector<HTMLElement>("#reviews-tabs [role=tab][aria-selected=true]")
+        ?.textContent,
+    ).toBe(MESSAGES.reviewsTabRequests(1, "en"));
   });
 
   it("filters rows by the search box", async () => {
@@ -1056,12 +1201,15 @@ describe("Reviews page — pushes and a thread that keeps its state", () => {
     );
     const view = initReviews({ api, panes: async () => panes, openPane: vi.fn() });
     const first = view.refresh(); // pending
-    api.reviewsList.mockResolvedValueOnce([item({ queued: 4 })]);
+    api.reviewsList.mockResolvedValueOnce([item({ queued: 4, attention: "stuck" })]);
     await view.refresh();
-    release([item({ queued: 9 })]);
+    release([
+      item({ queued: 9, attention: "stuck" }),
+      item({ pr: { ...PR, number: 3 }, queued: 9, attention: "stuck" }),
+    ]);
     await first;
     await flush();
-    expect(document.getElementById("nav-reviews-count")?.textContent).toBe("4");
+    expect(document.getElementById("nav-reviews-count")?.textContent).toBe("1");
   });
 
   it("re-reads the panes only for a null push, not for one PR's push", async () => {
@@ -1153,10 +1301,10 @@ describe("Reviews page — pushes and a thread that keeps its state", () => {
     const refreshing = view.refresh();
     await flush();
     await view.open(KEY);
-    release([item({ queued: 7 })]);
+    release([item({ queued: 7, attention: "stuck" })]);
     await refreshing;
     await flush();
-    expect(document.getElementById("nav-reviews-count")?.textContent).toBe("7");
+    expect(document.getElementById("nav-reviews-count")?.textContent).toBe("1");
   });
 });
 

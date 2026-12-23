@@ -1,7 +1,12 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
-import { ReviewCard, ReviewsSetupCard, ReviewsStatusLines } from "@/components/ReviewsSection";
+import {
+  ReviewCard,
+  ReviewGroupHeader,
+  ReviewsSetupCard,
+  ReviewsStatusLines,
+} from "@/components/ReviewsSection";
 import { ScreenHeader } from "@/components/ScreenHeader";
 import { SegmentTabs } from "@/components/SegmentTabs";
 import { WidePanel } from "@/components/WidePanel";
@@ -10,20 +15,21 @@ import { t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import {
   createReviewsStore,
+  groupReviewItems,
   REVIEWS_STATUS_POLL_MS,
   reviewsHomeModel,
   type ReviewsState,
   reviewRoute,
-  sortReviewItems,
 } from "@/lib/reviews-store";
 import { useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
 import { useLayoutClass } from "@/lib/use-layout-class";
 
-type Tab = "mine" | "review-requested";
+type Tab = "mine" | "review-requested" | "reviewed";
 
-// The PRs the laptop watches, split into the user's own and the ones they
-// were asked to review. A card opens the PR's thread.
+// The PRs the laptop watches, split into the user's own, the ones they were
+// asked to review and the ones they reviewed, each under its group header.
+// A card opens the PR's thread.
 export default function ReviewsRoute() {
   const language = useLanguage();
   const router = useRouter();
@@ -77,7 +83,11 @@ export default function ReviewsRoute() {
   const items = state.items ?? [];
   const mine = items.filter((item) => item.pr.role === "mine");
   const requests = items.filter((item) => item.pr.role === "review-requested");
-  const shown = sortReviewItems(tab === "mine" ? mine : requests);
+  const reviewed = items.filter((item) => item.pr.role === "reviewed");
+  const groups = groupReviewItems(
+    tab === "mine" ? mine : tab === "review-requested" ? requests : reviewed,
+  );
+  const shownCount = groups.reduce((sum, group) => sum + group.items.length, 0);
   const now = Date.now();
   const cooling = !pollBusy && blockedUntil > tick;
   const checkLabel = pollBusy
@@ -141,24 +151,46 @@ export default function ReviewsRoute() {
                   selected: tab === "review-requested",
                   onPress: () => setTab("review-requested"),
                 },
+                {
+                  key: "reviewed",
+                  label: `${t(language, "reviews.reviewedTab")} · ${reviewed.length}`,
+                  selected: tab === "reviewed",
+                  onPress: () => setTab("reviewed"),
+                },
               ]}
             />
             {state.error?.code === "loadFailed" && (
               <Text style={styles.error}>{t(language, "reviews.loadFailed")}</Text>
             )}
-            {state.items !== undefined && shown.length === 0 && (
+            {state.items !== undefined && shownCount === 0 && (
               <Text style={styles.empty}>
-                {t(language, tab === "mine" ? "reviews.noPrs" : "reviews.noRequests")}
+                {t(
+                  language,
+                  tab === "mine"
+                    ? "reviews.noPrs"
+                    : tab === "review-requested"
+                      ? "reviews.noRequests"
+                      : "reviews.noReviewed",
+                )}
               </Text>
             )}
-            {shown.map((item) => (
-              <ReviewCard
-                key={item.key}
-                language={language}
-                item={item}
-                now={now}
-                onPress={() => router.push(reviewRoute(item.key))}
-              />
+            {groups.map((section) => (
+              <View key={section.group} style={styles.group}>
+                <ReviewGroupHeader
+                  language={language}
+                  group={section.group}
+                  count={section.items.length}
+                />
+                {section.items.map((item) => (
+                  <ReviewCard
+                    key={item.key}
+                    language={language}
+                    item={item}
+                    now={now}
+                    onPress={() => router.push(reviewRoute(item.key))}
+                  />
+                ))}
+              </View>
             ))}
           </ScrollView>
         </View>
@@ -183,5 +215,6 @@ const styles = StyleSheet.create({
   },
   checkNowDisabled: { opacity: 0.5 },
   checkNowText: { ...theme.type.button, color: theme.colors.accentText },
+  group: { gap: 8 },
   empty: { ...theme.type.body, color: theme.colors.textMuted },
 });

@@ -187,6 +187,8 @@ function dot(state: string): HTMLElement {
   return el("span", `reviews-dot reviews-dot--${state}`);
 }
 
+const CI_GLYPH = { success: "✓", failure: "✗", pending: "●" } as const;
+
 function hhmm(ms: number): string {
   const d = new Date(ms);
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
@@ -253,12 +255,29 @@ function isTyping(node: Element | null): boolean {
   );
 }
 
+type RoleTab = "" | ReviewListItem["pr"]["role"];
+
+/** Section order. The renderer cannot value-import `@jarvis/core`, so this copy is pinned equal
+ *  to core's `REVIEW_GROUP_ORDER` by src/review-group-order.test.ts. */
+export const REVIEW_GROUP_ORDER: readonly ReviewListItem["group"][] = [
+  "needs-review",
+  "changes-requested",
+  "approved",
+  "waiting",
+  "reviewed",
+  "drafts",
+];
+
 export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   const { api } = deps;
   const now = deps.now ?? (() => Date.now());
 
   let status: ReviewStatus | undefined;
   let items: ReviewListItem[] = [];
+  /** The role tab on show; "" is All. */
+  let roleTab: RoleTab = "";
+  /** Drafts stay folded until their header is clicked. */
+  let draftsOpen = false;
   let selected: string | undefined;
   /** The row the keyboard is on; opening a PR moves it there too. */
   let cursor: string | undefined;
@@ -313,20 +332,10 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   setText($("reviews-title"), MESSAGES.reviewsTitle(L));
   setText($("reviews-search-label"), MESSAGES.reviewsSearch(L));
   setText($("reviews-repo-label"), MESSAGES.reviewsRepoLabel(L));
-  setText($("reviews-role-label"), MESSAGES.reviewsRoleLabel(L));
+  $("reviews-tabs").setAttribute("aria-label", MESSAGES.reviewsRoleLabel(L));
   const search = $("reviews-search") as HTMLInputElement;
   search.placeholder = MESSAGES.reviewsSearch(L);
   const repoSelect = $("reviews-repo") as HTMLSelectElement;
-  const roleSelect = $("reviews-role") as HTMLSelectElement;
-  for (const [value, label] of [
-    ["", MESSAGES.reviewsRoleAll(L)],
-    ["mine", MESSAGES.reviewsRoleMine(L)],
-    ["review-requested", MESSAGES.reviewsRoleRequested(L)],
-  ] as const) {
-    const option = el("option", undefined, label);
-    option.value = value;
-    roleSelect.append(option);
-  }
   const poll = $("reviews-poll");
   poll.setAttribute("aria-label", MESSAGES.reviewsCheckNow(L));
   poll.title = MESSAGES.reviewsCheckNow(L);
@@ -334,7 +343,6 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   syncPollButtons();
   search.addEventListener("input", () => renderList());
   repoSelect.addEventListener("change", () => renderList());
-  roleSelect.addEventListener("change", () => renderList());
 
   api.onReviewsChanged((prKey) => {
     pushed = pushed === undefined ? { key: prKey } : { key: pushed.key === prKey ? prKey : null };
@@ -510,7 +518,8 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   function renderBadge(): void {
     const badge = document.getElementById("nav-reviews-count");
     if (badge === null) return;
-    const total = items.reduce((sum, item) => sum + item.queued, 0);
+    // The number of PRs that need you, the same count the phone's Home shows.
+    const total = items.filter((item) => item.attention !== null).length;
     badge.hidden = total === 0;
     badge.textContent = total === 0 ? "" : String(total);
     // The tile's aria-label is its name; the pill's number joins it there,
@@ -518,7 +527,10 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     const tile = badge.closest("button");
     const label = tile?.querySelector(".nav-label")?.textContent ?? "";
     if (tile !== null && tile !== undefined && label !== "") {
-      tile.setAttribute("aria-label", total === 0 ? label : `${label} (${total})`);
+      tile.setAttribute(
+        "aria-label",
+        total === 0 ? label : `${label} (${MESSAGES.reviewsNeedsYou(total, L)})`,
+      );
     }
   }
 
@@ -617,10 +629,10 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     syncPollButtons();
   }
 
-  function filtered(): ReviewListItem[] {
+  /** Items matching the repo select and the search box; `role` narrows by the active tab. */
+  function filtered(role: RoleTab = roleTab): ReviewListItem[] {
     const query = search.value.trim().toLowerCase();
     const repo = repoSelect.value;
-    const role = roleSelect.value;
     return items.filter((item) => {
       if (repo !== "" && item.pr.repo !== repo) return false;
       if (role !== "" && item.pr.role !== role) return false;
@@ -666,8 +678,69 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     return el("span", "reviews-chip", MESSAGES.reviewsChipNone(L));
   }
 
+  const TABS: readonly { role: RoleTab; label: (n: number) => string }[] = [
+    { role: "", label: (n) => MESSAGES.reviewsTabAll(n, L) },
+    { role: "mine", label: (n) => MESSAGES.reviewsTabMine(n, L) },
+    { role: "review-requested", label: (n) => MESSAGES.reviewsTabRequests(n, L) },
+    { role: "reviewed", label: (n) => MESSAGES.reviewsTabReviewed(n, L) },
+  ];
+
+  function selectTab(role: RoleTab, focus = false): void {
+    roleTab = role;
+    renderList();
+    if (focus) document.querySelector<HTMLElement>("#reviews-tabs [aria-selected=true]")?.focus();
+  }
+
+  function renderTabs(): void {
+    const tabs = $("reviews-tabs");
+    tabs.replaceChildren();
+    for (const [at, tab] of TABS.entries()) {
+      const count = filtered(tab.role).length;
+      const node = button(tab.label(count), "reviews-tab", () => selectTab(tab.role));
+      node.setAttribute("role", "tab");
+      node.dataset.role = tab.role;
+      node.setAttribute("aria-selected", String(tab.role === roleTab));
+      node.tabIndex = tab.role === roleTab ? 0 : -1;
+      node.addEventListener("keydown", (event) => {
+        const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+        const rtl = document.documentElement.dir === "rtl" ? -1 : 1;
+        if (step === 0) return;
+        event.preventDefault();
+        const next = TABS[(at + step * rtl + TABS.length) % TABS.length];
+        if (next !== undefined) selectTab(next.role, true);
+      });
+      tabs.append(node);
+    }
+  }
+
+  /** Which tab or drafts header holds focus, so a rebuild can hand it back. */
+  function focusedChrome(): { tab?: string; drafts?: true } {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement)) return {};
+    if (active.closest("#reviews-tabs") !== null) {
+      return { tab: active.dataset.role ?? "" };
+    }
+    if (active.classList.contains("reviews-group-head")) return { drafts: true };
+    return {};
+  }
+
+  function restoreChrome(was: { tab?: string; drafts?: true }): void {
+    if (was.tab !== undefined) {
+      document.querySelector<HTMLElement>(`#reviews-tabs [data-role="${was.tab}"]`)?.focus();
+    } else if (was.drafts) {
+      document.querySelector<HTMLElement>(".reviews-group--drafts .reviews-group-head")?.focus();
+    }
+  }
+
   function renderList(): void {
+    const chrome = focusedChrome();
+    renderList0();
+    restoreChrome(chrome);
+  }
+
+  function renderList0(): void {
     renderRepoOptions();
+    renderTabs();
     const list = $("reviews-list");
     // Rebuilding the rows destroys the focused one: put focus back on its successor.
     const hadFocus = document.activeElement?.closest("#reviews-list .reviews-row") != null;
@@ -694,37 +767,101 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     box.setAttribute("role", "listbox");
     box.setAttribute("aria-label", MESSAGES.reviewsListLabel(L));
     list.append(box);
-    for (const item of rows) {
-      const key = keyOf(item);
-      const row = el("button", "reviews-grid reviews-row");
-      row.type = "button";
-      row.dataset.key = key;
-      row.setAttribute("role", "option");
-      row.addEventListener("click", () => void open(key));
-
-      const main = el("span", "reviews-row-main");
-      const title = el("span", "reviews-row-title");
-      title.append(
-        el("span", "mono reviews-num", `#${item.pr.number}`),
-        el("span", undefined, item.pr.title),
-      );
-      const chips = el("span", "reviews-chips");
-      chips.append(isolated("reviews-repo mono", repoName(item.pr.repo)), linkChip(item));
-      main.append(title, chips);
-
-      const state = stateOf(item);
-      const stateCell = el("span", `reviews-state mono reviews-state--${state.kind}`);
-      stateCell.append(dot(state.kind), el("span", undefined, state.text));
-
-      const last = el(
-        "span",
-        "reviews-last mono",
-        item.lastActivity === 0 ? "—" : formatAgo(item.lastActivity, now(), L),
-      );
-      row.append(main, stateCell, last);
-      box.append(row);
+    for (const group of REVIEW_GROUP_ORDER) {
+      const members = rows.filter((item) => item.group === group);
+      if (members.length === 0) continue;
+      const section = el("div", `reviews-group reviews-group--${group}`);
+      section.setAttribute("role", "group");
+      const title = `${MESSAGES.reviewsGroup(group, L)} · ${members.length}`;
+      section.setAttribute("aria-label", title);
+      const collapsed = group === "drafts" && !draftsOpen;
+      if (group === "drafts") {
+        const toggle = button(title, "reviews-group-head", () => {
+          draftsOpen = !draftsOpen;
+          renderList();
+          document
+            .querySelector<HTMLElement>(".reviews-group--drafts .reviews-group-head")
+            ?.focus();
+        });
+        toggle.setAttribute("aria-expanded", String(!collapsed));
+        section.append(toggle);
+      } else {
+        section.append(el("div", "reviews-group-head", title));
+      }
+      box.append(section);
+      if (collapsed) continue;
+      for (const item of members) section.append(renderRow(item));
     }
     syncRows(hadFocus);
+  }
+
+  function renderRow(item: ReviewListItem): HTMLElement {
+    const key = keyOf(item);
+    const row = el("button", "reviews-grid reviews-row");
+    row.type = "button";
+    row.dataset.key = key;
+    row.setAttribute("role", "option");
+    row.addEventListener("click", () => void open(key));
+
+    const main = el("span", "reviews-row-main");
+    const title = el("span", "reviews-row-title");
+    title.append(
+      el("span", "mono reviews-num", `#${item.pr.number}`),
+      el("span", undefined, item.pr.title),
+    );
+    const chips = el("span", "reviews-chips");
+    chips.append(isolated("reviews-repo mono", repoName(item.pr.repo)), linkChip(item));
+    if (item.pr.isDraft) chips.append(el("span", "reviews-chip", MESSAGES.reviewsDraft(L)));
+    const ci = item.pr.checks;
+    if (ci !== undefined) {
+      chips.append(
+        el(
+          "span",
+          `reviews-chip reviews-chip--ci-${ci}`,
+          `${CI_GLYPH[ci]} ${MESSAGES.reviewsCi(ci, L)}`,
+        ),
+      );
+    }
+    if (item.pr.mergeable === "CONFLICTING") {
+      chips.append(
+        el("span", "reviews-chip reviews-chip--conflicts", MESSAGES.reviewsConflicts(L)),
+      );
+    }
+    if (item.stale) {
+      row.classList.add("reviews-row--stale");
+      chips.append(el("span", "reviews-chip reviews-chip--stale", MESSAGES.reviewsStaleRequest(L)));
+    }
+    main.append(title, chips);
+    const signals = el("span", "reviews-signals");
+    const { additions, deletions, changedFiles, createdAt, updatedAt } = item.pr;
+    if (additions !== undefined && deletions !== undefined && changedFiles !== undefined) {
+      signals.append(
+        el("span", undefined, MESSAGES.reviewsSize(additions, deletions, changedFiles, L)),
+      );
+    }
+    if (createdAt !== undefined) {
+      signals.append(
+        el("span", undefined, MESSAGES.reviewsOpened(formatAgo(createdAt, now(), L), L)),
+      );
+    }
+    if (updatedAt !== undefined) {
+      signals.append(
+        el("span", undefined, MESSAGES.reviewsUpdated(formatAgo(updatedAt, now(), L), L)),
+      );
+    }
+    if (signals.childNodes.length > 0) main.append(signals);
+
+    const state = stateOf(item);
+    const stateCell = el("span", `reviews-state mono reviews-state--${state.kind}`);
+    stateCell.append(dot(state.kind), el("span", undefined, state.text));
+
+    const last = el(
+      "span",
+      "reviews-last mono",
+      item.lastActivity === 0 ? "—" : formatAgo(item.lastActivity, now(), L),
+    );
+    row.append(main, stateCell, last);
+    return row;
   }
 
   /** The row the keyboard is on, if it is still in the visible list. */

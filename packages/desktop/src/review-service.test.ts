@@ -922,6 +922,18 @@ describe("review service final-review fixes", () => {
     expect((await h.service.list()).map((i) => i.pr.number)).toEqual([18]);
   });
 
+  it("list items carry group and attention, sorted", async () => {
+    const h = harness();
+    const MINE_APPROVED: PullRequest = { ...PR, reviewDecision: "APPROVED" };
+    const REQUESTED: PullRequest = { ...PR, number: 21, role: "review-requested" };
+    h.emit({ kind: "prs", prs: [MINE_APPROVED, REQUESTED] });
+    await h.service.whenIdle();
+    expect((await h.service.list()).map((i) => [i.pr.number, i.group, i.attention])).toEqual([
+      [21, "needs-review", "needs-review"],
+      [18, "approved", null],
+    ]);
+  });
+
   it("pastes nothing, and sends no instruction, while Listen is off", async () => {
     const h = harness();
     h.config.enabled = false;
@@ -1077,6 +1089,26 @@ describe("review service pushes only real changes (B2, B3, B12, PERF-5)", () => 
     h.emit({ kind: "prs", prs: [{ ...PR, title: "renamed" }] });
     await h.service.whenIdle();
     expect(pushes).toEqual([null]);
+  });
+
+  it("two identical listings 60 s apart push nothing, even with CI and age signals", async () => {
+    const h = harness({ start: 10 * 86_400_000 });
+    const req: PullRequest = {
+      ...PR,
+      role: "review-requested",
+      checks: "success",
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    h.emit({ kind: "prs", prs: [req] });
+    await h.service.whenIdle();
+    const pushes: (string | null)[] = [];
+    h.service.onChanged((k) => pushes.push(k));
+    await h.advance(60_000);
+    h.emit({ kind: "prs", prs: [{ ...req }] });
+    await h.service.whenIdle();
+    expect(pushes).toEqual([]);
+    expect((await h.service.list())[0]?.stale).toBe(true);
   });
 
   it("a repeated repo error with the same message pushes once", async () => {

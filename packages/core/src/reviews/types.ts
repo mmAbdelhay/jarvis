@@ -12,7 +12,23 @@ export type PullRequest = {
   author: string;
   url: string;
   isDraft: boolean;
-  role: "mine" | "review-requested";
+  role: "mine" | "review-requested" | "reviewed";
+  /** GitHub's overall verdict on the PR, when it has one. */
+  reviewDecision?: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED";
+  /** The signed-in user's latest review of the PR (epoch ms), when they left one. */
+  myReview?: {
+    state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED";
+    at: number;
+  };
+  /** The head commit's CI roll-up; absent when GitHub reports none. */
+  checks?: "success" | "failure" | "pending";
+  mergeable?: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
+  additions?: number;
+  deletions?: number;
+  changedFiles?: number;
+  /** Epoch ms. */
+  createdAt?: number;
+  updatedAt?: number;
 };
 
 export type AuthorAssociation =

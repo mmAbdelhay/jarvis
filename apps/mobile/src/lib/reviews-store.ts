@@ -55,8 +55,35 @@ export type ReviewPr = {
   author: string;
   url: string;
   isDraft: boolean;
-  role: "mine" | "review-requested";
+  role: "mine" | "review-requested" | "reviewed";
+  reviewDecision?: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED";
+  /** From a laptop that reads them; absent from an older one. */
+  checks?: "success" | "failure" | "pending";
+  mergeable?: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
+  additions?: number;
+  deletions?: number;
+  changedFiles?: number;
+  createdAt?: number;
+  updatedAt?: number;
 };
+
+/** The list sections, in the order shown; mirrors core's `ReviewGroup`. */
+export type ReviewGroup =
+  | "needs-review"
+  | "changes-requested"
+  | "approved"
+  | "waiting"
+  | "reviewed"
+  | "drafts";
+export const REVIEW_GROUP_ORDER: readonly ReviewGroup[] = [
+  "needs-review",
+  "changes-requested",
+  "approved",
+  "waiting",
+  "reviewed",
+  "drafts",
+];
+export type ReviewAttention = "stuck" | "needs-review" | "changes-requested" | null;
 
 export type ReviewLink =
   | { kind: "linked"; paneKey: string; how: "manual" | "auto" }
@@ -85,6 +112,12 @@ export type ReviewListItem = {
   delivered: number;
   waitReason?: ReviewWaitReason;
   lastActivity?: number;
+  /** From the laptop; absent from an older one (`itemGroup` falls back to local rules). */
+  group?: ReviewGroup;
+  /** `null` is the laptop saying nothing is asked of you; absent means it did not say. */
+  attention?: ReviewAttention;
+  /** A review request nobody has touched for two days; absent from an older laptop. */
+  stale?: boolean;
 };
 
 export type ReviewCommentData = {
@@ -217,8 +250,26 @@ function parsePr(value: unknown): ReviewPr | undefined {
     return undefined;
   }
   if (!str(url) || typeof isDraft !== "boolean") return undefined;
-  if (role !== "mine" && role !== "review-requested") return undefined;
+  if (role !== "mine" && role !== "review-requested" && role !== "reviewed") return undefined;
   if (!isPrKey(`${repo}#${number}`)) return undefined;
+  const decision = raw.reviewDecision;
+  const reviewDecision =
+    decision === "APPROVED" || decision === "CHANGES_REQUESTED" || decision === "REVIEW_REQUIRED"
+      ? decision
+      : undefined;
+  const checks =
+    raw.checks === "success" || raw.checks === "failure" || raw.checks === "pending"
+      ? raw.checks
+      : undefined;
+  const mergeable =
+    raw.mergeable === "MERGEABLE" || raw.mergeable === "CONFLICTING" || raw.mergeable === "UNKNOWN"
+      ? raw.mergeable
+      : undefined;
+  const additions = count(raw.additions) ? raw.additions : undefined;
+  const deletions = count(raw.deletions) ? raw.deletions : undefined;
+  const changedFiles = count(raw.changedFiles) ? raw.changedFiles : undefined;
+  const createdAt = activity(raw.createdAt) ? raw.createdAt : undefined;
+  const updatedAt = activity(raw.updatedAt) ? raw.updatedAt : undefined;
   return {
     repo,
     number,
@@ -228,6 +279,14 @@ function parsePr(value: unknown): ReviewPr | undefined {
     url,
     isDraft,
     role,
+    ...(reviewDecision === undefined ? {} : { reviewDecision }),
+    ...(checks === undefined ? {} : { checks }),
+    ...(mergeable === undefined ? {} : { mergeable }),
+    ...(additions === undefined ? {} : { additions }),
+    ...(deletions === undefined ? {} : { deletions }),
+    ...(changedFiles === undefined ? {} : { changedFiles }),
+    ...(createdAt === undefined ? {} : { createdAt }),
+    ...(updatedAt === undefined ? {} : { updatedAt }),
   };
 }
 
@@ -261,6 +320,16 @@ function parseItem(value: unknown): ReviewListItem | undefined {
   if (!count(raw.queued) || !count(raw.delivered)) return undefined;
   const waitReason = parseWait(raw.waitReason);
   const lastActivity = activity(raw.lastActivity) ? raw.lastActivity : undefined;
+  const group = (REVIEW_GROUP_ORDER as readonly unknown[]).includes(raw.group)
+    ? (raw.group as ReviewGroup)
+    : undefined;
+  const attention =
+    raw.attention === null ||
+    raw.attention === "stuck" ||
+    raw.attention === "needs-review" ||
+    raw.attention === "changes-requested"
+      ? (raw.attention as ReviewAttention)
+      : undefined;
   return {
     key: `${pr.repo}#${pr.number}`,
     pr,
@@ -269,6 +338,9 @@ function parseItem(value: unknown): ReviewListItem | undefined {
     delivered: raw.delivered,
     ...(waitReason === undefined ? {} : { waitReason }),
     ...(lastActivity === undefined ? {} : { lastActivity }),
+    ...(group === undefined ? {} : { group }),
+    ...(attention === undefined ? {} : { attention }),
+    ...(raw.stale === true ? { stale: true } : {}),
   };
 }
 
@@ -480,7 +552,7 @@ export function reviewsHomeModel(input: {
     if (status.gh.kind !== "ok") return { kind: "setup", reason: status.gh.kind };
   }
   if (items.length === 0) return { kind: "hidden" };
-  return { kind: "list", items, count: items.length };
+  return { kind: "list", items, count: needsYouCount(items) };
 }
 
 // ---- view models -----------------------------------------------------------
@@ -491,8 +563,64 @@ function blocked(reason: ReviewWaitReason | undefined): boolean {
     reason === "no-link" ||
     reason === "ambiguous" ||
     reason === "no-agent" ||
+    reason === "paused" ||
     reason === "unsupported"
   );
+}
+
+/** The section of a PR; the same first-match rules as core's `reviewGroup`. */
+function localGroup(pr: ReviewPr): ReviewGroup {
+  if (pr.isDraft) return "drafts";
+  if (pr.role === "review-requested") return "needs-review";
+  if (pr.role === "reviewed") return "reviewed";
+  if (pr.role === "mine" && pr.reviewDecision === "CHANGES_REQUESTED") return "changes-requested";
+  if (pr.role === "mine" && pr.reviewDecision === "APPROVED") return "approved";
+  return "waiting";
+}
+
+export function itemGroup(item: ReviewListItem): ReviewGroup {
+  return item.group ?? localGroup(item.pr);
+}
+
+export function itemAttention(item: ReviewListItem): ReviewAttention {
+  if (item.attention !== undefined) return item.attention;
+  if (item.queued > 0 && (item.link.kind !== "linked" || blocked(item.waitReason))) return "stuck";
+  const group = localGroup(item.pr);
+  return group === "needs-review" || group === "changes-requested" ? group : null;
+}
+
+/** How many PRs need you: the one number on the nav badge and Home. */
+export function needsYouCount(items: readonly ReviewListItem[]): number {
+  return items.filter((item) => itemAttention(item) !== null).length;
+}
+
+function compareItems(a: ReviewListItem, b: ReviewListItem): number {
+  const ga = itemGroup(a);
+  const gb = itemGroup(b);
+  const group = REVIEW_GROUP_ORDER.indexOf(ga) - REVIEW_GROUP_ORDER.indexOf(gb);
+  if (group !== 0) return group;
+  const stuck = Number(itemAttention(b) === "stuck") - Number(itemAttention(a) === "stuck");
+  if (stuck !== 0) return stuck;
+  const queued = Number(b.queued > 0) - Number(a.queued > 0);
+  if (queued !== 0) return queued;
+  return ga === "needs-review"
+    ? (a.lastActivity ?? 0) - (b.lastActivity ?? 0)
+    : (b.lastActivity ?? 0) - (a.lastActivity ?? 0);
+}
+
+/** The items under their section headers, sections in the laptop's order, empty ones left out. */
+export function groupReviewItems(
+  items: readonly ReviewListItem[],
+): { group: ReviewGroup; items: ReviewListItem[] }[] {
+  const sorted = [...items].sort(compareItems);
+  const out: { group: ReviewGroup; items: ReviewListItem[] }[] = [];
+  for (const item of sorted) {
+    const group = itemGroup(item);
+    const last = out.at(-1);
+    if (last?.group === group) last.items.push(item);
+    else out.push({ group, items: [item] });
+  }
+  return out;
 }
 
 export type ReviewCardChip =
@@ -543,6 +671,37 @@ export function isolate(text: string): string {
   return `\u2068${text}\u2069`;
 }
 
+const CI_KEYS = {
+  success: "reviews.ci.success",
+  failure: "reviews.ci.failure",
+  pending: "reviews.ci.pending",
+} as const;
+
+export type ReviewRowSignals = {
+  ci?: "success" | "failure" | "pending";
+  conflicts: boolean;
+  size?: { additions: number; deletions: number; files: number };
+  openedAt?: number;
+  updatedAt?: number;
+  stale: boolean;
+};
+
+/** What a row can say beyond its state: CI, conflicts, size, age, a stale request.
+ *  An older laptop sends none of it, and the row shows none. */
+export function reviewSignals(item: ReviewListItem): ReviewRowSignals {
+  const { checks, mergeable, additions, deletions, changedFiles, createdAt, updatedAt } = item.pr;
+  return {
+    ...(checks === undefined ? {} : { ci: checks }),
+    conflicts: mergeable === "CONFLICTING",
+    ...(additions !== undefined && deletions !== undefined && changedFiles !== undefined
+      ? { size: { additions, deletions, files: changedFiles } }
+      : {}),
+    ...(createdAt === undefined ? {} : { openedAt: createdAt }),
+    ...(updatedAt === undefined ? {} : { updatedAt }),
+    stale: item.stale === true,
+  };
+}
+
 /** What the card says to a screen reader: the state and the link, not only the title. */
 export function reviewCardA11yLabel(language: Language, item: ReviewListItem): string {
   const model = reviewCardModel(item);
@@ -555,6 +714,10 @@ export function reviewCardA11yLabel(language: Language, item: ReviewListItem): s
     parts.push(t(language, "reviews.waiting", { count: model.chip.count }));
   } else if (model.chip.kind === "delivered") parts.push(t(language, "reviews.delivered"));
   if (model.linked) parts.push(t(language, "reviews.linked"));
+  const signals = reviewSignals(item);
+  if (signals.ci !== undefined) parts.push(t(language, CI_KEYS[signals.ci]));
+  if (signals.conflicts) parts.push(t(language, "reviews.conflicts"));
+  if (signals.stale) parts.push(t(language, "reviews.staleRequest"));
   return parts.join(", ");
 }
 
@@ -568,15 +731,9 @@ export function reviewAge(now: number, at: number): string {
   return `${Math.floor(hours / 24)}d`;
 }
 
-/** Items that need the user first: stuck, then queued, then newest. */
+/** Items in the laptop's order: section, then stuck, then queued, then by age. */
 export function sortReviewItems(items: readonly ReviewListItem[]): ReviewListItem[] {
-  const rank = (item: ReviewListItem): number => {
-    const tone = reviewCardModel(item).tone;
-    return tone === "danger" ? 0 : tone === "warning" ? 1 : 2;
-  };
-  return [...items].sort(
-    (a, b) => rank(a) - rank(b) || (b.lastActivity ?? 0) - (a.lastActivity ?? 0),
-  );
+  return [...items].sort(compareItems);
 }
 
 export type ReviewThreadEntry = ReviewThreadComment & {

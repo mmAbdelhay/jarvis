@@ -8623,11 +8623,60 @@ export const MESSAGES = {
   reviewsAllRepos: (language: "ar" | "en"): string =>
     language === "ar" ? "كل المستودعات" : "All repos",
   reviewsRoleLabel: (language: "ar" | "en"): string => (language === "ar" ? "الدور" : "Role"),
-  reviewsRoleAll: (language: "ar" | "en"): string =>
-    language === "ar" ? "طلباتي وطلبات المراجعة" : "My PRs + review requests",
-  reviewsRoleMine: (language: "ar" | "en"): string => (language === "ar" ? "طلباتي" : "My PRs"),
-  reviewsRoleRequested: (language: "ar" | "en"): string =>
-    language === "ar" ? "طلبات المراجعة" : "Review requests",
+  reviewsGroup: (
+    group: "needs-review" | "changes-requested" | "approved" | "waiting" | "reviewed" | "drafts",
+    language: "ar" | "en",
+  ): string => {
+    switch (group) {
+      case "needs-review":
+        return language === "ar" ? "تحتاج مراجعتك" : "Needs your review";
+      case "changes-requested":
+        return language === "ar" ? "طُلبت تعديلات" : "Changes requested";
+      case "approved":
+        return language === "ar" ? "تمت الموافقة" : "Approved";
+      case "waiting":
+        return language === "ar" ? "بانتظار المراجعين" : "Waiting on reviewers";
+      case "reviewed":
+        return language === "ar" ? "راجعتها" : "Reviewed by you";
+      case "drafts":
+        return language === "ar" ? "مسودات" : "Drafts";
+    }
+  },
+  reviewsNeedsYou: (n: number, language: "ar" | "en"): string =>
+    language === "ar" ? `${n} تحتاج إليك` : `${n} need you`,
+  reviewsTabAll: (n: number, language: "ar" | "en"): string =>
+    language === "ar" ? `الكل · ${n}` : `All · ${n}`,
+  reviewsTabMine: (n: number, language: "ar" | "en"): string =>
+    language === "ar" ? `طلباتي · ${n}` : `Mine · ${n}`,
+  reviewsTabRequests: (n: number, language: "ar" | "en"): string =>
+    language === "ar" ? `الطلبات · ${n}` : `Requests · ${n}`,
+  reviewsTabReviewed: (n: number, language: "ar" | "en"): string =>
+    language === "ar" ? `راجعتها · ${n}` : `Reviewed · ${n}`,
+  reviewsDraft: (language: "ar" | "en"): string => (language === "ar" ? "مسودة" : "Draft"),
+  /** CI is always a word beside the glyph, never colour alone. */
+  reviewsCi: (state: "success" | "failure" | "pending", language: "ar" | "en"): string => {
+    switch (state) {
+      case "success":
+        return language === "ar" ? "الفحوصات ناجحة" : "CI passing";
+      case "failure":
+        return language === "ar" ? "الفحوصات فاشلة" : "CI failing";
+      case "pending":
+        return language === "ar" ? "الفحوصات قيد التشغيل" : "CI running";
+    }
+  },
+  reviewsConflicts: (language: "ar" | "en"): string =>
+    language === "ar" ? "تعارضات" : "Conflicts",
+  /** Digits stay Latin in both languages, like format.ts. */
+  reviewsSize: (add: number, del: number, files: number, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `+${add} −${del} · ${files} ${files === 1 ? "ملف" : "ملفات"}`
+      : `+${add} −${del} · ${files} ${files === 1 ? "file" : "files"}`,
+  reviewsOpened: (ago: string, language: "ar" | "en"): string =>
+    language === "ar" ? `فُتح ${ago}` : `opened ${ago}`,
+  reviewsUpdated: (ago: string, language: "ar" | "en"): string =>
+    language === "ar" ? `حُدّث ${ago}` : `updated ${ago}`,
+  reviewsStaleRequest: (language: "ar" | "en"): string =>
+    language === "ar" ? "طلب مراجعة قديم" : "Review request is stale",
   reviewsListeningAt: (login: string, time: string, language: "ar" | "en"): string =>
     language === "ar"
       ? `يستمع · gh ${login} · آخر فحص ${time}`
