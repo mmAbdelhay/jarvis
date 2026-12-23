@@ -422,6 +422,44 @@ describe("waitForOpen across the unlock screen", () => {
     expect(box.value).toBe(false);
   });
 
+  it("locked with frozen timers: 301 s of wall clock then open -> false", async () => {
+    vi.setSystemTime(0);
+    const fake = stateClient("locked");
+    const box = track(waitForOpen(fake.client, 15_000, LOCKED_MS));
+    // A backgrounded app's timers do not fire; only the clock moves.
+    vi.setSystemTime(301_000);
+    fake.set("open");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(box.value).toBe(false);
+  });
+
+  it("locked with frozen timers: 200 s of wall clock then open -> true", async () => {
+    vi.setSystemTime(0);
+    const fake = stateClient("locked");
+    const box = track(waitForOpen(fake.client, 15_000, LOCKED_MS));
+    vi.setSystemTime(200_000);
+    fake.set("open");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(box.value).toBe(true);
+  });
+
+  it("connecting with frozen timers: 16 s of wall clock then open -> false", async () => {
+    vi.setSystemTime(0);
+    const fake = stateClient("connecting");
+    const box = track(waitForOpen(fake.client, 15_000, LOCKED_MS));
+    vi.setSystemTime(16_000);
+    fake.set("open");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(box.value).toBe(false);
+  });
+
+  it("locked and still pending at 299 999 ms", async () => {
+    const fake = stateClient("locked");
+    const box = track(waitForOpen(fake.client, 15_000, LOCKED_MS));
+    await vi.advanceTimersByTimeAsync(299_999);
+    expect(box.value).toBeUndefined();
+  });
+
   it("after settling, no listener remains and no timer is left", async () => {
     const opened = stateClient("locked");
     waitForOpen(opened.client, 15_000, LOCKED_MS);

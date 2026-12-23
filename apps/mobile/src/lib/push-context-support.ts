@@ -275,11 +275,13 @@ export function waitForOpen(
 
     unsubscribe = client.onState((state: ClientState) => {
       if (settled) return;
+      // Charged first: a backgrounded app's timers are frozen, so a stale tap must be
+      // judged by the clock, not by whether its timer ever fired.
+      charge();
       if (state === "open") {
-        settle(true);
+        settle(normalLeft > 0 && lockedLeft > 0);
         return;
       }
-      charge();
       locked = state === "locked";
       arm();
     });
