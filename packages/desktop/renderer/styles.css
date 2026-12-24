@@ -7097,7 +7097,9 @@ html.call-pip-doc body { margin: 0; background: var(--terminal-ground); color: v
    Same [hidden] discipline as every other .main route: no display in the
    base rule (view-display-css.test.ts). Thread borders: queued amber,
    delivered green, own blue. */
-.main--reviews { flex-direction: column; padding: 0; gap: 0; overflow: auto; min-height: 0; }
+/* position: relative keeps the visually hidden labels (.reviews-sr, absolute) inside
+   Reviews: without it the thread's Reply label escapes and stretches the window. */
+.main--reviews { position: relative; flex-direction: column; padding: 0; gap: 0; overflow: auto; min-height: 0; }
 .main--reviews:not([hidden]) { display: flex; }
 .nav-count { margin-inline-start: 8px; padding: 1px 6px; border-radius: 9px; background: var(--warn-quiet); color: var(--warn); font-size: 11px; font-weight: 500; }
 .nav-count[hidden] { display: none; }
@@ -7225,7 +7227,7 @@ button.reviews-group-head[aria-expanded="true"]::before { content: "\25BE"; }
 .reviews-suggestion-label { padding: 4px 12px; font-size: 12px; color: var(--accent-text); background: var(--surface-alt); }
 .reviews-bot-line { display: flex; align-items: center; gap: 10px; }
 .reviews-btn--on { background: var(--surface-alt); color: var(--accent-text); }
-.reviews-composer { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: var(--s3) var(--s4); border-top: 1px solid var(--hairline); }
+.reviews-composer { position: relative; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: var(--s3) var(--s4); border-top: 1px solid var(--hairline); }
 .reviews-replying { flex: 1 0 100%; display: flex; gap: 10px; align-items: center; font-size: 12px; color: var(--text-secondary); }
 .reviews-reply-input { flex: 1 1 320px; height: auto; min-height: 40px; max-height: 200px; padding: var(--s2) var(--s3); line-height: 1.45; resize: vertical; }
 /* /Reviews page */

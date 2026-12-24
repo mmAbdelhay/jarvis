@@ -19,7 +19,7 @@ version and the downloads. This file is the index.
 - Settings → Tracker is now a tabbed page: Overview, Environments, Repositories, Accounts and Rules,
   with a **Re-check with AI** on the Overview.
 - Fixed: `gh` is found when Jarvis starts from the Dock, and Accounts shows where it was found.
-- Fixed: a page could scroll the whole window up, leaving the top cut off and empty space below.
+- Fixed: Settings → Tracker and a long PR thread in Reviews could slide the whole window up, cutting off the top and leaving empty space below.
 
 ## [0.5.0] — 2026-12-24
 

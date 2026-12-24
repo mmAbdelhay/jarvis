@@ -19,6 +19,11 @@ describe("shell never scrolls", () => {
   it(".settings-body is the containing block for absolute children", () => {
     expect(rule(".settings-body")).toMatch(/position:\s*relative/);
   });
+  it("Reviews keeps its hidden labels inside the view and the reply box", () => {
+    // The thread's Reply label (.reviews-sr, absolute) stretched the window to 1782px in 994.
+    expect(rule(".main--reviews")).toMatch(/position:\s*relative/);
+    expect(rule(".reviews-composer")).toMatch(/position:\s*relative/);
+  });
   it("html, body clip overflow", () => {
     expect(rule("html, body")).toMatch(/overflow:\s*hidden/);
   });
