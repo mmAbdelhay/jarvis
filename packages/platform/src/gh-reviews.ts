@@ -1,17 +1,29 @@
 import {
+  type AuthorAssociation,
+  GhAuthError,
   type PrGhPort,
+  GhRateLimitError,
   type PrRef,
   type PrReview,
   type PullRequest,
   type ReviewComment,
   type ReviewsGh,
+  type ReviewsGhStatus,
   validPrRef,
 } from "@jarvis/core";
+import {
+  parsePrSearch,
+  parseReviewThreads,
+  prSearchArgs,
+  resolveThreadArgs,
+  reviewThreadsArgs,
+} from "./gh-pr-query.js";
 import type { GhRunner } from "./git.js";
 
 type GhComment = {
   id: number;
   user: { login: string; type: string };
+  author_association?: string;
   body: string | null;
   created_at?: string;
   submitted_at?: string;
@@ -20,14 +32,6 @@ type GhComment = {
   original_line?: number | null;
   diff_hunk?: string;
   in_reply_to_id?: number;
-};
-type GhPr = {
-  number: number;
-  title: string;
-  headRefName: string;
-  author: { login: string };
-  url: string;
-  isDraft: boolean;
 };
 type PageCursor = { etag?: string; next?: string };
 
@@ -42,12 +46,26 @@ function validatePr(pr: PullRequest): void {
   validatePathPart(String(pr.number), /^\d+$/, "PR number");
 }
 
+const ASSOCIATIONS: ReadonlySet<string> = new Set([
+  "OWNER",
+  "MEMBER",
+  "COLLABORATOR",
+  "CONTRIBUTOR",
+  "FIRST_TIME_CONTRIBUTOR",
+  "FIRST_TIMER",
+  "MANNEQUIN",
+  "NONE",
+]);
+
 function comment(value: GhComment, kind: ReviewComment["kind"]): ReviewComment {
   return {
     id: String(value.id),
     kind,
     author: value.user.login,
     isBot: value.user.type === "Bot",
+    ...(value.author_association !== undefined && ASSOCIATIONS.has(value.author_association)
+      ? { association: value.author_association as AuthorAssociation }
+      : {}),
     body: value.body ?? "",
     createdAt: Date.parse((kind === "review-body" ? value.submitted_at : value.created_at) ?? ""),
     ...(kind === "review-inline"
@@ -71,6 +89,21 @@ function safeNext(url: string | undefined): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+const LOGGED_OUT = /HTTP 401|Bad credentials|gh auth login|not logged in|authentication required/i;
+const RATE_LIMITED = /rate limit|HTTP 429|secondary rate/i;
+const RATE_LIMIT_TEXT = /rate limit|secondary/i;
+const NETWORK =
+  /HTTP 5\d\d|could not resolve|dial tcp|timed? ?out|connection (refused|reset)|network is unreachable|no such host|EAI_AGAIN|ENOTFOUND/i;
+
+/** What a failed `gh api user` means, from its stderr (or a thrown message), in the order
+ *  that matters: a signed-out gh also mentions `gh auth login`, an offline one never does. */
+function classifyFailure(text: string): ReviewsGhStatus {
+  if (LOGGED_OUT.test(text)) return { kind: "logged-out" };
+  if (RATE_LIMITED.test(text)) return { kind: "unreachable", reason: "rate-limited" };
+  if (NETWORK.test(text)) return { kind: "unreachable", reason: "network" };
+  return { kind: "unreachable", reason: "api" };
 }
 
 function checked(result: Awaited<ReturnType<GhRunner>>): string {
@@ -99,6 +132,7 @@ export function createGhReviews({
   stdinGh: (args: string[], cwd: string, input: string) => ReturnType<GhRunner>;
 }): ReviewsGh {
   const cwd = process.cwd();
+  const costLoggedAt = new Map<string, number>();
   async function post(endpoint: string, body: string, kind: ReviewComment["kind"]) {
     const result = await stdinGh(
       ["api", endpoint, "--method", "POST", "--input", "-"],
@@ -110,14 +144,20 @@ export function createGhReviews({
   return {
     async status() {
       try {
-        const auth = await gh(["auth", "status"], cwd);
-        if (auth.code !== 0) return { kind: "logged-out" };
         const user = await gh(["api", "user"], cwd);
-        if (user.code !== 0) return { kind: "logged-out" };
-        return { kind: "ok", login: (JSON.parse(user.stdout) as { login: string }).login };
+        if (user.code === 0) {
+          try {
+            const login = (JSON.parse(user.stdout) as { login?: unknown }).login;
+            if (typeof login === "string" && login !== "") return { kind: "ok", login };
+          } catch {
+            // Falls through to the unexpected-answer case.
+          }
+          return { kind: "unreachable", reason: "api" };
+        }
+        return classifyFailure(user.stderr);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return { kind: "no-gh" };
-        throw error;
+        return classifyFailure(error instanceof Error ? error.message : String(error));
       }
     },
     async repoOf(path) {
@@ -127,40 +167,42 @@ export function createGhReviews({
         : undefined;
     },
     async listPrs(repo, login) {
-      const prs: PullRequest[] = [];
-      for (const role of ["mine", "review-requested"] as const) {
-        const filter =
-          role === "mine" ? ["--author", login] : ["--search", `review-requested:${login}`];
-        const result = await gh(
-          [
-            "pr",
-            "list",
-            "--repo",
-            repo,
-            "--state",
-            "open",
-            ...filter,
-            "--limit",
-            "1000",
-            "--json",
-            "number,title,headRefName,author,url,isDraft",
-          ],
-          cwd,
-        );
-        for (const value of JSON.parse(checked(result)) as GhPr[]) {
-          prs.push({
-            repo,
-            number: value.number,
-            title: value.title,
-            headRef: value.headRefName,
-            author: value.author.login,
-            url: value.url,
-            isDraft: value.isDraft,
-            role,
-          });
+      // One graphql spawn per repo: both roles in one call (the args are validated first).
+      const args = prSearchArgs(repo, login);
+      const result = await gh(args, cwd);
+      // gh exits non-zero for GraphQL errors but still prints the answer: read that first.
+      let parsed: ReturnType<typeof parsePrSearch> | undefined;
+      if (result.stdout.trim().startsWith("{")) {
+        try {
+          parsed = parsePrSearch(result.stdout, repo, login);
+        } catch (error) {
+          if (error instanceof GhRateLimitError) throw error;
+          if (result.code === 0) throw error;
         }
       }
-      return prs;
+      if (result.code !== 0) {
+        if (RATE_LIMIT_TEXT.test(result.stderr)) {
+          throw new GhRateLimitError(parsed?.resetAt ?? Date.now() + 60_000);
+        }
+        if (LOGGED_OUT.test(result.stderr)) throw new GhAuthError();
+        throw new Error(result.stderr || `gh exited with code ${result.code}`);
+      }
+      if (parsed === undefined) throw new Error("gh returned an unreadable PR listing");
+      const now = Date.now();
+      if ((parsed.cost ?? 0) > 10) {
+        const key = repo.toLowerCase();
+        if (now - (costLoggedAt.get(key) ?? -Infinity) >= 3_600_000) {
+          costLoggedAt.set(key, now);
+          console.error(`reviews: graphql cost ${parsed.cost} for ${repo}`);
+        }
+      }
+      return {
+        prs: parsed.prs,
+        truncated: parsed.truncated,
+        ...(parsed.remaining !== undefined && parsed.limit !== undefined && parsed.limit > 0
+          ? { remainingRatio: parsed.remaining / parsed.limit }
+          : {}),
+      };
     },
     async listComments(pr, cursor) {
       validatePr(pr);
@@ -273,6 +315,44 @@ export function createGhReviews({
         body,
         "review-inline",
       );
+    },
+    async submitReview(pr, kind, body) {
+      validatePr(pr);
+      // The body goes on stdin (--body-file -), never argv: a body starting with `--` is text.
+      checked(
+        await stdinGh(
+          [
+            "pr",
+            "review",
+            String(pr.number),
+            "--repo",
+            pr.repo,
+            kind === "approve" ? "--approve" : "--request-changes",
+            "--body-file",
+            "-",
+          ],
+          cwd,
+          body,
+        ),
+      );
+    },
+    async reviewThreads(pr) {
+      validatePr(pr);
+      return parseReviewThreads(checked(await gh(reviewThreadsArgs(pr.repo, pr.number), cwd)));
+    },
+    async resolveThread(pr, threadId, resolved) {
+      validatePr(pr);
+      const result = await gh(resolveThreadArgs(threadId, resolved), cwd);
+      const out = checked(result);
+      let errors: { message?: string }[] | undefined;
+      try {
+        errors = (JSON.parse(out) as { errors?: { message?: string }[] }).errors;
+      } catch {
+        throw new Error("gh returned an unreadable answer");
+      }
+      if (errors !== undefined && errors.length > 0) {
+        throw new Error(errors[0]?.message ?? "GitHub returned an error");
+      }
     },
   };
 }

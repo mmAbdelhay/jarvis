@@ -101,6 +101,7 @@ import {
 } from "@jarvis/remote";
 import type { InvokeChannel } from "./channels.js";
 import type { ReviewService } from "./review-service.js";
+import { labelPanes } from "./review-panes.js";
 import { isAwakeMode, type KeepAwake } from "./keep-awake.js";
 import type { TailnetPeersFinder } from "./tailnet-peers.js";
 import type { IpLocateResult } from "./ip-locate.js";
@@ -616,6 +617,7 @@ export type DispatchDeps = {
     | "status"
     | "list"
     | "thread"
+    | "prUrl"
     | "reply"
     | "link"
     | "pause"
@@ -623,6 +625,11 @@ export type DispatchDeps = {
     | "deliverNow"
     | "sendReview"
     | "postSummary"
+    | "cancelInstruction"
+    | "submitReview"
+    | "resolveThread"
+    | "checkout"
+    | "sendFindings"
     | "pollNow"
   >;
   // Todos: todo-service.ts's createTodoService, built once in compose.ts.
@@ -1091,6 +1098,12 @@ export const MAX_REVIEW_BODY_CHARS = 65_536;
 /** A GitHub comment id as the store keeps it: decimal digits only, so it
  *  can never smuggle a path segment into a `gh api` route. */
 const REVIEW_COMMENT_ID = /^\d{1,20}$/;
+
+/** A GraphQL review-thread node id; it is only ever a `-f` variable, never query text. */
+const REVIEW_THREAD_ID = /^[A-Za-z0-9_=-]{1,100}$/;
+
+/** A waiting instruction's id: `review:` or `summary:` plus a PR key. */
+const INSTRUCTION_ID = /^(review|summary):[\w.-]+\/[\w.-]+#\d+$/;
 
 /** A reviews:* `prKey`: @jarvis/wire's own `owner/name#N` check (the one
  *  a push's `pr` passes), plus no owner or name made only of dots — `..`
@@ -3340,20 +3353,92 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     },
     "reviews:postSummary": async ([keyArg]) =>
       deps.reviews.postSummary(reviewKey("reviews:postSummary", keyArg)),
-    "reviews:pollNow": () => deps.reviews.pollNow(),
+    "reviews:pollNow": async () => {
+      const outcome = await deps.reviews.pollNow({ manual: true });
+      // `retryAt` is the laptop's clock; a phone with a different clock needs the wait itself.
+      return outcome.ran
+        ? outcome
+        : { ...outcome, retryInMs: Math.max(0, outcome.retryAt - Date.now()) };
+    },
+    "reviews:panes": () => {
+      const live = deps.shells.panes().filter((pane) => !pane.exited);
+      return labelPanes(
+        workspace.state().tabs,
+        (tabId) =>
+          live.filter((pane) => pane.paneKey === tabId || pane.paneKey.startsWith(`${tabId}:`)),
+        MESSAGES.reviewsPaneFallback(deps.language),
+      );
+    },
     // `false` already means "nothing was requeued".
     "reviews:requeue": async ([keyArg, idArg]) => {
       if (!isReviewKey(keyArg)) return false;
       if (typeof idArg !== "string" || !REVIEW_COMMENT_ID.test(idArg)) return false;
       return deps.reviews.requeue(keyArg, idArg);
     },
+    "reviews:cancelInstruction": async ([keyArg, idArg]) => {
+      const key = reviewKey("reviews:cancelInstruction", keyArg);
+      if (
+        typeof idArg !== "string" ||
+        idArg.length > 160 ||
+        !INSTRUCTION_ID.test(idArg) ||
+        /(^|[:/])\.+(\/|#)/.test(idArg)
+      ) {
+        throw new Error("reviews:cancelInstruction: invalid id");
+      }
+      return deps.reviews.cancelInstruction(key, idArg);
+    },
+    // GitHub writes on the user's behalf: remote-mutate, like chat:prSetState. The desktop and the
+    // phone both confirm first; these checks are the boundary either way.
+    "reviews:submitReview": async ([keyArg, kindArg, bodyArg]) => {
+      const key = reviewKey("reviews:submitReview", keyArg);
+      if (kindArg !== "approve" && kindArg !== "request-changes") {
+        throw new Error("reviews:submitReview: invalid kind");
+      }
+      if (
+        typeof bodyArg !== "string" ||
+        bodyArg.length > MAX_REVIEW_BODY_CHARS ||
+        (kindArg === "request-changes" && bodyArg.trim() === "")
+      ) {
+        throw new Error("reviews:submitReview: invalid body");
+      }
+      return deps.reviews.submitReview(key, kindArg, bodyArg);
+    },
+    "reviews:resolveThread": async ([keyArg, idArg, resolvedArg]) => {
+      const key = reviewKey("reviews:resolveThread", keyArg);
+      if (typeof idArg !== "string" || !REVIEW_THREAD_ID.test(idArg)) {
+        throw new Error("reviews:resolveThread: invalid threadId");
+      }
+      if (typeof resolvedArg !== "boolean")
+        throw new Error("reviews:resolveThread: invalid resolved");
+      return deps.reviews.resolveThread(key, idArg, resolvedArg);
+    },
+    "reviews:checkout": async ([keyArg]) =>
+      deps.reviews.checkout(reviewKey("reviews:checkout", keyArg)),
+    // An empty id list means "the default set", which the service picks under the trust rule.
+    // Desktop-only by policy and refused again here by origin (the table does not enforce policy):
+    // it posts PR comment text into a fix room as the user. The service re-checks that the team is
+    // this PR's own room and builds the text itself from the stored comments.
+    "reviews:sendFindings": async ([keyArg, teamArg, idsArg], origin) => {
+      if (origin.kind === "remote") throw new Error("This is the laptop's own action");
+      const key = reviewKey("reviews:sendFindings", keyArg);
+      if (typeof teamArg !== "string" || !FIX_TEAM_RE.test(teamArg)) {
+        throw new Error("reviews:sendFindings: invalid team");
+      }
+      if (
+        !Array.isArray(idsArg) ||
+        idsArg.length > 200 ||
+        !idsArg.every((id) => typeof id === "string" && REVIEW_COMMENT_ID.test(id))
+      ) {
+        throw new Error("reviews:sendFindings: invalid ids");
+      }
+      return deps.reviews.sendFindings(key, teamArg, idsArg as string[]);
+    },
     // Desktop-only by policy. The URL comes from the poller's own record
     // of the PR, never the caller, and only a github.com one is opened —
     // the service knows no other (GHE) host to allow.
     "reviews:openOnGithub": async ([keyArg]) => {
       const key = reviewKey("reviews:openOnGithub", keyArg);
-      const thread = await deps.reviews.thread(key);
-      const url = thread?.pr.url;
+      const url = deps.reviews.prUrl(key);
       if (url === undefined || !url.startsWith("https://github.com/")) {
         throw new Error("reviews:openOnGithub: no GitHub URL for this pull request");
       }

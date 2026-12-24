@@ -3940,7 +3940,34 @@ describe("reviews section", () => {
     expect(config.reviews?.intervalSeconds).toBe(90);
     expect(config.reviews?.requireText).toBe("@jarvis");
     expect(config.reviews?.ignoreBots).toBe(false);
-    expect(config.reviews?.notify).toEqual({ comment: false, queued: false, requested: false });
+    expect(config.reviews?.notify).toEqual({
+      comment: false,
+      queued: false,
+      requested: false,
+      ciFailed: true,
+      approved: true,
+      conflicts: true,
+      stale: true,
+    });
+  });
+
+  it("saves the four new notification switches and quiet hours", async () => {
+    const calls = withReviewsDom();
+    await openSettings();
+    const ci = document.querySelector<HTMLInputElement>("#settings-reviews-notify-ci")!;
+    ci.checked = false;
+    change(ci);
+    const quiet = document.querySelector<HTMLInputElement>("#settings-reviews-quiet")!;
+    quiet.checked = true;
+    change(quiet);
+    const from = document.querySelector<HTMLInputElement>("#settings-reviews-quiet-from")!;
+    from.value = "23:00";
+    change(from);
+
+    const config = await saved(calls);
+    expect(config.reviews?.notify.ciFailed).toBe(false);
+    expect(config.reviews?.notify.stale).toBe(true);
+    expect(config.reviews?.quietHours).toEqual({ from: "23:00", to: "08:00" });
   });
 
   it("lists repos it has seen and saves a toggled-off one as false", async () => {
@@ -3968,6 +3995,19 @@ describe("reviews section", () => {
     await flush();
     const order = calls.map((entry) => entry.call).filter((c) => c.startsWith("reviews"));
     expect(order.slice(-2)).toEqual(["reviewsPollNow", "reviewsStatus"]);
+  });
+
+  it("Check again inside the cooldown says so instead of doing nothing", async () => {
+    withReviewsDom();
+    await openSettings();
+    await flush();
+    (window as unknown as { jarvis: Record<string, unknown> }).jarvis["reviewsPollNow"] = () =>
+      Promise.resolve({ ran: false, retryAt: Date.now() + 10_000 });
+    document.getElementById("settings-reviews-check")?.click();
+    await flush();
+    expect(document.getElementById("settings-reviews-check-note")?.textContent).toMatch(
+      /Just checked/,
+    );
   });
 
   it("Run gh auth login opens a Terminal tab with the command typed but not run", async () => {

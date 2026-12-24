@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shouldTrigger } from "./trigger.js";
+import { triggerDecision } from "./trigger.js";
 import { DEFAULT_REVIEWS_CONFIG, prKey, REVIEW_MARKER, reviewCommentKey } from "./types.js";
 import type { ReviewComment, ReviewsConfig } from "./types.js";
 
@@ -10,6 +10,7 @@ function comment(overrides: Partial<ReviewComment> = {}): ReviewComment {
     author: "reviewer",
     isBot: false,
     body: "Please fix this.",
+    association: "MEMBER",
     createdAt: 1,
     ...overrides,
   };
@@ -19,7 +20,39 @@ function config(overrides: Partial<ReviewsConfig> = {}): ReviewsConfig {
   return { ...DEFAULT_REVIEWS_CONFIG, ...overrides };
 }
 
-describe("shouldTrigger", () => {
+const c = comment;
+const shouldTrigger = (...a: Parameters<typeof triggerDecision>) =>
+  triggerDecision(...a) === "queue";
+
+describe("triggerDecision trust", () => {
+  it.each([
+    ["OWNER", "queue"],
+    ["MEMBER", "queue"],
+    ["COLLABORATOR", "queue"],
+    ["CONTRIBUTOR", "hold"],
+    ["NONE", "hold"],
+    [undefined, "hold"],
+  ] as const)("trust=collaborators: %s → %s", (association, decision) => {
+    expect(triggerDecision(c({ association }), "mm", { ...DEFAULT_REVIEWS_CONFIG })).toBe(decision);
+  });
+  it("trust=anyone queues outsiders; skips still win", () => {
+    expect(
+      triggerDecision(c({ association: "NONE" }), "mm", {
+        ...DEFAULT_REVIEWS_CONFIG,
+        trust: "anyone",
+      }),
+    ).toBe("queue");
+    expect(
+      triggerDecision(
+        c({ association: "NONE", body: `x ${REVIEW_MARKER}` }),
+        "mm",
+        DEFAULT_REVIEWS_CONFIG,
+      ),
+    ).toBe("skip");
+  });
+});
+
+describe("shouldTrigger (queue only)", () => {
   it("rejects the login's own comments regardless of case", () => {
     expect(shouldTrigger(comment({ author: "OWNER" }), "owner", config())).toBe(false);
   });
@@ -95,6 +128,7 @@ describe("review types", () => {
     expect(REVIEW_MARKER).toBe("<!-- jarvis:auto -->");
     expect(DEFAULT_REVIEWS_CONFIG).toEqual({
       enabled: true,
+      trust: "collaborators",
       intervalSeconds: 60,
       repos: {},
       authors: [],
@@ -102,7 +136,16 @@ describe("review types", () => {
       ignoreBots: true,
       autoLink: true,
       batchSeconds: 30,
-      notify: { comment: true, queued: true, requested: true },
+      notify: {
+        comment: true,
+        queued: true,
+        requested: true,
+        ciFailed: true,
+        approved: true,
+        conflicts: true,
+        stale: true,
+      },
+      quietHours: null,
     });
   });
 });

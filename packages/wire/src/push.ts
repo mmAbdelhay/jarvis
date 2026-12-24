@@ -25,6 +25,14 @@ export const PUSH_KINDS = [
   "review-comment",
   "review-queued",
   "review-requested",
+  // Reviews, smarter: my PR's CI failed, was approved, or now conflicts; a
+  // review request has sat too long; and a count standing in for a burst or
+  // for quiet hours. Each carries only `pr` (a digest, at most a count).
+  "review-ci-failed",
+  "review-approved",
+  "review-conflict",
+  "review-stale",
+  "review-digest",
   // A people-chat message (relay pushes only: the laptop says "chat" so the phone's "Sound for
   // chat messages" switch can silence it in the foreground). Carries nothing else.
   "chat",

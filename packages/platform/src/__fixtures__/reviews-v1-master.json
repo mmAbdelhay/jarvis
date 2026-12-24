@@ -1,0 +1,68 @@
+{
+  "v": 1,
+  "cursors": {
+    "mm/jarvis#18": { "etag": "W/\"abc\"", "since": 1700000300000 },
+    "mm/jarvis#19": { "since": 1700000100000 },
+    "repo:mm/jarvis": { "since": 1700000300000 }
+  },
+  "seeded": { "mm/jarvis": 1700000000000 },
+  "comments": {
+    "mm/jarvis#18|issue|1": {
+      "prKey": "mm/jarvis#18",
+      "comment": {
+        "id": "1",
+        "kind": "issue",
+        "author": "alice",
+        "isBot": false,
+        "body": "queued one",
+        "createdAt": 1700000100000
+      },
+      "state": "queued"
+    },
+    "mm/jarvis#18|review-inline|2": {
+      "prKey": "mm/jarvis#18",
+      "comment": {
+        "id": "2",
+        "kind": "review-inline",
+        "author": "bob",
+        "isBot": false,
+        "body": "delivered one",
+        "path": "src/a.ts",
+        "line": 12,
+        "diffHunk": "@@ -1 +1 @@",
+        "createdAt": 1700000200000,
+        "inReplyTo": "1"
+      },
+      "state": "delivered",
+      "deliveredTo": "pane-1",
+      "deliveredAt": 1700000250000
+    },
+    "mm/jarvis#18|issue|3": {
+      "prKey": "mm/jarvis#18",
+      "comment": {
+        "id": "3",
+        "kind": "issue",
+        "author": "me",
+        "isBot": false,
+        "body": "my own",
+        "createdAt": 1700000300000
+      },
+      "state": "own"
+    },
+    "mm/jarvis#18|review-body|4": {
+      "prKey": "mm/jarvis#18",
+      "comment": {
+        "id": "4",
+        "kind": "review-body",
+        "author": "ci-bot",
+        "isBot": true,
+        "body": "history one",
+        "createdAt": 1700000050000
+      },
+      "state": "history"
+    }
+  },
+  "manualLinks": { "mm/jarvis#18": "pane-1", "mm/jarvis#19": null },
+  "paused": ["pane-2"],
+  "notified": ["mm/jarvis#19", "queued|mm/jarvis#18|issue|1"]
+}

@@ -3128,6 +3128,37 @@ describe("people view: PR review threads", () => {
       expect(head(root).textContent).toContain("Room · 3/7 confirmed");
     });
 
+    it("openFixRoom opens the PR thread and shows its room pane", async () => {
+      const fx = fixApi();
+      const extra = {
+        ...fx,
+        roomsMessages: vi.fn(async () => ({
+          messages: [],
+          people: [],
+          stale: false,
+          status: "ready",
+        })),
+        roomsTasks: vi.fn(async () => ({ tasks: [], people: [], stale: false, status: "ready" })),
+      };
+      const built = await open(
+        [
+          msg("m1", {
+            text: link,
+            pr: tracked({ fixRoom: room() }),
+            replies: 1,
+            lastReplyAt: NOW,
+            repliers: ["bob"],
+          }),
+          reply("r1"),
+        ],
+        extra,
+      );
+      expect(built.root.querySelector(".fixroom-pane")).toBeNull();
+      built.view.openFixRoom("d1", "m1");
+      await flush();
+      expect(built.root.querySelector(".fixroom-pane")).not.toBeNull();
+    });
+
     it("quiet room lines have no unread dot", async () => {
       const { root } = await withThread(tracked({ fixRoom: room() }), [
         reply("r1", {
@@ -3546,5 +3577,17 @@ describe("people view: shared tasks", () => {
     expect(row.classList.contains("is-flash")).toBe(true);
     expect(scroll).toHaveBeenCalled();
     expect(built.root.querySelector('[data-id="m1"]')?.classList.contains("is-flash")).toBe(false);
+  });
+
+  it("openThread loads conversations first when the conversation is not loaded yet", async () => {
+    const chatList = vi.fn(async () => [] as ReturnType<typeof conv>[]);
+    const built = build({ chatList, chatMessages: vi.fn(async () => [msg("m1")]) });
+    await flush();
+    chatList.mockImplementation(async () => [conv("d1", ["me", "bob"])]);
+    const calls = chatList.mock.calls.length;
+    built.view.openThread("d1", "m1");
+    await flush();
+    expect(chatList.mock.calls.length).toBeGreaterThan(calls);
+    expect(built.root.querySelector('[data-id="m1"]')).not.toBeNull();
   });
 });

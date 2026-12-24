@@ -167,6 +167,8 @@ export type PeopleState = {
   threadsOpen: boolean;
   /** A thread to open as soon as its conversation has loaded (Threads list, notification). */
   pendingThread?: { conv: string; root: string };
+  /** Open that thread's fix room pane once its messages are loaded (Reviews → Open fix room). */
+  pendingFixRoom?: { conv: string; root: string };
   /** A message to scroll to and flash once its conversation has loaded (the Todos "From chat" link). */
   pendingMessage?: { conv: string; id: string };
   /** Read-only shares: what I give, what I receive, which viewers are open, and their text. */

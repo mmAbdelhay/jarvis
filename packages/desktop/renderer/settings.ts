@@ -529,7 +529,17 @@ function defaultReviews(): ReviewsConfig {
     ignoreBots: true,
     autoLink: true,
     batchSeconds: 30,
-    notify: { comment: true, queued: true, requested: true },
+    trust: "collaborators",
+    notify: {
+      comment: true,
+      queued: true,
+      requested: true,
+      ciFailed: true,
+      approved: true,
+      conflicts: true,
+      stale: true,
+    },
+    quietHours: null,
   };
 }
 
@@ -663,10 +673,22 @@ function renderReviews(): void {
   check.addEventListener("click", () => {
     void Promise.resolve()
       .then(() => window.jarvis.reviewsPollNow())
+      .then((outcome) => {
+        // Inside the cooldown nothing was checked: say so rather than do nothing.
+        checkNote.textContent =
+          outcome?.ran === false
+            ? MESSAGES.reviewsCheckCooldown(
+                Math.max(1, Math.ceil((outcome.retryAt - Date.now()) / 1000)),
+                language,
+              )
+            : "";
+      })
       .catch(() => {})
       .then(() => loadReviewsStatus());
   });
-  gh.append(ghState, login, check);
+  const checkNote = document.createElement("span");
+  checkNote.id = "settings-reviews-check-note";
+  gh.append(ghState, login, check, checkNote);
 
   const enabledState = document.createElement("span");
   enabledState.textContent = MESSAGES.reviewsSettingsOnOff(cfg.enabled, language);
@@ -724,6 +746,49 @@ function renderReviews(): void {
     },
     "@jarvis",
   );
+  const trust = document.createElement("select");
+  trust.id = "settings-reviews-trust";
+  for (const value of ["collaborators", "anyone"] as const) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent =
+      value === "anyone"
+        ? MESSAGES.reviewsTrustAnyone(language)
+        : MESSAGES.reviewsTrustCollaborators(language);
+    trust.append(option);
+  }
+  trust.value = cfg.trust;
+  trust.addEventListener("change", () => {
+    const section = reviewsDraft();
+    if (section !== undefined)
+      section.trust = trust.value === "anyone" ? "anyone" : "collaborators";
+  });
+  const quietTime = (id: string, value: string, which: "from" | "to"): HTMLInputElement => {
+    const input = document.createElement("input");
+    input.type = "time";
+    input.id = id;
+    input.value = value;
+    input.addEventListener("change", () => {
+      const section = reviewsDraft();
+      if (section === undefined) return;
+      const other = which === "from" ? quietTo.value : quietFrom.value;
+      // Equal times are refused by Save; keep the field on its last good value.
+      if (input.value === "" || input.value === other) {
+        input.value = section.quietHours?.[which] ?? value;
+        return;
+      }
+      if (section.quietHours !== null)
+        section.quietHours = { ...section.quietHours, [which]: input.value };
+      clearSaveStatus();
+    });
+    return input;
+  };
+  const quietFrom = quietTime(
+    "settings-reviews-quiet-from",
+    cfg.quietHours?.from ?? "22:00",
+    "from",
+  );
+  const quietTo = quietTime("settings-reviews-quiet-to", cfg.quietHours?.to ?? "08:00", "to");
   const pushOn = cfg.notify.comment || cfg.notify.queued || cfg.notify.requested;
 
   host.replaceChildren(
@@ -761,6 +826,7 @@ function renderReviews(): void {
         },
       ),
     ),
+    reviewsField(MESSAGES.reviewsTrustLabel(language), trust, trust.id),
     reviewsNote(MESSAGES.reviewsSettingsDeliveryNote(cfg.batchSeconds, language)),
     reviewsField(
       MESSAGES.reviewsSettingsPush(language),
@@ -770,11 +836,53 @@ function renderReviews(): void {
         MESSAGES.reviewsSettingsPush(language),
         (on) => {
           const section = reviewsDraft();
-          if (section !== undefined) section.notify = { comment: on, queued: on, requested: on };
+          if (section !== undefined) {
+            section.notify = { ...section.notify, comment: on, queued: on, requested: on };
+          }
         },
       ),
     ),
     reviewsNote(MESSAGES.reviewsSettingsPushNote(language)),
+    ...(
+      [
+        ["ciFailed", "settings-reviews-notify-ci", MESSAGES.reviewsSettingsNotifyCi(language)],
+        [
+          "approved",
+          "settings-reviews-notify-approved",
+          MESSAGES.reviewsSettingsNotifyApproved(language),
+        ],
+        [
+          "conflicts",
+          "settings-reviews-notify-conflicts",
+          MESSAGES.reviewsSettingsNotifyConflicts(language),
+        ],
+        ["stale", "settings-reviews-notify-stale", MESSAGES.reviewsSettingsNotifyStale(language)],
+      ] as const
+    ).map(([key, id, label]) =>
+      reviewsField(
+        label,
+        reviewsSwitch(id, cfg.notify[key], label, (on) => {
+          const section = reviewsDraft();
+          if (section !== undefined) section.notify = { ...section.notify, [key]: on };
+        }),
+      ),
+    ),
+    reviewsField(
+      MESSAGES.reviewsSettingsQuietHours(language),
+      reviewsSwitch(
+        "settings-reviews-quiet",
+        cfg.quietHours !== null,
+        MESSAGES.reviewsSettingsQuietHours(language),
+        (on) => {
+          const section = reviewsDraft();
+          if (section === undefined) return;
+          section.quietHours = on ? { from: quietFrom.value, to: quietTo.value } : null;
+        },
+      ),
+    ),
+    reviewsField(MESSAGES.reviewsSettingsQuietFrom(language), quietFrom, quietFrom.id),
+    reviewsField(MESSAGES.reviewsSettingsQuietTo(language), quietTo, quietTo.id),
+    reviewsNote(MESSAGES.reviewsSettingsQuietNote(language)),
   );
   renderReviewsGh();
   renderReviewsRepos();
@@ -789,7 +897,7 @@ function renderReviewsGh(): void {
   state.textContent = MESSAGES.reviewsSettingsGhState(kind, login, PRIMARY_LANGUAGE);
   state.className = `settings-reviews-gh-state settings-reviews-gh-state--${kind}`;
   const button = document.getElementById("settings-reviews-login");
-  if (button !== null) button.hidden = kind === "ok";
+  if (button !== null) button.hidden = kind === "ok" || kind === "unreachable";
 }
 
 function renderReviewsRepos(): void {

@@ -29,6 +29,7 @@ import type { DashboardView } from "@/lib/dashboard-store";
 import { createDashboardStore } from "@/lib/dashboard-store";
 import { workingCount } from "@/lib/home-active";
 import { createHomeStore, type HomeView } from "@/lib/home-store";
+import { homeTopInsets } from "@/lib/home-insets";
 import { PROJECT_TOOLS, type ProjectTool } from "@/lib/home-wide";
 import { dialogs } from "@/lib/dialog";
 import { STRINGS, t } from "@/lib/i18n";
@@ -36,7 +37,12 @@ import type { MessageKey } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { loadProjectChoices } from "@/lib/new-session";
 import { loadScreenMachine } from "@/lib/machine-store-instance";
-import { createReviewsStore, type ReviewListItem, reviewRoute } from "@/lib/reviews-store";
+import {
+  createReviewsStore,
+  type ReviewsState,
+  reviewRoute,
+  reviewsHomeModel,
+} from "@/lib/reviews-store";
 import { useConnectionStore, useMachineId, useRpcClient } from "@/lib/rpc-context";
 import { createAppTodosStore } from "@/lib/todos-shared";
 import type { TodosState } from "@/lib/todos-store";
@@ -77,7 +83,7 @@ export default function DashboardScreen() {
   const [counts, setCounts] = useState<ChangeCountsView>(countsStore.get());
   // REVIEWS above SESSIONS: the laptop's watched PRs, live via reviews:changed.
   const reviewsStore = useMemo(() => createReviewsStore({ client }), [client]);
-  const [reviews, setReviews] = useState<ReviewListItem[] | undefined>(undefined);
+  const [reviews, setReviews] = useState<ReviewsState>({});
   // TODOS next to REVIEWS: the laptop's Today points, live via todos:changed.
   const todosStore = useMemo(() => createAppTodosStore(client, machineId), [client, machineId]);
   const [todos, setTodos] = useState<TodosState>({});
@@ -117,7 +123,9 @@ export default function DashboardScreen() {
       const unsubscribeCounts = countsStore.subscribe(setCounts);
       // The phone's ActiveList and the wide Active table both read the counts.
       countsStore.focus();
-      const unsubscribeReviews = reviewsStore.subscribe(() => setReviews(reviewsStore.state.items));
+      const unsubscribeReviews = reviewsStore.subscribe(() =>
+        setReviews({ ...reviewsStore.state }),
+      );
       void reviewsStore.load();
       const unsubscribeTodos = todosStore.subscribe(() => setTodos({ ...todosStore.state }));
       void todosStore.load();
@@ -249,7 +257,11 @@ export default function DashboardScreen() {
   const reviewsSection = (
     <ReviewsSection
       language={language}
-      items={reviews}
+      model={reviewsHomeModel({
+        status: reviews.status,
+        statusUnsupported: reviews.statusUnsupported === true,
+        items: reviews.items,
+      })}
       now={now}
       onOpen={(key) => router.push(reviewRoute(key))}
       onAll={() => router.push("/reviews")}
@@ -267,82 +279,156 @@ export default function DashboardScreen() {
       onAll={() => router.push("/todos")}
     />
   );
+  const topInsets = homeTopInsets(wide, insets.top);
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={[
-        styles.content,
-        wide ? styles.contentWide : { paddingTop: insets.top },
-      ]}
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={refresh}
-          tintColor={theme.colors.accent}
-        />
-      }
-    >
-      {!wide && (
-        <View style={styles.header}>
-          <View style={styles.brandGroup}>
-            <View
-              style={styles.brandMark}
-              accessibilityElementsHidden
-              importantForAccessibility="no"
-            >
-              <Icon name="brand" size={16} color={theme.colors.primaryText} />
-            </View>
-            <Text style={styles.brand}>Jarvis</Text>
-          </View>
-          <View style={styles.headerEnd}>
-            <MachineSwitcherButton variant="pill" />
-            <IconButton
-              icon="settings"
-              iconSize={18}
-              label={t(language, "nav.settings")}
-              onPress={() => router.push("/settings")}
-            />
-          </View>
-        </View>
+    <View style={styles.container}>
+      {topInsets.backdrop > 0 && (
+        <View style={{ height: topInsets.backdrop, backgroundColor: theme.colors.ground }} />
       )}
-      {wide ? (
-        <View style={styles.homeTopWide}>
-          <HomeTop
-            language={language}
-            home={home}
-            sessions={view.sessions}
-            liveCount={liveIds.length}
-            now={now}
-            wide={{
-              connection:
-                pill.label.kind === "name"
-                  ? t(language, "home.connectedTo", { name: pill.label.name })
-                  : pillText,
-              metrics: view.metrics,
-              content,
-              inner,
-              onNewTerminal: newTerminal,
-              onNewSession: () => openSheet("session"),
-            }}
-            onAnswer={answer}
-            onOpen={openById}
-            updateBanner={updateBanner}
-            onOpenUpdates={openUpdates}
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[styles.content, wide && styles.contentWide]}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={refresh}
+            tintColor={theme.colors.accent}
           />
-          <View style={[styles.lower, homeSideBySide(content) && styles.lowerRow]}>
-            <View style={[styles.activeStack, homeSideBySide(content) && styles.activeCol]}>
-              {awakeToggle}
-              {reviewsSection}
-              {todosSection}
-              <ActiveTable
-                language={language}
-                sessions={view.sessions}
-                counts={counts}
-                onOpen={openById}
-                onAll={() => router.push("/sessions")}
+        }
+      >
+        {!wide && (
+          <View style={styles.header}>
+            <View style={styles.brandGroup}>
+              <View
+                style={styles.brandMark}
+                accessibilityElementsHidden
+                importantForAccessibility="no"
+              >
+                <Icon name="brand" size={16} color={theme.colors.primaryText} />
+              </View>
+              <Text style={styles.brand}>Jarvis</Text>
+            </View>
+            <View style={styles.headerEnd}>
+              <MachineSwitcherButton variant="pill" />
+              <IconButton
+                icon="settings"
+                iconSize={18}
+                label={t(language, "nav.settings")}
+                onPress={() => router.push("/settings")}
               />
             </View>
-            <View style={[styles.projectsCol, homeSideBySide(content) && styles.projectsColRow]}>
+          </View>
+        )}
+        {wide ? (
+          <View style={styles.homeTopWide}>
+            <HomeTop
+              language={language}
+              home={home}
+              sessions={view.sessions}
+              liveCount={liveIds.length}
+              now={now}
+              wide={{
+                connection:
+                  pill.label.kind === "name"
+                    ? t(language, "home.connectedTo", { name: pill.label.name })
+                    : pillText,
+                metrics: view.metrics,
+                content,
+                inner,
+                onNewTerminal: newTerminal,
+                onNewSession: () => openSheet("session"),
+              }}
+              onAnswer={answer}
+              onOpen={openById}
+              updateBanner={updateBanner}
+              onOpenUpdates={openUpdates}
+            />
+            <View style={[styles.lower, homeSideBySide(content) && styles.lowerRow]}>
+              <View style={[styles.activeStack, homeSideBySide(content) && styles.activeCol]}>
+                {awakeToggle}
+                {reviewsSection}
+                {todosSection}
+                <ActiveTable
+                  language={language}
+                  sessions={view.sessions}
+                  counts={counts}
+                  onOpen={openById}
+                  onAll={() => router.push("/sessions")}
+                />
+              </View>
+              <View style={[styles.projectsCol, homeSideBySide(content) && styles.projectsColRow]}>
+                <Text style={styles.sectionTitle}>
+                  {t(language, "dashboard.projects").toUpperCase()}
+                </Text>
+                {view.projects.length === 0 && (
+                  <Text style={styles.empty}>{t(language, "dashboard.noProjects")}</Text>
+                )}
+                {view.projects.map((project) => (
+                  <ProjectToolRow
+                    key={project.name}
+                    language={language}
+                    name={project.name}
+                    tools={PROJECT_TOOLS}
+                    disabled={connection.state !== "open" || terminalBusy ? ["terminal"] : []}
+                    onTool={(tool) => runTool(project.name, tool)}
+                  />
+                ))}
+                {terminalError !== undefined && sheet === undefined && (
+                  <Text style={styles.error}>{terminalError}</Text>
+                )}
+              </View>
+            </View>
+          </View>
+        ) : (
+          <>
+            {/* Phone: the headline counts the agents found outside Jarvis too —
+              they are working, even though no question can come from them. */}
+            <HomeTop
+              language={language}
+              home={home}
+              sessions={view.sessions}
+              liveCount={workingCount(view.sessions)}
+              now={now}
+              wide={undefined}
+              onAnswer={answer}
+              onOpen={openById}
+              updateBanner={updateBanner}
+              onOpenUpdates={openUpdates}
+            />
+            <MetricStrip language={language} metrics={view.metrics} />
+            <View style={styles.quickActions}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => openSheet("session")}
+                style={[styles.quickAction, styles.quickActionPrimary]}
+              >
+                <Icon name="plus" size={16} color={theme.colors.primaryText} />
+                <Text style={[styles.quickActionText, styles.quickActionPrimaryText]}>
+                  {t(language, "home.newSession")}
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={terminalBusy}
+                onPress={newTerminal}
+                style={[styles.quickAction, terminalBusy && styles.quickActionBusy]}
+              >
+                <Icon name="terminal" size={16} color={theme.colors.text} />
+                <Text style={styles.quickActionText}>{t(language, "home.newTerminal")}</Text>
+              </Pressable>
+            </View>
+            {awakeToggle}
+            {reviewsSection}
+            {todosSection}
+            <ActiveList
+              language={language}
+              sessions={view.sessions}
+              counts={counts}
+              now={now}
+              onOpen={openById}
+              onAll={() => router.push("/sessions")}
+            />
+            <View style={styles.projectsCol}>
               <Text style={styles.sectionTitle}>
                 {t(language, "dashboard.projects").toUpperCase()}
               </Text>
@@ -357,114 +443,44 @@ export default function DashboardScreen() {
                   tools={PROJECT_TOOLS}
                   disabled={connection.state !== "open" || terminalBusy ? ["terminal"] : []}
                   onTool={(tool) => runTool(project.name, tool)}
+                  stacked
                 />
               ))}
               {terminalError !== undefined && sheet === undefined && (
                 <Text style={styles.error}>{terminalError}</Text>
               )}
             </View>
-          </View>
-        </View>
-      ) : (
-        <>
-          {/* Phone: the headline counts the agents found outside Jarvis too —
-              they are working, even though no question can come from them. */}
-          <HomeTop
-            language={language}
-            home={home}
-            sessions={view.sessions}
-            liveCount={workingCount(view.sessions)}
-            now={now}
-            wide={undefined}
-            onAnswer={answer}
-            onOpen={openById}
-            updateBanner={updateBanner}
-            onOpenUpdates={openUpdates}
-          />
-          <MetricStrip language={language} metrics={view.metrics} />
-          <View style={styles.quickActions}>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => openSheet("session")}
-              style={[styles.quickAction, styles.quickActionPrimary]}
-            >
-              <Icon name="plus" size={16} color={theme.colors.primaryText} />
-              <Text style={[styles.quickActionText, styles.quickActionPrimaryText]}>
-                {t(language, "home.newSession")}
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              disabled={terminalBusy}
-              onPress={newTerminal}
-              style={[styles.quickAction, terminalBusy && styles.quickActionBusy]}
-            >
-              <Icon name="terminal" size={16} color={theme.colors.text} />
-              <Text style={styles.quickActionText}>{t(language, "home.newTerminal")}</Text>
-            </Pressable>
-          </View>
-          {awakeToggle}
-          {reviewsSection}
-          {todosSection}
-          <ActiveList
-            language={language}
-            sessions={view.sessions}
-            counts={counts}
-            now={now}
-            onOpen={openById}
-            onAll={() => router.push("/sessions")}
-          />
-          <View style={styles.projectsCol}>
-            <Text style={styles.sectionTitle}>
-              {t(language, "dashboard.projects").toUpperCase()}
-            </Text>
-            {view.projects.length === 0 && (
-              <Text style={styles.empty}>{t(language, "dashboard.noProjects")}</Text>
-            )}
-            {view.projects.map((project) => (
-              <ProjectToolRow
-                key={project.name}
-                language={language}
-                name={project.name}
-                tools={PROJECT_TOOLS}
-                disabled={connection.state !== "open" || terminalBusy ? ["terminal"] : []}
-                onTool={(tool) => runTool(project.name, tool)}
-                stacked
-              />
-            ))}
-            {terminalError !== undefined && sheet === undefined && (
-              <Text style={styles.error}>{terminalError}</Text>
-            )}
-          </View>
-        </>
-      )}
-      {view.error?.kind === "remote" && (
-        <Text style={[styles.error, wide && styles.errorWide]}>{view.error.text}</Text>
-      )}
-      <NewSessionSheet
-        language={language}
-        visible={sheet !== undefined}
-        mode={sheet}
-        projects={choices}
-        busy={terminalBusy}
-        error={terminalError}
-        onPick={(name) =>
-          void openProjectTerminal(name).then((ok) => {
-            if (ok) setSheet(undefined);
-          })
-        }
-        onAskJarvis={() => {
-          setSheet(undefined);
-          router.push("/voice");
-        }}
-        onClose={() => setSheet(undefined)}
-      />
-    </ScrollView>
+          </>
+        )}
+        {view.error?.kind === "remote" && (
+          <Text style={[styles.error, wide && styles.errorWide]}>{view.error.text}</Text>
+        )}
+        <NewSessionSheet
+          language={language}
+          visible={sheet !== undefined}
+          mode={sheet}
+          projects={choices}
+          busy={terminalBusy}
+          error={terminalError}
+          onPick={(name) =>
+            void openProjectTerminal(name).then((ok) => {
+              if (ok) setSheet(undefined);
+            })
+          }
+          onAskJarvis={() => {
+            setSheet(undefined);
+            router.push("/voice");
+          }}
+          onClose={() => setSheet(undefined)}
+        />
+      </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: theme.colors.ground },
+  scroll: { flex: 1 },
   content: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 16, gap: 16 },
   contentWide: { paddingTop: 28, paddingHorizontal: 32, paddingBottom: 28 },
   header: {

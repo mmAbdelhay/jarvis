@@ -902,7 +902,7 @@ export const MESSAGES = {
   reviewsSettingsGhLabel: (language: "ar" | "en"): string =>
     language === "ar" ? "حساب GitHub" : "GitHub login",
   reviewsSettingsGhState: (
-    state: "unknown" | "no-gh" | "logged-out" | "ok",
+    state: "unknown" | "no-gh" | "logged-out" | "unreachable" | "ok",
     login: string,
     language: "ar" | "en",
   ): string => {
@@ -914,6 +914,8 @@ export const MESSAGES = {
         return ar ? "gh غير مثبت" : "gh is not installed";
       case "logged-out":
         return ar ? "gh غير مسجل الدخول" : "gh not signed in";
+      case "unreachable":
+        return ar ? "تعذّر الوصول إلى GitHub" : "can't reach GitHub";
       case "ok":
         return ar ? `مسجل الدخول باسم ${login}` : `signed in as ${login}`;
     }
@@ -968,6 +970,24 @@ export const MESSAGES = {
     language === "ar"
       ? "تعليق جديد، تعليق ينتظر بلا جلسة، طلب مراجعة. لا يحمل الإشعار نص التعليق أبدًا."
       : "New comment, comment waiting with no session, review requested. A notification never carries the comment text.",
+  reviewsSettingsNotifyCi: (language: "ar" | "en"): string =>
+    language === "ar" ? "إشعار عند فشل CI في طلباتي" : "Notify when CI fails on my PRs",
+  reviewsSettingsNotifyApproved: (language: "ar" | "en"): string =>
+    language === "ar" ? "إشعار عند الموافقة على طلباتي" : "Notify when my PRs are approved",
+  reviewsSettingsNotifyConflicts: (language: "ar" | "en"): string =>
+    language === "ar" ? "إشعار عند ظهور تعارضات في طلباتي" : "Notify when my PRs get conflicts",
+  reviewsSettingsNotifyStale: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "إشعار بطلبات المراجعة المتأخرة"
+      : "Notify about review requests waiting too long",
+  reviewsSettingsQuietHours: (language: "ar" | "en"): string =>
+    language === "ar" ? "ساعات الهدوء" : "Quiet hours",
+  reviewsSettingsQuietFrom: (language: "ar" | "en"): string => (language === "ar" ? "من" : "From"),
+  reviewsSettingsQuietTo: (language: "ar" | "en"): string => (language === "ar" ? "إلى" : "To"),
+  reviewsSettingsQuietNote: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "خلال ساعات الهدوء لا يصلك إشعار؛ تصلك رسالة واحدة بالعدد بعدها."
+      : "During quiet hours nothing is sent; you get one count afterwards.",
   // ---- end Reviews (Task 12)
   planEmptyTitle: (language: "ar" | "en"): string =>
     language === "ar" ? "لا توجد خطة لهذه الجلسة بعد" : "No plan for this session yet",
@@ -8037,6 +8057,8 @@ export const MESSAGES = {
         ? "مرفوض: هذا التعديل يمس .git ولا يُطبَّق أبدًا."
         : "Refused: this change touches .git and is never applied.",
       loadingDiff: ar ? "جارٍ تحميل التعديل…" : "Loading the change…",
+      diffFailed: ar ? "تعذّر تحميل التعديل." : "Couldn't load the change.",
+      retry: ar ? "أعد المحاولة" : "Retry",
       openEditHint: ar
         ? "افتح «تعديل الـ diff» لمراجعة التغيير كاملًا."
         : "Open Edit diff to review the whole change.",
@@ -8904,6 +8926,8 @@ export const MESSAGES = {
     // `owner/name` only when notify.ts passed it (includeProjectNames).
     // Never the comment's own text: this builder is never handed it.
     pr?: { number: number; repo?: string },
+    // review-digest: how many updates it stands for.
+    count?: number,
   ): string => {
     const prLabel =
       pr === undefined
@@ -8969,6 +8993,40 @@ export const MESSAGES = {
         return language === "ar"
           ? `طُلبت مراجعتك على ${prLabel}.`
           : `Your review was requested on ${prLabel}.`;
+      case "review-ci-failed":
+        return language === "ar" ? `فشل فحص CI على ${prLabel}.` : `CI failed on ${prLabel}.`;
+      case "review-approved":
+        return language === "ar" ? `تمت الموافقة على ${prLabel}.` : `${prLabel} was approved.`;
+      case "review-conflict":
+        return language === "ar"
+          ? `${prLabel} فيه تعارضات تمنع الدمج.`
+          : `${prLabel} has merge conflicts.`;
+      case "review-stale":
+        if (pr === undefined && count !== undefined && count > 1) {
+          return language === "ar"
+            ? `${count} طلبات مراجعة تنتظر منذ أكثر من يومين.`
+            : `${count} review requests are waiting over 2 days.`;
+        }
+        return language === "ar"
+          ? `طلب مراجعة على ${prLabel} ينتظر منذ مدة.`
+          : `A review request on ${prLabel} has been waiting a while.`;
+      case "review-digest": {
+        const n = count ?? 0;
+        const updates =
+          language === "ar"
+            ? n === 1
+              ? "تحديث مراجعة واحد"
+              : n === 2
+                ? "تحديثان للمراجعة"
+                : n >= 3 && n <= 10
+                  ? `${n} تحديثات مراجعة`
+                  : `${n} تحديثًا للمراجعة`
+            : n === 1
+              ? "1 review update"
+              : `${n} review updates`;
+        if (pr === undefined) return `${updates}.`;
+        return language === "ar" ? `${updates} على ${prLabel}.` : `${updates} on ${prLabel}.`;
+      }
       case "device-joined":
         return language === "ar"
           ? "انضم جهاز جديد إلى جارفيس بكلمة مرور المالك."
@@ -8984,19 +9042,146 @@ export const MESSAGES = {
   reviewsAllRepos: (language: "ar" | "en"): string =>
     language === "ar" ? "كل المستودعات" : "All repos",
   reviewsRoleLabel: (language: "ar" | "en"): string => (language === "ar" ? "الدور" : "Role"),
-  reviewsRoleAll: (language: "ar" | "en"): string =>
-    language === "ar" ? "طلباتي وطلبات المراجعة" : "My PRs + review requests",
-  reviewsRoleMine: (language: "ar" | "en"): string => (language === "ar" ? "طلباتي" : "My PRs"),
-  reviewsRoleRequested: (language: "ar" | "en"): string =>
-    language === "ar" ? "طلبات المراجعة" : "Review requests",
-  reviewsListening: (login: string, time: string, language: "ar" | "en"): string =>
+  reviewsGroup: (
+    group: "needs-review" | "changes-requested" | "approved" | "waiting" | "reviewed" | "drafts",
+    language: "ar" | "en",
+  ): string => {
+    switch (group) {
+      case "needs-review":
+        return language === "ar" ? "تحتاج مراجعتك" : "Needs your review";
+      case "changes-requested":
+        return language === "ar" ? "طُلبت تعديلات" : "Changes requested";
+      case "approved":
+        return language === "ar" ? "تمت الموافقة" : "Approved";
+      case "waiting":
+        return language === "ar" ? "بانتظار المراجعين" : "Waiting on reviewers";
+      case "reviewed":
+        return language === "ar" ? "راجعتها" : "Reviewed by you";
+      case "drafts":
+        return language === "ar" ? "مسودات" : "Drafts";
+    }
+  },
+  reviewsNeedsYou: (n: number, language: "ar" | "en"): string =>
+    language === "ar" ? `${n} تحتاج إليك` : `${n} need you`,
+  reviewsTabAll: (n: number, language: "ar" | "en"): string =>
+    language === "ar" ? `الكل · ${n}` : `All · ${n}`,
+  reviewsTabMine: (n: number, language: "ar" | "en"): string =>
+    language === "ar" ? `طلباتي · ${n}` : `Mine · ${n}`,
+  reviewsTabRequests: (n: number, language: "ar" | "en"): string =>
+    language === "ar" ? `الطلبات · ${n}` : `Requests · ${n}`,
+  reviewsTabReviewed: (n: number, language: "ar" | "en"): string =>
+    language === "ar" ? `راجعتها · ${n}` : `Reviewed · ${n}`,
+  reviewsDraft: (language: "ar" | "en"): string => (language === "ar" ? "مسودة" : "Draft"),
+  /** CI is always a word beside the glyph, never colour alone. */
+  reviewsCi: (state: "success" | "failure" | "pending", language: "ar" | "en"): string => {
+    switch (state) {
+      case "success":
+        return language === "ar" ? "الفحوصات ناجحة" : "CI passing";
+      case "failure":
+        return language === "ar" ? "الفحوصات فاشلة" : "CI failing";
+      case "pending":
+        return language === "ar" ? "الفحوصات قيد التشغيل" : "CI running";
+    }
+  },
+  reviewsConflicts: (language: "ar" | "en"): string =>
+    language === "ar" ? "تعارضات" : "Conflicts",
+  /** Digits stay Latin in both languages, like format.ts. */
+  reviewsSize: (add: number, del: number, files: number, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `+${add} −${del} · ${files} ${files === 1 ? "ملف" : "ملفات"}`
+      : `+${add} −${del} · ${files} ${files === 1 ? "file" : "files"}`,
+  reviewsOpened: (ago: string, language: "ar" | "en"): string =>
+    language === "ar" ? `فُتح ${ago}` : `opened ${ago}`,
+  reviewsUpdated: (ago: string, language: "ar" | "en"): string =>
+    language === "ar" ? `حُدّث ${ago}` : `updated ${ago}`,
+  reviewsStaleRequest: (language: "ar" | "en"): string =>
+    language === "ar" ? "طلب مراجعة قديم" : "Review request is stale",
+  /** `status` tells done (merged/closed) from an open thread nobody is waiting on. */
+  reviewsPrThread: (
+    turn: "me" | "them" | "none",
+    language: "ar" | "en",
+    status?: string,
+  ): string => {
+    const done = status === undefined || status === "merged" || status === "closed";
+    if (language === "ar") {
+      return turn === "me"
+        ? "سلسلة PR · دورك"
+        : turn === "them"
+          ? "سلسلة PR · دورهم"
+          : done
+            ? "سلسلة PR · منتهية"
+            : "سلسلة PR";
+    }
+    return turn === "me"
+      ? "PR thread · your turn"
+      : turn === "them"
+        ? "PR thread · their turn"
+        : done
+          ? "PR thread · done"
+          : "PR thread";
+  },
+  reviewsOpenPrThread: (language: "ar" | "en"): string =>
+    language === "ar" ? "فتح سلسلة PR" : "Open PR thread",
+  reviewsFixRoom: (state: string, language: "ar" | "en"): string => {
+    const closed = state === "closed";
+    if (language === "ar") return closed ? "غرفة إصلاح · مغلقة" : "غرفة إصلاح";
+    return closed ? "Fix room · closed" : "Fix room";
+  },
+  reviewsOpenFixRoom: (language: "ar" | "en"): string =>
+    language === "ar" ? "فتح غرفة الإصلاح" : "Open fix room",
+  reviewsSendFindings: (count: number, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `إرسال هذه الملاحظات إلى غرفة الإصلاح (${count})`
+      : `Send these findings to the fix room (${count})`,
+  reviewsFindingsSent: (language: "ar" | "en"): string =>
+    language === "ar" ? "أُرسلت الملاحظات إلى غرفة الإصلاح" : "Findings sent to the fix room",
+  reviewsIncludeFinding: (language: "ar" | "en"): string =>
+    language === "ar" ? "تضمين في الملاحظات" : "Include in findings",
+  reviewsStartFixRoom: (language: "ar" | "en"): string =>
+    language === "ar" ? "بدء غرفة إصلاح" : "Start fix room",
+  reviewsListeningAt: (login: string, time: string, language: "ar" | "en"): string =>
     language === "ar"
       ? `يستمع · gh ${login} · آخر فحص ${time}`
       : `listening · gh ${login} · checked ${time}`,
+  reviewsNotChecked: (language: "ar" | "en"): string =>
+    language === "ar" ? "لم يُفحص بعد" : "not checked yet",
+  reviewsStale: (time: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `لا فحص جديد منذ ${time}، قد تكون البيانات قديمة`
+      : `no new check since ${time}, data may be out of date`,
+  reviewsRefreshFailed: (time: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `تعذّر التحديث، البيانات من ${time}`
+      : `Couldn't refresh, showing data from ${time}`,
+  reviewsShowMoreRows: (n: number, language: "ar" | "en"): string =>
+    language === "ar" ? `عرض ${n} صفوف أخرى` : `Show ${n} more`,
+  reviewsRetry: (language: "ar" | "en"): string => (language === "ar" ? "أعد المحاولة" : "Retry"),
+  reviewsThreadFailed: (language: "ar" | "en"): string =>
+    language === "ar" ? "تعذّر تحميل التعليقات." : "Couldn't load the comments.",
+  reviewsThreadGone: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لم يعد طلب الدمج هذا في القائمة، ربما دُمج أو أُغلق."
+      : "This pull request is no longer listed. It may have been merged or closed.",
+  reviewsOpenGithubFailed: (language: "ar" | "en"): string =>
+    language === "ar" ? "تعذّر فتح GitHub." : "Couldn't open GitHub.",
+  reviewsDockDeliverFailed: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "تعذّر إرسال التعليقات إلى الجلسة."
+      : "Couldn't send the comments to the session.",
   reviewsOff: (language: "ar" | "en"): string =>
     language === "ar" ? "المراجعات متوقفة من الإعدادات" : "Reviews are off in Settings",
   reviewsCheckNow: (language: "ar" | "en"): string =>
     language === "ar" ? "افحص الآن" : "Check now",
+  reviewsCheckCooldown: (seconds: number, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `فُحص للتو. حاول بعد ${seconds} ث`
+      : `Just checked. Try again in ${seconds}s`,
+  reviewsChecking: (language: "ar" | "en"): string =>
+    language === "ar" ? "جارٍ الفحص…" : "Checking…",
+  reviewsTruncated: (repo: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `${repo}: يوجد أكثر من 100 طلب دمج، وتُعرض أول 100 فقط`
+      : `${repo}: more than 100 pull requests, showing the first 100`,
   reviewsColPr: (language: "ar" | "en"): string =>
     language === "ar" ? "طلب الدمج" : "PULL REQUEST",
   reviewsColState: (language: "ar" | "en"): string => (language === "ar" ? "الحالة" : "STATE"),
@@ -9005,6 +9190,25 @@ export const MESSAGES = {
     language === "ar" ? "لا توجد طلبات دمج مفتوحة." : "No open pull requests.",
   reviewsNoMatch: (language: "ar" | "en"): string =>
     language === "ar" ? "لا شيء يطابق هذه التصفية." : "Nothing matches this filter.",
+  reviewsConversation: (language: "ar" | "en"): string =>
+    language === "ar" ? "المحادثة" : "Conversation",
+  reviewsResolved: (language: "ar" | "en"): string => (language === "ar" ? "محلول" : "Resolved"),
+  reviewsOutdated: (language: "ar" | "en"): string => (language === "ar" ? "قديم" : "Outdated"),
+  reviewsShowResolved: (count: number, language: "ar" | "en"): string =>
+    language === "ar" ? `عرض المحلولة (${count})` : `Show resolved (${count})`,
+  reviewsAuthorLine: (author: string, language: "ar" | "en"): string =>
+    language === "ar" ? `بواسطة @${author}` : `by @${author}`,
+  reviewsBaseHead: (base: string, head: string, language: "ar" | "en"): string =>
+    language === "ar" ? `${head} إلى ${base}` : `${base} ← ${head}`,
+  reviewsLastPushed: (ago: string, language: "ar" | "en"): string =>
+    language === "ar" ? `آخر دفع ${ago}` : `last pushed ${ago}`,
+  reviewsDescription: (language: "ar" | "en"): string =>
+    language === "ar" ? "الوصف" : "Description",
+  reviewsLabels: (language: "ar" | "en"): string => (language === "ar" ? "الوسوم" : "Labels"),
+  reviewsAssignees: (language: "ar" | "en"): string =>
+    language === "ar" ? "المكلّفون" : "Assignees",
+  reviewsDockPickPr: (language: "ar" | "en"): string =>
+    language === "ar" ? "اختر طلب الدمج" : "Choose a pull request",
   reviewsPickPr: (language: "ar" | "en"): string =>
     language === "ar" ? "اختر طلب دمج لعرض تعليقاته." : "Pick a pull request to see its comments.",
   reviewsStateQueued: (count: number, language: "ar" | "en"): string =>
@@ -9066,12 +9270,88 @@ export const MESSAGES = {
   reviewsReplyingTo: (author: string, language: "ar" | "en"): string =>
     language === "ar" ? `رد على @${author}` : `Replying to @${author}`,
   reviewsCancel: (language: "ar" | "en"): string => (language === "ar" ? "إلغاء" : "Cancel"),
+  reviewsApprove: (language: "ar" | "en"): string => (language === "ar" ? "اعتمد" : "Approve"),
+  reviewsRequestChanges: (language: "ar" | "en"): string =>
+    language === "ar" ? "اطلب تعديلات" : "Request changes",
+  reviewsConfirmApprove: (n: number, login: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `ستعتمد طلب الدمج #${n} على GitHub${login === "" ? "" : ` باسم @${login}`}.`
+      : `This approves #${n} on GitHub${login === "" ? "" : ` as @${login}`}.`,
+  reviewsConfirmRequestChanges: (n: number, login: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `ستطلب تعديلات على طلب الدمج #${n} على GitHub${login === "" ? "" : ` باسم @${login}`}.`
+      : `This requests changes on #${n} on GitHub${login === "" ? "" : ` as @${login}`}.`,
+  reviewsSubmitOnGithub: (kind: "approve" | "request-changes", language: "ar" | "en"): string =>
+    kind === "approve"
+      ? language === "ar"
+        ? "اعتمد على GitHub"
+        : "Approve on GitHub"
+      : language === "ar"
+        ? "اطلب تعديلات على GitHub"
+        : "Request changes on GitHub",
+  reviewsReviewBody: (language: "ar" | "en"): string =>
+    language === "ar" ? "نص المراجعة" : "Review body",
+  reviewsResolve: (language: "ar" | "en"): string => (language === "ar" ? "حُلّ" : "Resolve"),
+  reviewsUnresolve: (language: "ar" | "en"): string =>
+    language === "ar" ? "أعد الفتح" : "Unresolve",
+  reviewsCheckout: (branch: string, language: "ar" | "en"): string =>
+    language === "ar" ? `افتح طرفية على ${branch}` : `Open terminal on ${branch}`,
+  reviewsConfirmCheckout: (project: string, branch: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `سيُبدَّل فرع المشروع ${project} إلى ${branch}.`
+      : `This switches the ${project} checkout to ${branch}.`,
+  reviewsCopyLink: (language: "ar" | "en"): string =>
+    language === "ar" ? "انسخ الرابط" : "Copy link",
+  reviewsCopied: (language: "ar" | "en"): string => (language === "ar" ? "تم النسخ" : "Copied"),
+  reviewsNoProject: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لا يوجد مشروع مُعدّ لهذا المستودع."
+      : "No configured project matches this repository.",
+  reviewsReviewSubmitted: (language: "ar" | "en"): string =>
+    language === "ar" ? "أُرسلت المراجعة إلى GitHub." : "Review sent to GitHub.",
   reviewsReplyFailed: (language: "ar" | "en"): string =>
     language === "ar" ? "لم يُنشر الرد." : "The reply was not posted.",
   reviewsReplyTooLong: (max: number, language: "ar" | "en"): string =>
     language === "ar"
       ? `الرد أطول من الحد المسموح (${max} حرفًا). اختصره ثم أعد الإرسال.`
       : `The reply is longer than GitHub allows (${max} characters). Shorten it and send again.`,
+  /** The words for a service refusal we know ("Unknown thread", "the fix room is not open", …);
+   *  undefined for anything else (gh's own stderr), which shows the generic message instead. */
+  reviewsKnownError: (raw: string, language: "ar" | "en"): string | undefined => {
+    const text = raw.trim().toLowerCase();
+    const pick = (en: string, ar: string): string => (language === "ar" ? ar : en);
+    if (text === "unknown pr" || text.startsWith("unknown pull request")) {
+      return pick("That pull request is no longer listed.", "لم يعد طلب السحب هذا في القائمة.");
+    }
+    if (text === "no fix room") {
+      return pick("This pull request has no fix room.", "لا توجد غرفة إصلاح لطلب السحب هذا.");
+    }
+    if (text === "the fix room is not open") {
+      return pick("The fix room is not open.", "غرفة الإصلاح غير مفتوحة.");
+    }
+    if (text === "nothing to send") {
+      return pick("There is nothing to send.", "لا يوجد ما يُرسل.");
+    }
+    if (text === "findings too long to send") {
+      return pick(
+        "The findings are too long to send. Tick fewer comments.",
+        "الملاحظات أطول من أن تُرسل. حدّد تعليقات أقل.",
+      );
+    }
+    if (text === "cannot review your own pull request") {
+      return pick(
+        "You cannot review your own pull request.",
+        "لا يمكنك مراجعة طلب السحب الخاص بك.",
+      );
+    }
+    if (text === "unknown thread") {
+      return pick(
+        "That thread is no longer on the pull request.",
+        "لم تعد هذه المحادثة ضمن طلب السحب.",
+      );
+    }
+    return undefined;
+  },
   reviewsActionFailed: (language: "ar" | "en"): string =>
     language === "ar" ? "لم ينجح ذلك. حاول مجددًا." : "That did not work. Try again.",
   reviewsSent: (language: "ar" | "en"): string =>
@@ -9083,6 +9363,21 @@ export const MESSAGES = {
     language === "ar"
       ? "في الانتظار — سيُرسل عندما يتوقف الوكيل"
       : "Queued — will send when the agent is idle",
+  /** A kept "Ask agent to review" waiting for the agent (time = when it was asked). */
+  reviewsPendingReview: (time: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `في انتظار اللصق: اطلب المراجعة من الجلسة · ${time}`
+      : `Waiting to paste: Ask agent to review · ${time}`,
+  reviewsPendingSummary: (time: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `في انتظار اللصق: انشر ملخص الجلسة · ${time}`
+      : `Waiting to paste: Post session summary · ${time}`,
+  reviewsCancelPending: (language: "ar" | "en"): string =>
+    language === "ar" ? "إلغاء الطلب" : "Cancel",
+  reviewsAlreadyWaiting: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "هذا الطلب في الانتظار بالفعل — سيُلصق عندما يتوقف الوكيل"
+      : "Already waiting — it will be pasted when the agent is idle",
   reviewsRequeued: (language: "ar" | "en"): string =>
     language === "ar" ? "أُضيف إلى انتظار الجلسة." : "Queued for the session.",
   reviewsCommentQueued: (time: string, language: "ar" | "en"): string =>
@@ -9091,11 +9386,32 @@ export const MESSAGES = {
     language === "ar" ? `✓ سُلّم ${time}` : `✓ delivered ${time}`,
   reviewsCommentReplied: (language: "ar" | "en"): string =>
     language === "ar" ? "تم الرد" : "replied",
+  reviewsHeld: (language: "ar" | "en"): string => (language === "ar" ? "محجوز" : "held"),
+  reviewsHeldHint: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "من خارج فريق المستودع — لم يُرسل إلى الوكيل"
+      : "From outside the repository's team — not sent to the agent",
+  reviewsTrustLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "لصق التعليقات من" : "Paste comments from",
+  reviewsTrustCollaborators: (language: "ar" | "en"): string =>
+    language === "ar" ? "المتعاونين فقط (موصى به)" : "Collaborators only (recommended)",
+  reviewsTrustAnyone: (language: "ar" | "en"): string => (language === "ar" ? "أي شخص" : "Anyone"),
   reviewsCommentHistory: (language: "ar" | "en"): string =>
     language === "ar" ? "سابق · لم يُرسل" : "earlier · not sent",
   reviewsCommentSkippedMarker: (language: "ar" | "en"): string =>
     language === "ar" ? "تم التخطي · علامة Jarvis" : "skipped · Jarvis marker",
   reviewsYou: (language: "ar" | "en"): string => (language === "ar" ? "أنت" : "you"),
+  reviewsListLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "طلبات السحب" : "Pull requests",
+  reviewsShowMore: (language: "ar" | "en"): string =>
+    language === "ar" ? "عرض المزيد" : "Show more",
+  reviewsShowLess: (language: "ar" | "en"): string => (language === "ar" ? "عرض أقل" : "Show less"),
+  reviewsHideBots: (language: "ar" | "en"): string =>
+    language === "ar" ? "إخفاء تعليقات البوتات" : "Hide bots",
+  reviewsBotCollapsed: (author: string, language: "ar" | "en"): string =>
+    language === "ar" ? `تعليق من البوت @${author}` : `Bot comment from @${author}`,
+  reviewsSuggestedChange: (language: "ar" | "en"): string =>
+    language === "ar" ? "تغيير مقترح" : "Suggested change",
   reviewsKindIssue: (language: "ar" | "en"): string =>
     language === "ar" ? "تعليق على الطلب" : "PR comment",
   reviewsKindReview: (language: "ar" | "en"): string => (language === "ar" ? "مراجعة" : "review"),
@@ -9109,6 +9425,36 @@ export const MESSAGES = {
     language === "ar" ? "شغّل gh auth login في الطرفية." : "Run gh auth login in a terminal.",
   reviewsSetupChecking: (language: "ar" | "en"): string =>
     language === "ar" ? "جارٍ فحص gh…" : "Checking gh…",
+  reviewsSetupUnreachable: (
+    reason: "network" | "rate-limited" | "api",
+    language: "ar" | "en",
+  ): string => {
+    const ar = language === "ar";
+    switch (reason) {
+      case "network":
+        return ar ? "تعذّر الوصول إلى GitHub" : "Can't reach GitHub";
+      case "rate-limited":
+        return ar ? "حدّ GitHub من الطلبات مؤقتًا" : "GitHub is rate-limiting requests";
+      case "api":
+        return ar ? "ردّ GitHub بشيء غير متوقع" : "GitHub gave an unexpected answer";
+    }
+  },
+  reviewsSetupUnreachableHint: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "gh مثبّت وربما مسجّل الدخول. سيعيد جارفيس المحاولة تلقائيًا."
+      : "gh is installed and may well be signed in. Jarvis will keep trying.",
+  reviewsOffTitle: (language: "ar" | "en"): string =>
+    language === "ar" ? "المراجعات متوقفة" : "Reviews are off",
+  reviewsOffHint: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "فعّل المراجعات من الإعدادات ليبدأ جارفيس بمتابعة طلبات الدمج."
+      : "Turn Reviews on in Settings and Jarvis starts watching your pull requests.",
+  reviewsOpenSettings: (language: "ar" | "en"): string =>
+    language === "ar" ? "افتح الإعدادات" : "Open Settings",
+  reviewsRateLimited: (time: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `حدّ GitHub من الطلبات، وسنعيد المحاولة الساعة ${time}`
+      : `GitHub rate limit, retrying at ${time}`,
   reviewsSetupNote: (language: "ar" | "en"): string =>
     language === "ar"
       ? "تستخدم المراجعات تسجيل دخول gh. لا يخزّن جارفيس أي رمز."

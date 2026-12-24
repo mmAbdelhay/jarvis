@@ -112,7 +112,7 @@ as they do in your terminal.
 
 ## Reviews
 
-The pull requests Jarvis watches for you, the ones you opened and the ones waiting for your review. A card opens its PR thread. See [Shared todos and PR threads](shared-todos-and-pr-threads.md#pr-review-threads).
+The pull requests Jarvis watches for you, grouped by what needs you: review requests, your PRs with changes requested, approved, waiting, reviewed and drafts. Each row shows CI, conflicts, size and age. Select one to read its comments beside the list. Comments can be pasted into the Terminal session linked to the PR's branch, and the page links to that Terminal pane. When you track the PR in a chat, it also links to the PR thread. See [Reviews](reviews.md).
 
 ## Tracker
 

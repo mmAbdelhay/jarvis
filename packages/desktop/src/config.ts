@@ -1203,6 +1203,19 @@ function reviewsWhole(
   return value;
 }
 
+const QUIET_HOURS_ERROR =
+  'Config `reviews.quietHours` must be { from: "HH:MM", to: "HH:MM" } with different times';
+
+function parseQuietHours(raw: unknown): { from: string; to: string } | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new Error(QUIET_HOURS_ERROR);
+  const { from, to } = raw as Record<string, unknown>;
+  const ok = (v: unknown): v is string =>
+    typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+  if (!ok(from) || !ok(to) || from === to) throw new Error(QUIET_HOURS_ERROR);
+  return { from, to };
+}
+
 /**
  * The `reviews:` section. Absent or null is every default
  * (DEFAULT_REVIEWS_CONFIG, @jarvis/core); each key is optional and keeps
@@ -1216,6 +1229,7 @@ export function parseReviews(raw: unknown): ReviewsConfig {
     repos: { ...defaults.repos },
     authors: [...defaults.authors],
     notify: { ...defaults.notify },
+    quietHours: null,
   };
   if (raw === undefined || raw === null) return fresh;
   if (typeof raw !== "object" || Array.isArray(raw)) {
@@ -1265,7 +1279,16 @@ export function parseReviews(raw: unknown): ReviewsConfig {
       comment: reviewsBoolean(n["comment"], "notify.comment", defaults.notify.comment),
       queued: reviewsBoolean(n["queued"], "notify.queued", defaults.notify.queued),
       requested: reviewsBoolean(n["requested"], "notify.requested", defaults.notify.requested),
+      ciFailed: reviewsBoolean(n["ciFailed"], "notify.ciFailed", defaults.notify.ciFailed),
+      approved: reviewsBoolean(n["approved"], "notify.approved", defaults.notify.approved),
+      conflicts: reviewsBoolean(n["conflicts"], "notify.conflicts", defaults.notify.conflicts),
+      stale: reviewsBoolean(n["stale"], "notify.stale", defaults.notify.stale),
     };
+  }
+
+  const rawTrust = section["trust"];
+  if (rawTrust !== undefined && rawTrust !== "collaborators" && rawTrust !== "anyone") {
+    throw new Error('Config `reviews.trust` must be "collaborators" or "anyone"');
   }
 
   return {
@@ -1289,7 +1312,9 @@ export function parseReviews(raw: unknown): ReviewsConfig {
       3_600,
       defaults.batchSeconds,
     ),
+    trust: rawTrust ?? defaults.trust,
     notify,
+    quietHours: parseQuietHours(section["quietHours"]),
   };
 }
 

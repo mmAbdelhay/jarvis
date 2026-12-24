@@ -27,7 +27,9 @@ function parseInlines(text: string): ChatInline[] {
   };
   for (const match of text.matchAll(pattern)) {
     appendText(text.slice(cursor, match.index));
-    if (match[1] !== undefined) inlines.push({ kind: "code", text: match[1] });
+    if (/^https:\/\/[^/?#]*@/.test(match[4] ?? match[0])) {
+      appendText(match[0]); // credentials in the URL: shown as text, never a link
+    } else if (match[1] !== undefined) inlines.push({ kind: "code", text: match[1] });
     else if (match[2] !== undefined) inlines.push({ kind: "bold", text: match[2] });
     else if (match[3] !== undefined && match[4] !== undefined) {
       inlines.push({ kind: "link", text: match[3], url: match[4] });

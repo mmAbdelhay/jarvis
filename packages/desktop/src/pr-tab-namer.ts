@@ -21,6 +21,7 @@ import {
   createPrUrlScanner,
   prKey,
   type PrRef,
+  sanitizeForPaste,
   type ReviewsConfig,
   type WorkspaceState,
 } from "@jarvis/core";
@@ -47,6 +48,9 @@ export type PrTabNamerDeps = {
   shells: Pick<ShellManager, "onOutput" | "onShellExit">;
   tabs: { state(): WorkspaceState; rename(id: string, title: string): void };
   reviews: Pick<ReviewService, "link" | "trackRepo" | "pollNow">;
+  /** The `owner/name` of the repository the pane works in (SEC-4). A PR URL
+   *  printed in pane output only tracks and links when it is this repo. */
+  paneRepo(paneKey: string): Promise<string | undefined>;
   /** `gh pr view`; undefined (or a rejection) when it cannot be read. */
   prInfo(repo: string, number: number): Promise<PrInfo | undefined>;
   /** Whether Reviews already holds a manual entry (a link or an unlink)
@@ -74,7 +78,10 @@ export type PrTabNamer = {
 
 export function prTabTitle(number: number, title: string | undefined): string {
   const head = `PR #${number}`;
-  const clean = title?.replace(/\s+/g, " ").trim() ?? "";
+  // The title is someone else's text: no bidi marks, tag characters or controls in a tab name.
+  const clean = sanitizeForPaste(title ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
   if (clean === "") return head;
   const full = `${head} · ${clean}`;
   return full.length <= PR_TAB_TITLE_MAX
@@ -150,6 +157,9 @@ export function createPrTabNamer(deps: PrTabNamerDeps): PrTabNamer {
     const cfg = deps.reviewsConfig();
     if (!cfg.enabled || !cfg.autoLink) return;
     try {
+      // SEC-4: a URL in unrelated output must not make Jarvis poll that repo.
+      const home = await deps.paneRepo(paneKey);
+      if (home === undefined || home.toLowerCase() !== info.repo.toLowerCase()) return;
       if (await deps.hasManualLink(key)) return;
       // Polled first, so Reviews knows the PR by its canonical key.
       deps.reviews.trackRepo(info.repo);

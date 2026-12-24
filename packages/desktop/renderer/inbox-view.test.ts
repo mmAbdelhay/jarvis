@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MESSAGES } from "../src/messages.js";
 import { mountAddPerson } from "./add-person.js";
 import { forgetPushOutcomes } from "./fix-room-dialogs.js";
 import { type Inbox, type InboxApi, mountInbox, wireInboxChord } from "./inbox-view.js";
@@ -516,6 +517,26 @@ describe("Inbox review", () => {
     area.dispatchEvent(new Event("input", { bubbles: true }));
     expect(main().querySelector(".inbox-apply")).toBeNull();
     expect(buttonNamed(main(), "Discard edits")).toBeDefined();
+  });
+
+  it("a diff that failed to load shows Retry, and Retry fetches again", async () => {
+    const b = build({ cards: [edit("e1")], bodies: { e1: { diff: PLAIN_DIFF } } });
+    b.api.workBody
+      .mockRejectedValueOnce(new Error("x"))
+      .mockResolvedValueOnce({ id: "e1", diff: PLAIN_DIFF } as never);
+    const inbox = mountInbox(b.api as unknown as InboxApi);
+    opened.push(inbox);
+    await flush();
+    inbox.open();
+    await flush();
+    const t = MESSAGES.inboxUi("en");
+    expect(main().textContent).not.toContain(t.loadingDiff);
+    expect(main().textContent).toContain(t.diffFailed);
+    (main().querySelector("[data-k=retry-diff]") as HTMLButtonElement).click();
+    await flush();
+    expect(b.api.workBody).toHaveBeenCalledTimes(2);
+    expect(main().textContent).not.toContain(t.diffFailed);
+    expect(main().querySelector(".inbox-apply")).not.toBeNull();
   });
 
   it("keeps Apply off until the diff body has loaded", async () => {

@@ -208,8 +208,12 @@ import type { IpLocateResult } from "./ip-locate.js";
 import type { ProjectScan } from "./projects-scan.js";
 import type { OpenResult } from "./popout.js";
 import type { PopoutTerminalState } from "./popout-state.js";
+import type { ReviewsPaneOption } from "./review-panes.js";
 import type {
   DeliveryOutcome,
+  InstructionOutcome,
+  PollOutcome,
+  ReviewActionOutcome,
   ReviewListItem,
   ReviewStatus,
   ReviewThread,
@@ -1833,14 +1837,42 @@ export type RendererApi = {
    *  past the agent-idle gate; `wait` says why nothing was sent. */
   reviewsDeliverNow(prKey: string): Promise<DeliveryOutcome>;
   /** Asks the agent in `paneKey` to review the PR. */
-  reviewsSendReview(prKey: string, paneKey: string): Promise<DeliveryOutcome>;
+  reviewsSendReview(prKey: string, paneKey: string): Promise<InstructionOutcome>;
   /** Asks the linked agent to post a summary of its session on the PR. */
-  reviewsPostSummary(prKey: string): Promise<DeliveryOutcome>;
-  reviewsPollNow(): Promise<void>;
+  reviewsPostSummary(prKey: string): Promise<InstructionOutcome>;
+  /** Check now: `{ ran: false, retryAt }` when a check ran moments ago. */
+  reviewsPollNow(): Promise<PollOutcome>;
+  /** The live Terminal panes, labelled "project — tab", for the link picker. */
+  reviewsPanes(): Promise<ReviewsPaneOption[]>;
   /** Turns a first-run `history` comment back into a queued one. */
   reviewsRequeue(prKey: string, commentId: string): Promise<boolean>;
+  /** Drops a waiting "Ask agent to review" / "Post summary"; false when it is
+   *  not waiting any more. */
+  reviewsCancelInstruction(prKey: string, id: string): Promise<boolean>;
+  /** Approves or requests changes on GitHub as the user (the page confirms first). */
+  reviewsSubmitReview(
+    prKey: string,
+    kind: "approve" | "request-changes",
+    body: string,
+  ): Promise<ReviewActionOutcome>;
+  /** Resolves or reopens one review thread on GitHub. */
+  reviewsResolveThread(
+    prKey: string,
+    threadId: string,
+    resolved: boolean,
+  ): Promise<ReviewActionOutcome>;
+  /** Opens a Terminal tab on the PR's project and types `gh pr checkout N`. */
+  reviewsCheckout(
+    prKey: string,
+  ): Promise<{ ok: true; paneKey: string } | { ok: false; reason: "no-project" | "failed" }>;
   /** Desktop-only: the PR in the laptop's own browser. */
   reviewsOpenOnGithub(prKey: string): Promise<void>;
+  /** Desktop-only: posts the chosen comments of a PR to its fix room, framed as untrusted. */
+  reviewsSendFindings(
+    prKey: string,
+    team: string,
+    commentIds: string[],
+  ): Promise<ReviewActionOutcome>;
   /** A PR's review state changed (`null`: possibly any PR's). Re-read with
    *  reviewsList/reviewsThread on receipt. */
   onReviewsChanged(cb: (prKey: string | null) => void): void;

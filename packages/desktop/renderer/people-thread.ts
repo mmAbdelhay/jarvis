@@ -130,6 +130,8 @@ export type PeopleThread = {
   openThreadId(): string | undefined;
   /** Opens a thread's panel; its first message must be in the loaded messages. */
   openThread(root: string): void;
+  /** Shows the fix room pane of the PR thread whose first message is `root` (Reviews → Open fix room). */
+  openFixRoom(root: string): void;
   /** Scrolls to a message and flashes it (a thread reply opens its thread's panel). */
   jump(id: string): void;
   /** The Activity log changed (a PR turn found by polling): an open thread reads its lines again. */
@@ -2886,6 +2888,11 @@ export function createThread(ctx: Ctx): PeopleThread {
     },
     openThread: (id) => {
       if (s.messages.some((m) => m.id === id)) openThreadPanel(id);
+    },
+    openFixRoom: (id) => {
+      const m = s.messages.find((x) => x.id === id);
+      const room = m?.pr?.fixRoom;
+      if (m !== undefined && room !== undefined) prActions(m).fixRoom?.openRoom(room);
     },
     zoomBy: (dir) => setZoom({ ...zoom, percent: stepZoom(zoom.percent, dir) }),
   };

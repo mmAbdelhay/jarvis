@@ -196,6 +196,31 @@ describe("createWorkStore", () => {
     expect(store.get().bodies).toEqual({});
   });
 
+  it("a failed work:body is marked and retryBody fetches again", async () => {
+    const { socket, store } = openStore();
+    await answer(socket, "work:cards", SNAP);
+    const first = reqs(socket, "work:body")[0];
+    socket.emit({
+      kind: "message",
+      text: encodeMessage({
+        t: "err",
+        id: first?.id as number,
+        code: "internal",
+        text: "x",
+        language: "en",
+      }),
+    });
+    await flush();
+    expect(store.get().bodyFailed).toEqual({ c1: true });
+    store.retryBody("c1");
+    await flush();
+    expect(store.get().bodyFailed).toEqual({});
+    expect(reqs(socket, "work:body")).toHaveLength(2);
+    await answer(socket, "work:body", { id: "c1", text: "q" }, 1);
+    expect(store.get().bodies.c1?.text).toBe("q");
+    expect(store.get().bodyFailed).toEqual({});
+  });
+
   it("follows work:viewingUpdate pushes for the shares it receives", async () => {
     const { socket, store } = openStore();
     await answer(socket, "work:cards", SNAP);

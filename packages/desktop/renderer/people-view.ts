@@ -54,6 +54,10 @@ export function mountPeopleView(
   open(target: { conv?: string; login?: string; thread?: string }): void;
   /** That conversation, scrolled to the message and flashing it (the Todos "From chat" link). */
   openMessage(conv: string, messageId: string): void;
+  /** That conversation with the thread's panel open (Reviews → Open PR thread). */
+  openThread(conv: string, root: string): void;
+  /** That conversation's PR thread, with its fix room pane shown (Reviews → Open fix room). */
+  openFixRoom(conv: string, root: string): void;
   /** The Activity log, as its bell opens it. */
   openActivity(): void;
   /** The conversation shown now, when the view is in sight. */
@@ -65,6 +69,7 @@ export function mountPeopleView(
   /** Runs after every render (set once mounted: tells main which conversation is in sight). */
   let afterRender = (): void => {};
   const drafts = new Map<string, string>();
+  let reloading = false;
   // Messages count as read only while they can be seen: not behind the Inbox, not in a hidden window.
   const visible = (): boolean =>
     root.closest("[hidden]") === null && !document.hidden && !hasOpenModal() && !s.threadsOpen;
@@ -124,12 +129,26 @@ export function mountPeopleView(
     },
     openThread(conv, root) {
       const c = s.convs.find((x) => x.id === conv);
-      if (c === undefined) return;
+      if (c === undefined) {
+        // Not loaded yet (a conversation made since the list was read): read the list, once.
+        if (!reloading) {
+          reloading = true;
+          void ctx.refreshConvs().then(() => {
+            reloading = false;
+            if (s.convs.some((x) => x.id === conv)) ctx.openThread(conv, root);
+            else delete s.pendingFixRoom;
+          });
+        }
+        return;
+      }
       s.pendingThread = { conv, root };
       if (c.kind === "group") ctx.select({ kind: "group", conv });
       else {
         const other = c.members.find((m) => !isSelf(s, m));
-        if (other === undefined) return;
+        if (other === undefined) {
+          delete s.pendingFixRoom;
+          return;
+        }
         ctx.select({ kind: "direct", login: lc(other) });
       }
     },
@@ -180,6 +199,11 @@ export function mountPeopleView(
         if (pending?.conv === summary.id) {
           delete s.pendingThread;
           thread.openThread(pending.root);
+          const room = s.pendingFixRoom;
+          if (room?.conv === summary.id && room.root === pending.root) {
+            delete s.pendingFixRoom;
+            thread.openFixRoom(pending.root);
+          }
         }
         const want2 = s.pendingMessage;
         if (want2?.conv === summary.id) {
@@ -540,6 +564,12 @@ export function mountPeopleView(
     },
     open: openTarget,
     openMessage: (conv, id) => ctx.openMessage(conv, id),
+    openThread: (conv, root) => ctx.openThread(conv, root),
+    openFixRoom: (conv, root) => {
+      // Selecting a conversation always reloads it, and that load carries this request.
+      s.pendingFixRoom = { conv, root };
+      ctx.openThread(conv, root);
+    },
     openActivity: () => list.openActivity(),
     viewing: viewingNow,
     viewingThread: viewingThreadNow,

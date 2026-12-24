@@ -143,3 +143,14 @@ describe("headings and rules (session transcripts)", () => {
     expect(JSON.stringify(para)).not.toContain("**");
   });
 });
+
+describe("links with credentials", () => {
+  it("are shown as text, never as links", () => {
+    const [block] = parseChatText(
+      "[x](https://github.com@evil.example/a) https://a:b@evil.example",
+    );
+    expect(block?.kind === "para" && block.inlines.some((i) => i.kind === "link")).toBe(false);
+    const [ok] = parseChatText("[x](https://github.com/a)");
+    expect(ok?.kind === "para" && ok.inlines.some((i) => i.kind === "link")).toBe(true);
+  });
+});

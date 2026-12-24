@@ -661,6 +661,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // Set once the fix-room services exist (further down); unset, no session gets fix args.
   let fixSessionsRef: FixSessions | undefined;
   let fixRoomsRef: FixRoomsService | undefined;
+  let fixRoomApiRef: FixRoomApi | undefined;
   let fixPushRef: FixPush | undefined;
   const sessions = new SessionManager(
     createPtySpawner(() => agentEnv, {
@@ -1557,8 +1558,28 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         onUsage: (agentId, reading) => providers.recordPiggyback(agentId, reading),
       }),
   });
-  const reviewStore = createReviewStore(join(homedir(), ".config/jarvis/reviews.json"));
+  const reviewStore = createReviewStore(
+    join(homedir(), ".config/jarvis/reviews.json"),
+    Date.now,
+    undefined,
+    platform,
+  );
   const reviews = createReviewService({
+    postToFixRoom: async (team, text) => {
+      if (fixRoomApiRef === undefined) throw new Error("PR fix rooms are not available");
+      await fixRoomApiRef.post({ team, text });
+    },
+    prThreads: () =>
+      (peoplePrs?.list("all") ?? []).map(({ conv, root, view }) => ({
+        conv,
+        root,
+        repo: view.repo,
+        number: view.number,
+        status: view.status ?? "none",
+        turn: view.turn,
+        fixRoom: view.fixRoom && { team: view.fixRoom.team, state: view.fixRoom.state },
+        ...(view.canOpenFixRoom === false ? { canOpenFixRoom: false as const } : {}),
+      })),
     shells,
     screenText: (paneKey) => paneScreens.screenText(paneKey),
     terminal,
@@ -1584,6 +1605,11 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     agents: () => registry.list(),
     config: () => config.reviews ?? DEFAULT_REVIEWS_CONFIG,
     projectDirs: () => Object.values(config.projects),
+    projects: () => config.projects,
+    openTerminal: (project) => {
+      const opened = terminal.open(project);
+      return opened.ok ? { ok: true, value: opened.value } : { ok: false };
+    },
     createPoller: (options) => createReviewPoller({ ...options, gate: ghGate }),
     now: () => Date.now(),
     schedule: (fn, ms) => {
@@ -1600,6 +1626,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     shells,
     tabs: workspace,
     reviews,
+    paneRepo: (paneKey) => reviews.repoOfPane(paneKey),
     prInfo: async (repo, number) => {
       const out = await runGh(
         ["pr", "view", String(number), "--repo", repo, "--json", "title,state,createdAt,url"],
@@ -3899,6 +3926,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     push: fixPush,
     api: fixRoomsApi,
   });
+  fixRoomApiRef = fixRoomApi;
   // Rooms restore their member-side proxies once the sweep and the rooms host warm are done.
   void fixStartup.then(() =>
     fixRooms.restore().catch((error: unknown) => {

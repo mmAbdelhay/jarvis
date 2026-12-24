@@ -44,7 +44,7 @@ The bottom bar has five tabs, with the Talk button in the middle: **Dashboard**,
 | **Workspace** | The laptop's open tabs by project. You can close or rename a tab, attach to a Terminal tab's pane, open Docker and the API client, and open Editor, Database and Cluster when the pairing supports them. Changes lives here. |
 | **Changes** | Stage, unstage, commit, switch branch, Pull, Push and Pull request. See [Changes](./changes.md). |
 | **History** | Every session and its read-only transcript. |
-| **Reviews** | The pull requests the laptop watches, mine and review requested. Open it from the Dashboard or a PR notification; a card opens the PR thread. |
+| **Reviews** | The pull requests the laptop watches, grouped by what needs you. Open it from the Dashboard or a PR notification; a card opens the PR's comments. You can deliver, reply, resolve, link a tab, approve or request changes. See [Reviews](./reviews.md#on-the-phone). |
 | **People** | Chats, calls, threads, groups, the Inbox and Activity, rooms. See [People and chat](./people-and-chat.md). |
 | **Todos** | See below. |
 | **Settings** | See below. |

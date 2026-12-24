@@ -294,3 +294,26 @@ it("labels unsupported review delivery in both languages", () => {
   expect(t("en", "reviews.wait.unsupported")).toBe("agent not supported for auto-delivery");
   expect(t("ar", "reviews.wait.unsupported")).toBe("الوكيل غير مدعوم للتسليم التلقائي");
 });
+
+it("Reviews setup strings exist in both languages", () => {
+  for (const key of [
+    "reviews.setup.noGh",
+    "reviews.setup.loggedOut",
+    "reviews.setup.off",
+    "reviews.setup.unreachable",
+    "reviews.setup.checking",
+    "reviews.setup.noGhHint",
+    "reviews.setup.loggedOutHint",
+    "reviews.setup.offHint",
+    "reviews.setup.unreachableHint",
+    "reviews.rateLimited",
+    "reviews.truncated",
+    "reviews.repoError",
+    "reviews.listening",
+    "reviews.notChecked",
+    "reviews.stale",
+  ] as const) {
+    expect(t("en", key, { time: "x", repo: "r", message: "m" }).length).toBeGreaterThan(0);
+    expect(t("ar", key, { time: "x", repo: "r", message: "m" }).length).toBeGreaterThan(0);
+  }
+});

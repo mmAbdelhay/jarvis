@@ -1914,3 +1914,30 @@ describe("Tracker attention and unassigned tables", () => {
     );
   });
 });
+
+describe("reviewsKnownError", () => {
+  const KNOWN = [
+    "unknown PR",
+    "Unknown pull request",
+    "Unknown pull request: mm/jarvis#18",
+    "no fix room",
+    "the fix room is not open",
+    "nothing to send",
+    "findings too long to send",
+    "Cannot review your own pull request",
+    "Unknown thread",
+  ];
+  it("maps each known service refusal to Arabic and English, never the raw text", () => {
+    for (const raw of KNOWN) {
+      const en = MESSAGES.reviewsKnownError(raw, "en");
+      const ar = MESSAGES.reviewsKnownError(raw, "ar");
+      expect(en, raw).toBeDefined();
+      expect(ar, raw).toMatch(/[\u0600-\u06ff]/);
+      expect(en).not.toBe(raw);
+    }
+  });
+  it("leaves an unknown message for the generic fallback", () => {
+    expect(MESSAGES.reviewsKnownError("fatal: could not read Username", "en")).toBeUndefined();
+    expect(MESSAGES.reviewsKnownError("", "en")).toBeUndefined();
+  });
+});
