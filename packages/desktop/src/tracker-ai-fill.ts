@@ -10,6 +10,7 @@ import {
   draftHeuristic,
   groupProjects,
   parseRefineReply,
+  reviseDraft,
   realBranches,
   repoKey,
   type ExistingTracker,
@@ -29,8 +30,27 @@ export interface AiFillProject {
   inTracker: { workspaceId: string; name: string } | null;
 }
 
-/** One log line of the Reading step; `icon` is one of "info" | "repo" | "warn" | "ai". */
-export type AiFillEvent = { flowId: string; icon: string; text: string };
+/**
+ * One log line of the Reading step; `icon` is one of "info" | "repo" | "warn" | "ai". `text` is
+ * the English line; `code` + `params` let the window write it in the user's language.
+ * Codes: reading {count}, repo-read {project,key,count,more,login}, repo-no-access
+ * {project,key,count,more}, repo-unreadable {project,key}, same-repo {project,first}, asking,
+ * no-ai, asking-revise, revise-failed. `more` is "+" when the branch list was cut.
+ */
+export type AiFillEvent = {
+  flowId: string;
+  icon: string;
+  text: string;
+  code?: string;
+  params?: Record<string, string | number>;
+};
+
+/**
+ * What a refused request throws, so the window can say it in the user's language:
+ * `fill:<code>` or `fill:<code>:<project>` (unknown-project, no-origin, no-projects, busy, expired).
+ */
+export const fillError = (code: string, project?: string): Error =>
+  new Error(project === undefined ? `fill:${code}` : `fill:${code}:${project}`);
 
 /** The branches the draft was made from, for the cell menus; `truncated` = the list was cut at 500. */
 export interface AiFillRepoBranches {
@@ -94,6 +114,8 @@ interface Flow {
   id: string;
   brain: Brain | undefined;
   note: string;
+  /** The account profiles that existed when the flow read the repos. */
+  profileIds: Set<string>;
   groups: Map<string, GroupState>;
   lastUsed: number;
   /** How the drafts last returned were made; a failed revise keeps it. */
@@ -131,10 +153,16 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
   const flows = new Map<string, Flow>();
   const listeners = new Set<(e: AiFillEvent) => void>();
 
-  const emit = (flow: Flow, icon: string, text: string): void => {
+  const emit = (
+    flow: Flow,
+    icon: string,
+    text: string,
+    code: string,
+    params?: Record<string, string | number>,
+  ): void => {
     for (const listener of listeners) {
       try {
-        listener({ flowId: flow.id, icon, text });
+        listener({ flowId: flow.id, icon, text, code, ...(params === undefined ? {} : { params }) });
       } catch {
         // A broken listener must not break the flow.
       }
@@ -220,6 +248,7 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
       id,
       brain: undefined,
       note: "",
+      profileIds: new Set(),
       groups: new Map(),
       lastUsed: now(),
       drafted: "heuristic",
@@ -261,10 +290,19 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
       const facts = await step(flow, deps.tracker.inspectGitHubRepository({ owner, name }));
       const profile =
         facts.profileId === null ? "No access" : `profile ${loginOf(facts.profileId)}`;
+      const more = facts.truncated ? "+" : "";
       emit(
         flow,
         facts.profileId === null ? "warn" : "repo",
-        `${project}: ${key} · ${facts.branches.length}${facts.truncated ? "+" : ""} branches · ${profile}`,
+        `${project}: ${key} · ${facts.branches.length}${more} branches · ${profile}`,
+        facts.profileId === null ? "repo-no-access" : "repo-read",
+        {
+          project,
+          key,
+          count: facts.branches.length,
+          more,
+          ...(facts.profileId === null ? {} : { login: loginOf(facts.profileId) }),
+        },
       );
       return {
         projectName: project,
@@ -278,7 +316,13 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
     } catch (error) {
       if (flow.cancelled) throw error;
       // The error text is left out: it can carry request details.
-      emit(flow, "warn", `${project}: ${key} · No access (could not read the repository)`);
+      emit(
+        flow,
+        "warn",
+        `${project}: ${key} · No access (could not read the repository)`,
+        "repo-unreadable",
+        { project, key },
+      );
       return {
         projectName: project,
         owner,
@@ -307,7 +351,7 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
   const checked = (flow: Flow, drafts: TrackerDraft[]): TrackerDraft[] =>
     drafts.flatMap((draft) => {
       const state = flow.groups.get(draft.group);
-      return state ? [checkDraft(draft, state.facts, state.existing)] : [];
+      return state ? [checkDraft(draft, state.facts, state.existing, flow.profileIds)] : [];
     });
 
   const askBrain = async (
@@ -354,7 +398,7 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
     async draft(input) {
       sweep();
       if (cancelledEarly.delete(input.flowId)) throw new Error("cancelled");
-      if (flows.has(input.flowId)) throw new Error("A fill with this id is already running");
+      if (flows.has(input.flowId)) throw fillError("busy");
       // Registered before the first await, so a cancel from now on finds it.
       const flow = newFlow(input.flowId);
       try {
@@ -362,21 +406,28 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
         const picked: (Resolved & { key: string; owner: string; repo: string })[] = [];
         for (const name of input.projects) {
           const project = resolved.find((p) => p.name === name);
-          if (!project) throw new Error(`Unknown project: ${name}`);
+          if (!project) throw fillError("unknown-project", name);
           if (project.key === null || project.owner === null || project.repo === null) {
-            throw new Error(`${name} has no GitHub origin to read`);
+            throw fillError("no-origin", name);
           }
           picked.push({ ...project, key: project.key, owner: project.owner, repo: project.repo });
         }
-        if (picked.length === 0) throw new Error("No projects picked");
+        if (picked.length === 0) throw fillError("no-projects");
 
-        emit(flow, "info", `Reading ${picked.length} project${picked.length === 1 ? "" : "s"}`);
+        emit(
+          flow,
+          "info",
+          `Reading ${picked.length} project${picked.length === 1 ? "" : "s"}`,
+          "reading",
+          { count: picked.length },
+        );
         flow.note = input.note;
         const existing = await step(flow, existingTrackers());
         const profiles = await step(
           flow,
           deps.tracker.listAccountProfiles().catch(() => []),
         );
+        flow.profileIds = new Set(profiles.map((x) => x.id));
         const loginOf = (id: string): string => {
           const profile = profiles.find((x) => x.id === id);
           return profile?.githubLogin || profile?.label || id;
@@ -396,7 +447,10 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
                 const k = repoKey(p.owner, p.repo);
                 const first = seen.get(k);
                 if (first !== undefined) {
-                  emit(flow, "repo", `${p.name}: same repo as ${first}`);
+                  emit(flow, "repo", `${p.name}: same repo as ${first}`, "same-repo", {
+                    project: p.name,
+                    first,
+                  });
                   return false;
                 }
                 seen.set(k, p.name);
@@ -416,9 +470,9 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
           [...flow.groups.values()].map((g) => draftHeuristic(g.group, g.facts, g.existing)),
         );
         flow.brain = deps.brainFactory(TRACKER_FILL_SYSTEM_PROMPT);
-        emit(flow, "ai", "Asking the AI to refine the drafts");
+        emit(flow, "ai", "Asking the AI to refine the drafts", "asking");
         const outcome = await askBrain(flow, heuristic, heuristic, undefined);
-        if (outcome.used === "heuristic") emit(flow, "warn", "Drafted without AI");
+        if (outcome.used === "heuristic") emit(flow, "warn", "Drafted without AI", "no-ai");
         flow.drafted = outcome.used;
         return {
           flowId: flow.id,
@@ -435,18 +489,28 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
     async revise(input) {
       sweep();
       const flow = flows.get(input.flowId);
-      if (!flow) throw new Error("expired");
-      const start = checked(flow, input.drafts);
-      emit(flow, "ai", "Asking the AI to revise the drafts");
+      if (!flow) throw fillError("expired");
+      // The window's own choices (ticked suggestions, chosen accounts) outlive the Ask, whether
+      // or not the model answers: a failed Ask returns the window's drafts as they were.
+      const kept = (drafts: TrackerDraft[]): TrackerDraft[] =>
+        drafts.flatMap((draft) => {
+          const state = flow.groups.get(draft.group);
+          const window = input.drafts.find((d) => d.group === draft.group);
+          return state && window
+            ? [reviseDraft(window, draft, state.facts, state.existing, flow.profileIds)]
+            : [];
+        });
+      const start = kept(input.drafts);
+      emit(flow, "ai", "Asking the AI to revise the drafts", "asking-revise");
       const outcome = await askBrain(flow, start, start, input.request);
       if (outcome.used === "heuristic") {
-        emit(flow, "warn", "Could not revise with AI; drafts unchanged");
+        emit(flow, "warn", "Could not revise with AI; drafts unchanged", "revise-failed");
         return { flowId: flow.id, drafts: start, drafted: flow.drafted, facts: factsOf(flow) };
       }
       flow.drafted = "ai";
       return {
         flowId: flow.id,
-        drafts: checked(flow, outcome.drafts),
+        drafts: kept(outcome.drafts),
         drafted: "ai",
         facts: factsOf(flow),
       };

@@ -648,8 +648,6 @@ export const createTrackerHandlers = (
       answer(() =>
         service.listDeletedBranches(optional(repositoryReferenceSchema, repository, "repository")),
       ),
-    // The scheduler's refresh joins a running cycle (requestRefresh). It shouldn't reject; if it
-    // does, the failure is still an answer.
     aiFillProjects: () => answer(() => fill(aiFill).listProjects()),
     aiFillDraft: (input) =>
       answer(() => fill(aiFill).draft(parse(aiFillDraftInputSchema, input, "input"))),
@@ -658,6 +656,8 @@ export const createTrackerHandlers = (
     aiFillCancel: (flowId) =>
       answer(async () => fill(aiFill).cancel(parse(aiFillFlowIdSchema, flowId, "flowId"))),
     ghStatus: () => answer(() => tracker.ghStatus()),
+    // The scheduler's refresh joins a running cycle (requestRefresh). It shouldn't reject; if it
+    // does, the failure is still an answer.
     refresh: async () => {
       const cycle = await answer(() => tracker.refresh());
       return cycle.ok ? refreshResult(cycle.value) : cycle;

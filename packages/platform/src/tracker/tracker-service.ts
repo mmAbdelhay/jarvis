@@ -130,6 +130,7 @@ import {
   environmentComparisonFilterSchema,
   environmentListSchema,
   environmentNameSchema,
+  LABEL_MAX_LENGTH,
   environmentPairSchema,
   evaluateForcePush,
   featureEditSchema,
@@ -2263,7 +2264,7 @@ export class TrackerService {
       const repository = parseInput(repositoryInputSchema, {
         owner: entry.owner,
         name: entry.name,
-        label: entry.label,
+        label: this.#draftLabel(entry.owner, entry.name, entry.label),
         accountProfileId: entry.profileId,
         workspaceId,
         environments: mapping,
@@ -2276,6 +2277,19 @@ export class TrackerService {
       repositoryIds.push(inserted.id);
     }
     return { workspaceId, repositoryIds };
+  }
+
+  /**
+   * The label a drafted repository is stored under: the one asked for (the repo name), cut to the
+   * label limit. Labels are unique across all trackers, so one that is taken (by a tracked repo or
+   * an earlier repo of this draft, which is already inserted) becomes `owner/name`.
+   */
+  #draftLabel(owner: string, name: string, label: string): string {
+    const cut = (text: string): string => text.trim().slice(0, LABEL_MAX_LENGTH).trim();
+    const wanted = cut(label) === "" ? cut(name) : cut(label);
+    return repositories.findRepositoryByLabel(this.#database, wanted) === undefined
+      ? wanted
+      : cut(`${owner}/${name}`);
   }
 
   /** An existing tracker keeps its environments in order; renames and new ones are all it gains. */

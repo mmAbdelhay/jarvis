@@ -79,6 +79,43 @@ describe("TrackerService.applyTrackerDrafts", { timeout: 30_000 }, () => {
   const envNames = async (workspaceId: string) =>
     (await service.listEnvironments(workspaceId)).map(({ name }) => name);
 
+  it("a label that is already used falls back to owner/name, in the same draft too", async () => {
+    const taken = await service.createWorkspace("Taken");
+    await service.addRepository({
+      owner: "other",
+      name: "web",
+      label: "web",
+      accountProfileId: profileId,
+      workspaceId: taken.id,
+      environments: [],
+    });
+    const [result] = await service.applyTrackerDrafts([
+      newDraft({
+        repos: [
+          { ...repo("web"), owner: "acme", label: "web" },
+          { ...repo("web"), owner: "corp", label: "web" },
+          { ...repo("api"), label: "api" },
+        ],
+      }),
+    ]);
+    expect(result).toMatchObject({ ok: true });
+    if (result?.ok !== true) return;
+    const labels = (await service.listRepositories())
+      .filter(({ workspaceId }) => workspaceId === result.workspaceId)
+      .map(({ owner, label }) => `${owner}:${label}`)
+      .sort();
+    expect(labels).toEqual(["acme:acme/web", "acme:api", "corp:corp/web"]);
+  });
+
+  it("a long label is cut to 50 characters", async () => {
+    const [result] = await service.applyTrackerDrafts([
+      newDraft({ repos: [{ ...repo("a".repeat(60)), label: "a".repeat(60) }] }),
+    ]);
+    expect(result).toMatchObject({ ok: true });
+    if (result?.ok !== true) return;
+    expect((await repoById(result.repositoryIds[0] ?? "")).label).toHaveLength(50);
+  });
+
   it("new tracker: workspace, environments [dev,uat,prod] (no master left), link, repos and mapping stored", async () => {
     const [result] = await service.applyTrackerDrafts([
       newDraft({
