@@ -106,11 +106,6 @@ export function openTrackerAiFill(
     addingEnv: boolean;
     profiles: Tracker.AccountProfile[];
     branches: Record<string, AiFillRepoBranches>;
-    /** Flows the user stopped or left; their events are dropped. */
-    stopped: Set<string>;
-    /** The current run's record, and the stopped runs still waiting to learn their flow id. */
-    runRecord: { id?: string } | undefined;
-    stoppedRuns: { id?: string }[];
   }
   const state: State = {
     step: 1,
@@ -135,9 +130,6 @@ export function openTrackerAiFill(
     addingEnv: false,
     profiles: [],
     branches: {},
-    stopped: new Set(),
-    runRecord: undefined,
-    stoppedRuns: [],
   };
   let closed = false;
   let run = 0;
@@ -172,7 +164,7 @@ export function openTrackerAiFill(
     onClose: () => {
       closed = true;
       run++;
-      if (state.step === 2) dropFlow(state.flowId);
+      cancelFlow();
       stopListening?.();
       document.removeEventListener("keydown", escGuard, true);
       scrim.remove();
@@ -190,10 +182,11 @@ export function openTrackerAiFill(
   document.addEventListener("keydown", escGuard, true);
   let stopListening: (() => void) | undefined;
 
-  /** Cancels a flow nobody is waiting for, once. */
-  function dropFlow(id: string | undefined): void {
-    if (id === undefined || state.stopped.has(id)) return;
-    state.stopped.add(id);
+  /** The flow id is the renderer's own, so it can always be cancelled, even before an event. */
+  function cancelFlow(): void {
+    if (state.flowId === undefined) return;
+    const id = state.flowId;
+    state.flowId = undefined;
     void api.trackerAiFillCancel(id);
   }
 
@@ -248,7 +241,7 @@ export function openTrackerAiFill(
 
   /** A cell the tracker already has: it changes only through its accepted suggestion. */
   const isLocked = (r: Tracker.TrackerDraft["repos"][number], cell: Tracker.DraftCell): boolean =>
-    r.existing && cell.branch !== null && cell.reason === "Already set";
+    r.existing && cell.locked === true;
 
   /** A name a new environment may not take: an accepted rename's target. */
   const renameTarget = (d: Tracker.TrackerDraft, name: string): boolean =>
@@ -447,8 +440,7 @@ export function openTrackerAiFill(
 
   function stop(): void {
     run++;
-    if (state.flowId !== undefined) dropFlow(state.flowId);
-    else if (state.runRecord !== undefined) state.stoppedRuns.push(state.runRecord);
+    cancelFlow();
     state.step = 1;
     state.error = T.stopped;
     renderProjects();
@@ -467,28 +459,28 @@ export function openTrackerAiFill(
     const mine = ++run;
     state.step = 2;
     state.error = undefined;
-    state.flowId = undefined;
-    const record: { id?: string } = {};
-    state.runRecord = record;
+    // Back from Review and drafting again: the earlier flow is done with.
+    cancelFlow();
+    const flowId = crypto.randomUUID();
+    state.flowId = flowId;
     state.log = [];
     renderReading();
     let result: Tracker.TrackerResult<AiFillDraftResult>;
     try {
-      result = await api.trackerAiFillDraft({ projects, grouping, note: state.note.trim() });
+      result = await api.trackerAiFillDraft({
+        flowId,
+        projects,
+        grouping,
+        note: state.note.trim(),
+      });
     } catch (error) {
       result = {
         ok: false,
         error: { kind: "other", message: error instanceof Error ? error.message : String(error) },
       };
     }
-    if (closed || mine !== run) {
-      // A run nobody waits for: its flow (if it made one) is cancelled, and it no longer
-      // claims the next unknown flow's events.
-      const at = state.stoppedRuns.indexOf(record);
-      if (at >= 0) state.stoppedRuns.splice(at, 1);
-      if (result.ok) dropFlow(result.value.flowId);
-      return;
-    }
+    // A stopped or closed run: its flow was cancelled by id when it was stopped.
+    if (closed || mine !== run) return;
     if (!result.ok) {
       state.step = 1;
       state.error = T.draftFailed(result.error.message);
@@ -1122,29 +1114,9 @@ export function openTrackerAiFill(
 
   // ---- start ----
   const off = api.onTrackerAiFillEvent((event) => {
-    if (closed) return;
-    const id = event.flowId;
-    if (state.stopped.has(id)) return;
-    if (id === state.flowId) {
-      if (state.step === 2) {
-        state.log.push(event);
-        renderReading();
-      }
-      return;
-    }
-    // A flow nobody has claimed: the oldest stopped run that never learned its id owns it.
-    const owner = state.stoppedRuns.shift();
-    if (owner !== undefined) {
-      owner.id = id;
-      dropFlow(id);
-      return;
-    }
-    if (state.step === 2 && state.flowId === undefined) {
-      state.flowId = id;
-      if (state.runRecord !== undefined) state.runRecord.id = id;
-      state.log.push(event);
-      renderReading();
-    }
+    if (closed || state.step !== 2 || event.flowId !== state.flowId) return;
+    state.log.push(event);
+    renderReading();
   });
   stopListening = typeof off === "function" ? off : undefined;
   modal.show();

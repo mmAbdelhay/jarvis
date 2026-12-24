@@ -1976,6 +1976,8 @@ export type RendererApi = {
   ): Promise<Tracker.TrackerResult<Tracker.ApplyDraftResult[]>>;
   trackerAiFillProjects(): Promise<Tracker.TrackerResult<AiFillProject[]>>;
   trackerAiFillDraft(input: {
+    /** Chosen here (crypto.randomUUID) so Stop and close can cancel before any event. */
+    flowId: string;
     projects: string[];
     grouping: Grouping;
     note: string;

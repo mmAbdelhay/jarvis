@@ -126,7 +126,50 @@ describe("checkDraft", () => {
       branch: "old-dev",
       confidence: "sure",
       reason: "Already set",
+      locked: true,
     });
+  });
+  it("locks only cells the tracker maps; a brain cell claiming locked or 'Already set' on a gap is not", () => {
+    const existing: ExistingTracker = {
+      workspaceId: "w1",
+      name: "Shop",
+      projectKey: null,
+      environments: ["dev", "prod"],
+      repos: [
+        {
+          owner: "acme",
+          name: "shop",
+          label: "shop",
+          profileId: "p1",
+          mapping: { dev: "develop" },
+        },
+      ],
+    };
+    const sneaky = {
+      branch: "main",
+      confidence: "sure" as const,
+      reason: "Already set",
+      locked: true,
+    };
+    const out = checkDraft(
+      draft({
+        environments: ["dev", "prod"],
+        repos: [repo({ dev: cell("develop"), prod: sneaky })],
+      }),
+      [facts],
+      existing,
+    );
+    expect(out.repos[0]?.cells.dev?.locked).toBe(true);
+    expect(out.repos[0]?.cells.prod?.locked).toBeUndefined();
+    // And with no existing tracker at all, nothing is locked.
+    const fresh = checkDraft(
+      draft({ repos: [repo({ dev: sneaky, prod: sneaky })] }),
+      [facts],
+      undefined,
+    );
+    expect(Object.values(fresh.repos[0]?.cells ?? {}).some((c) => c.locked !== undefined)).toBe(
+      false,
+    );
   });
   it("keeps the mapping for an existing repo without access", () => {
     const existing: ExistingTracker = {
@@ -153,6 +196,7 @@ describe("checkDraft", () => {
       branch: "develop",
       confidence: "sure",
       reason: "Already set",
+      locked: true,
     });
   });
   it("turns an AI cell that differs from the mapping into an unaccepted suggestion", () => {
@@ -233,6 +277,7 @@ describe("checkDraft", () => {
       branch: "develop",
       confidence: "sure",
       reason: "Already set",
+      locked: true,
     });
   });
   it("dedupes same owner/name and drops repos not in facts", () => {

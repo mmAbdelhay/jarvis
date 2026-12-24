@@ -1627,10 +1627,15 @@ describe("AI fill channels", () => {
   });
 
   it("passes a valid draft request through", async () => {
-    const input = { projects: ["shop"], grouping: { mode: "together" }, note: "" };
+    const input = { flowId: "f1", projects: ["shop"], grouping: { mode: "together" }, note: "" };
     await expect(handlers().aiFillDraft(input)).resolves.toEqual({ ok: true, value: RESULT });
     expect(calls.draft).toEqual([input]);
-    const mix = { projects: ["shop"], grouping: { mode: "mix", groups: { shop: "B" } }, note: "x" };
+    const mix = {
+      flowId: "f2",
+      projects: ["shop"],
+      grouping: { mode: "mix", groups: { shop: "B" } },
+      note: "x",
+    };
     await expect(handlers().aiFillDraft(mix)).resolves.toMatchObject({ ok: true });
   });
 
@@ -1661,8 +1666,15 @@ describe("AI fill channels", () => {
       { projects: ["a"], grouping: { mode: "together", groups: {} }, note: "" },
     ],
     ["not an object", "shop"],
-  ])("refuses a draft request with %s", async (_label, input) => {
+    ["an empty flow id", { flowId: "", projects: ["a"], grouping: { mode: "each" }, note: "" }],
+    [
+      "a flow id over 100 characters",
+      { flowId: "x".repeat(101), projects: ["a"], grouping: { mode: "each" }, note: "" },
+    ],
+  ])("refuses a draft request with %s", async (_label, raw) => {
     delete calls.draft;
+    const input =
+      typeof raw === "object" && raw !== null && !("flowId" in raw) ? { flowId: "f", ...raw } : raw;
     await expect(handlers().aiFillDraft(input)).resolves.toMatchObject({
       ok: false,
       error: { kind: "validation" },
@@ -1721,7 +1733,7 @@ describe("AI fill channels", () => {
     const none = handlers(null);
     await expect(none.aiFillProjects()).resolves.toMatchObject({ ok: false });
     await expect(
-      none.aiFillDraft({ projects: ["a"], grouping: { mode: "each" }, note: "" }),
+      none.aiFillDraft({ flowId: "f", projects: ["a"], grouping: { mode: "each" }, note: "" }),
     ).resolves.toMatchObject({ ok: false });
     await expect(none.aiFillCancel("f1")).resolves.toMatchObject({ ok: false });
   });
@@ -1734,7 +1746,7 @@ describe("AI fill channels", () => {
       },
     });
     await expect(
-      failing.aiFillDraft({ projects: ["a"], grouping: { mode: "each" }, note: "" }),
+      failing.aiFillDraft({ flowId: "f", projects: ["a"], grouping: { mode: "each" }, note: "" }),
     ).resolves.toMatchObject({ ok: false, error: { message: "brain down" } });
   });
 

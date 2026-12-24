@@ -104,11 +104,15 @@ const setup = (
   return { fill, events, brains, tracker };
 };
 
+let flowCount = 0;
+const fid = (): string => `flow-${++flowCount}`;
+
 describe("tracker ai fill", () => {
   it("drafts two projects together into one tracker with ai", async () => {
     const ask = vi.fn(async () => reply({ dev: "develop", uat: "staging", prod: "main" }));
     const { fill } = setup({ ask });
     const result = await fill.draft({
+      flowId: fid(),
       projects: ["api", "web"],
       grouping: { mode: "together" },
       note: "",
@@ -126,7 +130,12 @@ describe("tracker ai fill", () => {
 
   it("returns each readable repo's real branches (draft and revise)", async () => {
     const { fill } = setup({ ask: async () => reply({ prod: "main" }) });
-    const first = await fill.draft({ projects: ["api"], grouping: { mode: "together" }, note: "" });
+    const first = await fill.draft({
+      flowId: fid(),
+      projects: ["api"],
+      grouping: { mode: "together" },
+      note: "",
+    });
     const key = Object.keys(first.facts)[0] ?? "";
     expect(key).toMatch(/\/api$/);
     expect(first.facts[key]?.branches).toContain("main");
@@ -135,12 +144,68 @@ describe("tracker ai fill", () => {
     expect(revised.facts).toEqual(first.facts);
   });
 
+  it("a cancel that arrives before the draft makes it reject 'cancelled' without reading anything", async () => {
+    const ask = vi.fn(async () => reply({ prod: "main" }));
+    const { fill, tracker } = setup({ ask });
+    fill.cancel("early-1");
+    await expect(
+      fill.draft({
+        flowId: "early-1",
+        projects: ["api"],
+        grouping: { mode: "together" },
+        note: "",
+      }),
+    ).rejects.toThrow("cancelled");
+    expect(ask).not.toHaveBeenCalled();
+    expect(tracker.inspected).toEqual([]);
+    // The id is spent: a later draft with it runs.
+    const again = await fill.draft({
+      flowId: "early-1",
+      projects: ["api"],
+      grouping: { mode: "together" },
+      note: "",
+    });
+    expect(again.flowId).toBe("early-1");
+  });
+
+  it("a second draft with a live flow id is rejected", async () => {
+    const gate = new Promise<BrainReply>(() => undefined);
+    const { fill } = setup({ ask: () => gate }, { timeoutMs: 5_000 });
+    const first = fill.draft({
+      flowId: "dup",
+      projects: ["api"],
+      grouping: { mode: "together" },
+      note: "",
+    });
+    await expect(
+      fill.draft({ flowId: "dup", projects: ["api"], grouping: { mode: "together" }, note: "" }),
+    ).rejects.toThrow(/already running/);
+    fill.cancel("dup");
+    await expect(first).rejects.toThrow("cancelled");
+  });
+
+  it("cancelling right after the draft starts, before its first await settles, rejects it", async () => {
+    const ask = vi.fn(async () => reply({ prod: "main" }));
+    const { fill, tracker } = setup({ ask });
+    const pending = fill.draft({
+      flowId: "quick",
+      projects: ["api"],
+      grouping: { mode: "together" },
+      note: "",
+    });
+    fill.cancel("quick");
+    await expect(pending).rejects.toThrow("cancelled");
+    expect(ask).not.toHaveBeenCalled();
+    expect(tracker.inspected).toEqual([]);
+  });
+
   it("brain timeout → heuristic, drafted heuristic, log says so", async () => {
     const { fill, events } = setup(
       { ask: () => new Promise<BrainReply>(() => undefined) },
       { timeoutMs: 20 },
     );
     const result = await fill.draft({
+      flowId: fid(),
       projects: ["api"],
       grouping: { mode: "together" },
       note: "",
@@ -154,6 +219,7 @@ describe("tracker ai fill", () => {
   it("brain reply maps prod to a non-existent branch → none", async () => {
     const { fill } = setup({ ask: async () => reply({ dev: null, uat: null, prod: "ghost" }) });
     const result = await fill.draft({
+      flowId: fid(),
       projects: ["api", "web"],
       grouping: { mode: "together" },
       note: "",
@@ -167,6 +233,7 @@ describe("tracker ai fill", () => {
     const ask = vi.fn(async () => reply({ dev: "develop", uat: null, prod: "main" }));
     const { fill, brains } = setup({ ask });
     const first = await fill.draft({
+      flowId: fid(),
       projects: ["api", "web"],
       grouping: { mode: "together" },
       note: "n",
@@ -199,16 +266,21 @@ describe("tracker ai fill", () => {
       inTracker: null,
     });
     await expect(
-      fill.draft({ projects: ["solo"], grouping: { mode: "together" }, note: "" }),
+      fill.draft({ flowId: fid(), projects: ["solo"], grouping: { mode: "together" }, note: "" }),
     ).rejects.toThrow();
     await expect(
-      fill.draft({ projects: ["nope"], grouping: { mode: "together" }, note: "" }),
+      fill.draft({ flowId: fid(), projects: ["nope"], grouping: { mode: "together" }, note: "" }),
     ).rejects.toThrow();
   });
 
   it("log lines contain no token and no credentials in URLs", async () => {
     const { fill, events } = setup({ ask: async () => reply({ prod: "main" }) });
-    await fill.draft({ projects: ["api", "web"], grouping: { mode: "together" }, note: "" });
+    await fill.draft({
+      flowId: fid(),
+      projects: ["api", "web"],
+      grouping: { mode: "together" },
+      note: "",
+    });
     const text = events.map((e) => e.text).join("\n");
     expect(events.length).toBeGreaterThan(1);
     expect(text).not.toContain(SECRET);
@@ -227,6 +299,7 @@ describe("tracker ai fill", () => {
       },
     );
     const result = await fill.draft({
+      flowId: fid(),
       projects: ["api", "web"],
       grouping: { mode: "together" },
       note: "",
@@ -240,7 +313,12 @@ describe("tracker ai fill", () => {
   it('cancel → pending draft rejects "cancelled"', async () => {
     const never = fakeTracker(() => new Promise<GitHubRepositoryFacts>(() => undefined));
     const { fill, events } = setup({ ask: async () => reply({}) }, { tracker: never });
-    const pending = fill.draft({ projects: ["api"], grouping: { mode: "together" }, note: "" });
+    const pending = fill.draft({
+      flowId: fid(),
+      projects: ["api"],
+      grouping: { mode: "together" },
+      note: "",
+    });
     const settled = expect(pending).rejects.toThrow("cancelled");
     await vi.waitFor(() => expect(events.length).toBeGreaterThan(0));
     const flowId = events[0]?.flowId ?? "";
@@ -279,6 +357,7 @@ describe("tracker ai fill", () => {
       name: "Acme",
     });
     const result = await fill.draft({
+      flowId: fid(),
       projects: ["api", "web"],
       grouping: { mode: "each" },
       note: "",
@@ -299,7 +378,12 @@ describe("tracker ai fill", () => {
       brainFactory: () => ({ ask: async () => reply({}) }),
       now: () => clock,
     });
-    const first = await fill.draft({ projects: ["api"], grouping: { mode: "together" }, note: "" });
+    const first = await fill.draft({
+      flowId: fid(),
+      projects: ["api"],
+      grouping: { mode: "together" },
+      note: "",
+    });
     clock = 61 * 60 * 1000;
     await expect(
       fill.revise({ flowId: first.flowId, drafts: first.drafts, request: "x" }),
@@ -318,7 +402,12 @@ describe("tracker ai fill", () => {
         return b;
       },
     });
-    const first = await fill.draft({ projects: ["api"], grouping: { mode: "together" }, note: "" });
+    const first = await fill.draft({
+      flowId: fid(),
+      projects: ["api"],
+      grouping: { mode: "together" },
+      note: "",
+    });
     expect(first.drafted).toBe("heuristic");
     const revised = await fill.revise({ flowId: first.flowId, drafts: first.drafts, request: "x" });
     expect(made).toHaveLength(2);
@@ -337,7 +426,12 @@ describe("tracker ai fill", () => {
     });
     const lines: string[] = [];
     dup.onEvent((e) => lines.push(e.text));
-    await dup.draft({ projects: ["api", "api2"], grouping: { mode: "together" }, note: "" });
+    await dup.draft({
+      flowId: fid(),
+      projects: ["api", "api2"],
+      grouping: { mode: "together" },
+      note: "",
+    });
     expect(lines.some((l) => l.startsWith("api2: same repo as api"))).toBe(true);
     void fill;
     void events;
@@ -345,14 +439,24 @@ describe("tracker ai fill", () => {
 
   it("shows the profile's GitHub login, falling back to its label", async () => {
     const { fill, events } = setup({ ask: async () => reply({}) });
-    await fill.draft({ projects: ["api"], grouping: { mode: "together" }, note: "" });
+    await fill.draft({
+      flowId: fid(),
+      projects: ["api"],
+      grouping: { mode: "together" },
+      note: "",
+    });
     expect(events.map((e) => e.text).join("\n")).toContain("work-login");
     const t = fakeTracker(async () => ({
       ...(factsOf["acme/api"] as GitHubRepositoryFacts),
       profileId: "nologin",
     }));
     const s2 = setup({ ask: async () => reply({}) }, { tracker: t });
-    await s2.fill.draft({ projects: ["api"], grouping: { mode: "together" }, note: "" });
+    await s2.fill.draft({
+      flowId: fid(),
+      projects: ["api"],
+      grouping: { mode: "together" },
+      note: "",
+    });
     expect(s2.events.map((e) => e.text).join("\n")).toContain("Side label");
   });
 
@@ -362,6 +466,7 @@ describe("tracker ai fill", () => {
       throw new Error("listener broke");
     });
     const result = await fill.draft({
+      flowId: fid(),
       projects: ["api"],
       grouping: { mode: "together" },
       note: "",
@@ -379,7 +484,12 @@ describe("tracker ai fill", () => {
         return reply({ prod: "main" });
       },
     });
-    const first = await fill.draft({ projects: ["api"], grouping: { mode: "together" }, note: "" });
+    const first = await fill.draft({
+      flowId: fid(),
+      projects: ["api"],
+      grouping: { mode: "together" },
+      note: "",
+    });
     expect(first.drafted).toBe("ai");
     const revised = await fill.revise({ flowId: first.flowId, drafts: first.drafts, request: "x" });
     expect(revised.drafted).toBe("ai");
@@ -398,6 +508,7 @@ describe("tracker ai fill", () => {
   ])("brain answers with %s → full heuristic drafts", async (_name, ask) => {
     const { fill } = setup({ ask });
     const result = await fill.draft({
+      flowId: fid(),
       projects: ["api", "web"],
       grouping: { mode: "together" },
       note: "",

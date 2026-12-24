@@ -15,6 +15,8 @@ export interface DraftCell {
   branch: string | null;
   confidence: Confidence;
   reason: string;
+  /** Set by checkDraft only: the tracker already maps this cell, so only a suggestion changes it. */
+  locked?: boolean;
 }
 
 /**

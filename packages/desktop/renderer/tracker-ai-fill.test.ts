@@ -85,8 +85,8 @@ function harness(
   let listener: ((event: AiFillEvent) => void) | undefined;
   const unsubscribe = vi.fn();
   const draftFn = vi.fn(
-    async (): Promise<Result<AiFillDraftResult>> =>
-      ok({ flowId: "f1", drafts, drafted, facts: FACTS }),
+    async (input: { flowId: string }): Promise<Result<AiFillDraftResult>> =>
+      ok({ flowId: input.flowId, drafts, drafted, facts: FACTS }),
   );
   const reviseFn = vi.fn(
     async (): Promise<Result<AiFillDraftResult>> =>
@@ -114,6 +114,8 @@ function harness(
 
 const sent = (h: Harness, call = 0): Tracker.ApplyDraftInput[] =>
   (h.applyFn.mock.calls[call]?.[0] ?? []) as Tracker.ApplyDraftInput[];
+const sentFlowId = (h: Harness, call: number): string =>
+  (h.draftFn.mock.calls[call]?.[0] as { flowId: string } | undefined)?.flowId ?? "";
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
 };
@@ -174,6 +176,7 @@ describe("Fill with AI dialog", () => {
     click('[data-act="draft"]');
     await flush();
     expect(h.draftFn).toHaveBeenCalledWith({
+      flowId: expect.any(String),
       projects: ["web", "api"],
       grouping: { mode: "mix", groups: { web: "A", api: "B" } },
       note: "qa is UAT",
@@ -304,7 +307,7 @@ describe("Fill with AI dialog", () => {
     expect(applied).toHaveBeenCalledWith(["w0"]);
   });
 
-  it("Stop calls trackerAiFillCancel with the flow id that arrived first by event", async () => {
+  it("Stop cancels the flow id that was passed to draft, before any event", async () => {
     const h = harness();
     let release: (value: Result<AiFillDraftResult>) => void = () => undefined;
     h.draftFn.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
@@ -313,11 +316,15 @@ describe("Fill with AI dialog", () => {
     tick('input[data-project="web"]');
     click('[data-act="draft"]');
     await flush();
-    h.emit({ flowId: "flow-7", icon: "repo", text: "web: acme/web · 3 branches" });
+    const id = sentFlowId(h, 0);
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    h.emit({ flowId: id, icon: "repo", text: "web: acme/web · 3 branches" });
+    h.emit({ flowId: "someone-else", icon: "repo", text: "not mine" });
     expect(q(".tai-log").textContent).toContain("web: acme/web · 3 branches");
+    expect(q(".tai-log").textContent).not.toContain("not mine");
     click('[data-act="stop"]');
-    expect(h.cancelFn).toHaveBeenCalledWith("flow-7");
-    release(ok({ flowId: "flow-7", drafts: [draft()], drafted: "ai", facts: FACTS }));
+    expect(h.cancelFn).toHaveBeenCalledWith(id);
+    release(ok({ flowId: id, drafts: [draft()], drafted: "ai", facts: FACTS }));
     await flush();
     // The stopped draft does not open Review: back on step 1.
     expect(document.querySelector('[data-act="apply"]')).toBeNull();
@@ -384,7 +391,7 @@ describe("Fill with AI dialog", () => {
     click('[data-act="ask"]');
     await flush();
     expect(h.reviseFn).toHaveBeenCalledWith(
-      expect.objectContaining({ flowId: "f1", request: "prod is main" }),
+      expect.objectContaining({ flowId: sentFlowId(h, 0), request: "prod is main" }),
     );
     expect(q(".tai-ask-result").textContent).toContain("web prod → main");
   });
@@ -434,37 +441,30 @@ describe("Fill with AI dialog: fix round 1", () => {
     ]);
   });
 
-  it("Stop before any event cancels the flow that shows up, and the next run ignores it", async () => {
+  it("quick Stop + restart cancels only the old id and shows the new run's events", async () => {
     const h = harness();
-    const first = deferred<Result<AiFillDraftResult>>();
-    h.draftFn.mockReturnValueOnce(first.promise);
+    h.draftFn.mockReturnValue(new Promise(() => undefined));
     openTrackerAiFill(h.api, { language: "en", onApplied: vi.fn() });
     await flush();
     tick('input[data-project="web"]');
     click('[data-act="draft"]');
     await flush();
+    const oldId = sentFlowId(h, 0);
     click('[data-act="stop"]');
-    expect(h.cancelFn).not.toHaveBeenCalled();
-    h.emit({ flowId: "old", icon: "info", text: "old line" });
-    expect(h.cancelFn).toHaveBeenCalledWith("old");
-    // A second run: the old flow's late events never land in its log.
-    const second = deferred<Result<AiFillDraftResult>>();
-    h.draftFn.mockReturnValueOnce(second.promise);
     click('[data-act="draft"]');
     await flush();
-    h.emit({ flowId: "old", icon: "info", text: "stale line" });
-    h.emit({ flowId: "new", icon: "info", text: "fresh line" });
+    const newId = sentFlowId(h, 1);
+    expect(newId).not.toBe(oldId);
+    h.emit({ flowId: oldId, icon: "info", text: "stale line" });
+    h.emit({ flowId: newId, icon: "info", text: "fresh line" });
     const log = q(".tai-log").textContent ?? "";
     expect(log).toContain("fresh line");
     expect(log).not.toContain("stale line");
-    // The first draft resolving late cancels its flow too.
-    first.resolve(ok({ flowId: "old2", drafts: [draft()], drafted: "ai", facts: FACTS }));
-    await flush();
-    expect(h.cancelFn).toHaveBeenCalledWith("old2");
-    expect(document.querySelector('[data-act="apply"]')).toBeNull();
+    expect(h.cancelFn).toHaveBeenCalledTimes(1);
+    expect(h.cancelFn).toHaveBeenCalledWith(oldId);
   });
 
-  it("closing while Reading stops listening to events", async () => {
+  it("closing while Reading, before any event, cancels the id passed to draft and stops listening", async () => {
     const h = harness();
     h.draftFn.mockReturnValueOnce(new Promise(() => undefined));
     openTrackerAiFill(h.api, { language: "en", onApplied: vi.fn() });
@@ -472,24 +472,22 @@ describe("Fill with AI dialog: fix round 1", () => {
     tick('input[data-project="web"]');
     click('[data-act="draft"]');
     await flush();
+    const id = sentFlowId(h, 0);
     pressEsc();
     expect(document.querySelector(".tai-dialog")).toBeNull();
+    expect(h.cancelFn).toHaveBeenCalledWith(id);
     expect(h.unsubscribe).toHaveBeenCalled();
   });
 
-  it("a draft that resolves after the dialog closed is cancelled", async () => {
+  it("Back from Review and drafting again cancels the previous id", async () => {
     const h = harness();
-    const pending = deferred<Result<AiFillDraftResult>>();
-    h.draftFn.mockReturnValueOnce(pending.promise);
-    openTrackerAiFill(h.api, { language: "en", onApplied: vi.fn() });
-    await flush();
-    tick('input[data-project="web"]');
+    await toReview(h);
+    const first = sentFlowId(h, 0);
+    click('[data-act="back"]');
     click('[data-act="draft"]');
     await flush();
-    pressEsc();
-    pending.resolve(ok({ flowId: "late", drafts: [draft()], drafted: "ai", facts: FACTS }));
-    await flush();
-    expect(h.cancelFn).toHaveBeenCalledWith("late");
+    expect(h.cancelFn).toHaveBeenCalledWith(first);
+    expect(sentFlowId(h, 1)).not.toBe(first);
   });
 
   it("while an Apply is pending Esc, Discard and Back do nothing; the late result still reports", async () => {
@@ -537,7 +535,7 @@ describe("Fill with AI dialog: fix round 1", () => {
           repo(
             "web",
             {
-              dev: { branch: "dev-old", confidence: "sure", reason: "Already set" },
+              dev: { branch: "dev-old", confidence: "sure", reason: "Already set", locked: true },
               prod: { branch: null, confidence: "none", reason: "Not set" },
             },
             { existing: true },
@@ -559,6 +557,18 @@ describe("Fill with AI dialog: fix round 1", () => {
       expect(document.querySelector('select[data-cell="acme/web:dev"]')).toBeNull();
       expect(q('[data-locked="acme/web:dev"]').textContent).toContain("dev-old");
       expect(document.querySelector('select[data-cell="acme/web:prod"]')).not.toBeNull();
+    });
+
+    it("a gap whose reason says 'Already set' is not locked: editable and applied", async () => {
+      const d = existingDraft([]);
+      d.repos[0]!.cells.prod = { branch: "main", confidence: "guess", reason: "Already set" };
+      const h = harness([d]);
+      await toReview(h);
+      expect(document.querySelector('select[data-cell="acme/web:prod"]')).not.toBeNull();
+      choose('select[data-cell="acme/web:prod"]', "release");
+      click('[data-act="apply"]');
+      await flush();
+      expect(sent(h)[0]?.repos[0]?.mapping).toEqual([{ environment: "prod", branch: "release" }]);
     });
 
     it("a ticked branch suggestion on a set cell goes into overrides, not mapping", async () => {

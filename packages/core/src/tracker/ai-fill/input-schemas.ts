@@ -20,6 +20,7 @@ export const groupingSchema = z.union([
 ]) satisfies z.ZodType<Grouping>;
 
 export const aiFillDraftInputSchema = z.strictObject({
+  flowId: z.string().min(1).max(100),
   projects: z.array(z.string().min(1).max(200)).max(MAX_PROJECTS),
   grouping: groupingSchema,
   note: text(MAX_TEXT),
@@ -29,6 +30,7 @@ const draftCellSchema = z.strictObject({
   branch: text(255).nullable(),
   confidence: z.enum(["sure", "guess", "none"]),
   reason: text(500),
+  locked: z.boolean().exactOptional(),
 });
 
 const draftRepoSchema = z.strictObject({

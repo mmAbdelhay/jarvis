@@ -3,7 +3,6 @@
 // back for review. It writes nothing; Apply is applyTrackerDrafts. Untrusted text (branch names,
 // origins, the user's note and request) reaches the brain only through buildRefinePrompt's fence,
 // and no draft leaves here without checkDraft having run over it with its own group's facts.
-import { randomUUID } from "node:crypto";
 import {
   TRACKER_FILL_SYSTEM_PROMPT,
   buildRefinePrompt,
@@ -50,6 +49,8 @@ export interface AiFillDraftResult {
 export interface TrackerAiFill {
   listProjects(): Promise<AiFillProject[]>;
   draft(input: {
+    /** Chosen by the caller so it can cancel before the first event; one live flow per id. */
+    flowId: string;
     projects: string[];
     grouping: Grouping;
     note: string;
@@ -140,8 +141,13 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
     }
   };
 
+  /** Ids cancelled before their draft started: that draft then rejects "cancelled" at once. */
+  const cancelledEarly = new Map<string, number>();
+  const MAX_CANCELLED_EARLY = 200;
+
   const sweep = (): void => {
     for (const [id, flow] of flows) if (now() - flow.lastUsed > IDLE_MS) flows.delete(id);
+    for (const [id, at] of cancelledEarly) if (now() - at > IDLE_MS) cancelledEarly.delete(id);
   };
 
   const resolveProjects = async (): Promise<Resolved[]> => {
@@ -204,14 +210,14 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
     );
   };
 
-  const newFlow = (): Flow => {
+  const newFlow = (id: string): Flow => {
     let abort: (error: Error) => void = () => undefined;
     const aborted = new Promise<never>((_, reject) => {
       abort = reject;
     });
     aborted.catch(() => undefined);
     const flow: Flow = {
-      id: randomUUID(),
+      id,
       brain: undefined,
       note: "",
       groups: new Map(),
@@ -347,20 +353,23 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
 
     async draft(input) {
       sweep();
-      const resolved = await resolveProjects();
-      const picked: (Resolved & { key: string; owner: string; repo: string })[] = [];
-      for (const name of input.projects) {
-        const project = resolved.find((p) => p.name === name);
-        if (!project) throw new Error(`Unknown project: ${name}`);
-        if (project.key === null || project.owner === null || project.repo === null) {
-          throw new Error(`${name} has no GitHub origin to read`);
-        }
-        picked.push({ ...project, key: project.key, owner: project.owner, repo: project.repo });
-      }
-      if (picked.length === 0) throw new Error("No projects picked");
-
-      const flow = newFlow();
+      if (cancelledEarly.delete(input.flowId)) throw new Error("cancelled");
+      if (flows.has(input.flowId)) throw new Error("A fill with this id is already running");
+      // Registered before the first await, so a cancel from now on finds it.
+      const flow = newFlow(input.flowId);
       try {
+        const resolved = await step(flow, resolveProjects());
+        const picked: (Resolved & { key: string; owner: string; repo: string })[] = [];
+        for (const name of input.projects) {
+          const project = resolved.find((p) => p.name === name);
+          if (!project) throw new Error(`Unknown project: ${name}`);
+          if (project.key === null || project.owner === null || project.repo === null) {
+            throw new Error(`${name} has no GitHub origin to read`);
+          }
+          picked.push({ ...project, key: project.key, owner: project.owner, repo: project.repo });
+        }
+        if (picked.length === 0) throw new Error("No projects picked");
+
         emit(flow, "info", `Reading ${picked.length} project${picked.length === 1 ? "" : "s"}`);
         flow.note = input.note;
         const existing = await step(flow, existingTrackers());
@@ -445,7 +454,15 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
 
     cancel(flowId) {
       const flow = flows.get(flowId);
-      if (!flow) return;
+      if (!flow) {
+        // Not started yet (or already over): remember it, bounded, for a draft that follows.
+        if (cancelledEarly.size >= MAX_CANCELLED_EARLY) {
+          const oldest = cancelledEarly.keys().next().value;
+          if (oldest !== undefined) cancelledEarly.delete(oldest);
+        }
+        cancelledEarly.set(flowId, now());
+        return;
+      }
       flow.cancelled = true;
       flows.delete(flowId);
       flow.abort(new Error("cancelled"));

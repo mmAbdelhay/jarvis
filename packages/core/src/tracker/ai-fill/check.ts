@@ -10,6 +10,12 @@ import {
   type TrackerDraft,
 } from "./draft.js";
 
+/** `locked` is the checker's alone: whatever the brain sent for it is dropped. */
+const unlocked = (cell: DraftCell): DraftCell => {
+  const { locked: _ignored, ...rest } = cell;
+  return rest;
+};
+
 const NOT_FOUND: DraftCell = { branch: null, confidence: "none", reason: "Not found in the repo" };
 
 /** Removes everything in a draft that is not backed by real repository facts. */
@@ -46,7 +52,7 @@ export function checkDraft(
       const real =
         fact !== undefined && cell?.branch != null && realBranches(fact).includes(cell.branch);
       if (mapped !== undefined) {
-        cells[env] = { branch: mapped, confidence: "sure", reason: "Already set" };
+        cells[env] = { branch: mapped, confidence: "sure", reason: "Already set", locked: true };
         if (fact && cell?.branch != null && cell.branch !== mapped && real) {
           extraSuggestions.push({
             kind: "branch",
@@ -58,9 +64,11 @@ export function checkDraft(
           });
         }
       } else if (!cell || cell.branch === null) {
-        cells[env] = cell ?? { branch: null, confidence: "none", reason: "Not set" };
+        cells[env] = cell
+          ? unlocked(cell)
+          : { branch: null, confidence: "none", reason: "Not set" };
       } else if (real) {
-        cells[env] = cell;
+        cells[env] = unlocked(cell);
       } else {
         cells[env] = { ...NOT_FOUND };
       }
@@ -82,7 +90,7 @@ export function checkDraft(
       cells[env] =
         branch === undefined
           ? { branch: null, confidence: "none", reason: "Not set" }
-          : { branch, confidence: "sure", reason: "Already set" };
+          : { branch, confidence: "sure", reason: "Already set", locked: true };
     }
     addRepo({
       projectName: draft.linkProject,
