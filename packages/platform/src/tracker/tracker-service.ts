@@ -2182,21 +2182,27 @@ export class TrackerService {
 
   #applyDraft(draft: ApplyDraftInput): { workspaceId: string; repositoryIds: string[] } {
     const name = parseInput(workspaceNameSchema, draft.name, "name");
-    const linkKey = parseInput(projectKeySchema.nullable(), draft.linkProjectKey, "projectKey");
+    let linkKey = parseInput(projectKeySchema.nullable(), draft.linkProjectKey, "projectKey");
     let workspaceId: string;
     if (draft.workspaceId === null) {
+      const list = parseInput(
+        environmentListSchema,
+        draft.environments.map((environment) => ({ name: environment })),
+        "environments",
+      );
       this.#assertWorkspaceNameFree(name);
       workspaceId = withConflicts({ exists: workspaceNameTaken(name) }, () =>
         workspaces.insertWorkspace(this.#database, name),
       ).id;
-      environments.replaceEnvironments(
-        this.#database,
-        draft.environments.map((environment) => ({ name: environment })),
-        workspaceId,
-      );
+      environments.replaceEnvironments(this.#database, list, workspaceId);
     } else {
-      workspaceId = this.#requireWorkspace(draft.workspaceId).id;
+      const existing = this.#requireWorkspace(draft.workspaceId);
+      workspaceId = existing.id;
       this.#applyDraftEnvironments(workspaceId, draft);
+      // An existing tracker's link is never replaced; only a missing one is filled.
+      if (existing.projectKey !== undefined) {
+        linkKey = null;
+      }
     }
     if (linkKey !== null) {
       const holder = workspaceProjects.findWorkspaceByProject(this.#database, linkKey);
@@ -2263,7 +2269,7 @@ export class TrackerService {
     for (const { from, to } of draft.renames) {
       const newName = parseInput(environmentNameSchema, to, "renames");
       if (!current.some(({ name }) => name === from)) {
-        throw new NotFoundError("environment", from);
+        throw new ConflictError(`Environment "${from}" no longer exists`);
       }
       const clash = current.find(({ name }) => name !== from && sameText(name, newName));
       if (clash !== undefined) {
@@ -2283,14 +2289,15 @@ export class TrackerService {
     }
     const added = wanted.slice(renamed.length);
     if (added.length > 0) {
+      // The whole list, so an added name differing only in case from another is refused too.
+      parseInput(
+        environmentListSchema,
+        wanted.map((name) => ({ name })),
+        "environments",
+      );
       environments.replaceEnvironments(
         this.#database,
-        [
-          ...renamed,
-          ...added.map((name) => ({
-            name: parseInput(environmentNameSchema, name, "environments"),
-          })),
-        ],
+        [...renamed, ...added.map((name) => ({ name }))],
         workspaceId,
       );
     }

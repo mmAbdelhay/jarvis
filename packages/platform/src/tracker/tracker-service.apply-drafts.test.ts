@@ -214,4 +214,106 @@ describe("TrackerService.applyTrackerDrafts", { timeout: 30_000 }, () => {
       { environment: "prod", branch: "main" },
     ]);
   });
+
+  describe("environment and link validation", () => {
+    it.each([
+      ["a name starting with -", ["dev", "-x"], "Environment names can't start with"],
+      ["a name with a slash", ["dev", "prod/x"], "Use letters, digits"],
+      ["an empty list", [], "Keep at least one environment"],
+      ["dev and Dev", ["dev", "Dev"], "listed more than once"],
+    ])("new tracker: %s is refused and nothing is stored", async (_label, list, message) => {
+      const [result] = await service.applyTrackerDrafts([newDraft({ environments: list })]);
+      expect(result?.ok).toBe(false);
+      expect(result?.ok === false ? result.error : "").toContain(message);
+      expect((await service.listWorkspaces()).map(({ name }) => name)).not.toContain("Payments");
+    });
+
+    it("existing tracker: an added environment differing only in case is refused", async () => {
+      const workspace = await service.createWorkspace("Existing");
+      const [result] = await service.applyTrackerDrafts([
+        {
+          workspaceId: workspace.id,
+          name: "Existing",
+          linkProjectKey: null,
+          environments: ["dev", "uat", "master", "Dev2", "DEV2"],
+          repos: [],
+          renames: [],
+        },
+        {
+          workspaceId: workspace.id,
+          name: "Existing",
+          linkProjectKey: null,
+          environments: ["dev", "uat", "master", "UAT"],
+          repos: [],
+          renames: [],
+        },
+      ]);
+      expect(result?.ok).toBe(false);
+      expect(await envNames(workspace.id)).toEqual(["dev", "uat", "master"]);
+    });
+
+    it("existing tracker: a case-only clash with a current name is refused", async () => {
+      const workspace = await service.createWorkspace("Existing");
+      const [result] = await service.applyTrackerDrafts([
+        {
+          workspaceId: workspace.id,
+          name: "Existing",
+          linkProjectKey: null,
+          environments: ["dev", "uat", "master", "UAT"],
+          repos: [],
+          renames: [],
+        },
+      ]);
+      expect(result?.ok).toBe(false);
+      expect(await envNames(workspace.id)).toEqual(["dev", "uat", "master"]);
+    });
+
+    it("existing tracker: a rename of a missing environment gives a short message", async () => {
+      const workspace = await service.createWorkspace("Existing");
+      const [result] = await service.applyTrackerDrafts([
+        {
+          workspaceId: workspace.id,
+          name: "Existing",
+          linkProjectKey: null,
+          environments: ["dev", "uat", "master"],
+          repos: [],
+          renames: [{ from: "gone", to: "prod" }],
+        },
+      ]);
+      expect(result).toEqual({ ok: false, error: 'Environment "gone" no longer exists' });
+    });
+
+    it("existing tracker: a link already set is never replaced", async () => {
+      const workspace = await service.createWorkspace("Existing");
+      await service.linkWorkspaceProject(workspace.id, "github.com/acme/x");
+      const draft = (key: string): ApplyDraftInput => ({
+        workspaceId: workspace.id,
+        name: "Existing",
+        linkProjectKey: key,
+        environments: ["dev", "uat", "master"],
+        repos: [],
+        renames: [],
+      });
+      const results = await service.applyTrackerDrafts([draft("github.com/acme/y")]);
+      expect(results.map(({ ok }) => ok)).toEqual([true]);
+      const stored = (await service.listWorkspaces()).find(({ id }) => id === workspace.id);
+      expect(stored?.projectKey).toBe("github.com/acme/x");
+    });
+
+    it("existing tracker without a link gets the draft's", async () => {
+      const workspace = await service.createWorkspace("Existing");
+      await service.applyTrackerDrafts([
+        {
+          workspaceId: workspace.id,
+          name: "Existing",
+          linkProjectKey: "github.com/acme/y",
+          environments: ["dev", "uat", "master"],
+          repos: [],
+          renames: [],
+        },
+      ]);
+      const stored = (await service.listWorkspaces()).find(({ id }) => id === workspace.id);
+      expect(stored?.projectKey).toBe("github.com/acme/y");
+    });
+  });
 });

@@ -665,34 +665,47 @@ export const projectKeySchema = z
     error: "Use a project key: host/owner/name, lowercase",
   });
 
-const draftEnvironmentNameSchema = z.string().trim().min(1).max(100);
+const draftEnvironmentNameSchema = z.string().trim().min(1).max(LABEL_MAX_LENGTH);
 
-export const applyDraftsSchema = z.array(
-  z.strictObject({
-    workspaceId: entityIdSchema.nullable(),
-    name: z.string().trim().min(1, { error: "Enter a workspace name" }),
-    linkProjectKey: projectKeySchema.nullable(),
-    environments: z.array(draftEnvironmentNameSchema),
-    repos: z.array(
-      z.strictObject({
-        owner: z.string().trim().min(1),
-        name: z.string().trim().min(1),
-        label: z.string().trim().min(1),
-        profileId: entityIdSchema,
-        existing: z.boolean(),
-        mapping: z.array(
+/** Bounds on what one Apply may carry; the store's own rules are checked again per draft. */
+export const applyDraftsSchema = z
+  .array(
+    z.strictObject({
+      workspaceId: entityIdSchema.nullable(),
+      name: z
+        .string()
+        .trim()
+        .min(1, { error: "Enter a workspace name" })
+        .max(LABEL_MAX_LENGTH, {
+          error: `Workspace names are at most ${LABEL_MAX_LENGTH} characters`,
+        }),
+      linkProjectKey: projectKeySchema.nullable(),
+      environments: z.array(draftEnvironmentNameSchema).max(100),
+      repos: z
+        .array(
           z.strictObject({
-            environment: draftEnvironmentNameSchema,
-            branch: z.string().trim().min(1),
+            owner: z.string().trim().min(1).max(39),
+            name: z.string().trim().min(1).max(100),
+            label: z.string().trim().min(1).max(LABEL_MAX_LENGTH),
+            profileId: entityIdSchema,
+            existing: z.boolean(),
+            mapping: z
+              .array(
+                z.strictObject({
+                  environment: draftEnvironmentNameSchema,
+                  branch: z.string().trim().min(1).max(255),
+                }),
+              )
+              .max(500),
           }),
-        ),
-      }),
-    ),
-    renames: z.array(
-      z.strictObject({ from: draftEnvironmentNameSchema, to: draftEnvironmentNameSchema }),
-    ),
-  }),
-);
+        )
+        .max(500),
+      renames: z
+        .array(z.strictObject({ from: draftEnvironmentNameSchema, to: draftEnvironmentNameSchema }))
+        .max(100),
+    }),
+  )
+  .max(50);
 
 export const projectTrackerSetUpSchema = z.strictObject({
   projectKey: projectKeySchema,

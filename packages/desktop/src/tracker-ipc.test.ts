@@ -565,6 +565,20 @@ describe("tracker handlers", () => {
       ],
       "drafts.0.extra",
     ],
+    [
+      "applyTrackerDrafts",
+      [
+        Array.from({ length: 51 }, () => ({
+          workspaceId: null,
+          name: "x",
+          linkProjectKey: null,
+          environments: [],
+          repos: [],
+          renames: [],
+        })),
+      ],
+      "drafts",
+    ],
     ["updateSettings", [{ syncIntervalMinutes: 0 }], "syncIntervalMinutes"],
     ["updateSettings", [{ colour: "red" }], "colour"],
     ["addAccountProfile", [{ ...PROFILE_INPUT, tokenSource: "vault" }], "tokenSource"],
