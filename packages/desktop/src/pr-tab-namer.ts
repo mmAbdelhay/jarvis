@@ -15,7 +15,9 @@
 //    It still must be open, and each prompt PR is handled once per pane.
 //
 // Either way gh is asked first, the latest PR wins per pane, and a link is
-// never written over one already set (by hand, or an unlink).
+// never written over one already set (by hand, or an unlink). A session the
+// user named with `/rename` keeps that name on its tab: its PR is linked
+// and the tab is left alone.
 
 import {
   createPrUrlScanner,
@@ -55,6 +57,9 @@ export type PrTabNamerDeps = {
   /** Live Reviews settings: linking needs both `enabled` and `autoLink`. */
   reviewsConfig(): Pick<ReviewsConfig, "enabled" | "autoLink">;
   now(): number;
+  /** Whether the pane's Claude session has a name the user gave it with
+   *  `/rename` (session-tab-name.ts): the tab keeps that name. */
+  isUserNamedPane?(paneKey: string): boolean;
 };
 
 export type PrTabNamer = {
@@ -142,7 +147,7 @@ export function createPrTabNamer(deps: PrTabNamerDeps): PrTabNamer {
       !named.has(paneKey) &&
       customTitle !== undefined &&
       customTitle !== title;
-    if (!keepTyped) {
+    if (!keepTyped && deps.isUserNamedPane?.(paneKey) !== true) {
       named.set(paneKey, key);
       if (tabId !== undefined) deps.tabs.rename(tabId, title);
     }

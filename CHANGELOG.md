@@ -8,6 +8,10 @@ version and the downloads. This file is the index.
 
 ## Unreleased
 
+- Fixed: `/rename` in a Claude session did not rename a Terminal tab that was named after a pull request.
+  The name you give with `/rename` now wins over the PR's, and a PR opened later leaves it alone. The PR
+  is still linked in Reviews. By Mohamed Gaber.
+
 ## [0.5.0] — 2026-12-24
 
 - **PR fix rooms:** on a PR thread you track, **Open fix room** (laptop) gathers the people you

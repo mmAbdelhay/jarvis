@@ -45,6 +45,8 @@ function world(
   opts: {
     prInfo?: (repo: string, n: number) => Promise<PrInfo | undefined>;
     manual?: string[];
+    /** Panes whose session the user named with /rename. */
+    userNamed?: string[];
   } = {},
 ) {
   const state: WorkspaceState = { tabs: [tab("t1"), tab("t2")], activeTabId: "t1" };
@@ -94,6 +96,7 @@ function world(
       (opts.manual ?? []).some((k) => k.toLowerCase() === key.toLowerCase()),
     reviewsConfig: () => cfg,
     now: () => NOW,
+    isUserNamedPane: (paneKey) => (opts.userNamed ?? []).includes(paneKey),
   };
   const namer = createPrTabNamer(deps);
   namer.start();
@@ -236,6 +239,17 @@ describe("PR tab namer", () => {
       ["t1", "PR #42 · title 42"],
       ["t1", "PR #44 · title 44"],
     ]);
+  });
+
+  it("keeps the name of a session the user named with /rename, and still links", async () => {
+    const w = world({ userNamed: ["t1"] });
+    w.print("t1", `Created ${URL_42}\r\n`);
+    w.namer.fromPrompt("t1", { repo: "acme/app", number: 7 });
+    w.print("t2", `Created ${URL_42}\r\n`);
+    await w.namer.whenIdle();
+    expect(w.renames).toEqual([["t2", "PR #42 · Fix the header"]]);
+    expect(w.namer.isPrNamedTab("t1")).toBe(false);
+    expect(w.links).toContainEqual(["Acme/App#7", "t1"]);
   });
 
   it("forgets a pane whose shell exited", async () => {
