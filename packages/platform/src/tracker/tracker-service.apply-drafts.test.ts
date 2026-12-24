@@ -37,9 +37,12 @@ describe("TrackerService.applyTrackerDrafts", { timeout: 30_000 }, () => {
   });
 
   afterEach(async () => {
-    await service.close();
-    await server.close();
-    await rm(dataDirectory, { recursive: true, force: true });
+    try {
+      await service.close();
+      await server.close();
+    } finally {
+      await rm(dataDirectory, { recursive: true, force: true });
+    }
   });
 
   const repo = (
