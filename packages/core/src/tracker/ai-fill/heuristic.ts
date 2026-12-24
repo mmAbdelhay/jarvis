@@ -1,4 +1,5 @@
 import {
+  realBranches,
   repoKey,
   type DraftCell,
   type DraftRepo,
@@ -44,17 +45,18 @@ export function heuristicCell(env: string, facts: RepoFacts): DraftCell {
     confidence: "none",
     reason: `No ${label}-like branch found`,
   };
+  const branches = realBranches(facts);
   let branch: string | null = null;
   let isDefault = false;
-  if (envLower === "dev") branch = pickFrom(DEV, facts.branches);
-  else if (envLower === "uat") branch = pickFrom(UAT, facts.branches);
+  if (envLower === "dev") branch = pickFrom(DEV, branches);
+  else if (envLower === "uat") branch = pickFrom(UAT, branches);
   else if (envLower === "prod") {
-    if (facts.defaultBranch !== null && facts.branches.includes(facts.defaultBranch)) {
+    if (facts.defaultBranch !== null) {
       branch = facts.defaultBranch;
       isDefault = true;
-    } else branch = pickFrom(PROD, facts.branches);
+    } else branch = pickFrom(PROD, branches);
   } else {
-    branch = facts.branches.find((b) => b.toLowerCase() === envLower) ?? null;
+    branch = branches.find((b) => b.toLowerCase() === envLower) ?? null;
   }
   if (branch === null) return none;
   const lower = branch.toLowerCase();

@@ -1,5 +1,6 @@
 import {
   ENV_NAME_PATTERN,
+  realBranches,
   repoKey,
   type DraftCell,
   type DraftRepo,
@@ -41,7 +42,7 @@ export function checkDraft(
       const cell = repo.cells[env];
       if (!cell || cell.branch === null) {
         cells[env] = cell ?? { branch: null, confidence: "none", reason: "Not set" };
-      } else if (fact?.branches.includes(cell.branch)) {
+      } else if (fact && realBranches(fact).includes(cell.branch)) {
         cells[env] = cell;
       } else if (!fact && current?.mapping[env] === cell.branch) {
         cells[env] = cell;
@@ -78,7 +79,7 @@ export function checkDraft(
     const target = s.kind === "branch" ? s.target.slice(0, s.target.lastIndexOf(":")) : s.target;
     const fact = factsByKey.get(target.toLowerCase());
     if (!fact) return false;
-    return s.kind === "branch" ? fact.branches.includes(s.to) : true;
+    return s.kind === "branch" ? realBranches(fact).includes(s.to) : true;
   });
 
   return {

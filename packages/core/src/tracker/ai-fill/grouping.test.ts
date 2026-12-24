@@ -57,4 +57,21 @@ describe("groupProjects", () => {
       ),
     ).toHaveLength(1);
   });
+  it("project whose repo is tracked in an unlinked tracker joins that tracker's group", () => {
+    const unlinked: ExistingTracker = {
+      workspaceId: "w7",
+      name: "U",
+      projectKey: null,
+      environments: [],
+      repos: [{ owner: "Acme", name: "Shop", label: "shop", profileId: "p", mapping: {} }],
+    };
+    const p = [
+      { projectName: "shop", key: "github.com/acme/shop" },
+      { projectName: "other", key: "github.com/acme/other" },
+    ];
+    const expected = [{ group: "existing:w7", projects: ["shop"], workspaceId: "w7" }];
+    expect(groupProjects(p, { mode: "together" }, [unlinked]).slice(0, 1)).toEqual(expected);
+    const mix = groupProjects(p, { mode: "mix", groups: { shop: "B", other: "B" } }, [unlinked]);
+    expect(mix).toEqual([...expected, { group: "B", projects: ["other"], workspaceId: null }]);
+  });
 });

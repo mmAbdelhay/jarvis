@@ -77,3 +77,10 @@ export const ENV_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,39}$/i;
 export function repoKey(owner: string, name: string): string {
   return `${owner}/${name}`.toLowerCase();
 }
+
+/** The branch list is capped, so the default branch always counts as real. */
+export function realBranches(facts: RepoFacts): string[] {
+  return facts.defaultBranch !== null && !facts.branches.includes(facts.defaultBranch)
+    ? [...facts.branches, facts.defaultBranch]
+    : facts.branches;
+}

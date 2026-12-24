@@ -6,6 +6,19 @@ export interface ProjectGroup {
   workspaceId: string | null;
 }
 
+function findTracker(key: string, existing: ExistingTracker[]): ExistingTracker | undefined {
+  const byKey = existing.find((t) => t.projectKey !== null && t.projectKey.toLowerCase() === key);
+  if (byKey) return byKey;
+  // key is host/owner/name: the repo is tracked somewhere even if the project isn't linked.
+  const parts = key.split("/");
+  if (parts.length < 2) return undefined;
+  const owner = parts[parts.length - 2];
+  const name = parts[parts.length - 1];
+  return existing.find((t) =>
+    t.repos.some((r) => r.owner.toLowerCase() === owner && r.name.toLowerCase() === name),
+  );
+}
+
 export function groupProjects(
   picked: { projectName: string; key: string }[],
   grouping: Grouping,
@@ -20,9 +33,7 @@ export function groupProjects(
     let id: string = groupOfKey.get(key) ?? "";
     let workspaceId: string | null = null;
     if (id === "") {
-      const tracker = existing.find(
-        (t) => t.projectKey !== null && t.projectKey.toLowerCase() === key,
-      );
+      const tracker = findTracker(key, existing);
       if (tracker) {
         id = `existing:${tracker.workspaceId}`;
         workspaceId = tracker.workspaceId;

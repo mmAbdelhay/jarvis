@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ExistingTracker, RepoFacts } from "./draft.js";
+import { checkDraft } from "./check.js";
 import { draftHeuristic } from "./heuristic.js";
 
 const group = { group: "A", projects: ["shop"], workspaceId: null };
@@ -132,5 +133,11 @@ describe("draftHeuristic", () => {
       undefined,
     );
     expect(e.name).toBe("web");
+  });
+  it("defaultBranch outside a truncated branch list still maps prod and survives checkDraft", () => {
+    const f = { ...facts(["develop"], "trunk"), truncated: true };
+    const d = draftHeuristic(group, [f], undefined);
+    expect(d.repos[0]?.cells.prod).toMatchObject({ branch: "trunk", confidence: "sure" });
+    expect(checkDraft(d, [f], undefined).repos[0]?.cells.prod?.branch).toBe("trunk");
   });
 });
