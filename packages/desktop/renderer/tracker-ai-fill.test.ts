@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
+import { ENV_NAME_PATTERN as CORE_ENV_NAME_PATTERN } from "@jarvis/core/tracker";
 import type * as Tracker from "@jarvis/core/tracker";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MESSAGES } from "../src/messages.js";
 import type { AiFillDraftResult, AiFillEvent, AiFillProject } from "../src/tracker-ai-fill.js";
-import { openTrackerAiFill, type TrackerAiFillApi } from "./tracker-ai-fill.js";
+import { ENV_NAME_PATTERN, openTrackerAiFill, type TrackerAiFillApi } from "./tracker-ai-fill.js";
 
 type Result<T> = Tracker.TrackerResult<T>;
 const ok = <T>(value: T): Result<T> => ({ ok: true, value });
@@ -62,6 +63,11 @@ const PROFILE: Tracker.AccountProfile = {
   myIdentities: [],
 };
 
+const FACTS: AiFillDraftResult["facts"] = {
+  "acme/web": { branches: ["develop", "main", "release"], truncated: false },
+  "acme/api": { branches: ["main", "qa"], truncated: false },
+};
+
 interface Harness {
   api: TrackerAiFillApi;
   draftFn: ReturnType<typeof vi.fn>;
@@ -69,6 +75,7 @@ interface Harness {
   cancelFn: ReturnType<typeof vi.fn>;
   applyFn: ReturnType<typeof vi.fn>;
   emit: (event: AiFillEvent) => void;
+  unsubscribe: ReturnType<typeof vi.fn>;
 }
 
 function harness(
@@ -76,11 +83,14 @@ function harness(
   drafted: "ai" | "heuristic" = "ai",
 ): Harness {
   let listener: ((event: AiFillEvent) => void) | undefined;
+  const unsubscribe = vi.fn();
   const draftFn = vi.fn(
-    async (): Promise<Result<AiFillDraftResult>> => ok({ flowId: "f1", drafts, drafted }),
+    async (): Promise<Result<AiFillDraftResult>> =>
+      ok({ flowId: "f1", drafts, drafted, facts: FACTS }),
   );
   const reviseFn = vi.fn(
-    async (): Promise<Result<AiFillDraftResult>> => ok({ flowId: "f1", drafts, drafted }),
+    async (): Promise<Result<AiFillDraftResult>> =>
+      ok({ flowId: "f1", drafts, drafted, facts: FACTS }),
   );
   const cancelFn = vi.fn(async (): Promise<Result<void>> => ok(undefined));
   const applyFn = vi.fn(
@@ -95,10 +105,11 @@ function harness(
     trackerApplyTrackerDrafts: applyFn,
     onTrackerAiFillEvent: vi.fn((cb: (event: AiFillEvent) => void) => {
       listener = cb;
+      return unsubscribe;
     }),
     trackerListAccountProfiles: vi.fn(async () => ok([PROFILE])),
   } as unknown as TrackerAiFillApi;
-  return { api, draftFn, reviseFn, cancelFn, applyFn, emit: (e) => listener?.(e) };
+  return { api, draftFn, reviseFn, cancelFn, applyFn, unsubscribe, emit: (e) => listener?.(e) };
 }
 
 const sent = (h: Harness, call = 0): Tracker.ApplyDraftInput[] =>
@@ -188,12 +199,6 @@ describe("Fill with AI dialog", () => {
   it("editing a cell sends that branch in apply and marks it sure", async () => {
     const h = harness();
     await toReview(h);
-    const select = q<HTMLSelectElement>('select[data-cell="acme/web:prod"]');
-    // The branch is offered because a suggestion or cell names it; add via the option list.
-    const option = document.createElement("option");
-    option.value = "main";
-    option.textContent = "main";
-    select.append(option);
     choose('select[data-cell="acme/web:prod"]', "main");
     expect(q('[data-dot="acme/web:prod"]').className).toContain("tai-conf--sure");
     click('[data-act="apply"]');
@@ -312,7 +317,7 @@ describe("Fill with AI dialog", () => {
     expect(q(".tai-log").textContent).toContain("web: acme/web · 3 branches");
     click('[data-act="stop"]');
     expect(h.cancelFn).toHaveBeenCalledWith("flow-7");
-    release(ok({ flowId: "flow-7", drafts: [draft()], drafted: "ai" }));
+    release(ok({ flowId: "flow-7", drafts: [draft()], drafted: "ai", facts: FACTS }));
     await flush();
     // The stopped draft does not open Review: back on step 1.
     expect(document.querySelector('[data-act="apply"]')).toBeNull();
@@ -371,7 +376,9 @@ describe("Fill with AI dialog", () => {
       dev: { branch: "develop", confidence: "sure", reason: "" },
       prod: { branch: "main", confidence: "sure", reason: "You said so" },
     });
-    h.reviseFn.mockResolvedValueOnce(ok({ flowId: "f1", drafts: [changed], drafted: "ai" }));
+    h.reviseFn.mockResolvedValueOnce(
+      ok({ flowId: "f1", drafts: [changed], drafted: "ai", facts: FACTS }),
+    );
     await toReview(h);
     q<HTMLInputElement>("[data-ask]").value = "prod is main";
     click('[data-act="ask"]');
@@ -399,5 +406,260 @@ describe("Fill with AI dialog", () => {
     expect(q(".tai-title").textContent).toBe(T.title);
     expect(q('[data-row="notes"]').textContent).toContain(T.noOrigin);
     expect(q('button[data-mode="mix"]').textContent).toBe(T.modeMix);
+  });
+});
+
+const deferred = <T>() => {
+  let resolve: (value: T) => void = () => undefined;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+};
+const optionTexts = (sel: string): string[] =>
+  [...q<HTMLSelectElement>(sel).options].map((o) => o.textContent ?? "");
+const pressEsc = (): void => {
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+};
+
+describe("Fill with AI dialog: fix round 1", () => {
+  it("the cell menu lists the repo's real branches and not mapped", async () => {
+    const h = harness();
+    await toReview(h);
+    expect(optionTexts('select[data-cell="acme/web:prod"]')).toEqual([
+      "— not mapped —",
+      "develop",
+      "main",
+      "release",
+    ]);
+  });
+
+  it("Stop before any event cancels the flow that shows up, and the next run ignores it", async () => {
+    const h = harness();
+    const first = deferred<Result<AiFillDraftResult>>();
+    h.draftFn.mockReturnValueOnce(first.promise);
+    openTrackerAiFill(h.api, { language: "en", onApplied: vi.fn() });
+    await flush();
+    tick('input[data-project="web"]');
+    click('[data-act="draft"]');
+    await flush();
+    click('[data-act="stop"]');
+    expect(h.cancelFn).not.toHaveBeenCalled();
+    h.emit({ flowId: "old", icon: "info", text: "old line" });
+    expect(h.cancelFn).toHaveBeenCalledWith("old");
+    // A second run: the old flow's late events never land in its log.
+    const second = deferred<Result<AiFillDraftResult>>();
+    h.draftFn.mockReturnValueOnce(second.promise);
+    click('[data-act="draft"]');
+    await flush();
+    h.emit({ flowId: "old", icon: "info", text: "stale line" });
+    h.emit({ flowId: "new", icon: "info", text: "fresh line" });
+    const log = q(".tai-log").textContent ?? "";
+    expect(log).toContain("fresh line");
+    expect(log).not.toContain("stale line");
+    // The first draft resolving late cancels its flow too.
+    first.resolve(ok({ flowId: "old2", drafts: [draft()], drafted: "ai", facts: FACTS }));
+    await flush();
+    expect(h.cancelFn).toHaveBeenCalledWith("old2");
+    expect(document.querySelector('[data-act="apply"]')).toBeNull();
+  });
+
+  it("closing while Reading stops listening to events", async () => {
+    const h = harness();
+    h.draftFn.mockReturnValueOnce(new Promise(() => undefined));
+    openTrackerAiFill(h.api, { language: "en", onApplied: vi.fn() });
+    await flush();
+    tick('input[data-project="web"]');
+    click('[data-act="draft"]');
+    await flush();
+    pressEsc();
+    expect(document.querySelector(".tai-dialog")).toBeNull();
+    expect(h.unsubscribe).toHaveBeenCalled();
+  });
+
+  it("a draft that resolves after the dialog closed is cancelled", async () => {
+    const h = harness();
+    const pending = deferred<Result<AiFillDraftResult>>();
+    h.draftFn.mockReturnValueOnce(pending.promise);
+    openTrackerAiFill(h.api, { language: "en", onApplied: vi.fn() });
+    await flush();
+    tick('input[data-project="web"]');
+    click('[data-act="draft"]');
+    await flush();
+    pressEsc();
+    pending.resolve(ok({ flowId: "late", drafts: [draft()], drafted: "ai", facts: FACTS }));
+    await flush();
+    expect(h.cancelFn).toHaveBeenCalledWith("late");
+  });
+
+  it("while an Apply is pending Esc, Discard and Back do nothing; the late result still reports", async () => {
+    const h = harness();
+    const pending = deferred<Result<Tracker.ApplyDraftResult[]>>();
+    h.applyFn.mockReturnValueOnce(pending.promise);
+    const { applied } = await toReview(h);
+    click('[data-act="apply"]');
+    await flush();
+    pressEsc();
+    expect(document.querySelector(".tai-dialog")).not.toBeNull();
+    expect(q<HTMLButtonElement>('[data-act="discard"]').disabled).toBe(true);
+    expect(q<HTMLButtonElement>('[data-act="back"]').disabled).toBe(true);
+    pending.resolve(ok([{ ok: true as const, workspaceId: "w9", repositoryIds: [] }]));
+    await flush();
+    expect(applied).toHaveBeenCalledWith(["w9"]);
+    expect(q(".tai-toast").textContent).toContain("saved");
+  });
+
+  it("while asking, Esc and Back are blocked and the review inputs are disabled", async () => {
+    const h = harness();
+    const pending = deferred<Result<AiFillDraftResult>>();
+    h.reviseFn.mockReturnValueOnce(pending.promise);
+    await toReview(h);
+    q<HTMLInputElement>("[data-ask]").value = "x";
+    click('[data-act="ask"]');
+    await flush();
+    pressEsc();
+    expect(document.querySelector(".tai-dialog")).not.toBeNull();
+    expect(q<HTMLButtonElement>('[data-act="back"]').disabled).toBe(true);
+    expect(q<HTMLSelectElement>('select[data-cell="acme/web:prod"]').disabled).toBe(true);
+    expect(q<HTMLInputElement>("[data-name]").disabled).toBe(true);
+    pending.resolve(ok({ flowId: "f1", drafts: [draft()], drafted: "ai", facts: FACTS }));
+    await flush();
+    expect(q<HTMLSelectElement>('select[data-cell="acme/web:prod"]').disabled).toBe(false);
+  });
+
+  describe("existing trackers and suggestions", () => {
+    const existingDraft = (suggestions: Tracker.DraftSuggestion[]): Tracker.TrackerDraft =>
+      draft({
+        workspaceId: "w1",
+        existingEnvironments: ["dev", "prod"],
+        suggestions,
+        repos: [
+          repo(
+            "web",
+            {
+              dev: { branch: "dev-old", confidence: "sure", reason: "Already set" },
+              prod: { branch: null, confidence: "none", reason: "Not set" },
+            },
+            { existing: true },
+          ),
+        ],
+      });
+    const branchSuggestion: Tracker.DraftSuggestion = {
+      kind: "branch",
+      target: "acme/web:dev",
+      from: "dev-old",
+      to: "develop",
+      reason: "develop is dev",
+      accepted: false,
+    };
+
+    it("a cell already set on an existing repo is read-only", async () => {
+      const h = harness([existingDraft([branchSuggestion])]);
+      await toReview(h);
+      expect(document.querySelector('select[data-cell="acme/web:dev"]')).toBeNull();
+      expect(q('[data-locked="acme/web:dev"]').textContent).toContain("dev-old");
+      expect(document.querySelector('select[data-cell="acme/web:prod"]')).not.toBeNull();
+    });
+
+    it("a ticked branch suggestion on a set cell goes into overrides, not mapping", async () => {
+      const h = harness([existingDraft([branchSuggestion])]);
+      await toReview(h);
+      tick('input[data-suggestion="0"]');
+      choose('select[data-cell="acme/web:prod"]', "main");
+      click('[data-act="apply"]');
+      await flush();
+      const entry = sent(h)[0]?.repos[0];
+      expect(entry?.overrides).toEqual([{ environment: "dev", branch: "develop" }]);
+      expect(entry?.mapping).toEqual([{ environment: "prod", branch: "main" }]);
+      expect(entry?.profileOverride).toBe(false);
+    });
+
+    it("unticked: no override at all", async () => {
+      const h = harness([existingDraft([branchSuggestion])]);
+      await toReview(h);
+      click('[data-act="apply"]');
+      await flush();
+      expect(sent(h)[0]?.repos[0]?.overrides).toEqual([]);
+    });
+
+    it("a ticked profile suggestion sets profileOverride and the new profile", async () => {
+      const h = harness([
+        existingDraft([
+          {
+            kind: "profile",
+            target: "acme/web",
+            from: "p1",
+            to: "p2",
+            reason: "",
+            accepted: false,
+          },
+        ]),
+      ]);
+      await toReview(h);
+      tick('input[data-suggestion="0"]');
+      click('[data-act="apply"]');
+      await flush();
+      const entry = sent(h)[0]?.repos[0];
+      expect(entry?.profileOverride).toBe(true);
+      expect(entry?.profileId).toBe("p2");
+    });
+  });
+
+  it("Mixed account across repos, and each new repo picks its own", async () => {
+    const d = draft();
+    d.repos.push(
+      repo("api", {
+        dev: { branch: null, confidence: "none", reason: "" },
+        prod: { branch: null, confidence: "none", reason: "" },
+      }),
+    );
+    const h = harness([d]);
+    (h.api.trackerListAccountProfiles as ReturnType<typeof vi.fn>).mockResolvedValue(
+      ok([PROFILE, { ...PROFILE, id: "p2", label: "other", githubLogin: "o2" }]),
+    );
+    await toReview(h, ["web"]);
+    choose('select[data-repo-account="acme/api"]', "p2");
+    expect(q('select[data-account=""]').textContent).toContain("Mixed");
+    click('[data-act="apply"]');
+    await flush();
+    expect(sent(h)[0]?.repos.map((r) => r.profileId)).toEqual(["p1", "p2"]);
+  });
+
+  it("Drafted without AI is per draft", async () => {
+    const h = harness([
+      draft({ drafted: "ai" }),
+      draft({ group: "B", name: "Api", drafted: "heuristic" }),
+    ]);
+    await toReview(h, ["web", "api"]);
+    expect(document.querySelector(".tai-heuristic")).toBeNull();
+    click(".tai-dtab:nth-child(2)");
+    expect(q(".tai-heuristic").textContent).toContain("Drafted without AI");
+  });
+
+  it("a new environment can't take an accepted rename target", async () => {
+    const h = harness([
+      draft({
+        suggestions: [
+          {
+            kind: "environment-name",
+            target: "dev",
+            from: "dev",
+            to: "development",
+            reason: "",
+            accepted: true,
+          },
+        ],
+      }),
+    ]);
+    await toReview(h);
+    click('[data-act="add-env"]');
+    const input = q<HTMLInputElement>("[data-add-env]");
+    input.value = "Development";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(q(".tai-env-error").textContent).toContain("already exists");
+  });
+
+  it("the renderer's env-name pattern is core's", () => {
+    expect(ENV_NAME_PATTERN.source).toBe(CORE_ENV_NAME_PATTERN.source);
   });
 });

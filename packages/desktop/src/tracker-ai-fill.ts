@@ -11,6 +11,7 @@ import {
   draftHeuristic,
   groupProjects,
   parseRefineReply,
+  realBranches,
   repoKey,
   type ExistingTracker,
   type Grouping,
@@ -32,10 +33,18 @@ export interface AiFillProject {
 /** One log line of the Reading step; `icon` is one of "info" | "repo" | "warn" | "ai". */
 export type AiFillEvent = { flowId: string; icon: string; text: string };
 
+/** The branches the draft was made from, for the cell menus; `truncated` = the list was cut at 500. */
+export interface AiFillRepoBranches {
+  branches: string[];
+  truncated: boolean;
+}
+
 export interface AiFillDraftResult {
   flowId: string;
   drafts: TrackerDraft[];
   drafted: "ai" | "heuristic";
+  /** Keyed by lowercase `owner/name` (core's `repoKey`); only repos this flow could read. */
+  facts: Record<string, AiFillRepoBranches>;
 }
 
 export interface TrackerAiFill {
@@ -276,6 +285,18 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
     }
   };
 
+  /** What the cell menus list: the real branches of every repo the flow read. */
+  const factsOf = (flow: Flow): Record<string, AiFillRepoBranches> =>
+    Object.fromEntries(
+      [...flow.groups.values()]
+        .flatMap((g) => g.facts)
+        .filter((f) => f.profileId !== null)
+        .map((f) => [
+          repoKey(f.owner, f.name),
+          { branches: realBranches(f), truncated: f.truncated },
+        ]),
+    );
+
   /** Every draft that leaves goes through here: its own group's facts only. */
   const checked = (flow: Flow, drafts: TrackerDraft[]): TrackerDraft[] =>
     drafts.flatMap((draft) => {
@@ -390,7 +411,12 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
         const outcome = await askBrain(flow, heuristic, heuristic, undefined);
         if (outcome.used === "heuristic") emit(flow, "warn", "Drafted without AI");
         flow.drafted = outcome.used;
-        return { flowId: flow.id, drafts: checked(flow, outcome.drafts), drafted: outcome.used };
+        return {
+          flowId: flow.id,
+          drafts: checked(flow, outcome.drafts),
+          drafted: outcome.used,
+          facts: factsOf(flow),
+        };
       } catch (error) {
         flows.delete(flow.id);
         throw error;
@@ -406,10 +432,15 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
       const outcome = await askBrain(flow, start, start, input.request);
       if (outcome.used === "heuristic") {
         emit(flow, "warn", "Could not revise with AI; drafts unchanged");
-        return { flowId: flow.id, drafts: start, drafted: flow.drafted };
+        return { flowId: flow.id, drafts: start, drafted: flow.drafted, facts: factsOf(flow) };
       }
       flow.drafted = "ai";
-      return { flowId: flow.id, drafts: checked(flow, outcome.drafts), drafted: "ai" };
+      return {
+        flowId: flow.id,
+        drafts: checked(flow, outcome.drafts),
+        drafted: "ai",
+        facts: factsOf(flow),
+      };
     },
 
     cancel(flowId) {

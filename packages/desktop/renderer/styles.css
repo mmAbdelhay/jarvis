@@ -11041,6 +11041,7 @@ button.todos-tw:hover { color: var(--text); }
 .tai-proj-name { display: flex; flex-direction: column; gap: 3px; font-weight: 700; }
 .tai-proj-name small { font: 500 11.5px var(--font-mono); color: var(--text-dim); }
 .tai-pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: var(--surface-alt); color: var(--text-muted); }
+.tai-pill--dim { background: var(--surface-alt); color: var(--text-muted); }
 .tai-pill--ai { background: var(--violet-quiet); color: var(--ooo-text); }
 .tai-pill--good { background: var(--good-quiet); color: var(--good-text); }
 .tai-pill--warn { background: var(--warn-quiet); color: var(--warn); }
@@ -11096,3 +11097,5 @@ button.todos-tw:hover { color: var(--text); }
 .tai-ask { display: flex; gap: var(--s2); }
 .tai-ask input { flex: 1; }
 .tai-toast { position: fixed; bottom: 48px; left: 50%; transform: translateX(-50%); z-index: 80; padding: 12px 18px; border: 1px solid var(--good); border-radius: 12px; background: var(--good-quiet); font-weight: 700; color: var(--good-text); }
+.tai-locked { font: 12px var(--font-mono); color: var(--text-secondary); }
+.tai-repo-account { max-width: 190px; padding: 4px 6px; font-size: 12px; }

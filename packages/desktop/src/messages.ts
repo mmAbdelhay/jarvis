@@ -3801,7 +3801,6 @@ export const MESSAGES = {
       modeEach: ar ? "متتبّع لكل مشروع" : "One tracker each",
       modeMix: ar ? "مزيج" : "Mix",
       trackerLetter: (letter: string): string => (ar ? `المتتبّع ${letter}` : `Tracker ${letter}`),
-      groupOf: (name: string): string => (ar ? `مجموعة ${name}` : `Group of ${name}`),
       ownTracker: ar ? "متتبّع خاص" : "Own tracker",
       noOrigin: ar ? "لا مصدر على GitHub: لا يمكن تتبّعه" : "No GitHub origin: can't be tracked",
       hasTracker: (name: string): string => (ar ? `له متتبّع ${name}` : `Has tracker ${name}`),
@@ -3835,7 +3834,6 @@ export const MESSAGES = {
       pickOne: ar ? "اختر مشروعًا واحدًا على الأقل" : "Pick at least one project",
       draftButton: ar ? "✨ اكتب المسوّدة" : "✨ Draft with AI",
       cancel: ar ? "إلغاء" : "Cancel",
-      close: ar ? "إغلاق" : "Close",
       stop: ar ? "إيقاف" : "Stop",
       readOnly: ar
         ? "للقراءة فقط: يقرأ الذكاء الاصطناعي git وGitHub هنا فقط."
@@ -3868,6 +3866,8 @@ export const MESSAGES = {
         : "An environment the tracker already has: it can't be removed or reordered.",
       repository: ar ? "المستودع" : "REPOSITORY",
       notMapped: ar ? "— غير مربوط —" : "— not mapped —",
+      alreadySet: ar ? "مضبوط مسبقًا" : "Already set",
+      mixed: ar ? "متعدّد" : "Mixed",
       setByYou: ar ? "حدّدته أنت" : "Set by you",
       notMappedReason: ar ? "غير مربوط" : "Not mapped",
       noAccessLabel: ar ? "لا وصول" : "No access",

@@ -6,7 +6,12 @@
 import type * as Tracker from "@jarvis/core/tracker";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES } from "../src/messages.js";
-import type { AiFillDraftResult, AiFillEvent, AiFillProject } from "../src/tracker-ai-fill.js";
+import type {
+  AiFillDraftResult,
+  AiFillEvent,
+  AiFillProject,
+  AiFillRepoBranches,
+} from "../src/tracker-ai-fill.js";
 import { createModal, rebuildKeepFocus } from "./collab-modal.js";
 
 type Language = "ar" | "en";
@@ -22,9 +27,7 @@ export type TrackerAiFillApi = Pick<
   | "trackerApplyTrackerDrafts"
   | "onTrackerAiFillEvent"
   | "trackerListAccountProfiles"
-> &
-  /** Optional: with it, a cell's menu lists every real branch of its repo, not just those the draft names. */
-  Partial<Pick<RendererApi, "trackerInspectGitHubRepository">>;
+>;
 
 export interface TrackerAiFillOptions {
   language: Language;
@@ -34,8 +37,8 @@ export interface TrackerAiFillOptions {
   onApplied: (workspaceIds: string[]) => void;
 }
 
-/** Same rule as core's ENV_NAME_PATTERN (core/src/tracker/ai-fill/draft.ts); a value import of core can't resolve in the renderer. */
-const ENV_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,49}$/;
+/** Core's ENV_NAME_PATTERN (core/src/tracker/ai-fill/draft.ts). The renderer can't import core values; the test pins the two equal. */
+export const ENV_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,49}$/;
 const GROUPS: readonly Group[] = ["A", "B", "C"];
 const LOG_ICONS: Record<string, string> = { info: "ℹ️", repo: "🔗", warn: "⚠️", ai: "🧠" };
 const TOAST_MS = 4000;
@@ -90,7 +93,6 @@ export function openTrackerAiFill(
     note: string;
     error: string | undefined;
     flowId: string | undefined;
-    cancelWanted: boolean;
     log: AiFillEvent[];
     drafts: Tracker.TrackerDraft[];
     drafted: "ai" | "heuristic";
@@ -103,7 +105,12 @@ export function openTrackerAiFill(
     envError: string | undefined;
     addingEnv: boolean;
     profiles: Tracker.AccountProfile[];
-    branches: Map<string, string[]>;
+    branches: Record<string, AiFillRepoBranches>;
+    /** Flows the user stopped or left; their events are dropped. */
+    stopped: Set<string>;
+    /** The current run's record, and the stopped runs still waiting to learn their flow id. */
+    runRecord: { id?: string } | undefined;
+    stoppedRuns: { id?: string }[];
   }
   const state: State = {
     step: 1,
@@ -115,7 +122,6 @@ export function openTrackerAiFill(
     note: "",
     error: undefined,
     flowId: undefined,
-    cancelWanted: false,
     log: [],
     drafts: [],
     drafted: "ai",
@@ -128,7 +134,10 @@ export function openTrackerAiFill(
     envError: undefined,
     addingEnv: false,
     profiles: [],
-    branches: new Map(),
+    branches: {},
+    stopped: new Set(),
+    runRecord: undefined,
+    stoppedRuns: [],
   };
   let closed = false;
   let run = 0;
@@ -163,12 +172,30 @@ export function openTrackerAiFill(
     onClose: () => {
       closed = true;
       run++;
-      if (state.step === 2 && state.flowId !== undefined)
-        void api.trackerAiFillCancel(state.flowId);
+      if (state.step === 2) dropFlow(state.flowId);
+      stopListening?.();
+      document.removeEventListener("keydown", escGuard, true);
       scrim.remove();
     },
   });
   const close = (): void => modal.hide();
+  // Registered before the modal's own Esc handler, so it runs first: Esc does nothing while a
+  // save or a revise is in flight (the result must land in a dialog that is still there).
+  const escGuard = (event: KeyboardEvent): void => {
+    if (event.key === "Escape" && (state.pending || state.asking)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  };
+  document.addEventListener("keydown", escGuard, true);
+  let stopListening: (() => void) | undefined;
+
+  /** Cancels a flow nobody is waiting for, once. */
+  function dropFlow(id: string | undefined): void {
+    if (id === undefined || state.stopped.has(id)) return;
+    state.stopped.add(id);
+    void api.trackerAiFillCancel(id);
+  }
 
   const toast = (text: string): void => {
     const node = el("div", "tai-toast", text);
@@ -206,7 +233,9 @@ export function openTrackerAiFill(
     d: Tracker.TrackerDraft,
     r: Tracker.TrackerDraft["repos"][number],
   ): string[] {
-    const names = new Set<string>(state.branches.get(repoKeyOf(r)) ?? []);
+    const known = state.branches[repoKeyOf(r).toLowerCase()];
+    if (known !== undefined) return [...known.branches];
+    const names = new Set<string>();
     for (const cell of Object.values(r.cells)) if (cell.branch !== null) names.add(cell.branch);
     for (const s of d.suggestions) {
       if (s.kind !== "branch") continue;
@@ -216,6 +245,17 @@ export function openTrackerAiFill(
     }
     return [...names];
   }
+
+  /** A cell the tracker already has: it changes only through its accepted suggestion. */
+  const isLocked = (r: Tracker.TrackerDraft["repos"][number], cell: Tracker.DraftCell): boolean =>
+    r.existing && cell.branch !== null && cell.reason === "Already set";
+
+  /** A name a new environment may not take: an accepted rename's target. */
+  const renameTarget = (d: Tracker.TrackerDraft, name: string): boolean =>
+    d.suggestions.some(
+      (s) =>
+        s.kind === "environment-name" && s.accepted && s.to.toLowerCase() === name.toLowerCase(),
+    );
 
   // ---- stepper ----
   function renderStepper(): void {
@@ -407,8 +447,8 @@ export function openTrackerAiFill(
 
   function stop(): void {
     run++;
-    if (state.flowId !== undefined) void api.trackerAiFillCancel(state.flowId);
-    else state.cancelWanted = true;
+    if (state.flowId !== undefined) dropFlow(state.flowId);
+    else if (state.runRecord !== undefined) state.stoppedRuns.push(state.runRecord);
     state.step = 1;
     state.error = T.stopped;
     renderProjects();
@@ -428,7 +468,8 @@ export function openTrackerAiFill(
     state.step = 2;
     state.error = undefined;
     state.flowId = undefined;
-    state.cancelWanted = false;
+    const record: { id?: string } = {};
+    state.runRecord = record;
     state.log = [];
     renderReading();
     let result: Tracker.TrackerResult<AiFillDraftResult>;
@@ -440,7 +481,14 @@ export function openTrackerAiFill(
         error: { kind: "other", message: error instanceof Error ? error.message : String(error) },
       };
     }
-    if (closed || mine !== run) return;
+    if (closed || mine !== run) {
+      // A run nobody waits for: its flow (if it made one) is cancelled, and it no longer
+      // claims the next unknown flow's events.
+      const at = state.stoppedRuns.indexOf(record);
+      if (at >= 0) state.stoppedRuns.splice(at, 1);
+      if (result.ok) dropFlow(result.value.flowId);
+      return;
+    }
     if (!result.ok) {
       state.step = 1;
       state.error = T.draftFailed(result.error.message);
@@ -450,6 +498,7 @@ export function openTrackerAiFill(
     state.flowId = result.value.flowId;
     state.drafts = structuredClone(result.value.drafts);
     state.drafted = result.value.drafted;
+    state.branches = result.value.facts;
     state.dcur = 0;
     state.draftErrors = new Map();
     state.tabs = state.drafts.length > 1;
@@ -458,48 +507,14 @@ export function openTrackerAiFill(
     state.addingEnv = false;
     state.step = 3;
     renderReview();
-    void loadBranches();
-  }
-
-  /** Real branches per repo, for the cell menus; the draft alone only names a few. */
-  async function loadBranches(): Promise<void> {
-    const inspect = api.trackerInspectGitHubRepository;
-    if (inspect === undefined) return;
-    const seen = new Set<string>();
-    const jobs: Promise<void>[] = [];
-    for (const d of state.drafts) {
-      for (const r of d.repos) {
-        const key = repoKeyOf(r);
-        if (r.profileId === null || seen.has(key)) continue;
-        seen.add(key);
-        jobs.push(
-          inspect({ owner: r.owner, name: r.name, profileIds: [r.profileId] })
-            .then((res) => {
-              if (!res.ok || closed) return;
-              const names = new Set(res.value.branches);
-              if (res.value.defaultBranch !== null) names.add(res.value.defaultBranch);
-              state.branches.set(key, [...names]);
-            })
-            .catch(() => undefined),
-        );
-      }
-    }
-    await Promise.all(jobs);
-    if (!closed && state.step === 3) renderReview();
   }
 
   // ---- step 3: review ----
-  function setCell(
-    d: Tracker.TrackerDraft,
-    r: Tracker.TrackerDraft["repos"][number],
-    env: string,
-    branch: string,
-  ): void {
+  function setCell(r: Tracker.TrackerDraft["repos"][number], env: string, branch: string): void {
     r.cells[env] =
       branch === ""
         ? { branch: null, confidence: "none", reason: T.notMappedReason }
         : { branch, confidence: "sure", reason: T.setByYou };
-    void d;
   }
 
   function renameEnv(d: Tracker.TrackerDraft, from: string, to: string): void {
@@ -538,7 +553,10 @@ export function openTrackerAiFill(
         const next = input.value.trim();
         if (next === env) return;
         if (!ENV_NAME_PATTERN.test(next)) state.envError = T.envInvalid;
-        else if (d.environments.some((e) => e.toLowerCase() === next.toLowerCase()))
+        else if (
+          d.environments.some((e) => e.toLowerCase() === next.toLowerCase()) ||
+          renameTarget(d, next)
+        )
           state.envError = T.envTaken;
         else {
           state.envError = undefined;
@@ -609,7 +627,10 @@ export function openTrackerAiFill(
           state.envError = undefined;
         } else if (!ENV_NAME_PATTERN.test(next)) {
           state.envError = T.envInvalid;
-        } else if (d.environments.some((e) => e.toLowerCase() === next.toLowerCase())) {
+        } else if (
+          d.environments.some((e) => e.toLowerCase() === next.toLowerCase()) ||
+          renameTarget(d, next)
+        ) {
           state.envError = T.envTaken;
         } else {
           d.environments.push(next);
@@ -665,7 +686,28 @@ export function openTrackerAiFill(
       const first = el("td", "tai-repo");
       first.append(ltr(el("span", undefined, r.projectName)), ltr(el("small", undefined, key)));
       if (r.profileId === null) first.append(el("span", "tai-pill tai-pill--bad", T.noAccessLabel));
-      else if (r.existing) first.append(el("span", "tai-pill tai-pill--dim", T.trackedIn(d.name)));
+      else if (r.existing) {
+        first.append(
+          el("span", "tai-pill tai-pill--dim", T.trackedIn(d.name)),
+          ltr(el("small", "tai-muted", profileLabel(r.profileId))),
+        );
+      } else {
+        const own = ltr(el("select", "tai-repo-account"));
+        own.dataset["repoAccount"] = key;
+        own.dataset["k"] = `repo-account:${key}`;
+        own.setAttribute("aria-label", `${T.account}: ${r.projectName}`);
+        for (const id of new Set([...state.profiles.map((x) => x.id), r.profileId])) {
+          const o = el("option", undefined, profileLabel(id));
+          o.value = id;
+          own.append(o);
+        }
+        own.value = r.profileId;
+        own.addEventListener("change", () => {
+          r.profileId = own.value;
+          renderReview();
+        });
+        first.append(own);
+      }
       if (r.truncated) first.append(el("small", "tai-muted", T.truncated));
       row.append(first);
       for (const env of d.environments) {
@@ -677,6 +719,7 @@ export function openTrackerAiFill(
           continue;
         }
         const wrap = el("div", "tai-cell");
+        const locked = isLocked(r, cell);
         const dot = el(
           "span",
           `tai-conf tai-conf--${cell.confidence === "sure" ? "sure" : cell.confidence === "guess" ? "guess" : "none"}`,
@@ -685,6 +728,13 @@ export function openTrackerAiFill(
         dot.title = T.confidence(cell.confidence);
         dot.setAttribute("role", "img");
         dot.setAttribute("aria-label", T.confidence(cell.confidence));
+        if (locked) {
+          wrap.append(dot, ltr(el("span", "tai-locked", cell.branch ?? "")));
+          wrap.querySelector(".tai-locked")?.setAttribute("data-locked", `${key}:${env}`);
+          td.append(wrap, el("div", "tai-why", T.alreadySet));
+          row.append(td);
+          continue;
+        }
         const select = ltr(el("select"));
         select.dataset["cell"] = `${key}:${env}`;
         select.dataset["k"] = `cell:${key}:${env}`;
@@ -701,7 +751,7 @@ export function openTrackerAiFill(
         }
         select.value = cell.branch ?? "";
         select.addEventListener("change", () => {
-          setCell(d, r, env, select.value);
+          setCell(r, env, select.value);
           renderReview();
         });
         wrap.append(dot, select);
@@ -776,8 +826,7 @@ export function openTrackerAiFill(
       e.setAttribute("role", "alert");
       nodes.push(e);
     }
-    if (state.drafted === "heuristic")
-      nodes.push(el("div", "tai-callout tai-heuristic", T.heuristic));
+    if (d.drafted === "heuristic") nodes.push(el("div", "tai-callout tai-heuristic", T.heuristic));
 
     const fields = el("div", "tai-fields");
     const nameField = el("div", "tai-field");
@@ -817,8 +866,17 @@ export function openTrackerAiFill(
     account.id = "tai-account";
     accountLabel.htmlFor = account.id;
     account.dataset["k"] = "account";
-    const usedIds = d.repos.map((r) => r.profileId).filter((x): x is string => x !== null);
-    const ids = [...new Set([...state.profiles.map((p) => p.id), ...usedIds])];
+    // The draft-wide choice moves every new repo with access; repos can still differ one by one.
+    const mine = d.repos.filter((r) => !r.existing && r.profileId !== null);
+    const used = [...new Set(mine.map((r) => r.profileId as string))];
+    const ids = [...new Set([...state.profiles.map((p) => p.id), ...used])];
+    account.dataset["account"] = "";
+    if (used.length > 1) {
+      const o = el("option", undefined, T.mixed);
+      o.value = "";
+      o.disabled = true;
+      account.append(o);
+    }
     for (const id of ids) {
       const o = el("option", undefined, profileLabel(id));
       o.value = id;
@@ -829,9 +887,11 @@ export function openTrackerAiFill(
       o.value = "";
       account.append(o);
     }
-    account.value = usedIds[0] ?? "";
+    account.value = used.length > 1 ? "" : (used[0] ?? "");
+    account.disabled = mine.length === 0;
     account.addEventListener("change", () => {
-      for (const r of d.repos) if (r.profileId !== null) r.profileId = account.value;
+      for (const r of mine) r.profileId = account.value;
+      renderReview();
     });
     accountField.append(accountLabel, account);
     fields.append(nameField, linkField, accountField);
@@ -878,6 +938,7 @@ export function openTrackerAiFill(
     const need = cellsToCheck();
     const foot: Node[] = [
       button(T.back, "back", () => {
+        if (state.pending || state.asking) return;
         state.step = 1;
         renderProjects();
       }),
@@ -890,7 +951,11 @@ export function openTrackerAiFill(
         need > 0 ? T.cellsToCheck(need) : T.allMapped,
       ),
     );
-    foot.push(button(T.discard, "discard", close));
+    foot.push(
+      button(T.discard, "discard", () => {
+        if (!state.pending && !state.asking) close();
+      }),
+    );
     const apply = button(
       state.pending ? T.applying : T.applyN(state.drafts.length),
       "apply",
@@ -900,6 +965,14 @@ export function openTrackerAiFill(
     apply.disabled = state.pending || state.asking;
     foot.push(apply);
     paint(nodes, foot);
+    if (state.pending || state.asking) {
+      // Nothing is editable while a save or a revise is in flight.
+      for (const node of dialog.querySelectorAll<HTMLInputElement>(
+        "input, select, button, textarea",
+      )) {
+        node.disabled = true;
+      }
+    }
   }
 
   async function ask(raw: string): Promise<void> {
@@ -936,10 +1009,10 @@ export function openTrackerAiFill(
         const group = current()?.group;
         state.drafts = structuredClone(res.value.drafts);
         state.drafted = res.value.drafted;
+        state.branches = res.value.facts;
         const at = state.drafts.findIndex((d) => d.group === group);
         state.dcur = at >= 0 ? at : 0;
         state.askMessage = changed.length > 0 ? T.changed(changed.join(", ")) : T.nothingChanged;
-        void loadBranches();
       }
     } catch (error) {
       state.askMessage = T.askFailed(error instanceof Error ? error.message : String(error));
@@ -963,9 +1036,16 @@ export function openTrackerAiFill(
       const profileId = profile?.to ?? r.profileId;
       if (profileId === null) return [];
       const mapping: { environment: string; branch: string }[] = [];
+      const overrides: { environment: string; branch: string }[] = [];
       for (const env of d.environments) {
-        const pick = accepted.find((s) => s.kind === "branch" && s.target === `${key}:${env}`);
-        const branch = pick?.to ?? r.cells[env]?.branch ?? null;
+        const pick = accepted.find((x) => x.kind === "branch" && x.target === `${key}:${env}`);
+        const cell = r.cells[env];
+        if (cell !== undefined && isLocked(r, cell)) {
+          // Already in the tracker: only an accepted suggestion changes it.
+          if (pick !== undefined) overrides.push({ environment: rename(env), branch: pick.to });
+          continue;
+        }
+        const branch = pick?.to ?? cell?.branch ?? null;
         if (branch !== null) mapping.push({ environment: rename(env), branch });
       }
       return [
@@ -976,6 +1056,8 @@ export function openTrackerAiFill(
           profileId,
           existing: r.existing,
           mapping,
+          overrides,
+          profileOverride: r.existing && profile !== undefined,
         },
       ];
     });
@@ -1004,9 +1086,9 @@ export function openTrackerAiFill(
     } catch (error) {
       failure = error instanceof Error ? error.message : String(error);
     }
-    if (closed) return;
     state.pending = false;
     if (results === undefined) {
+      if (closed) return;
       for (const d of sent) state.draftErrors.set(d.group, T.applyFailed(failure ?? ""));
       renderReview();
       return;
@@ -1027,6 +1109,10 @@ export function openTrackerAiFill(
       close();
       return;
     }
+    if (closed) {
+      toast(T.partialToast(savedIds.length, left.length));
+      return;
+    }
     state.drafts = left;
     state.dcur = 0;
     state.tabs = true;
@@ -1035,19 +1121,32 @@ export function openTrackerAiFill(
   }
 
   // ---- start ----
-  api.onTrackerAiFillEvent((event) => {
-    if (closed || state.step !== 2) return;
-    if (state.flowId === undefined) {
-      state.flowId = event.flowId;
-      if (state.cancelWanted) {
-        state.cancelWanted = false;
-        void api.trackerAiFillCancel(event.flowId);
-        return;
+  const off = api.onTrackerAiFillEvent((event) => {
+    if (closed) return;
+    const id = event.flowId;
+    if (state.stopped.has(id)) return;
+    if (id === state.flowId) {
+      if (state.step === 2) {
+        state.log.push(event);
+        renderReading();
       }
-    } else if (state.flowId !== event.flowId) return;
-    state.log.push(event);
-    renderReading();
+      return;
+    }
+    // A flow nobody has claimed: the oldest stopped run that never learned its id owns it.
+    const owner = state.stoppedRuns.shift();
+    if (owner !== undefined) {
+      owner.id = id;
+      dropFlow(id);
+      return;
+    }
+    if (state.step === 2 && state.flowId === undefined) {
+      state.flowId = id;
+      if (state.runRecord !== undefined) state.runRecord.id = id;
+      state.log.push(event);
+      renderReading();
+    }
   });
+  stopListening = typeof off === "function" ? off : undefined;
   modal.show();
   renderProjects();
   void api

@@ -2153,7 +2153,8 @@ export type RendererApi = {
   /** P4: an action event that needs the user; main shows it natively, the window needs nothing. */
   onTrackerAlert(cb: (alert: TrackerAlert) => void): void;
   /** Fill with AI: a log line of the Reading step; its flowId lets the window cancel it. */
-  onTrackerAiFillEvent(cb: (event: AiFillEvent) => void): void;
+  /** Returns the unsubscribe (the preload does for every push channel). */
+  onTrackerAiFillEvent(cb: (event: AiFillEvent) => void): () => void;
   /** P4: a Tracker notification was clicked: open Approvals on that action (take it first). */
   onTrackerOpenApproval(cb: (actionId: string) => void): void;
   /** Keep awake (Task 18): whether Jarvis holds the screen and machine

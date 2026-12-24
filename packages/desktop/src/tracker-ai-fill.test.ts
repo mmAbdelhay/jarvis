@@ -124,6 +124,17 @@ describe("tracker ai fill", () => {
     expect(call[0].tools).toEqual([]);
   });
 
+  it("returns each readable repo's real branches (draft and revise)", async () => {
+    const { fill } = setup({ ask: async () => reply({ prod: "main" }) });
+    const first = await fill.draft({ projects: ["api"], grouping: { mode: "together" }, note: "" });
+    const key = Object.keys(first.facts)[0] ?? "";
+    expect(key).toMatch(/\/api$/);
+    expect(first.facts[key]?.branches).toContain("main");
+    expect(typeof first.facts[key]?.truncated).toBe("boolean");
+    const revised = await fill.revise({ flowId: first.flowId, drafts: first.drafts, request: "x" });
+    expect(revised.facts).toEqual(first.facts);
+  });
+
   it("brain timeout → heuristic, drafted heuristic, log says so", async () => {
     const { fill, events } = setup(
       { ask: () => new Promise<BrainReply>(() => undefined) },

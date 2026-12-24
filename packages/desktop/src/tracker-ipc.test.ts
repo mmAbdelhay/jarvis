@@ -253,6 +253,8 @@ const WORKSPACE_CASES: Array<[ServiceMethod, unknown[], unknown[]]> = [
               profileId: "profile-work",
               existing: false,
               mapping: [{ environment: "dev", branch: "develop" }],
+              overrides: [{ environment: "prod", branch: "main" }],
+              profileOverride: true,
             },
           ],
           renames: [{ from: "master", to: "prod" }],
@@ -274,6 +276,8 @@ const WORKSPACE_CASES: Array<[ServiceMethod, unknown[], unknown[]]> = [
               profileId: "profile-work",
               existing: false,
               mapping: [{ environment: "dev", branch: "develop" }],
+              overrides: [{ environment: "prod", branch: "main" }],
+              profileOverride: true,
             },
           ],
           renames: [{ from: "master", to: "prod" }],
@@ -1571,7 +1575,12 @@ describe("RendererApi tracker methods", () => {
 // Fill with AI: the draft, revise, cancel, projects and gh-status channels. The flow itself is
 // tracker-ai-fill.ts's; these handlers only validate what the renderer sends and answer a result.
 describe("AI fill channels", () => {
-  const RESULT: AiFillDraftResult = { flowId: "f1", drafts: [], drafted: "heuristic" };
+  const RESULT: AiFillDraftResult = {
+    flowId: "f1",
+    drafts: [],
+    drafted: "heuristic",
+    facts: {},
+  };
   const calls: Record<string, unknown[]> = {};
   const aiFill: TrackerAiFill = {
     listProjects: async () => [],
