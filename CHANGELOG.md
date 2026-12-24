@@ -10,9 +10,9 @@ version and the downloads. This file is the index.
 
 ## [0.5.0] — 2026-12-24
 
-- **PR fix rooms:** from a PR thread, open a fix room with the reviewers you choose. Their agents
-  file the review's tasks, your agent fixes them, and the push goes to GitHub only after the PR's
-  author approves it.
+- **PR fix rooms:** on a PR thread you track, **Open fix room** (laptop) gathers the people you
+  pick to fix one PR's review comments together. The reviewer files each finding as a task, an
+  agent on the author's side fixes it, the reviewer confirms it, and a person approves every push.
 - **Phone notifications with the app closed:** set up your own Firebase project in Settings →
   Phone push, the same way as the Cloudflare relay. Messages, calls, missed calls and room
   milestones then reach the phone even when Jarvis is swiped away or the phone has just
