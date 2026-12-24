@@ -522,7 +522,12 @@ describe("tracker ai fill", () => {
 
 describe("final review: codes, errors and Ask keeping the user's choices", () => {
   const draftOf = async (fill: ReturnType<typeof setup>["fill"]) =>
-    fill.draft({ flowId: fid(), projects: ["api", "web"], grouping: { mode: "together" }, note: "" });
+    fill.draft({
+      flowId: fid(),
+      projects: ["api", "web"],
+      grouping: { mode: "together" },
+      note: "",
+    });
 
   it("I7: every log line carries a code and params, with the English text unchanged", async () => {
     const { fill, events } = setup({ ask: async () => reply({ dev: "develop", prod: "main" }) });
@@ -540,13 +545,27 @@ describe("final review: codes, errors and Ask keeping the user's choices", () =>
   });
   it("I7: unreadable repos, duplicates and the heuristic fallback are coded", async () => {
     const { fill, events } = setup({ ask: async () => ({ text: "prose", toolCalls: [] }) });
-    await fill.draft({ flowId: fid(), projects: ["api"], grouping: { mode: "together" }, note: "" });
+    await fill.draft({
+      flowId: fid(),
+      projects: ["api"],
+      grouping: { mode: "together" },
+      note: "",
+    });
     expect(events.map((e) => e.code)).toContain("no-ai");
     const dup = setup(
       { ask: async () => reply({}) },
-      { tracker: fakeTracker(async () => { throw new Error("secret detail"); }) },
+      {
+        tracker: fakeTracker(async () => {
+          throw new Error("secret detail");
+        }),
+      },
     );
-    await dup.fill.draft({ flowId: fid(), projects: ["api"], grouping: { mode: "together" }, note: "" });
+    await dup.fill.draft({
+      flowId: fid(),
+      projects: ["api"],
+      grouping: { mode: "together" },
+      note: "",
+    });
     expect(dup.events.find((e) => e.code === "repo-unreadable")?.params).toMatchObject({
       project: "api",
       key: "github.com/acme/api",
@@ -555,25 +574,46 @@ describe("final review: codes, errors and Ask keeping the user's choices", () =>
   it("I7: refused requests throw codes the window can translate", async () => {
     const { fill } = setup({ ask: async () => reply({}) });
     const base = { grouping: { mode: "together" as const }, note: "" };
-    await expect(fill.draft({ flowId: fid(), projects: ["ghost"], ...base })).rejects.toThrow("fill:unknown-project:ghost");
-    await expect(fill.draft({ flowId: fid(), projects: ["solo"], ...base })).rejects.toThrow("fill:no-origin:solo");
-    await expect(fill.draft({ flowId: fid(), projects: [], ...base })).rejects.toThrow("fill:no-projects");
-    await expect(fill.revise({ flowId: "nope", drafts: [], request: "x" })).rejects.toThrow("fill:expired");
+    await expect(fill.draft({ flowId: fid(), projects: ["ghost"], ...base })).rejects.toThrow(
+      "fill:unknown-project:ghost",
+    );
+    await expect(fill.draft({ flowId: fid(), projects: ["solo"], ...base })).rejects.toThrow(
+      "fill:no-origin:solo",
+    );
+    await expect(fill.draft({ flowId: fid(), projects: [], ...base })).rejects.toThrow(
+      "fill:no-projects",
+    );
+    await expect(fill.revise({ flowId: "nope", drafts: [], request: "x" })).rejects.toThrow(
+      "fill:expired",
+    );
   });
 
   const tick = (drafts: Awaited<ReturnType<typeof draftOf>>["drafts"]) => {
     const window = structuredClone(drafts);
     const d = window[0]!;
     d.suggestions = [
-      { kind: "branch", target: "acme/api:uat", from: "staging", to: "develop", reason: "r", accepted: true },
+      {
+        kind: "branch",
+        target: "acme/api:uat",
+        from: "staging",
+        to: "develop",
+        reason: "r",
+        accepted: true,
+      },
     ];
     d.repos[0]!.profileId = "nologin";
     return window;
   };
   it("I2: a successful Ask keeps a ticked suggestion the model left out, and the chosen account", async () => {
-    const { fill } = setup({ ask: async () => reply({ dev: "develop", uat: "staging", prod: "main" }) });
+    const { fill } = setup({
+      ask: async () => reply({ dev: "develop", uat: "staging", prod: "main" }),
+    });
     const first = await draftOf(fill);
-    const revised = await fill.revise({ flowId: first.flowId, drafts: tick(first.drafts), request: "x" });
+    const revised = await fill.revise({
+      flowId: first.flowId,
+      drafts: tick(first.drafts),
+      request: "x",
+    });
     expect(revised.drafted).toBe("ai");
     expect(revised.drafts[0]?.suggestions).toEqual([
       expect.objectContaining({ target: "acme/api:uat", to: "develop", accepted: true }),
@@ -583,17 +623,25 @@ describe("final review: codes, errors and Ask keeping the user's choices", () =>
   it("I2: a failed Ask changes nothing: ticks and accounts stay", async () => {
     let calls = 0;
     const { fill } = setup({
-      ask: async () => (++calls === 1 ? reply({ dev: "develop", uat: "staging", prod: "main" }) : { text: "prose", toolCalls: [] }),
+      ask: async () =>
+        ++calls === 1
+          ? reply({ dev: "develop", uat: "staging", prod: "main" })
+          : { text: "prose", toolCalls: [] },
     });
     const first = await draftOf(fill);
-    const revised = await fill.revise({ flowId: first.flowId, drafts: tick(first.drafts), request: "x" });
+    const revised = await fill.revise({
+      flowId: first.flowId,
+      drafts: tick(first.drafts),
+      request: "x",
+    });
     expect(revised.drafts[0]?.suggestions.map((s) => s.accepted)).toEqual([true]);
     expect(revised.drafts[0]?.repos[0]?.profileId).toBe("nologin");
   });
   it("M2: a profile suggestion for an account that does not exist never reaches the window", async () => {
     let calls = 0;
     const { fill } = setup({
-      ask: async () => (++calls === 1 ? reply({ dev: "develop", prod: "main" }) : { text: "prose", toolCalls: [] }),
+      ask: async () =>
+        ++calls === 1 ? reply({ dev: "develop", prod: "main" }) : { text: "prose", toolCalls: [] },
     });
     const first = await draftOf(fill);
     const window = structuredClone(first.drafts);

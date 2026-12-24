@@ -158,7 +158,9 @@ export function checkDraft(
     if (s.kind === "branch") {
       const at = s.target.lastIndexOf(":");
       const repoTarget = canonicalRepo(s.target.slice(0, Math.max(at, 0)));
-      const env = environments.find((e) => e.toLowerCase() === s.target.slice(at + 1).toLowerCase());
+      const env = environments.find(
+        (e) => e.toLowerCase() === s.target.slice(at + 1).toLowerCase(),
+      );
       const fact = factsByKey.get(s.target.slice(0, Math.max(at, 0)).toLowerCase());
       if (at < 0 || repoTarget === undefined || env === undefined || fact === undefined) continue;
       if (!realBranches(fact).includes(s.to)) continue;
@@ -209,11 +211,16 @@ export function reviseDraft(
     a.kind === b.kind && a.target.toLowerCase() === b.target.toLowerCase() && a.to === b.to;
   const merged: TrackerDraft = {
     ...answer,
-    suggestions: [...answer.suggestions, ...ticked.filter((t) => !answer.suggestions.some((s) => same(s, t)))],
+    suggestions: [
+      ...answer.suggestions,
+      ...ticked.filter((t) => !answer.suggestions.some((s) => same(s, t))),
+    ],
   };
   const checked = checkDraft(merged, facts, existing, knownProfileIds);
   const picked = new Map(
-    window.repos.filter((r) => !r.existing && r.profileId !== null).map((r) => [repoKey(r.owner, r.name), r.profileId]),
+    window.repos
+      .filter((r) => !r.existing && r.profileId !== null)
+      .map((r) => [repoKey(r.owner, r.name), r.profileId]),
   );
   return {
     ...checked,

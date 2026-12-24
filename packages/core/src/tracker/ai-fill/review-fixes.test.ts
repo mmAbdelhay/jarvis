@@ -92,7 +92,9 @@ describe("I4 one case rule for suggestion targets", () => {
   });
   it("rewrites a profile target", () => {
     const out = checkDraft(
-      draft({ suggestions: [sugg({ kind: "profile", target: "ACME/shop", from: "p1", to: "p2" })] }),
+      draft({
+        suggestions: [sugg({ kind: "profile", target: "ACME/shop", from: "p1", to: "p2" })],
+      }),
       [facts],
       undefined,
     );
@@ -102,7 +104,11 @@ describe("I4 one case rule for suggestion targets", () => {
 
 describe("M-a, M1, M2, M3, M10", () => {
   it("M-a: a null-branch cell is confidence none whatever the model said", () => {
-    const out = checkDraft(draft({ repos: [repo({ dev: cell(null), uat: cell(null) })] }), [facts], undefined);
+    const out = checkDraft(
+      draft({ repos: [repo({ dev: cell(null), uat: cell(null) })] }),
+      [facts],
+      undefined,
+    );
     expect(out.repos[0]?.cells.dev?.confidence).toBe("none");
   });
   it("M1: a rename is kept only for an environment the tracker already has", () => {
@@ -135,7 +141,10 @@ describe("M-a, M1, M2, M3, M10", () => {
       draft({
         environments: many,
         repos: [repo({ e0: cell("develop", { reason: "r".repeat(900) }) })],
-        suggestions: [sugg({ reason: "s".repeat(900) }), sugg({ to: "release/2.4", from: "f".repeat(600) })],
+        suggestions: [
+          sugg({ reason: "s".repeat(900) }),
+          sugg({ to: "release/2.4", from: "f".repeat(600) }),
+        ],
       }),
       [facts],
       tracker({ environments: ["_hotfix"], repos: [] }),
@@ -169,18 +178,18 @@ describe("M-a, M1, M2, M3, M10", () => {
   it("M10: an existing repo keeps its stored account; the fact only says whether it was readable", () => {
     const out = checkDraft(draft({ workspaceId: "w1" }), [facts], tracker());
     expect(out.repos[0]?.profileId).toBe("stored");
-    const noAccess = checkDraft(draft({ workspaceId: "w1" }), [{ ...facts, profileId: null }], tracker());
+    const noAccess = checkDraft(
+      draft({ workspaceId: "w1" }),
+      [{ ...facts, profileId: null }],
+      tracker(),
+    );
     expect(noAccess.repos[0]?.profileId).toBeNull();
   });
 });
 
 describe("I7 reason codes", () => {
   it("checkDraft codes its own reasons", () => {
-    const out = checkDraft(
-      draft({ repos: [repo({ dev: cell("evil") })] }),
-      [facts],
-      undefined,
-    );
+    const out = checkDraft(draft({ repos: [repo({ dev: cell("evil") })] }), [facts], undefined);
     expect(out.repos[0]?.cells.dev?.reasonCode).toEqual({ code: "not-found" });
     expect(out.repos[0]?.cells.uat?.reasonCode).toEqual({ code: "not-set" });
   });
@@ -230,7 +239,10 @@ describe("I2 reviseDraft keeps the user's choices", () => {
   const known = new Set(["p1", "p2", "stored"]);
   const window = (): TrackerDraft =>
     draft({
-      suggestions: [sugg({ accepted: true }), sugg({ target: "Acme/Shop:dev", to: "main", accepted: false })],
+      suggestions: [
+        sugg({ accepted: true }),
+        sugg({ target: "Acme/Shop:dev", to: "main", accepted: false }),
+      ],
       repos: [repo({ dev: cell("develop"), uat: cell(null) }, { profileId: "p2" })],
     });
   it("keeps ticks the model echoed and a ticked one it left out; model-new stay unticked", () => {
@@ -254,14 +266,26 @@ describe("I2 reviseDraft keeps the user's choices", () => {
   });
   it("keeps the account the user picked on a new repo", () => {
     const w = window();
-    const out = reviseDraft(w, { ...w, repos: [repo({ dev: cell("develop") }, { profileId: "p1" })] }, [facts], undefined, known);
+    const out = reviseDraft(
+      w,
+      { ...w, repos: [repo({ dev: cell("develop") }, { profileId: "p1" })] },
+      [facts],
+      undefined,
+      known,
+    );
     expect(out.repos[0]?.profileId).toBe("p2");
   });
   it("does not give an account to a repo without access, an existing repo or an unknown profile", () => {
     const w = window();
     const noAccess = reviseDraft(w, w, [{ ...facts, profileId: null }], undefined, known);
     expect(noAccess.repos[0]?.profileId).toBeNull();
-    const existing = reviseDraft({ ...w, workspaceId: "w1" }, { ...w, workspaceId: "w1" }, [facts], tracker(), known);
+    const existing = reviseDraft(
+      { ...w, workspaceId: "w1" },
+      { ...w, workspaceId: "w1" },
+      [facts],
+      tracker(),
+      known,
+    );
     expect(existing.repos[0]?.profileId).toBe("stored");
     const ghost = window();
     ghost.repos[0]!.profileId = "ghost";
@@ -276,7 +300,11 @@ describe("I2 reviseDraft keeps the user's choices", () => {
 });
 
 describe("I5 heuristic", () => {
-  const f = (branches: string[], defaultBranch: string | null) => ({ ...facts, branches, defaultBranch });
+  const f = (branches: string[], defaultBranch: string | null) => ({
+    ...facts,
+    branches,
+    defaultBranch,
+  });
   it("an existing tracker gets only its own environments", () => {
     const d = draftHeuristic(
       { group: "g", projects: ["shop"], workspaceId: "w1" },
@@ -307,14 +335,18 @@ describe("I5 heuristic", () => {
       code: "no-like-branch",
       params: { env: "UAT" },
     });
-    expect(heuristicCell("prod", f(["main"], "main")).reasonCode).toEqual({ code: "default-branch" });
+    expect(heuristicCell("prod", f(["main"], "main")).reasonCode).toEqual({
+      code: "default-branch",
+    });
   });
 });
 
 describe("I6 names", () => {
   it("a long project name is cut to 50 characters for the draft name", () => {
     expect(draftName(["x".repeat(80)])).toHaveLength(50);
-    expect(draftName(["a".repeat(40) + "-one", "a".repeat(40) + "-two"]).length).toBeLessThanOrEqual(50);
+    expect(
+      draftName([`${"a".repeat(40)}-one`, `${"a".repeat(40)}-two`]).length,
+    ).toBeLessThanOrEqual(50);
   });
 });
 

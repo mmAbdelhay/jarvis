@@ -162,7 +162,13 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
   ): void => {
     for (const listener of listeners) {
       try {
-        listener({ flowId: flow.id, icon, text, code, ...(params === undefined ? {} : { params }) });
+        listener({
+          flowId: flow.id,
+          icon,
+          text,
+          code,
+          ...(params === undefined ? {} : { params }),
+        });
       } catch {
         // A broken listener must not break the flow.
       }
