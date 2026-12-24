@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { RepoFacts, TrackerDraft } from "./draft.js";
+import { repoKey, type RepoFacts, type TrackerDraft } from "./draft.js";
 
 export const TRACKER_FILL_SYSTEM_PROMPT = [
   "You turn repository facts into a tracker draft: for each tracker, which branch of each repository belongs to which environment.",
@@ -45,14 +45,15 @@ const cellSchema = z.object({
   confidence: z.enum(["sure", "guess", "none"]),
   reason: z.string(),
 });
+// Fields the model has no say over are optional: the fallback supplies them.
 const repoSchema = z.object({
-  projectName: z.string(),
+  projectName: z.string().optional(),
   owner: z.string(),
   name: z.string(),
-  profileId: z.string().nullable(),
-  existing: z.boolean(),
+  profileId: z.string().nullable().optional(),
+  existing: z.boolean().optional(),
   cells: z.record(z.string(), cellSchema),
-  truncated: z.boolean(),
+  truncated: z.boolean().optional(),
 });
 const suggestionSchema = z.object({
   kind: z.enum(["branch", "environment-name", "profile"]),
@@ -64,15 +65,30 @@ const suggestionSchema = z.object({
 });
 const draftSchema = z.object({
   group: z.string(),
-  name: z.string(),
-  linkProject: z.string(),
-  workspaceId: z.string().nullable(),
+  name: z.string().optional(),
+  linkProject: z.string().optional(),
+  workspaceId: z.string().nullable().optional(),
   environments: z.array(z.string()),
-  existingEnvironments: z.array(z.string()),
+  existingEnvironments: z.array(z.string()).optional(),
   repos: z.array(repoSchema),
   suggestions: z.array(suggestionSchema),
-  drafted: z.enum(["ai", "heuristic"]),
+  drafted: z.enum(["ai", "heuristic"]).optional(),
 });
+
+/** Only the cells, environments and suggestions come from the model; identity stays the fallback's. */
+function merge(fb: TrackerDraft, ai: z.infer<typeof draftSchema>): TrackerDraft {
+  const aiRepos = new Map(ai.repos.map((r) => [repoKey(r.owner, r.name), r]));
+  return {
+    ...fb,
+    environments: ai.environments,
+    repos: fb.repos.map((repo) => {
+      const hit = aiRepos.get(repoKey(repo.owner, repo.name));
+      return hit ? { ...repo, cells: hit.cells } : repo;
+    }),
+    suggestions: ai.suggestions,
+    drafted: "ai",
+  };
+}
 
 export function parseRefineReply(
   text: string,
@@ -97,7 +113,7 @@ export function parseRefineReply(
     const parsed = draftSchema.safeParse(candidate);
     if (!parsed.success) return fb;
     anyValid = true;
-    return { ...parsed.data, drafted: "ai" as const };
+    return merge(fb, parsed.data);
   });
   return anyValid ? { drafts, used: "ai" } : none;
 }

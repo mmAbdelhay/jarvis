@@ -116,4 +116,42 @@ describe("parseRefineReply", () => {
     (bad.repos[0]!.cells.prod as { confidence: string }).confidence = "certain";
     expect(parseRefineReply(reply([bad]), fb).used).toBe("heuristic");
   });
+
+  it("AI cannot change the draft's identity", () => {
+    const fbA = draft("A", { workspaceId: "w1" });
+    const ai = {
+      ...draft("A"),
+      name: "hijacked",
+      linkProject: "other",
+      workspaceId: "w-evil",
+      repos: [{ ...draft("A").repos[0]!, projectName: "other", profileId: "evil", existing: true }],
+    };
+    const out = parseRefineReply(reply([ai]), [fbA]);
+    expect(out.used).toBe("ai");
+    const d = out.drafts[0]!;
+    expect([d.group, d.name, d.linkProject, d.workspaceId]).toEqual(["A", "t-A", "shop", "w1"]);
+    expect(d.repos[0]!.projectName).toBe("shop");
+    expect(d.repos[0]!.profileId).toBe("p1");
+    expect(d.repos[0]!.existing).toBe(false);
+  });
+  it("AI draft missing a repo keeps the fallback repo", () => {
+    const second = { ...draft("A").repos[0]!, name: "api" };
+    const fbA = draft("A", { repos: [draft("A").repos[0]!, second] });
+    const ai = draft("A");
+    ai.repos = [
+      { ...ai.repos[0]!, owner: "ACME", name: "SHOP" },
+      { ...second, name: "ghost" },
+    ];
+    const out = parseRefineReply(reply([ai]), [fbA]);
+    expect(out.drafts[0]!.repos.map((r) => r.name)).toEqual(["shop", "api"]);
+    expect(out.drafts[0]!.repos[1]).toBe(fbA.repos[1]);
+  });
+  it("a reply without server-owned fields is still used", () => {
+    const { drafted: _d, existingEnvironments: _e, ...rest } = draft("A");
+    const repos = rest.repos.map(({ existing: _x, truncated: _t, profileId: _p, ...r }) => r);
+    const out = parseRefineReply(reply([{ ...rest, repos }]), [draft("A")]);
+    expect(out.used).toBe("ai");
+    expect(out.drafts[0]!.drafted).toBe("ai");
+    expect(out.drafts[0]!.repos[0]!.profileId).toBe("p1");
+  });
 });
