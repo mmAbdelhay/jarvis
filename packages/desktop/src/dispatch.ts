@@ -3393,6 +3393,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "tracker:linkWorkspaceProject": ([id, projectKey]) =>
       tracker.linkWorkspaceProject(id, projectKey),
     "tracker:setUpProjectTracker": ([input]) => tracker.setUpProjectTracker(input),
+    "tracker:applyTrackerDrafts": ([drafts]) => tracker.applyTrackerDrafts(drafts),
     "tracker:resolveWorkspace": ([scope]) => tracker.resolveWorkspace(scope),
     "tracker:listEnvironments": ([workspaceId]) => tracker.listEnvironments(workspaceId),
     "tracker:updateEnvironments": ([list, workspaceId]) =>

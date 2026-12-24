@@ -450,6 +450,7 @@ export const INVOKE_CHANNELS = {
   trackerDeleteWorkspace: "tracker:deleteWorkspace",
   trackerLinkWorkspaceProject: "tracker:linkWorkspaceProject",
   trackerSetUpProjectTracker: "tracker:setUpProjectTracker",
+  trackerApplyTrackerDrafts: "tracker:applyTrackerDrafts",
   trackerResolveWorkspace: "tracker:resolveWorkspace",
   trackerListEnvironments: "tracker:listEnvironments",
   trackerUpdateEnvironments: "tracker:updateEnvironments",

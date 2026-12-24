@@ -1969,6 +1969,9 @@ export type RendererApi = {
   trackerSetUpProjectTracker(
     input: Tracker.ProjectTrackerSetUpInput,
   ): Promise<Tracker.TrackerResult<Tracker.ProjectTrackerSetUp>>;
+  trackerApplyTrackerDrafts(
+    drafts: Tracker.ApplyDraftInput[],
+  ): Promise<Tracker.TrackerResult<Tracker.ApplyDraftResult[]>>;
   trackerResolveWorkspace(
     scope?: Tracker.WorkspaceReadScope,
   ): Promise<Tracker.TrackerResult<Tracker.Workspace>>;

@@ -41,6 +41,8 @@ import type {
   CleanupItem,
   ConflictMessages,
   DeletedBranch,
+  ApplyDraftInput,
+  ApplyDraftResult,
   Environment,
   EnvironmentComparison,
   EnvironmentComparisonFilter,
@@ -773,6 +775,15 @@ const profileLabelTaken = (label: string): string =>
 const repositoryTaken = "A repository with this owner/name or label already exists.";
 
 const projectTrackerTaken = "That project already has a tracker.";
+
+/** What a draft's failure says: our own checks' messages, never a raw error that could carry more. */
+const draftErrorMessage = (error: unknown): string =>
+  error instanceof ConflictError ||
+  error instanceof SettingsValidationError ||
+  error instanceof NotFoundError ||
+  error instanceof ProjectTrackerExistsError
+    ? error.message
+    : "Couldn't apply this tracker";
 
 const workspaceNameTaken = (name: string): string => `A workspace named "${name}" already exists.`;
 
@@ -2132,6 +2143,157 @@ export class TrackerService {
         ),
       );
     });
+  }
+
+  /**
+   * Applies reviewed AI fill drafts, each in its own transaction: a draft that fails stores
+   * nothing and leaves the others alone. A new tracker gets exactly the draft's environments; an
+   * existing one only gains (renames, new environments, new repos, empty mapping cells) and
+   * nothing is removed or overwritten. After a draft commits, each repo it added gets its
+   * account check (which enables it on a pass); the first sync is the caller's to queue, as the
+   * background scheduler lives with the desktop's tracker handle.
+   */
+  async applyTrackerDrafts(drafts: ApplyDraftInput[]): Promise<ApplyDraftResult[]> {
+    const results: ApplyDraftResult[] = [];
+    for (const draft of drafts) {
+      let applied: { workspaceId: string; repositoryIds: string[] };
+      try {
+        applied = await this.#run(() =>
+          inTransaction(this.#database, () => this.#applyDraft(draft)),
+        );
+      } catch (error) {
+        if (error instanceof ServiceClosedError) {
+          throw error;
+        }
+        results.push({ ok: false, error: draftErrorMessage(error) });
+        continue;
+      }
+      for (const id of applied.repositoryIds) {
+        try {
+          await this.checkRepositoryAccess(id);
+        } catch {
+          // The repo stays stored and disabled; its check can be run again from the settings.
+        }
+      }
+      results.push({ ok: true, ...applied });
+    }
+    return results;
+  }
+
+  #applyDraft(draft: ApplyDraftInput): { workspaceId: string; repositoryIds: string[] } {
+    const name = parseInput(workspaceNameSchema, draft.name, "name");
+    const linkKey = parseInput(projectKeySchema.nullable(), draft.linkProjectKey, "projectKey");
+    let workspaceId: string;
+    if (draft.workspaceId === null) {
+      this.#assertWorkspaceNameFree(name);
+      workspaceId = withConflicts({ exists: workspaceNameTaken(name) }, () =>
+        workspaces.insertWorkspace(this.#database, name),
+      ).id;
+      environments.replaceEnvironments(
+        this.#database,
+        draft.environments.map((environment) => ({ name: environment })),
+        workspaceId,
+      );
+    } else {
+      workspaceId = this.#requireWorkspace(draft.workspaceId).id;
+      this.#applyDraftEnvironments(workspaceId, draft);
+    }
+    if (linkKey !== null) {
+      const holder = workspaceProjects.findWorkspaceByProject(this.#database, linkKey);
+      if (holder !== undefined && holder.id !== workspaceId) {
+        throw new ProjectTrackerExistsError(linkKey, holder.id, holder.name);
+      }
+      withConflicts({ exists: projectTrackerTaken }, () =>
+        workspaceProjects.setWorkspaceProject(this.#database, workspaceId, linkKey),
+      );
+    }
+
+    const repositoryIds: string[] = [];
+    for (const entry of draft.repos) {
+      const mapping = parseInput(repositoryEnvironmentListSchema, entry.mapping, "mapping");
+      this.#assertEnvironmentsExist(mapping, workspaceId);
+      if (entry.existing) {
+        const current = repositories.findRepositoryByOwnerAndName(
+          this.#database,
+          entry.owner,
+          entry.name,
+        );
+        if (current === undefined || current.workspaceId !== workspaceId) {
+          throw new ConflictError(`Repository ${entry.owner}/${entry.name} isn't in this tracker.`);
+        }
+        // Add and fill gaps only: a cell that already names a branch is never overwritten.
+        const filled = new Set(
+          current.environments
+            .filter(({ branch }) => branch !== "")
+            .map(({ environment }) => environment),
+        );
+        const gaps = mapping.filter(({ environment }) => !filled.has(environment));
+        if (gaps.length > 0) {
+          const kept = current.environments.filter(
+            ({ environment }) => !gaps.some((gap) => gap.environment === environment),
+          );
+          repositories.replaceRepositoryEnvironments(this.#database, current.id, [
+            ...kept,
+            ...gaps,
+          ]);
+        }
+        continue;
+      }
+      const repository = parseInput(repositoryInputSchema, {
+        owner: entry.owner,
+        name: entry.name,
+        label: entry.label,
+        accountProfileId: entry.profileId,
+        workspaceId,
+        environments: mapping,
+      });
+      this.#requireProfile(repository.accountProfileId);
+      this.#assertRepositoryFree(repository.owner, repository.name, repository.label);
+      const inserted = withConflicts({ exists: repositoryTaken }, () =>
+        repositories.insertRepository(this.#database, repository),
+      );
+      repositoryIds.push(inserted.id);
+    }
+    return { workspaceId, repositoryIds };
+  }
+
+  /** An existing tracker keeps its environments in order; renames and new ones are all it gains. */
+  #applyDraftEnvironments(workspaceId: string, draft: ApplyDraftInput): void {
+    const current = environments.listEnvironments(this.#database, workspaceId);
+    for (const { from, to } of draft.renames) {
+      const newName = parseInput(environmentNameSchema, to, "renames");
+      if (!current.some(({ name }) => name === from)) {
+        throw new NotFoundError("environment", from);
+      }
+      const clash = current.find(({ name }) => name !== from && sameText(name, newName));
+      if (clash !== undefined) {
+        throw new ConflictError(`An environment named "${clash.name}" already exists.`);
+      }
+      withConflicts({ exists: `An environment named "${newName}" already exists.` }, () =>
+        environments.renameEnvironment(this.#database, from, newName, workspaceId),
+      );
+    }
+    const renamed = environments.listEnvironments(this.#database, workspaceId);
+    const renamedTo = new Map(draft.renames.map(({ from, to }) => [from, to.trim()]));
+    // The list may name a renamed environment by its old or its new name.
+    const wanted = draft.environments.map((name) => renamedTo.get(name) ?? name);
+    const kept = renamed.every(({ name }, i) => wanted[i] === name);
+    if (!kept) {
+      throw new ConflictError("Can't remove environments");
+    }
+    const added = wanted.slice(renamed.length);
+    if (added.length > 0) {
+      environments.replaceEnvironments(
+        this.#database,
+        [
+          ...renamed,
+          ...added.map((name) => ({
+            name: parseInput(environmentNameSchema, name, "environments"),
+          })),
+        ],
+        workspaceId,
+      );
+    }
   }
 
   /** What a workspace holds, for the delete dialog; merged-away features aren't counted. */

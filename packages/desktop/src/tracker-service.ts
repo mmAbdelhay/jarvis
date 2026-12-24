@@ -122,6 +122,7 @@ const TRACKER_WRITE_METHODS = [
   "deleteWorkspace",
   "linkWorkspaceProject",
   "setUpProjectTracker",
+  "applyTrackerDrafts",
   "updateEnvironments",
   "renameEnvironment",
   // P2: the organise writes (docs/06 "Organise"), each one transaction: a rejection stored nothing.
@@ -152,6 +153,7 @@ const TRACKER_WRITE_METHODS = [
  */
 const TRACKER_SETTLED_WRITE_METHODS: ReadonlySet<TrackerWriteMethod> = new Set([
   "checkRepositoryAccess",
+  "applyTrackerDrafts",
   "syncRepositoryMirror",
   "syncAllMirrors",
   "syncRepository",
@@ -407,6 +409,21 @@ export const openTrackerService = async (deps: OpenTrackerDeps): Promise<Tracker
     schedulerStarted = true;
     scheduler.start();
   };
+  // Applied AI fill drafts may have added repos: start the background sync if it isn't running
+  // and ask it for a cycle now, unawaited, so the first clone isn't waited for.
+  const queueFirstSyncs = (results: unknown): void => {
+    const added =
+      Array.isArray(results) &&
+      results.some(
+        (entry: { ok?: boolean; repositoryIds?: unknown[] }) =>
+          entry.ok === true && (entry.repositoryIds?.length ?? 0) > 0,
+      );
+    if (!added) return;
+    startScheduler();
+    void scheduler.requestRefresh().catch((error: unknown) => {
+      log(`tracker: first sync after applying drafts failed: ${errorMessage(error)}`);
+    });
+  };
   const stopped = (): StoppedSyncCycle => ({ outcome: "stopped", results: [] });
 
   const service: Record<string, unknown> = {};
@@ -419,7 +436,9 @@ export const openTrackerService = async (deps: OpenTrackerDeps): Promise<Tracker
     if (TRACKER_SETTLED_WRITE_METHODS.has(method)) {
       service[method] = async (...args: unknown[]) => {
         try {
-          return await call.apply(opened, args);
+          const result = await call.apply(opened, args);
+          if (method === "applyTrackerDrafts") queueFirstSyncs(result);
+          return result;
         } finally {
           changed();
         }

@@ -225,6 +225,51 @@ const WORKSPACE_CASES: Array<[ServiceMethod, unknown[], unknown[]]> = [
     [{ projectKey: "github.com/acme/api", projectName: " api " }],
     [{ projectKey: "github.com/acme/api", projectName: "api" }],
   ],
+  [
+    "applyTrackerDrafts",
+    [
+      [
+        {
+          workspaceId: null,
+          name: " Payments ",
+          linkProjectKey: null,
+          environments: ["dev", "prod"],
+          repos: [
+            {
+              owner: "acme",
+              name: "api",
+              label: "api",
+              profileId: "profile-work",
+              existing: false,
+              mapping: [{ environment: "dev", branch: "develop" }],
+            },
+          ],
+          renames: [{ from: "master", to: "prod" }],
+        },
+      ],
+    ],
+    [
+      [
+        {
+          workspaceId: null,
+          name: "Payments",
+          linkProjectKey: null,
+          environments: ["dev", "prod"],
+          repos: [
+            {
+              owner: "acme",
+              name: "api",
+              label: "api",
+              profileId: "profile-work",
+              existing: false,
+              mapping: [{ environment: "dev", branch: "develop" }],
+            },
+          ],
+          renames: [{ from: "master", to: "prod" }],
+        },
+      ],
+    ],
+  ],
 ];
 
 // The 010 channels behind the settings screen.
@@ -502,6 +547,23 @@ describe("tracker handlers", () => {
       "setUpProjectTracker",
       [{ projectKey: "github.com/a/b", projectName: "x", extra: 1 }],
       "extra",
+    ],
+    [
+      "applyTrackerDrafts",
+      [
+        [
+          {
+            workspaceId: null,
+            name: "x",
+            linkProjectKey: null,
+            environments: [],
+            repos: [],
+            renames: [],
+            extra: 1,
+          },
+        ],
+      ],
+      "drafts.0.extra",
     ],
     ["updateSettings", [{ syncIntervalMinutes: 0 }], "syncIntervalMinutes"],
     ["updateSettings", [{ colour: "red" }], "colour"],

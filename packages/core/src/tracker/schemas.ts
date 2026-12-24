@@ -665,6 +665,35 @@ export const projectKeySchema = z
     error: "Use a project key: host/owner/name, lowercase",
   });
 
+const draftEnvironmentNameSchema = z.string().trim().min(1).max(100);
+
+export const applyDraftsSchema = z.array(
+  z.strictObject({
+    workspaceId: entityIdSchema.nullable(),
+    name: z.string().trim().min(1, { error: "Enter a workspace name" }),
+    linkProjectKey: projectKeySchema.nullable(),
+    environments: z.array(draftEnvironmentNameSchema),
+    repos: z.array(
+      z.strictObject({
+        owner: z.string().trim().min(1),
+        name: z.string().trim().min(1),
+        label: z.string().trim().min(1),
+        profileId: entityIdSchema,
+        existing: z.boolean(),
+        mapping: z.array(
+          z.strictObject({
+            environment: draftEnvironmentNameSchema,
+            branch: z.string().trim().min(1),
+          }),
+        ),
+      }),
+    ),
+    renames: z.array(
+      z.strictObject({ from: draftEnvironmentNameSchema, to: draftEnvironmentNameSchema }),
+    ),
+  }),
+);
+
 export const projectTrackerSetUpSchema = z.strictObject({
   projectKey: projectKeySchema,
   projectName: z.string().trim().min(1, { error: "Enter a project name" }).max(200),

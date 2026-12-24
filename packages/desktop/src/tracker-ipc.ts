@@ -25,6 +25,7 @@ import {
   approvalOverridesUpdateSchema,
   ChangeSetUnavailableError,
   cleanupFilterSchema,
+  applyDraftsSchema,
   ConflictError,
   EnvironmentBranchUnreadableError,
   entityIdSchema,
@@ -426,6 +427,8 @@ export const createTrackerHandlers = (tracker: TrackerIpcDeps): TrackerHandlers 
           parse(projectKeySchema.nullable(), projectKey, "projectKey"),
         ),
       ),
+    applyTrackerDrafts: (drafts) =>
+      answer(() => service.applyTrackerDrafts(parse(applyDraftsSchema, drafts, "drafts"))),
     setUpProjectTracker: (input) =>
       answer(() => service.setUpProjectTracker(parse(projectTrackerSetUpSchema, input, ""))),
     resolveWorkspace: (scope) =>

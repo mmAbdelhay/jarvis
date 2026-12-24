@@ -215,6 +215,33 @@ export interface GitHubRepositoryFacts {
   truncated: boolean;
 }
 
+/** One reviewed AI fill draft: one tracker (workspace) to create, or to add to and fill gaps in. */
+export interface ApplyDraftInput {
+  /** The existing tracker to fill; null for a new one. */
+  workspaceId: string | null;
+  name: string;
+  linkProjectKey: string | null;
+  /** The final order. For an existing tracker it starts with its current list (after `renames`). */
+  environments: string[];
+  repos: {
+    owner: string;
+    name: string;
+    label: string;
+    profileId: string;
+    /** Already tracked in `workspaceId`: only its empty environment cells are filled. */
+    existing: boolean;
+    /** Only filled cells and accepted suggestions. */
+    mapping: { environment: string; branch: string }[];
+  }[];
+  /** Accepted environment-name suggestions. */
+  renames: { from: string; to: string }[];
+}
+
+/** A draft either applied whole or stored nothing; `error` is a short message for the user. */
+export type ApplyDraftResult =
+  | { ok: true; workspaceId: string; repositoryIds: string[] }
+  | { ok: false; error: string };
+
 /** How a mirror stores its refs; decided once when the mirror is created. */
 export type MirrorRefFormat = "files" | "reftable";
 
