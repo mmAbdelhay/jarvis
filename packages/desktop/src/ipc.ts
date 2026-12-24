@@ -235,6 +235,8 @@ import {
 export type ChatPrefs = {
   previews: boolean;
   sounds: boolean;
+  /** Accept images from contacts automatically. */
+  images: boolean;
   /** The message sound's volume, 0..100. */
   volume: number;
   timeFormat: "auto" | "12h" | "24h";
@@ -1602,6 +1604,7 @@ export type RendererApi = {
   chatSetPrefs(input: {
     previews?: boolean;
     sounds?: boolean;
+    images?: boolean;
     volume?: number;
     timeFormat?: ChatPrefs["timeFormat"];
   }): Promise<{ ok: boolean } & ChatPrefs>;

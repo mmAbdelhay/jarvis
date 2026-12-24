@@ -49,6 +49,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 type Opts = {
   clipsDir?: () => string;
   freeSpace?: (dir: string) => Promise<number>;
+  autoAcceptImages?: () => boolean;
   inactivityMs?: number;
   minDeadlineMs?: number;
 };
@@ -910,5 +911,61 @@ describe("collab-files: recorded clips (beta 2)", () => {
     await utimes(join(clips, "new"), now, now);
     expect(await a.files.pruneClips()).toBe(1);
     expect((await readdir(clips)).sort()).toEqual(["new", "stray.txt"]);
+  });
+});
+
+describe("collab-files: images from contacts arrive without Accept", () => {
+  const png = (): Buffer =>
+    Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.alloc(1016, 1),
+    ]);
+
+  it("accepts a small image from a contact when the toggle is on", async () => {
+    const { a, b, conv } = await pair({ autoAcceptImages: () => true });
+    const bytes = png();
+    await a.files.offer({ conv, path: await fileOf(bytes, "a.png") });
+    await until(() => b.files.list()[0]?.state === "done");
+    expect(sha(await readFile(b.files.list()[0]?.path as string))).toBe(sha(bytes));
+  });
+
+  it("leaves it offered when the toggle is off or absent", async () => {
+    for (const opts of [{ autoAcceptImages: () => false }, {}]) {
+      const { a, b, conv } = await pair(opts);
+      await a.files.offer({ conv, path: await fileOf(png(), "a.png") });
+      await settle();
+      expect(b.files.list()[0]?.state).toBe("offered");
+    }
+  });
+
+  it("leaves other files, SVG and big images offered", async () => {
+    for (const [name, bytes] of [
+      ["a.pdf", Buffer.from("%PDF-1.4 x")],
+      ["a.svg", Buffer.from("<svg/>")],
+      ["big.png", Buffer.alloc(9 * 1024 * 1024, 1)],
+    ] as const) {
+      const { a, b, conv } = await pair({ autoAcceptImages: () => true });
+      await a.files.offer({ conv, path: await fileOf(bytes, name) });
+      await until(() => b.files.list().length === 1);
+      await settle();
+      expect(b.files.list()[0]?.state).toBe("offered");
+    }
+  });
+
+  it("an accept that throws leaves the offer for a manual Accept", async () => {
+    const { a, b, conv } = await pair({
+      autoAcceptImages: () => true,
+      freeSpace: async () => 0,
+    });
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      await a.files.offer({ conv, path: await fileOf(png(), "a.png") });
+      await settle();
+      expect(b.files.list()[0]?.state).toBe("offered");
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
   });
 });

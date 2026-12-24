@@ -950,12 +950,14 @@ describe("Settings → Collaboration: Chat card (beta 5)", () => {
       async (input: {
         previews?: boolean;
         sounds?: boolean;
+        images?: boolean;
         volume?: number;
         timeFormat?: "auto" | "12h" | "24h";
       }) => ({
         ok: true,
         previews: input.previews ?? true,
         sounds: input.sounds ?? true,
+        images: input.images ?? true,
         volume: input.volume ?? 80,
         timeFormat: input.timeFormat ?? ("auto" as const),
       }),
@@ -967,6 +969,7 @@ describe("Settings → Collaboration: Chat card (beta 5)", () => {
       chatPrefs: vi.fn(async () => ({
         previews: true,
         sounds: true,
+        images: true,
         volume: 80,
         timeFormat: "auto" as const,
       })),
@@ -990,6 +993,18 @@ describe("Settings → Collaboration: Chat card (beta 5)", () => {
     await flush();
     expect(chatSetPrefs).toHaveBeenLastCalledWith({ sounds: false });
     expect(sounds.getAttribute("aria-checked")).toBe("false");
+    const images = root.querySelector<HTMLButtonElement>("#cs-images") as HTMLButtonElement;
+    expect(root.querySelector("#cs-images-t")?.textContent).toBe(
+      "Accept images from contacts automatically",
+    );
+    expect(root.textContent).toContain(
+      "PNG, JPEG, GIF or WebP up to 8 MiB. Other files still ask.",
+    );
+    expect(images.getAttribute("aria-checked")).toBe("true");
+    images.click();
+    await flush();
+    expect(chatSetPrefs).toHaveBeenLastCalledWith({ images: false });
+    expect(images.getAttribute("aria-checked")).toBe("false");
     root.querySelector<HTMLButtonElement>("#cs-test-notification")?.click();
     await flush();
     expect(api.collabTestNotification).toHaveBeenCalled();
@@ -1002,6 +1017,7 @@ describe("Settings → Collaboration: Chat card (beta 5)", () => {
       ok: true,
       previews: true,
       sounds: true,
+      images: true,
       volume: (input["volume"] as number | undefined) ?? 65,
       timeFormat: (input["timeFormat"] as "auto" | "12h" | "24h" | undefined) ?? ("12h" as const),
     }));
@@ -1012,6 +1028,7 @@ describe("Settings → Collaboration: Chat card (beta 5)", () => {
       chatPrefs: vi.fn(async () => ({
         previews: true,
         sounds: true,
+        images: true,
         volume: 65,
         timeFormat: "12h" as const,
       })),

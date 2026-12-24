@@ -3960,6 +3960,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     log: (line) => console.error(`[collab] ${line}`),
     // Recorded voice and video clips wait here (0700) until they are offered.
     clipsDir: () => join(homedir(), ".config/jarvis/chat-clips"),
+    // Settings → Collaboration → Chat: pictures from contacts arrive unasked (on by default).
+    autoAcceptImages: () => config.collab?.autoAcceptImages !== false,
   });
   peopleChat.setFiles(peopleFiles);
   const chatRef = peopleChat;
@@ -4430,11 +4432,13 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   const chatPrefs = {
     previews: (): boolean => config.collab?.messagePreviews !== false,
     sounds: (): boolean => config.collab?.notificationSounds !== false,
+    images: (): boolean => config.collab?.autoAcceptImages !== false,
     volume: (): number => config.collab?.soundVolume ?? DEFAULT_SOUND_VOLUME,
     timeFormat: (): "auto" | "12h" | "24h" => config.collab?.timeFormat ?? "auto",
     async set(input: {
       previews?: boolean;
       sounds?: boolean;
+      images?: boolean;
       volume?: number;
       timeFormat?: "auto" | "12h" | "24h";
     }): Promise<boolean> {
@@ -4444,6 +4448,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         for (const [k, on] of [
           ["messagePreviews", input.previews],
           ["notificationSounds", input.sounds],
+          ["autoAcceptImages", input.images],
         ] as const) {
           if (on === true) delete next[k];
           else if (on === false) next[k] = false;

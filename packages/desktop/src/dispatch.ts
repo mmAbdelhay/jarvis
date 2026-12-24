@@ -585,11 +585,13 @@ export type DispatchDeps = {
   chatPrefs?: {
     previews(): boolean;
     sounds(): boolean;
+    images?(): boolean;
     volume?(): number;
     timeFormat?(): "auto" | "12h" | "24h";
     set(input: {
       previews?: boolean;
       sounds?: boolean;
+      images?: boolean;
       volume?: number;
       timeFormat?: "auto" | "12h" | "24h";
     }): Promise<boolean>;
@@ -768,12 +770,14 @@ const CONFIRM_ID_MAX = 64;
 function currentChatPrefs(deps: DispatchDeps): {
   previews: boolean;
   sounds: boolean;
+  images: boolean;
   volume: number;
   timeFormat: "auto" | "12h" | "24h";
 } {
   return {
     previews: deps.chatPrefs?.previews() ?? true,
     sounds: deps.chatPrefs?.sounds() ?? true,
+    images: deps.chatPrefs?.images?.() ?? true,
     volume: deps.chatPrefs?.volume?.() ?? 80,
     timeFormat: deps.chatPrefs?.timeFormat?.() ?? "auto",
   };
@@ -2397,10 +2401,11 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       const next: {
         previews?: boolean;
         sounds?: boolean;
+        images?: boolean;
         volume?: number;
         timeFormat?: "auto" | "12h" | "24h";
       } = {};
-      for (const k of ["previews", "sounds"] as const) {
+      for (const k of ["previews", "sounds", "images"] as const) {
         if (o[k] === undefined) continue;
         if (typeof o[k] !== "boolean") throw new Error(`${k} must be true or false`);
         next[k] = o[k];

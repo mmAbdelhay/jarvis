@@ -1857,6 +1857,79 @@ describe("people chat: clip players are bounded (beta 2)", () => {
   });
 });
 
+describe("people chat: received images show inline", () => {
+  const png = (state: string, over: Record<string, unknown> = {}) => ({
+    xfer: "i".repeat(22),
+    conv: "d1",
+    peer: "bob",
+    direction: "in",
+    name: "x.png",
+    size: 1000,
+    sha256: "d".repeat(64),
+    state,
+    received: 1000,
+    path: "/Users/me/Downloads/x.png",
+    createdAt: NOW,
+    updatedAt: NOW,
+    ...over,
+  });
+  const open = async (t: Record<string, unknown>, media: unknown) => {
+    const built = build({
+      filesList: vi.fn(async () => [t]),
+      filesMedia: vi.fn(async () => media),
+    });
+    await flush();
+    rowFor(built.root, "Bob Test").click();
+    await flush();
+    await new Promise((r) => setTimeout(r, 20));
+    return built;
+  };
+
+  it("renders a done image as an <img> with a data URL and its name", async () => {
+    const { root } = await open(png("done"), {
+      mime: "image/png",
+      data: "iVBORw0KGgo=",
+    });
+    const img = root.querySelector(".chat-image img") as HTMLImageElement;
+    expect(img.getAttribute("src")).toMatch(/^data:image\/png;base64,iVBOR/);
+    expect(img.alt).toBe("x.png");
+    expect(root.querySelector(".people-file")).toBeNull();
+  });
+
+  it("shows our own image too", async () => {
+    const { root } = await open(png("done", { direction: "out", xfer: "o".repeat(22) }), {
+      mime: "image/png",
+      data: "iVBORw0KGgo=",
+    });
+    expect(root.querySelector(".chat-image img")).not.toBeNull();
+  });
+
+  it("falls back to the file card when the core has no picture", async () => {
+    const { root } = await open(png("done", { xfer: "u".repeat(22) }), undefined);
+    expect(root.querySelector(".chat-image img")).toBeNull();
+    expect(root.querySelector(".people-file")).not.toBeNull();
+  });
+
+  it("never draws an SVG", async () => {
+    const { root } = await open(png("done", { xfer: "s".repeat(22) }), {
+      mime: "image/svg+xml",
+      data: "PHN2Zy8+",
+    });
+    expect(root.querySelector(".chat-image img")).toBeNull();
+    expect(root.querySelector(".people-file")).not.toBeNull();
+  });
+
+  it("an offered image keeps the file card with Accept", async () => {
+    const { root } = await open(png("offered", { xfer: "f".repeat(22) }), {
+      mime: "image/png",
+      data: "iVBORw0KGgo=",
+    });
+    expect(root.querySelector(".chat-image")).toBeNull();
+    expect(root.querySelector(".people-file")).not.toBeNull();
+    expect(root.textContent).toContain("Accept");
+  });
+});
+
 describe("people chat: bubbles (beta 5)", () => {
   const SHA = "c".repeat(64);
   const open = async (over: Record<string, unknown> = {}) => {

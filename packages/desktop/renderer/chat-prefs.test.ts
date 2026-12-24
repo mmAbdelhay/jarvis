@@ -60,7 +60,13 @@ describe("chat prefs", () => {
 
   it("loads the stored values once, and survives a failing read", async () => {
     loadChatPrefs({
-      chatPrefs: async () => ({ previews: true, sounds: true, volume: 20, timeFormat: "12h" }),
+      chatPrefs: async () => ({
+        previews: true,
+        sounds: true,
+        images: true,
+        volume: 20,
+        timeFormat: "12h",
+      }),
     });
     await Promise.resolve();
     await Promise.resolve();

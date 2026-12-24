@@ -443,6 +443,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     chatPrefs: vi.fn(async () => ({
       previews: true,
       sounds: true,
+      images: true,
       volume: 80,
       timeFormat: "auto" as const,
     })),
@@ -450,6 +451,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
       ok: true,
       previews: true,
       sounds: true,
+      images: true,
       volume: 80,
       timeFormat: "auto" as const,
     })),

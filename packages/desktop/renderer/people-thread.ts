@@ -174,6 +174,13 @@ function dropPlayer(xfer: string): void {
   p.media?.pause();
   if (p.url !== undefined) URL.revokeObjectURL(p.url);
 }
+/** Received pictures by transfer (the element survives a re-render), and those the core could
+ *  not give us, which keep their file card. */
+const IMAGES_MAX = 50;
+const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+const IMAGE_NAME_RE = /\.(?:gif|png|jpe?g|webp)$/i;
+const images = new Map<string, HTMLElement>();
+const imagesFailed = new Set<string>();
 /** The waveform is drawn only for a voice message this small; above it the bars stay flat. */
 const WAVE_DECODE_MAX_BYTES = 2 * 1024 * 1024;
 /** Longest clips the recorder makes, with a little slack: a longer one is not played. */
@@ -1534,10 +1541,52 @@ export function createThread(ctx: Ctx): PeopleThread {
     return box;
   };
 
+  /** An image we sent or received in full, shown in the conversation; its file card stands in
+   *  while it loads and when the core cannot give the picture. */
+  const imageCard = (t: TransferView): HTMLElement => {
+    const cached = images.get(t.xfer);
+    if (cached !== undefined) return cached;
+    const box = el("div", "chat-image chat-image--loading");
+    images.set(t.xfer, box);
+    while (images.size > IMAGES_MAX) images.delete(images.keys().next().value as string);
+    const giveUp = (): void => {
+      imagesFailed.add(t.xfer);
+      images.delete(t.xfer);
+      box.replaceWith(plainFileCard(t));
+    };
+    ctx.api.filesMedia({ xfer: t.xfer }).then((got) => {
+      if (got === undefined || !got.mime.startsWith("image/") || got.mime.includes("svg")) {
+        giveUp();
+        return;
+      }
+      const img = document.createElement("img");
+      img.alt = t.name;
+      img.src = `data:${got.mime};base64,${got.data}`;
+      img.addEventListener("error", giveUp, { once: true });
+      box.classList.remove("chat-image--loading");
+      box.replaceChildren(img, el("div", "chat-image-name", t.name));
+    }, giveUp);
+    return box;
+  };
+
   const fileCard = (t: TransferView): HTMLElement => {
     const clip = CLIP_NAME_RE.test(t.name);
     const playable = clip && (t.direction === "out" || t.state === "done");
     if (playable) return clipPlayer(t);
+    if (
+      !clip &&
+      IMAGE_NAME_RE.test(t.name) &&
+      t.size <= IMAGE_MAX_BYTES &&
+      (t.direction === "out" || t.state === "done") &&
+      !imagesFailed.has(t.xfer)
+    ) {
+      return imageCard(t);
+    }
+    return plainFileCard(t);
+  };
+
+  function plainFileCard(t: TransferView): HTMLElement {
+    const clip = CLIP_NAME_RE.test(t.name);
     const card = el("div", `people-file${t.direction === "out" ? " people-file--mine" : ""}`);
     const glyphEl = el("span", "people-ibtn");
     glyphEl.append(icon("file", 16));
@@ -1575,7 +1624,7 @@ export function createThread(ctx: Ctx): PeopleThread {
       );
     }
     return card;
-  };
+  }
 
   /** The message's own content: a tombstone, a GIF, a lone code block, or formatted text. */
   /** An attachment's message, linked to its transfer by the file's hash (one transfer each). */

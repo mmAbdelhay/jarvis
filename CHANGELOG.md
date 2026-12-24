@@ -8,6 +8,7 @@ version and the downloads. This file is the index.
 
 ## [0.5.1] — 2026-12-24
 
+- **Images in chat:** a received image shows in the conversation, and images from your contacts arrive without Accept (Settings → Collaboration → Chat to turn it off).
 - **Reviews, reworked:** pull requests are grouped by what needs you, with one needs-you count on the laptop and the phone. Every row shows CI, conflicts, diff size, age and stale review requests. Threads are nested and grouped by file, with resolved and outdated marked; bodies render as safe markdown, with suggestion blocks and long or bot comments collapsed.
 - Reviews actions: approve, request changes, resolve threads, check out the branch and copy the link, each with a confirmation. A PR shows its fix room, can start one, and can send review findings to it.
 - Reviews notifications for failed CI, approvals, conflicts and stale requests, grouped per PR, with quiet hours. On the phone: search, Check now, link, unlink and pause, Ask to review, Post summary and Send to session.

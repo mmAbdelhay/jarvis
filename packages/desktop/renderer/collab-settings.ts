@@ -808,24 +808,31 @@ export function renderCollabSettings(
   const prefs: {
     previews: boolean;
     sounds: boolean;
+    images: boolean;
     volume: number;
     timeFormat: ChatPrefs["timeFormat"];
   } = {
     previews: true,
     sounds: true,
+    images: true,
     volume: 80,
     timeFormat: "auto",
   };
-  const prefSwitches: Record<"previews" | "sounds", HTMLButtonElement> = {
+  const prefSwitches: Record<"previews" | "sounds" | "images", HTMLButtonElement> = {
     previews: el("button", "cs-switch"),
     sounds: el("button", "cs-switch"),
+    images: el("button", "cs-switch"),
   };
   const drawPrefs = (): void => {
-    for (const k of ["previews", "sounds"] as const) {
+    for (const k of ["previews", "sounds", "images"] as const) {
       prefSwitches[k].setAttribute("aria-checked", String(prefs[k]));
     }
   };
-  const prefRow = (k: "previews" | "sounds", title: string, desc: string): HTMLElement => {
+  const prefRow = (
+    k: "previews" | "sounds" | "images",
+    title: string,
+    desc: string,
+  ): HTMLElement => {
     const row = el("div", "cs-toggle-row");
     const text = el("div", "cs-grow");
     const t = el("div", "cs-t", title);
@@ -855,6 +862,7 @@ export function renderCollabSettings(
   };
   const previewRow = prefRow("previews", T.previewsTitle, T.previewsDesc);
   const soundsRow = prefRow("sounds", T.soundsTitle, T.soundsDesc);
+  const imagesRow = prefRow("images", T.imagesTitle, T.imagesDesc);
   drawPrefs();
   // Volume (0..100) and the time format of chat timestamps; the window follows at once.
   const volumeInput = el("input", "cs-range");
@@ -903,6 +911,7 @@ export function renderCollabSettings(
   function applyPrefs(r: ChatPrefs): void {
     prefs.previews = r.previews;
     prefs.sounds = r.sounds;
+    prefs.images = r.images;
     prefs.volume = r.volume;
     prefs.timeFormat = r.timeFormat;
     noteChatPrefs({ volume: r.volume, timeFormat: r.timeFormat });
@@ -967,6 +976,7 @@ export function renderCollabSettings(
   chatCard.body.append(
     previewRow,
     soundsRow,
+    imagesRow,
     volumeRow,
     timeRow,
     ...(api.collabTestNotification === undefined ? [] : [testRow]),

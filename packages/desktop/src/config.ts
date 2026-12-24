@@ -345,6 +345,8 @@ export type JarvisConfig = {
     giphyKey?: string;
     /** "Show message previews in notifications" (beta 5). Absent: on; only `false` is stored. */
     messagePreviews?: false;
+    /** "Accept images from contacts automatically" (0.5.1). Absent: on; only `false` is stored. */
+    autoAcceptImages?: false;
     /** "Notification sounds" (beta 5): the message sound. Absent: on; only `false` is stored. */
     notificationSounds?: false;
     /** "Notification volume", 0..100, of the message sound. Absent: 80 (only other values are stored). */
@@ -614,6 +616,8 @@ function parseCollab(raw: unknown): {
     tailscalePort?: number;
     giphyKey?: string;
     messagePreviews?: false;
+    /** "Accept images from contacts automatically" (0.5.1). Absent: on; only `false` is stored. */
+    autoAcceptImages?: false;
     notificationSounds?: false;
     soundVolume?: number;
     timeFormat?: ChatTimeFormat;
@@ -643,6 +647,7 @@ function parseCollab(raw: unknown): {
     tailscalePort !== undefined;
   const noPreviews = section["messagePreviews"] === false;
   const noSounds = section["notificationSounds"] === false;
+  const noAutoImages = section["autoAcceptImages"] === false;
   const rawVolume = section["soundVolume"];
   const soundVolume =
     typeof rawVolume === "number" &&
@@ -664,6 +669,7 @@ function parseCollab(raw: unknown): {
     giphyKey === undefined &&
     !noPreviews &&
     !noSounds &&
+    !noAutoImages &&
     soundVolume === undefined &&
     timeFormat === undefined
   ) {
@@ -680,6 +686,7 @@ function parseCollab(raw: unknown): {
       ...(giphyKey === undefined ? {} : { giphyKey }),
       ...(noPreviews ? { messagePreviews: false as const } : {}),
       ...(noSounds ? { notificationSounds: false as const } : {}),
+      ...(noAutoImages ? { autoAcceptImages: false as const } : {}),
       ...(soundVolume === undefined ? {} : { soundVolume }),
       ...(timeFormat === undefined ? {} : { timeFormat }),
       ...(network === undefined ? {} : { network }),

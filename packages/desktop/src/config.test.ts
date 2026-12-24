@@ -1901,6 +1901,14 @@ describe("parseConfig collab", () => {
     expect(parseConfig({ ...valid, collab: { messagePreviews: true } }).collab).toBeUndefined();
   });
 
+  it("collab.autoAcceptImages: absent means on; false round-trips", () => {
+    expect(parseConfig({ ...valid }).collab?.autoAcceptImages).toBeUndefined();
+    expect(parseConfig({ ...valid, collab: { autoAcceptImages: true } }).collab).toBeUndefined();
+    expect(parseConfig({ ...valid, collab: { autoAcceptImages: false } }).collab).toEqual({
+      autoAcceptImages: false,
+    });
+  });
+
   it("keeps collab.soundVolume only when it is a whole 0..100 other than 80", () => {
     expect(parseConfig({ ...valid, collab: { soundVolume: 30 } }).collab).toEqual({
       soundVolume: 30,

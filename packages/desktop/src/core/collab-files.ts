@@ -106,6 +106,8 @@ export type FilesDeps = {
   /** Where recorded voice and video clips are kept before they are offered (an app-owned,
    *  0700 folder). Unset: clips cannot be sent. */
   clipsDir?(): string;
+  /** Settings → Collaboration → Chat: images from contacts are accepted unasked. Absent: off. */
+  autoAcceptImages?(): boolean;
 };
 
 /** A recorded clip (beta 2): sent as an ordinary file, named so the chat shows a player. */
@@ -127,6 +129,7 @@ const isM4a = (b: Buffer): boolean =>
 /** Images a chat shows inline (a phone's photo, a GIF file): by extension and magic bytes. SVG
  *  is never one of them. */
 export const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+const IMAGE_EXT_RE = /\.(?:gif|png|jpe?g|webp)$/i;
 const IMAGE_EXT_MIME: Record<string, string> = {
   gif: "image/gif",
   png: "image/png",
@@ -489,6 +492,17 @@ export function createFilesService(deps: FilesDeps): FilesService {
       preview: fileLabel(sanitizeFileName(name)),
       conv,
     });
+    // A small picture from a contact needs no Accept; a failure leaves the offer for the user.
+    const clean = sanitizeFileName(name);
+    if (
+      deps.autoAcceptImages?.() === true &&
+      from.state === "active" &&
+      size <= IMAGE_MAX_BYTES &&
+      !CLIP_NAME_RE.test(clean) &&
+      IMAGE_EXT_RE.test(clean)
+    ) {
+      void service.accept({ xfer }).catch(() => undefined);
+    }
   }
 
   function onData(link: PeerLink, from: Contact, msg: Record<string, unknown>): void {

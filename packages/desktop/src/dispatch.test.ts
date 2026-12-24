@@ -2396,9 +2396,13 @@ describe("dispatch table: collab", () => {
       expect(await call(table, "chat:prefs")).toEqual({
         previews: true,
         sounds: false,
+        images: true,
         volume: 55,
         timeFormat: "12h",
       });
+      await call(table, "chat:setPrefs", { images: false });
+      expect(prefs.set).toHaveBeenCalledWith({ images: false });
+      await expect(call(table, "chat:setPrefs", { images: "no" })).rejects.toThrow();
       await call(table, "chat:setPrefs", { sounds: true });
       expect(prefs.set).toHaveBeenCalledWith({ sounds: true });
       await call(table, "chat:setPrefs", { volume: 30, timeFormat: "24h" });

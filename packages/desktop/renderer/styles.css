@@ -8399,6 +8399,10 @@ body.page-fullscreen .statusbar { display: none; }
 .chat-gif { position: relative; border-radius: 12px; overflow: hidden; background: linear-gradient(135deg, var(--chat-gif-a), var(--chat-gif-b)); max-inline-size: 100%; }
 .chat-gif img { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; }
 .chat-gif-tag { position: absolute; inset-inline-start: 8px; inset-block-end: 8px; font-size: 10px; font-weight: 700; letter-spacing: 0.06em; background: var(--chat-gif-tag-bg); padding: 2px 6px; border-radius: 4px; color: var(--chat-gif-tag-fg); }
+.chat-image { display: flex; flex-direction: column; gap: 4px; max-inline-size: 280px; }
+.chat-image--loading { inline-size: 280px; block-size: 200px; border-radius: 12px; background: var(--surface-alt); }
+.chat-image img { display: block; max-inline-size: 100%; max-block-size: 320px; object-fit: contain; border-radius: 12px; align-self: flex-start; }
+.chat-image-name { font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-voice { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 12px; background: var(--surface-alt); inline-size: 330px; max-inline-size: 100%; }
 .chat-play { inline-size: 30px; block-size: 30px; border-radius: 50%; border: 0; background: var(--text); color: var(--ground); display: grid; place-items: center; font: inherit; font-size: 11px; cursor: pointer; flex: none; }
 .chat-wave { flex: 1; display: flex; align-items: center; gap: 2px; block-size: 24px; min-inline-size: 0; overflow: hidden; }
