@@ -83,6 +83,7 @@ describe("the channel table", () => {
       "terminal:layout",
       "todos:changed",
       "tracker:actionChanged",
+      "tracker:aiFillEvent",
       "tracker:alert",
       "tracker:changed",
       "tracker:openApproval",

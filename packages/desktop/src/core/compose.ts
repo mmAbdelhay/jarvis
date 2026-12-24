@@ -1545,7 +1545,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     baseEnvironment: agentEnv,
   });
   // Fill with AI (Settings → Tracker): one brain per flow, same account attribution as the
-  // orchestrator's brain above. Reached through the dispatch deps (`trackerAiFill`); IPC is wired later.
+  // orchestrator's brain above. Reached through the dispatch deps (`trackerAiFill`).
   const trackerAiFill = createTrackerAiFill({
     projects: () => config.projects,
     originOf: (path) => gitOriginUrl(path),
@@ -2141,6 +2141,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   reviews.onChanged((prKey) => broadcast.send("reviews:changed", prKey));
   todos.onChanged(() => broadcast.send("todos:changed", null));
   tracker.onChanged(() => broadcast.send("tracker:changed", null));
+  trackerAiFill.onEvent((event) => broadcast.send("tracker:aiFillEvent", event));
   // Tracker P4 (D13): each action's stored change reaches the window (tracker:actionChanged), and
   // each event that needs the user (an approval request, a run finished, failed or stopped on a
   // conflict) is a desktop notification: local to the attached app, which shows it natively

@@ -39,6 +39,8 @@ import type { PointDetail, ShareTargets, TodoSnapshot } from "./todo-service.js"
 import type { UnusedSettingsKey as UnusedTrackerSettingsKey } from "./tracker-ipc.js";
 import type * as Tracker from "@jarvis/core/tracker";
 import type { TrackerActionChange, TrackerAlert } from "./tracker-action-events.js";
+import type { AiFillDraftResult, AiFillEvent, AiFillProject } from "./tracker-ai-fill.js";
+import type { Grouping } from "@jarvis/core/tracker";
 import type { NewPoint, PointPatch } from "@jarvis/platform";
 import type { AgentChatView } from "./agent-chat-doc.js";
 import type { AgentCommandResult, AgentModeResult, AgentStopResult } from "./agent-controls.js";
@@ -1972,6 +1974,20 @@ export type RendererApi = {
   trackerApplyTrackerDrafts(
     drafts: Tracker.ApplyDraftInput[],
   ): Promise<Tracker.TrackerResult<Tracker.ApplyDraftResult[]>>;
+  trackerAiFillProjects(): Promise<Tracker.TrackerResult<AiFillProject[]>>;
+  trackerAiFillDraft(input: {
+    projects: string[];
+    grouping: Grouping;
+    note: string;
+  }): Promise<Tracker.TrackerResult<AiFillDraftResult>>;
+  trackerAiFillRevise(input: {
+    flowId: string;
+    drafts: Tracker.TrackerDraft[];
+    request: string;
+  }): Promise<Tracker.TrackerResult<AiFillDraftResult>>;
+  trackerAiFillCancel(flowId: string): Promise<Tracker.TrackerResult<void>>;
+  /** Whether the gh CLI is installed, and where. */
+  trackerGhStatus(): Promise<Tracker.TrackerResult<{ installed: boolean; path?: string }>>;
   trackerResolveWorkspace(
     scope?: Tracker.WorkspaceReadScope,
   ): Promise<Tracker.TrackerResult<Tracker.Workspace>>;
@@ -2136,6 +2152,8 @@ export type RendererApi = {
   onTrackerActionChanged(cb: (change: TrackerActionChange) => void): void;
   /** P4: an action event that needs the user; main shows it natively, the window needs nothing. */
   onTrackerAlert(cb: (alert: TrackerAlert) => void): void;
+  /** Fill with AI: a log line of the Reading step; its flowId lets the window cancel it. */
+  onTrackerAiFillEvent(cb: (event: AiFillEvent) => void): void;
   /** P4: a Tracker notification was clicked: open Approvals on that action (take it first). */
   onTrackerOpenApproval(cb: (actionId: string) => void): void;
   /** Keep awake (Task 18): whether Jarvis holds the screen and machine

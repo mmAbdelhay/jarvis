@@ -347,6 +347,7 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
     tracker: {
       service: {} as DispatchDeps["tracker"]["service"],
       refresh: vi.fn(async () => ({ outcome: "not-running" as const, results: [] })),
+      ghStatus: vi.fn(async () => ({ installed: false })),
     },
     awake: {
       status: vi.fn(() => AWAKE_OFF),

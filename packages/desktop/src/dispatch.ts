@@ -655,8 +655,8 @@ export type DispatchDeps = {
   // Tracker (Task 9): tracker-service.ts's openTrackerService handle, built
   // once in compose.ts. Narrowed to the service and the scheduler's refresh —
   // never onChanged (compose.ts wires it to the broadcaster) nor dispose.
-  tracker: Pick<TrackerHandle, "service" | "refresh">;
-  /** Fill with AI; its IPC channels are wired in a later task. */
+  tracker: Pick<TrackerHandle, "service" | "refresh" | "ghStatus">;
+  /** Fill with AI (tracker:aiFill* channels); absent, they answer a refusal. */
   trackerAiFill?: TrackerAiFill;
   // Keep awake (Task 18): keep-awake.ts's createKeepAwake, built once in
   // compose.ts — narrowed to the two calls its channels make.
@@ -1157,7 +1157,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
   // Tracker: every tracker:* argument is parsed with the core zod schemas in
   // tracker-ipc.ts, and every answer is a TrackerResult — a refusal is data,
   // never a throw. Each entry below passes on exactly its own arguments.
-  const tracker = createTrackerHandlers(deps.tracker);
+  const tracker = createTrackerHandlers(deps.tracker, deps.trackerAiFill);
 
   const tailnetSwitch = createTailnetSwitch({
     language: deps.language,
@@ -3397,6 +3397,11 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       tracker.linkWorkspaceProject(id, projectKey),
     "tracker:setUpProjectTracker": ([input]) => tracker.setUpProjectTracker(input),
     "tracker:applyTrackerDrafts": ([drafts]) => tracker.applyTrackerDrafts(drafts),
+    "tracker:aiFillProjects": () => tracker.aiFillProjects(),
+    "tracker:aiFillDraft": ([input]) => tracker.aiFillDraft(input),
+    "tracker:aiFillRevise": ([input]) => tracker.aiFillRevise(input),
+    "tracker:aiFillCancel": ([flowId]) => tracker.aiFillCancel(flowId),
+    "tracker:ghStatus": () => tracker.ghStatus(),
     "tracker:resolveWorkspace": ([scope]) => tracker.resolveWorkspace(scope),
     "tracker:listEnvironments": ([workspaceId]) => tracker.listEnvironments(workspaceId),
     "tracker:updateEnvironments": ([list, workspaceId]) =>
