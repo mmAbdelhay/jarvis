@@ -8,6 +8,14 @@ version and the downloads. This file is the index.
 
 ## Unreleased
 
+- **Fill with AI for trackers:** pick one or more projects, group them (one tracker for all, one
+  each, or a mix), and Jarvis reads their repositories and drafts the trackers. You review every
+  suggestion, edit what you like, and only the ones you tick are applied. Existing trackers only
+  gain or fill values; nothing is removed.
+- Settings → Tracker is now a tabbed page: Overview, Environments, Repositories, Accounts and Rules,
+  with a **Re-check with AI** on the Overview.
+- Fixed: `gh` is found when Jarvis starts from the Dock, and Accounts shows where it was found.
+
 ## [0.5.0] — 2026-12-24
 
 - **PR fix rooms:** on a PR thread you track, **Open fix room** (laptop) gathers the people you
