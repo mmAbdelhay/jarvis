@@ -155,6 +155,7 @@ import {
 import { createReviewService } from "../review-service.js";
 import { openTodoService } from "../todo-service.js";
 import { openTrackerService } from "../tracker-service.js";
+import { createTrackerAiFill } from "../tracker-ai-fill.js";
 import { createTrackerActionEvents } from "../tracker-action-events.js";
 import {
   createKeepAwake,
@@ -1542,6 +1543,19 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // The login-shell PATH, final here: agentEnvReady was awaited above. Without it a
     // Dock-launched app cannot find Homebrew's gh.
     baseEnvironment: agentEnv,
+  });
+  // Fill with AI (Settings → Tracker): one brain per flow, same account attribution as the
+  // orchestrator's brain above. Reached through the dispatch deps (`trackerAiFill`); IPC is wired later.
+  const trackerAiFill = createTrackerAiFill({
+    projects: () => config.projects,
+    originOf: (path) => gitOriginUrl(path),
+    tracker: tracker.service,
+    brainFactory: (systemPrompt) =>
+      createBrain({
+        ...config.brain,
+        systemPrompt,
+        onUsage: (agentId, reading) => providers.recordPiggyback(agentId, reading),
+      }),
   });
   const reviewStore = createReviewStore(join(homedir(), ".config/jarvis/reviews.json"));
   const reviews = createReviewService({
@@ -4594,6 +4608,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     reviews,
     todos,
     tracker,
+    trackerAiFill,
     awake,
     tailnetPeers,
     claudeView,

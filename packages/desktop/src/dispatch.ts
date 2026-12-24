@@ -47,6 +47,7 @@ import {
 import type { DockerConfig, PlanCommentStore, PlanFiles, SnippetLanguage } from "@jarvis/platform";
 import type { TodoService } from "./todo-service.js";
 import type { TrackerHandle } from "./tracker-service.js";
+import type { TrackerAiFill } from "./tracker-ai-fill.js";
 import { createTrackerHandlers } from "./tracker-ipc.js";
 import { isWithin } from "@jarvis/platform";
 import { randomInt } from "node:crypto";
@@ -655,6 +656,8 @@ export type DispatchDeps = {
   // once in compose.ts. Narrowed to the service and the scheduler's refresh —
   // never onChanged (compose.ts wires it to the broadcaster) nor dispose.
   tracker: Pick<TrackerHandle, "service" | "refresh">;
+  /** Fill with AI; its IPC channels are wired in a later task. */
+  trackerAiFill?: TrackerAiFill;
   // Keep awake (Task 18): keep-awake.ts's createKeepAwake, built once in
   // compose.ts — narrowed to the two calls its channels make.
   awake: Pick<KeepAwake, "status" | "set">;
