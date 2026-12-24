@@ -802,6 +802,7 @@ export function renderTrackerSettings(
   emptyActions.append(
     makeButton(T.fillWithAi, () => openFill(), { kind: "primary", k: "tkr:empty-fill-ai" }),
     makeButton(T.setUpByHand, () => setUpByHand(), { k: "tkr:empty-by-hand" }),
+    makeButton(T.emptyAddAccount, () => openAccounts(), { k: "tkr:empty-accounts" }),
   );
   emptyBox.append(
     emptyIcon,
@@ -878,10 +879,14 @@ export function renderTrackerSettings(
     if (moveFocus) tabButtons.get(id)?.focus();
   }
 
+  // The empty page is for having no tracker at all; a tracker without repositories keeps its tabs.
   const isEmptyPage = (): boolean =>
-    data.repositories.value !== undefined &&
-    data.repositories.value.length === 0 &&
-    !wsUi.handSetup;
+    data.workspaces.value !== undefined && data.workspaces.value.length === 0 && !wsUi.handSetup;
+  /** Show the tabs even with no tracker, on Accounts (a GitHub account is needed first). */
+  function openAccounts(): void {
+    wsUi.handSetup = true;
+    selectTab("accounts");
+  }
   let overviewDrawn = "";
   /** Tab bar, counts, panel visibility, empty state and Overview: cheap, so redrawn after any load. */
   function refreshChrome(): void {
@@ -930,7 +935,11 @@ export function renderTrackerSettings(
         formatDateTime,
       },
       T,
-      { recheckWithAi },
+      {
+        recheckWithAi,
+        fillWithAi: () => openFill(),
+        addRepositories: () => selectTab("repositories"),
+      },
     );
     if (focused) overviewHost.querySelector<HTMLElement>("[data-k]")?.focus();
   }
@@ -960,6 +969,7 @@ export function renderTrackerSettings(
       language,
       ...(preselect === undefined ? {} : { preselect }),
       onApplied: (ids) => void applied(ids),
+      onAddAccount: () => openAccounts(),
     });
   }
   /** Re-check: tick the project the open tracker is linked to, if it is linked. */

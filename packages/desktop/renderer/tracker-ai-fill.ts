@@ -35,6 +35,8 @@ export interface TrackerAiFillOptions {
   preselect?: string[];
   /** Called with the ids of the trackers just saved (also after a partial apply). */
   onApplied: (workspaceIds: string[]) => void;
+  /** "Add a GitHub account" on a no-access row: called after the dialog has closed. */
+  onAddAccount?: () => void;
 }
 
 /** Core's ENV_NAME_PATTERN (core/src/tracker/ai-fill/draft.ts). The renderer can't import core values; the test pins the two equal. */
@@ -206,6 +208,16 @@ export function openTrackerAiFill(
     return p === undefined ? id : `${p.label} (${p.githubLogin})`;
   };
   const current = (): Tracker.TrackerDraft | undefined => state.drafts[state.dcur];
+
+  /** Repos with no account at all (not counting an accepted profile suggestion). */
+  const reposWithoutAccess = (): number =>
+    state.drafts.reduce(
+      (total, d) => total + d.repos.filter((r) => r.profileId === null).length,
+      0,
+    );
+  /** A new tracker with no repository the service could read has nothing to save. */
+  const applicable = (d: Tracker.TrackerDraft): boolean =>
+    d.workspaceId !== null || toInput(d).repos.length > 0;
 
   const cellsToCheck = (): number =>
     state.drafts.reduce(
@@ -677,8 +689,24 @@ export function openTrackerAiFill(
       row.dataset["repo"] = key;
       const first = el("td", "tai-repo");
       first.append(ltr(el("span", undefined, r.projectName)), ltr(el("small", undefined, key)));
-      if (r.profileId === null) first.append(el("span", "tai-pill tai-pill--bad", T.noAccessLabel));
-      else if (r.existing) {
+      if (r.profileId === null) {
+        first.append(el("span", "tai-pill tai-pill--bad", T.noAccessLabel));
+        if (options.onAddAccount !== undefined) {
+          const onAdd = options.onAddAccount;
+          first.append(
+            button(
+              T.addGithubAccount,
+              `add-account:${key}`,
+              () => {
+                if (state.pending || state.asking) return;
+                close();
+                onAdd();
+              },
+              "small",
+            ),
+          );
+        }
+      } else if (r.existing) {
         first.append(
           el("span", "tai-pill tai-pill--dim", T.trackedIn(d.name)),
           ltr(el("small", "tai-muted", profileLabel(r.profileId))),
@@ -927,7 +955,12 @@ export function openTrackerAiFill(
     result.textContent = state.asking ? T.thinking : (state.askMessage ?? "");
     nodes.push(result);
 
+    if (!applicable(d)) {
+      nodes.push(el("div", "tai-error tai-need-account", T.needAccountHint));
+    }
     const need = cellsToCheck();
+    const noAccess = reposWithoutAccess();
+    const ready = state.drafts.filter(applicable).length;
     const foot: Node[] = [
       button(T.back, "back", () => {
         if (state.pending || state.asking) return;
@@ -936,25 +969,27 @@ export function openTrackerAiFill(
       }),
     ];
     foot.push(el("span", "tai-grow"));
-    foot.push(
-      el(
-        "span",
-        need > 0 ? "tai-pill tai-pill--warn" : "tai-pill tai-pill--good",
-        need > 0 ? T.cellsToCheck(need) : T.allMapped,
-      ),
-    );
+    if (noAccess > 0) {
+      foot.push(el("span", "tai-pill tai-pill--warn", T.reposNeedAccount(noAccess)));
+    }
+    if (need > 0) foot.push(el("span", "tai-pill tai-pill--warn", T.cellsToCheck(need)));
+    else if (noAccess === 0) foot.push(el("span", "tai-pill tai-pill--good", T.allMapped));
     foot.push(
       button(T.discard, "discard", () => {
         if (!state.pending && !state.asking) close();
       }),
     );
     const apply = button(
-      state.pending ? T.applying : T.applyN(state.drafts.length),
+      state.pending
+        ? T.applying
+        : ready === state.drafts.length
+          ? T.applyN(ready)
+          : T.applyNofM(ready, state.drafts.length),
       "apply",
       () => void applyAll(),
       "primary",
     );
-    apply.disabled = state.pending || state.asking;
+    apply.disabled = state.pending || state.asking || ready === 0;
     foot.push(apply);
     paint(nodes, foot);
     if (state.pending || state.asking) {
@@ -1064,15 +1099,17 @@ export function openTrackerAiFill(
   }
 
   async function applyAll(): Promise<void> {
-    if (state.pending || state.asking || state.drafts.length === 0) return;
+    if (state.pending || state.asking || !state.drafts.some(applicable)) return;
     state.pending = true;
     state.draftErrors = new Map();
     renderReview();
-    const sent = state.drafts.slice();
+    const sent = state.drafts.filter(applicable);
+    const skipped = state.drafts.filter((d) => !applicable(d));
+    const inputs = sent.map(toInput);
     let results: Tracker.ApplyDraftResult[] | undefined;
     let failure: string | undefined;
     try {
-      const res = await api.trackerApplyTrackerDrafts(sent.map(toInput));
+      const res = await api.trackerApplyTrackerDrafts(inputs);
       if (res.ok) results = res.value;
       else failure = res.error.message;
     } catch (error) {
@@ -1086,18 +1123,21 @@ export function openTrackerAiFill(
       return;
     }
     const savedIds: string[] = [];
-    const left: Tracker.TrackerDraft[] = [];
+    const left: Tracker.TrackerDraft[] = [...skipped];
+    let addedRepos = 0;
     sent.forEach((d, i) => {
       const r = results[i];
-      if (r?.ok === true) savedIds.push(r.workspaceId);
-      else {
+      if (r?.ok === true) {
+        savedIds.push(r.workspaceId);
+        addedRepos += (inputs[i]?.repos ?? []).filter((x) => !x.existing).length;
+      } else {
         left.push(d);
         state.draftErrors.set(d.group, r === undefined ? "" : r.error);
       }
     });
     if (savedIds.length > 0) options.onApplied(savedIds);
     if (left.length === 0) {
-      toast(T.savedToast(savedIds.length));
+      toast(T.savedToast(savedIds.length, addedRepos > 0));
       close();
       return;
     }

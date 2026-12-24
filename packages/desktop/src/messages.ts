@@ -3729,6 +3729,11 @@ export const MESSAGES = {
       emptyBody: ar
         ? "المتتبّع يتابع كل فرع ميزة وكل طلب دمج عبر مستودعاتك وبيئاتك. دع الذكاء الاصطناعي يقرأ مشاريعك ويصيغ متتبّعًا، أو أعدّه بنفسك."
         : "A tracker follows every feature branch and PR across your repos and environments. Let the AI read your projects and draft one, or set it up by hand.",
+      emptyAddAccount: ar ? "أضف حساب GitHub" : "Add a GitHub account",
+      noReposTitle: ar ? "لا مستودعات في هذا المتتبّع بعد" : "No repositories in this tracker yet",
+      noReposBody: ar
+        ? "دع الذكاء الاصطناعي يقرأ مشاريعك ويملأ المستودعات والفروع، أو أضفها بنفسك."
+        : "Let the AI read your projects and fill in the repositories and branches, or add them yourself.",
       emptyNote: ar
         ? "اختر مشروعًا أو عدة مشاريع. تراجع المسودة قبل حفظ أي شيء."
         : "Pick one project or several. You review the draft before anything is saved.",
@@ -3980,6 +3985,22 @@ export const MESSAGES = {
                 : `${n(count)} خلية للمراجعة`
           : `${count} cell${count === 1 ? "" : "s"} to check`,
       allMapped: ar ? "كل شيء مربوط" : "All mapped",
+      reposNeedAccount: (count: number): string =>
+        ar
+          ? count === 1
+            ? "مستودع واحد يحتاج إلى حساب"
+            : count === 2
+              ? "مستودعان يحتاجان إلى حساب"
+              : count <= 10
+                ? `${n(count)} مستودعات تحتاج إلى حساب`
+                : `${n(count)} مستودعًا تحتاج إلى حساب`
+          : `${count} repo${count === 1 ? " needs" : "s need"} an account`,
+      addGithubAccount: ar ? "أضف حساب GitHub" : "Add a GitHub account",
+      needAccountHint: ar
+        ? "أضف حساب GitHub ليتمكّن الذكاء الاصطناعي من قراءة هذا المستودع."
+        : "Add a GitHub account so the AI can read this repo.",
+      applyNofM: (count: number, total: number): string =>
+        ar ? `طبّق ${n(count)} من ${n(total)}` : `Apply ${count} of ${total} trackers`,
       discard: ar ? "تجاهل" : "Discard",
       applyN: (count: number): string =>
         ar
@@ -3998,12 +4019,12 @@ export const MESSAGES = {
         ar ? `تعذّر التطبيق: ${message}` : `Couldn't apply: ${message}`,
       draftError: (message: string): string =>
         ar ? `لم يُحفظ هذا المتتبّع: ${message}` : `This tracker wasn't saved: ${message}`,
-      savedToast: (count: number): string =>
+      savedToast: (count: number, withRepos = true): string =>
         ar
           ? count === 1
-            ? "✅ حُفظ متتبّع واحد · بدأت أول مزامنة"
-            : `✅ حُفظ ${n(count)} متتبّعات · بدأت أول مزامنة`
-          : `✅ ${count} tracker${count === 1 ? "" : "s"} saved · first sync started`,
+            ? `✅ حُفظ متتبّع واحد${withRepos ? " · بدأت أول مزامنة" : ""}`
+            : `✅ حُفظ ${n(count)} متتبّعات${withRepos ? " · بدأت أول مزامنة" : ""}`
+          : `✅ ${count} tracker${count === 1 ? "" : "s"} saved${withRepos ? " · first sync started" : ""}`,
       partialToast: (saved: number, failed: number): string =>
         ar
           ? `حُفظ ${n(saved)}، و${n(failed)} تحتاج انتباهًا`

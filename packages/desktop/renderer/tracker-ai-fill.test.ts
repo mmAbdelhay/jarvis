@@ -673,3 +673,77 @@ describe("Fill with AI dialog: fix round 1", () => {
     expect(ENV_NAME_PATTERN.source).toBe(CORE_ENV_NAME_PATTERN.source);
   });
 });
+
+describe("Fill with AI dialog: no access (manual-check fixes)", () => {
+  const noAccess = (name: string) =>
+    repo(name, { dev: { branch: null, confidence: "none", reason: "" } }, { profileId: null });
+  const noAccessDraft = (over: Partial<Tracker.TrackerDraft> = {}) =>
+    draft({ environments: ["dev"], repos: [noAccess("web")], ...over });
+
+  it("a no-access row offers 'Add a GitHub account', which closes the dialog and calls back", async () => {
+    const h = harness([noAccessDraft()]);
+    const onAddAccount = vi.fn();
+    openTrackerAiFill(h.api, { language: "en", onApplied: vi.fn(), onAddAccount });
+    await flush();
+    tick('input[data-project="web"]');
+    click('[data-act="draft"]');
+    await flush();
+    const add = [...document.querySelectorAll<HTMLButtonElement>(".tai-matrix button")].find(
+      (b) => b.textContent === "Add a GitHub account",
+    );
+    expect(add).toBeDefined();
+    add?.click();
+    expect(onAddAccount).toHaveBeenCalledTimes(1);
+    expect(document.querySelector(".tai-dialog")).toBeNull();
+  });
+
+  it("a new tracker with nothing applicable can't be applied and says why", async () => {
+    const h = harness([noAccessDraft()]);
+    await toReview(h);
+    expect(q<HTMLButtonElement>('[data-act="apply"]').disabled).toBe(true);
+    expect(document.body.textContent).toContain(
+      "Add a GitHub account so the AI can read this repo.",
+    );
+    click('[data-act="apply"]');
+    await flush();
+    expect(h.applyFn).not.toHaveBeenCalled();
+  });
+
+  it("applies only the drafts that can be saved and says so in the button", async () => {
+    const h = harness([
+      noAccessDraft({ group: "A", name: "Web" }),
+      draft({ group: "B", name: "Api" }),
+    ]);
+    await toReview(h, ["web", "api"]);
+    expect(q('[data-act="apply"]').textContent).toBe("Apply 1 of 2 trackers");
+    click('[data-act="apply"]');
+    await flush();
+    expect(sent(h)).toHaveLength(1);
+    expect(sent(h)[0]?.name).toBe("Api");
+  });
+
+  it("the pill counts repos that need an account instead of 'All mapped'", async () => {
+    const h = harness([noAccessDraft()]);
+    await toReview(h);
+    const foot = q('.tai-foot, .tai-footer, [data-act="apply"]').parentElement as HTMLElement;
+    expect(foot.textContent).toContain("1 repo needs an account");
+    expect(foot.textContent).not.toContain("All mapped");
+  });
+
+  it("the pill pluralises in English and Arabic", async () => {
+    const h = harness([noAccessDraft({ repos: [noAccess("web"), noAccess("api")] })]);
+    await toReview(h, ["web"], { language: "ar" });
+    expect(document.body.textContent).toContain("مستودعان يحتاجان إلى حساب");
+    const T = MESSAGES.trackerAiFillUi("en");
+    expect(T.reposNeedAccount(3)).toBe("3 repos need an account");
+    expect(MESSAGES.trackerAiFillUi("ar").reposNeedAccount(1)).toBe("مستودع واحد يحتاج إلى حساب");
+  });
+
+  it("the toast doesn't claim a sync when no repository was added", async () => {
+    const h = harness([draft({ workspaceId: "w9", repos: [] })]);
+    await toReview(h);
+    click('[data-act="apply"]');
+    await flush();
+    expect(q(".tai-toast").textContent).toBe("✅ 1 tracker saved");
+  });
+});

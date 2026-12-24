@@ -59,7 +59,7 @@ export function renderTrackerOverview(
   host: HTMLElement,
   data: TrackerOverviewData,
   T: TrackerUi,
-  actions: { recheckWithAi(): void },
+  actions: { recheckWithAi(): void; fillWithAi(): void; addRepositories(): void },
 ): void {
   const format = data.formatDateTime ?? ((iso: string) => iso);
   const ids = new Set(data.repositories.map((r) => r.id));
@@ -147,5 +147,26 @@ export function renderTrackerOverview(
     branches.body.append(node("p", "settings-note", T.noRepositories));
   }
 
+  if (data.repositories.length === 0) {
+    const empty = node("div", "tkr-empty");
+    empty.dataset["testid"] = "overview-empty";
+    const buttons = node("div", "settings-tracker-actions");
+    const fill = node("button", "settings-add settings-add--primary", T.fillWithAi);
+    fill.type = "button";
+    fill.dataset["k"] = "overview:fill-ai";
+    fill.addEventListener("click", () => actions.fillWithAi());
+    const hand = node("button", "settings-add", T.setUpByHand);
+    hand.type = "button";
+    hand.dataset["k"] = "overview:by-hand";
+    hand.addEventListener("click", () => actions.addRepositories());
+    buttons.append(fill, hand);
+    empty.append(
+      node("h4", "tkr-empty-title", T.noReposTitle),
+      node("p", "settings-note", T.noReposBody),
+      buttons,
+    );
+    host.replaceChildren(empty, top, branches.box);
+    return;
+  }
   host.replaceChildren(top, branches.box);
 }

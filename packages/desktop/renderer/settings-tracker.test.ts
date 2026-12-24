@@ -2351,7 +2351,7 @@ describe("Tabbed page", () => {
   });
 
   it("empty state shows Fill with AI and Set up by hand", async () => {
-    await mount({ repositories: [] });
+    await mount({ workspaces: [], repositories: [] });
     const empty = root.querySelector<HTMLElement>('[data-testid="tracker-empty"]');
     expect(empty).not.toBeNull();
     expect(empty?.hidden).toBe(false);
@@ -2360,8 +2360,30 @@ describe("Tabbed page", () => {
     expect(root.querySelector<HTMLElement>('[role="tablist"]')?.hidden).toBe(true);
   });
 
-  it("Set up by hand shows the create form and the tabs", async () => {
+  it("a tracker without repositories keeps its tabs, and Overview offers both ways in", async () => {
     await mount({ repositories: [] });
+    expect(root.querySelector<HTMLElement>('[data-testid="tracker-empty"]')?.hidden).toBe(true);
+    expect(root.querySelector<HTMLElement>('[role="tablist"]')?.hidden).toBe(false);
+    const overview = panelOf(tab("Overview"));
+    expect(overview.hidden).toBe(false);
+    expect(hasButton(overview, "✨ Fill with AI")).toBe(true);
+    expect(hasButton(overview, "Set up by hand")).toBe(true);
+    tab("Accounts").click();
+    expect(panelOf(tab("Accounts")).hidden).toBe(false);
+  });
+
+  it("with no tracker at all, Accounts is still one click away", async () => {
+    await mount({ workspaces: [], repositories: [] });
+    const empty = root.querySelector<HTMLElement>('[data-testid="tracker-empty"]') as HTMLElement;
+    button(empty, "Add a GitHub account").click();
+    await flush();
+    expect(empty.hidden).toBe(true);
+    expect(tab("Accounts").getAttribute("aria-selected")).toBe("true");
+    expect(panelOf(tab("Accounts")).hidden).toBe(false);
+  });
+
+  it("Set up by hand shows the create form and the tabs", async () => {
+    await mount({ workspaces: [], repositories: [] });
     button(
       root.querySelector('[data-testid="tracker-empty"]') as HTMLElement,
       "Set up by hand",
