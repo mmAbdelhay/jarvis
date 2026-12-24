@@ -1345,6 +1345,18 @@ describe("parseClaudePidRecord", () => {
     });
   });
 
+  it("says when the user gave the name, with /rename", () => {
+    const text = JSON.stringify({ pid: 1, sessionId: "s", name: "mine", nameSource: "user" });
+    expect(parseClaudePidRecord(text, 1)).toEqual({
+      sessionId: "s",
+      name: "mine",
+      nameByUser: true,
+    });
+    // No name, nothing to have given.
+    const unnamed = JSON.stringify({ pid: 1, sessionId: "s", nameSource: "user" });
+    expect(parseClaudePidRecord(unnamed, 1)).toEqual({ sessionId: "s" });
+  });
+
   it("leaves name out when it is missing, empty or not a string", () => {
     expect(parseClaudePidRecord(JSON.stringify({ pid: 1, sessionId: "s" }), 1)).toEqual({
       sessionId: "s",

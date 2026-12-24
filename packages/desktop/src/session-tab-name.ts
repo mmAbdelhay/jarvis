@@ -50,7 +50,8 @@ export type SessionTabNameDeps = {
   /** Repeating timer; returns its cancel. */
   interval(fn: () => void, ms: number): () => void;
   /** A tab named after a PR one of its panes opened (pr-tab-namer.ts):
-   *  that name outranks the session's own. */
+   *  that name outranks the one Claude gave the session, and not one the
+   *  user gave it with `/rename`. */
   isPrNamedTab?(tabId: string): boolean;
   /** The PR named in the user's latest prompt that names one, on every
    *  check (pr-tab-namer.ts fromPrompt, which handles each once). When set,
@@ -121,6 +122,8 @@ export function lastPromptPr(text: string): PrRef | undefined {
 
 type TranscriptRead = {
   name: string | undefined;
+  /** Whether `name` is the user's `/rename`, not Claude's own title. */
+  byUser: boolean;
   prompt: PrRef | undefined;
   readAt: number;
   /** The file's size and mtime at the read, when statFile gave them. */
@@ -132,6 +135,9 @@ export type SessionTabNamer = {
   start(): void;
   /** One coalesced check of every pane. Never rejects. */
   check(): Promise<void>;
+  /** Whether the session last seen in this pane has a name the user gave it
+   *  with `/rename`: pr-tab-namer.ts leaves that name on the tab. */
+  isUserNamedPane(paneKey: string): boolean;
   /** Resolves once no check is running or queued. */
   whenIdle(): Promise<void>;
   /** Closes every watcher, timer and subscription, then resolves once a
@@ -149,7 +155,7 @@ export function tabOf(state: WorkspaceState, paneKey: string): string | undefine
 
 export function createSessionTabNamer(deps: SessionTabNameDeps): SessionTabNamer {
   /** Per pane: the session and name last applied to its tab. */
-  const applied = new Map<string, { sessionId: string; name: string }>();
+  const applied = new Map<string, { sessionId: string; name: string; byUser: boolean }>();
   /** A process started before this is a session that was already running
    *  when Jarvis (re)started: a name the user gave its tab is kept. */
   const createdAt = deps.now();
@@ -220,14 +226,16 @@ export function createSessionTabNamer(deps: SessionTabNameDeps): SessionTabNamer
     // prompt's PR likewise: the tail's latest, else the head's.
     const wantPrompt = deps.onPromptPr !== undefined;
     const tail = await deps.readTail(path);
-    let name = lastCustomTitle(tail);
+    let custom = lastCustomTitle(tail);
+    let name = custom;
     let prompt = wantPrompt ? lastPromptPr(tail) : undefined;
     if (name === undefined || (wantPrompt && prompt === undefined)) {
       const head = await deps.readHead(path);
-      name ??= lastCustomTitle(head) ?? lastAiTitle(tail) ?? lastAiTitle(head);
+      custom ??= lastCustomTitle(head);
+      name ??= custom ?? lastAiTitle(tail) ?? lastAiTitle(head);
       if (wantPrompt) prompt ??= lastPromptPr(head);
     }
-    const read: TranscriptRead = { name, prompt, readAt: now };
+    const read: TranscriptRead = { name, byUser: custom !== undefined, prompt, readAt: now };
     if (stamp !== undefined) read.stamp = stamp;
     titles.set(sessionId, read);
     return read;
@@ -253,13 +261,18 @@ export function createSessionTabNamer(deps: SessionTabNameDeps): SessionTabNamer
     }
     const name = record.name ?? transcript?.name;
     if (name === undefined) return;
+    const byUser =
+      record.name === undefined ? transcript?.byUser === true : record.nameByUser === true;
 
     const last = applied.get(paneKey);
     if (last?.sessionId === record.sessionId && last.name === name) return;
     const state = deps.tabs.state();
     const tabId = tabOf(state, paneKey);
-    if (tabId === undefined || deps.isPrNamedTab?.(tabId) === true) return;
-    applied.set(paneKey, { sessionId: record.sessionId, name });
+    if (tabId === undefined) return;
+    // A PR's name stands against Claude's own topic name only: `/rename` is
+    // the user asking for this one.
+    if (!byUser && deps.isPrNamedTab?.(tabId) === true) return;
+    applied.set(paneKey, { sessionId: record.sessionId, name, byUser });
     const customTitle = state.tabs.find((tab) => tab.id === tabId)?.customTitle;
     // First sighting of a session that predates this run, in a tab the user
     // named: recorded as applied without renaming, so the hand-set name
@@ -343,6 +356,7 @@ export function createSessionTabNamer(deps: SessionTabNameDeps): SessionTabNamer
       void check();
     },
     check,
+    isUserNamedPane: (paneKey) => applied.get(paneKey)?.byUser === true,
     async whenIdle() {
       while (queued !== undefined || running !== undefined) await (queued ?? running);
     },

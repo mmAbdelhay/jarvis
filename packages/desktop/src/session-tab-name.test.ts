@@ -37,12 +37,17 @@ function tab(id: string, customTitle?: string): WorkspaceTab {
   };
 }
 
-function pidFile(pid: number, sessionId: string, name?: string): string {
+function pidFile(
+  pid: number,
+  sessionId: string,
+  name?: string,
+  nameSource: "auto" | "user" = "auto",
+): string {
   return JSON.stringify({
     pid,
     sessionId,
     cwd: "/w",
-    ...(name === undefined ? {} : { name, nameSource: "auto" }),
+    ...(name === undefined ? {} : { name, nameSource }),
     status: "idle",
   });
 }
@@ -184,6 +189,59 @@ describe("session tab namer", () => {
     await createSessionTabNamer({ ...w.deps, isPrNamedTab: (id) => id === "t1" }).check();
 
     expect(w.renames).toEqual([]);
+  });
+
+  it("gives a tab named after a PR the name the user set with /rename", async () => {
+    const w = world();
+    w.setProcesses([w.claudeIn("t1", 101)]);
+    w.files.set(join(SESSIONS, "101.json"), pidFile(101, "s1", "review-pr-874", "user"));
+    const namer = createSessionTabNamer({ ...w.deps, isPrNamedTab: (id) => id === "t1" });
+
+    await namer.check();
+
+    expect(w.renames).toEqual([["t1", "review-pr-874"]]);
+    expect(namer.isUserNamedPane("t1")).toBe(true);
+  });
+
+  it.each([
+    ["custom-title", "customTitle", [["t1", "renamed"]], true],
+    ["ai-title", "aiTitle", [], false],
+  ])(
+    "over a PR's name, a transcript %s counts as the user's: %s",
+    async (type, field, renames, byUser) => {
+      const w = world();
+      w.setProcesses([w.claudeIn("t1", 101)]);
+      w.files.set(join(SESSIONS, "101.json"), pidFile(101, "s1"));
+      const transcript = join(PROJECTS, "-w", "s1.jsonl");
+      w.transcripts.push({ path: transcript, mtime: 1 });
+      w.files.set(transcript, `${JSON.stringify({ type, [field]: "renamed" })}\n`);
+      const namer = createSessionTabNamer({ ...w.deps, isPrNamedTab: (id) => id === "t1" });
+
+      await namer.check();
+
+      expect(w.renames).toEqual(renames);
+      expect(namer.isUserNamedPane("t1")).toBe(byUser);
+    },
+  );
+
+  it("says a pane is named by the user only while its session's name is", async () => {
+    const w = world();
+    w.setProcesses([w.claudeIn("t1", 101)]);
+    w.files.set(join(SESSIONS, "101.json"), pidFile(101, "s1", "topic"));
+    const namer = createSessionTabNamer(w.deps);
+    await namer.check();
+    expect(namer.isUserNamedPane("t1")).toBe(false);
+
+    w.files.set(join(SESSIONS, "101.json"), pidFile(101, "s1", "mine", "user"));
+    await namer.check();
+    expect(namer.isUserNamedPane("t1")).toBe(true);
+    expect(namer.isUserNamedPane("t2")).toBe(false);
+
+    // The next session in the pane, named by Claude.
+    w.setProcesses([w.claudeIn("t1", 201)]);
+    w.files.set(join(SESSIONS, "201.json"), pidFile(201, "s2", "another topic"));
+    await namer.check();
+    expect(namer.isUserNamedPane("t1")).toBe(false);
   });
 
   it("maps a split pane to its tab", async () => {

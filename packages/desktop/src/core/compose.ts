@@ -1575,11 +1575,14 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
 
   // A PR an agent opens in a Terminal pane (its URL in the pane's output)
   // names the tab "PR #N · title" and links the pane in Reviews. Ahead of
-  // the session namer below, which leaves such a tab alone.
+  // the session namer below, which leaves such a tab alone unless the user
+  // named the session with /rename: that name wins, in either order.
   const prTabNamer = createPrTabNamer({
     shells,
     tabs: workspace,
     reviews,
+    // Asked only once gh has answered, long after the namer below exists.
+    isUserNamedPane: (paneKey) => sessionTabNamer.isUserNamedPane(paneKey),
     prInfo: async (repo, number) => {
       const out = await runGh(
         ["pr", "view", String(number), "--repo", repo, "--json", "title,state,createdAt,url"],
