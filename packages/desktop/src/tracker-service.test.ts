@@ -1093,11 +1093,14 @@ describe("openTrackerService with the store open", () => {
 });
 
 describe("baseEnvironment and ghStatus", () => {
-  const openRecording = async (baseEnvironment?: NodeJS.ProcessEnv) => {
+  const openRecording = async (
+    baseEnvironment?: NodeJS.ProcessEnv,
+    platform: NodeJS.Platform = "darwin",
+  ) => {
     const fake = createFakeService();
     const seen: TrackerServiceOptions[] = [];
     const handle = await openTrackerService({
-      platform: "darwin",
+      platform,
       home: "/nowhere",
       open: (options) => {
         seen.push(options);
@@ -1119,13 +1122,15 @@ describe("baseEnvironment and ghStatus", () => {
   it("ghStatus finds gh on the given PATH", async () => {
     const directory = mkdtempSync(join(tmpdir(), "jarvis-gh-"));
     try {
-      const file = join(directory, process.platform === "win32" ? "gh.exe" : "gh");
+      // The same platform names the binary and opens the handle, so the lookup and the fake agree.
+      const platform = process.platform;
+      const file = join(directory, platform === "win32" ? "gh.exe" : "gh");
       writeFileSync(file, "#!/bin/sh\n");
       chmodSync(file, 0o755);
-      const found = await openRecording({ PATH: directory });
+      const found = await openRecording({ PATH: directory }, platform);
       await expect(found.handle.ghStatus()).resolves.toEqual({ installed: true, path: file });
       await found.handle.dispose();
-      const missing = await openRecording({ PATH: "/nonexistent" });
+      const missing = await openRecording({ PATH: "/nonexistent" }, platform);
       await expect(missing.handle.ghStatus()).resolves.toEqual({ installed: false });
       await missing.handle.dispose();
     } finally {
