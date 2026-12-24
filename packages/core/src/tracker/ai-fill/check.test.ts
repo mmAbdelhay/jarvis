@@ -72,6 +72,130 @@ describe("checkDraft", () => {
     expect(fake.repos[0]!.cells.dev?.branch).toBeNull();
     expect(fake.repos[0]!.cells.dev?.confidence).toBe("none");
   });
+  it("rejects dotted env names for new environments", () => {
+    const out = checkDraft(
+      draft({ environments: ["dev", "pre.prod"], repos: [repo({ dev: cell("develop") })] }),
+      [facts],
+      undefined,
+    );
+    expect(out.environments).toEqual(["dev"]);
+  });
+  it("keeps existing environments the new-name pattern would reject", () => {
+    const longEnv = "e".repeat(45);
+    const existing: ExistingTracker = {
+      workspaceId: "w1",
+      name: "Shop",
+      projectKey: null,
+      environments: ["_hotfix", longEnv],
+      repos: [
+        {
+          owner: "acme",
+          name: "shop",
+          label: "shop",
+          profileId: "p1",
+          mapping: { _hotfix: "main" },
+        },
+      ],
+    };
+    const out = checkDraft(draft({ environments: ["dev"], workspaceId: "w1" }), [facts], existing);
+    expect(out.environments).toEqual(["_hotfix", longEnv, "dev"]);
+    expect(out.repos[0]?.cells._hotfix?.branch).toBe("main");
+  });
+  it("keeps the existing mapping when the mapped branch is missing from a truncated list", () => {
+    const existing: ExistingTracker = {
+      workspaceId: "w1",
+      name: "Shop",
+      projectKey: null,
+      environments: ["dev"],
+      repos: [
+        {
+          owner: "acme",
+          name: "shop",
+          label: "shop",
+          profileId: "p1",
+          mapping: { dev: "old-dev" },
+        },
+      ],
+    };
+    const out = checkDraft(
+      draft({ environments: ["dev"], repos: [repo({ dev: cell("old-dev") })] }),
+      [{ ...facts, truncated: true }],
+      existing,
+    );
+    expect(out.repos[0]?.cells.dev).toEqual({
+      branch: "old-dev",
+      confidence: "sure",
+      reason: "Already set",
+    });
+  });
+  it("keeps the mapping for an existing repo without access", () => {
+    const existing: ExistingTracker = {
+      workspaceId: "w1",
+      name: "Shop",
+      projectKey: null,
+      environments: ["dev"],
+      repos: [
+        {
+          owner: "acme",
+          name: "shop",
+          label: "shop",
+          profileId: "p1",
+          mapping: { dev: "develop" },
+        },
+      ],
+    };
+    const out = checkDraft(
+      draft({ environments: ["dev"], repos: [repo({ dev: cell(null) })] }),
+      [{ ...facts, profileId: null }],
+      existing,
+    );
+    expect(out.repos[0]?.cells.dev).toEqual({
+      branch: "develop",
+      confidence: "sure",
+      reason: "Already set",
+    });
+  });
+  it("turns an AI cell that differs from the mapping into an unaccepted suggestion", () => {
+    const existing: ExistingTracker = {
+      workspaceId: "w1",
+      name: "Shop",
+      projectKey: null,
+      environments: ["dev"],
+      repos: [
+        {
+          owner: "acme",
+          name: "shop",
+          label: "shop",
+          profileId: "p1",
+          mapping: { dev: "old-dev" },
+        },
+      ],
+    };
+    const out = checkDraft(
+      draft({ environments: ["dev"], repos: [repo({ dev: cell("develop") })] }),
+      [facts],
+      existing,
+    );
+    expect(out.repos[0]?.cells.dev?.branch).toBe("old-dev");
+    expect(out.suggestions).toEqual([
+      {
+        kind: "branch",
+        target: "acme/shop:dev",
+        from: "old-dev",
+        to: "develop",
+        reason: "x",
+        accepted: false,
+      },
+    ]);
+  });
+  it("takes profileId and existing from facts and the store, not the draft", () => {
+    const out = checkDraft(
+      draft({ repos: [repo({}, { profileId: "evil", existing: true })] }),
+      [facts],
+      undefined,
+    );
+    expect(out.repos[0]).toMatchObject({ profileId: "p1", existing: false });
+  });
   it('drops invalid env name "pr od!"', () => {
     const out = checkDraft(
       draft({

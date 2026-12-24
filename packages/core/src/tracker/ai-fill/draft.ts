@@ -72,7 +72,7 @@ export interface ExistingTracker {
   }[];
 }
 
-export const ENV_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,39}$/i;
+export const ENV_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,49}$/;
 
 export function repoKey(owner: string, name: string): string {
   return `${owner}/${name}`.toLowerCase();

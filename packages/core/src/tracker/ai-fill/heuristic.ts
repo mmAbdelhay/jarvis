@@ -89,15 +89,11 @@ export function draftHeuristic(
     const current = existing?.repos.find((r) => repoKey(r.owner, r.name) === key);
     const cells: Record<string, DraftCell> = {};
     for (const env of environments) {
-      if (f.profileId === null) {
-        cells[env] = { branch: null, confidence: "none", reason: "No access to this repo" };
-        continue;
-      }
-      const guessed = heuristicCell(env, f);
       const mapped = current?.mapping[env];
       if (mapped !== undefined) {
         cells[env] = { branch: mapped, confidence: "sure", reason: "Already set" };
-        if (guessed.branch !== null && guessed.branch !== mapped) {
+        const guessed = f.profileId === null ? undefined : heuristicCell(env, f);
+        if (guessed && guessed.branch !== null && guessed.branch !== mapped) {
           suggestions.push({
             kind: "branch",
             target: `${f.owner}/${f.name}:${env}`,
@@ -107,8 +103,10 @@ export function draftHeuristic(
             accepted: false,
           });
         }
+      } else if (f.profileId === null) {
+        cells[env] = { branch: null, confidence: "none", reason: "No access to this repo" };
       } else {
-        cells[env] = guessed;
+        cells[env] = heuristicCell(env, f);
       }
     }
     repos.push({

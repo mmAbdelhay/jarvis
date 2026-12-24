@@ -140,4 +140,33 @@ describe("draftHeuristic", () => {
     expect(d.repos[0]?.cells.prod).toMatchObject({ branch: "trunk", confidence: "sure" });
     expect(checkDraft(d, [f], undefined).repos[0]?.cells.prod?.branch).toBe("trunk");
   });
+  it("existing mapped cell is kept even without access", () => {
+    const existing: ExistingTracker = {
+      workspaceId: "w1",
+      name: "Shop",
+      projectKey: null,
+      environments: ["dev"],
+      repos: [
+        {
+          owner: "acme",
+          name: "shop",
+          label: "shop",
+          profileId: "p1",
+          mapping: { dev: "develop" },
+        },
+      ],
+    };
+    const d = draftHeuristic(
+      { group: "existing:w1", projects: ["shop"], workspaceId: "w1" },
+      [{ ...facts(["main"]), profileId: null }],
+      existing,
+    );
+    expect(d.repos[0]?.cells.dev).toEqual({
+      branch: "develop",
+      confidence: "sure",
+      reason: "Already set",
+    });
+    expect(d.repos[0]?.cells.prod?.reason).toBe("No access to this repo");
+    expect(d.suggestions).toEqual([]);
+  });
 });

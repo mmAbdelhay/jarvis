@@ -4,6 +4,7 @@ import {
   repoKey,
   type DraftCell,
   type DraftRepo,
+  type DraftSuggestion,
   type ExistingTracker,
   type RepoFacts,
   type TrackerDraft,
@@ -20,13 +21,14 @@ export function checkDraft(
   const factsByKey = new Map(facts.map((f) => [repoKey(f.owner, f.name), f]));
 
   const environments: string[] = [];
-  const addEnv = (env: string): void => {
-    if (!ENV_NAME_PATTERN.test(env)) return;
+  const addEnv = (env: string, trusted: boolean): void => {
+    if (!trusted && !ENV_NAME_PATTERN.test(env)) return;
     if (environments.some((e) => e.toLowerCase() === env.toLowerCase())) return;
     environments.push(env);
   };
-  if (existing) existing.environments.forEach(addEnv);
-  draft.environments.forEach(addEnv);
+  for (const env of existing?.environments ?? []) addEnv(env, true);
+  for (const env of draft.environments) addEnv(env, false);
+  const extraSuggestions: DraftSuggestion[] = [];
 
   const repos: DraftRepo[] = [];
   const seen = new Set<string>();
@@ -40,17 +42,36 @@ export function checkDraft(
     const cells: Record<string, DraftCell> = {};
     for (const env of environments) {
       const cell = repo.cells[env];
-      if (!cell || cell.branch === null) {
+      const mapped = current?.mapping[env];
+      const real =
+        fact !== undefined && cell?.branch != null && realBranches(fact).includes(cell.branch);
+      if (mapped !== undefined) {
+        cells[env] = { branch: mapped, confidence: "sure", reason: "Already set" };
+        if (fact && cell?.branch != null && cell.branch !== mapped && real) {
+          extraSuggestions.push({
+            kind: "branch",
+            target: `${repo.owner}/${repo.name}:${env}`,
+            from: mapped,
+            to: cell.branch,
+            reason: cell.reason,
+            accepted: false,
+          });
+        }
+      } else if (!cell || cell.branch === null) {
         cells[env] = cell ?? { branch: null, confidence: "none", reason: "Not set" };
-      } else if (fact && realBranches(fact).includes(cell.branch)) {
-        cells[env] = cell;
-      } else if (!fact && current?.mapping[env] === cell.branch) {
+      } else if (real) {
         cells[env] = cell;
       } else {
         cells[env] = { ...NOT_FOUND };
       }
     }
-    repos.push({ ...repo, cells, truncated: fact ? fact.truncated : repo.truncated });
+    repos.push({
+      ...repo,
+      profileId: fact ? fact.profileId : (current?.profileId ?? null),
+      existing: current !== undefined,
+      cells,
+      truncated: fact ? fact.truncated : repo.truncated,
+    });
   };
   draft.repos.forEach(addRepo);
   for (const current of existing?.repos ?? []) {
@@ -87,6 +108,12 @@ export function checkDraft(
     environments,
     existingEnvironments: existing ? [...existing.environments] : draft.existingEnvironments,
     repos,
-    suggestions,
+    suggestions: [
+      ...suggestions,
+      ...extraSuggestions.filter(
+        (e) =>
+          !suggestions.some((x) => x.kind === "branch" && x.target === e.target && x.to === e.to),
+      ),
+    ],
   };
 }
