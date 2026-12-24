@@ -11014,3 +11014,85 @@ button.todos-tw:hover { color: var(--text); }
 .tracker-deleted-branch-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s3); overflow-wrap: anywhere; }
 .tracker-deleted-branch-sha { color: var(--text); }
 .tracker-deleted-branch-command { display: block; margin-block-start: var(--s1); padding: 2px var(--s2); border-radius: 4px; background: var(--surface-alt); color: var(--text); font-family: var(--font-mono); font-size: 12px; }
+
+/* Settings → Tracker → Fill with AI (tracker-ai-fill.ts). Tokens only. */
+.tai-scrim { position: fixed; inset: var(--topbar-h) 0 0 0; z-index: 70; align-items: center; justify-content: center; background: var(--scrim); }
+.tai-scrim:not([hidden]) { display: flex; }
+.tai-dialog { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; width: min(980px, 94vw); height: min(760px, 90%); overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-panel); background: var(--surface); box-shadow: var(--shadow-modal); font-size: 14px; color: var(--text); }
+.tai-head { display: flex; align-items: center; gap: var(--s3); padding: var(--s4) var(--s4); border-bottom: 1px solid var(--hairline); }
+.tai-title { font-size: 17px; font-weight: 800; }
+.tai-sub { margin-top: 2px; font-size: 12.5px; color: var(--text-dim); }
+.tai-steps { display: flex; gap: 6px; margin-inline-start: auto; }
+.tai-step { padding: 5px 10px; border-radius: 999px; font-size: 12px; color: var(--text-dim); background: var(--surface-dim); }
+.tai-step--on { color: var(--text); background: var(--violet-quiet); }
+.tai-step--done { color: var(--good-text); }
+.tai-body { display: flex; flex-direction: column; gap: var(--s3); min-height: 0; padding: var(--s4); overflow: auto; }
+.tai-footer { display: flex; align-items: center; gap: var(--s3); padding: var(--s3) var(--s4); border-top: 1px solid var(--hairline); background: var(--surface-dim); }
+.tai-grow { flex: 1; }
+.tai-muted { font-size: 12.5px; color: var(--text-dim); }
+.tai-toprow { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; }
+.tai-seg { display: inline-flex; padding: 3px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface-dim); }
+.tai-seg-btn { padding: 7px 13px; border: 0; border-radius: 8px; background: none; font: inherit; font-size: 12.5px; font-weight: 700; color: var(--text-muted); cursor: pointer; }
+.tai-seg-btn--on { color: var(--text); background: var(--surface-alt); box-shadow: 0 0 0 1px var(--border); }
+.tai-proj { display: grid; grid-template-columns: 28px 1fr auto 190px; align-items: center; gap: var(--s3); padding: var(--s3); border: 1px solid var(--hairline); border-radius: 12px; background: var(--surface-dim); }
+.tai-proj--sel { border-color: var(--accent-dim); background: var(--accent-quiet); }
+.tai-proj--off { opacity: .5; }
+.tai-proj input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
+.tai-proj-name { display: flex; flex-direction: column; gap: 3px; font-weight: 700; }
+.tai-proj-name small { font: 500 11.5px var(--font-mono); color: var(--text-dim); }
+.tai-pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: var(--surface-alt); color: var(--text-muted); }
+.tai-pill--ai { background: var(--violet-quiet); color: var(--ooo-text); }
+.tai-pill--good { background: var(--good-quiet); color: var(--good-text); }
+.tai-pill--warn { background: var(--warn-quiet); color: var(--warn); }
+.tai-pill--bad { background: var(--bad-quiet); color: var(--bad-text); }
+.tai-dialog input, .tai-dialog select, .tai-dialog textarea { padding: 8px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-dim); font: inherit; color: var(--text); }
+.tai-dialog input:focus-visible, .tai-dialog select:focus-visible, .tai-dialog textarea:focus-visible, .tai-btn:focus-visible, .tai-seg-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tai-field { display: grid; gap: 6px; }
+.tai-field > label, .tai-sub-title { font-size: 12.5px; font-weight: 700; color: var(--text-secondary); }
+.tai-fields { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s4); }
+.tai-btn { padding: 9px 15px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-alt); font: inherit; font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; cursor: pointer; }
+.tai-btn--ghost { background: none; }
+.tai-btn--small { padding: 6px 11px; font-size: 12px; border-radius: 8px; }
+.tai-btn--primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.tai-btn--ai { border: 0; background: linear-gradient(135deg, var(--violet), var(--accent)); color: var(--on-accent); }
+.tai-btn:disabled { opacity: .45; cursor: not-allowed; }
+.tai-error { padding: var(--s2) var(--s3); border-radius: 10px; background: var(--bad-quiet); color: var(--bad-text); font-size: 13px; }
+.tai-callout { padding: var(--s3); border: 1px solid var(--accent-dim); border-radius: 12px; background: var(--accent-quiet); font-size: 13px; }
+.tai-log { display: flex; flex-direction: column; gap: 4px; font: 12.5px/1.9 var(--font-mono); }
+.tai-line { display: flex; gap: 10px; }
+.tai-line-icon { width: 18px; text-align: center; }
+.tai-spin { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--violet); border-right-color: transparent; border-radius: 50%; animation: tai-spin .8s linear infinite; vertical-align: -2px; }
+@keyframes tai-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .tai-spin { animation: none; } }
+.tai-dtabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.tai-dtab { padding: 8px 13px; border: 1px solid var(--border); border-radius: 10px; background: none; font: inherit; font-size: 13px; font-weight: 700; color: var(--text-muted); cursor: pointer; }
+.tai-dtab--on { border-color: var(--violet); color: var(--text); background: var(--violet-quiet); }
+.tai-envs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tai-arrow { color: var(--text-faint); }
+.tai-chip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-alt); }
+.tai-dialog .tai-chip input { width: auto; padding: 3px 0; border: 0; background: none; font-weight: 700; }
+.tai-chip-btn { padding: 2px 5px; border: 0; border-radius: 6px; background: none; font-size: 12px; color: var(--text-dim); cursor: pointer; }
+.tai-chip-btn:hover:not(:disabled) { color: var(--text); background: var(--border); }
+.tai-chip-btn:disabled { opacity: .35; cursor: default; }
+.tai-card { padding: 6px 8px 4px; border: 1px solid var(--hairline); border-radius: 16px; background: var(--surface); overflow-x: auto; }
+.tai-matrix { width: 100%; border-collapse: separate; border-spacing: 0; }
+.tai-matrix th { padding: 8px 10px; border-bottom: 1px solid var(--hairline); font-size: 11.5px; font-weight: 700; letter-spacing: .06em; text-align: start; color: var(--text-dim); }
+.tai-matrix td { padding: 9px 10px; border-bottom: 1px solid var(--hairline); vertical-align: top; }
+.tai-matrix tr:last-child td { border-bottom: 0; }
+.tai-repo { display: flex; flex-direction: column; gap: 3px; font-weight: 700; }
+.tai-repo small { font: 500 11.5px var(--font-mono); color: var(--text-dim); }
+.tai-cell { display: flex; align-items: center; gap: 6px; }
+.tai-cell select { max-width: 170px; padding: 5px 8px; font: 12px var(--font-mono); }
+.tai-why { max-width: 210px; margin-top: 4px; font-size: 11.5px; line-height: 1.35; color: var(--text-dim); }
+.tai-conf { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.tai-conf--sure { background: var(--good); }
+.tai-conf--guess { background: var(--warn); }
+.tai-conf--none { background: var(--bad); }
+.tai-legend { display: flex; gap: var(--s4); font-size: 12px; color: var(--text-dim); }
+.tai-legend span { display: flex; align-items: center; gap: 6px; }
+.tai-suggestions { display: flex; flex-direction: column; gap: var(--s2); }
+.tai-suggestion { display: flex; align-items: flex-start; gap: var(--s2); font-size: 13px; }
+.tai-suggestion > span { display: flex; flex-direction: column; gap: 2px; }
+.tai-ask { display: flex; gap: var(--s2); }
+.tai-ask input { flex: 1; }
+.tai-toast { position: fixed; bottom: 48px; left: 50%; transform: translateX(-50%); z-index: 80; padding: 12px 18px; border: 1px solid var(--good); border-radius: 12px; background: var(--good-quiet); font-weight: 700; color: var(--good-text); }

@@ -1324,6 +1324,44 @@ describe("trackerSettingsUi", () => {
   });
 });
 
+// Fill with AI dialog (renderer/tracker-ai-fill.ts): every entry has both lanes and they differ.
+describe("trackerAiFillUi", () => {
+  const SAMPLES: Record<string, unknown[]> = {
+    stepName: [2],
+    confidence: ["guess"],
+    suggestionLine: ["branch", "a", "b"],
+    picked: [3],
+    willDraft: [2],
+    cellsToCheck: [4],
+    applyN: [3],
+    savedToast: [2],
+    partialToast: [2, 1],
+    repoCount: [2],
+    envName: [2],
+  };
+  const en = MESSAGES.trackerAiFillUi("en") as Record<string, unknown>;
+  const ar = MESSAGES.trackerAiFillUi("ar") as Record<string, unknown>;
+
+  it.each(Object.keys(en))("%s has a distinct Arabic and English form", (key) => {
+    const read = (table: Record<string, unknown>): string => {
+      const entry = table[key];
+      const value =
+        typeof entry === "function"
+          ? (entry as (...args: unknown[]) => unknown)(...(SAMPLES[key] ?? ["x", "y", "z"]))
+          : entry;
+      return String(value);
+    };
+    expect(read(en)).not.toBe("");
+    expect(read(ar)).not.toBe("");
+    expect(read(ar)).not.toBe(read(en));
+  });
+
+  it("counts in Arabic digits", () => {
+    expect(MESSAGES.trackerAiFillUi("ar").cellsToCheck(12)).not.toMatch(/[0-9]/);
+    expect(MESSAGES.trackerAiFillUi("en").applyN(2)).toBe("Apply 2 trackers");
+  });
+});
+
 // Settings → Projects Tracker button (renderer/settings-project-tracker.ts): same rule.
 describe("projectTrackerUi", () => {
   const SAMPLES: Record<string, unknown[]> = {

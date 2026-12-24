@@ -3771,6 +3771,203 @@ export const MESSAGES = {
           : `Tracker ${name} deleted. Opening the default failed: ${error}`,
     };
   },
+  // Settings → Tracker → "Fill with AI" dialog (renderer/tracker-ai-fill.ts). Text from the
+  // orchestrator, GitHub and the user (branch names, reasons, tracker names) is never in this table.
+  trackerAiFillUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    const n = (count: number): string => (ar ? arabicDigits(count) : String(count));
+    return {
+      title: ar ? "✨ املأ المتتبّع بالذكاء الاصطناعي" : "✨ Fill the tracker with AI",
+      subtitle: ar
+        ? "ينسّق الذكاء الاصطناعي قراءة مستودعات مشاريعك وفروعها ويكتب مسوّدة متتبّع. لا يُحفظ شيء قبل أن تطبّق."
+        : "The orchestrator reads your projects' repos and branches and drafts a tracker. Nothing is saved until you apply.",
+      stepName: (step: 1 | 2 | 3): string =>
+        step === 1
+          ? ar
+            ? "١ · المشاريع"
+            : "1 · Projects"
+          : step === 2
+            ? ar
+              ? "٢ · القراءة"
+              : "2 · Reading"
+            : ar
+              ? "٣ · المراجعة"
+              : "3 · Review",
+      stepsLabel: ar ? "خطوات الملء" : "Fill steps",
+      whichProjects: ar ? "أي المشاريع؟" : "Which projects?",
+      picked: (count: number): string => (ar ? `${n(count)} مختار` : `${count} picked`),
+      putIn: ar ? "ضعها في" : "Put them in",
+      modeTogether: ar ? "متتبّع واحد للكل" : "One tracker for all",
+      modeEach: ar ? "متتبّع لكل مشروع" : "One tracker each",
+      modeMix: ar ? "مزيج" : "Mix",
+      trackerLetter: (letter: string): string => (ar ? `المتتبّع ${letter}` : `Tracker ${letter}`),
+      groupOf: (name: string): string => (ar ? `مجموعة ${name}` : `Group of ${name}`),
+      ownTracker: ar ? "متتبّع خاص" : "Own tracker",
+      noOrigin: ar ? "لا مصدر على GitHub: لا يمكن تتبّعه" : "No GitHub origin: can't be tracked",
+      hasTracker: (name: string): string => (ar ? `له متتبّع ${name}` : `Has tracker ${name}`),
+      trackedIn: (name: string): string => (ar ? `متتبَّع في ${name}` : `Tracked in ${name}`),
+      noProjects: ar ? "لا مشاريع بعد." : "No projects yet.",
+      loading: ar ? "جارٍ تحميل المشاريع…" : "Loading projects…",
+      noteLabel: ar ? "هل من شيء يجب أن يعرفه الذكاء الاصطناعي؟" : "Anything the AI should know?",
+      noteOptional: ar ? "(اختياري)" : "(optional)",
+      notePlaceholder: ar
+        ? "مثال: qa هو UAT في مستودع الواجهة · النشر للإنتاج من وسوم الإصدار"
+        : "e.g. qa is our UAT in the API repo · prod deploys from release tags",
+      hintTogether: ar
+        ? "الميزات التي تمتد عبر هذه المستودعات تظهر صفًا واحدًا."
+        : "Features that span these repos show as one row.",
+      hintEach: ar
+        ? "كل مشروع يحصل على متتبّعه. الميزة في مستودعين تظهر في متتبّعين."
+        : "Each project gets its own tracker. A feature in two repos shows in two trackers.",
+      hintMix: ar
+        ? "اجمع المشاريع التي تُشحن معًا. كل مجموعة تصبح متتبّعًا واحدًا."
+        : "Group projects that ship together. Each group becomes one tracker.",
+      willDraft: (count: number): string =>
+        ar
+          ? count === 1
+            ? "سيُكتب متتبّع واحد"
+            : count === 2
+              ? "سيُكتب متتبّعان"
+              : count <= 10
+                ? `ستُكتب ${n(count)} متتبّعات`
+                : `سيُكتب ${n(count)} متتبّعًا`
+          : `Will draft ${count} tracker${count === 1 ? "" : "s"}`,
+      pickOne: ar ? "اختر مشروعًا واحدًا على الأقل" : "Pick at least one project",
+      draftButton: ar ? "✨ اكتب المسوّدة" : "✨ Draft with AI",
+      cancel: ar ? "إلغاء" : "Cancel",
+      close: ar ? "إغلاق" : "Close",
+      stop: ar ? "إيقاف" : "Stop",
+      readOnly: ar
+        ? "للقراءة فقط: يقرأ الذكاء الاصطناعي git وGitHub هنا فقط."
+        : "Read-only: the AI only reads git and GitHub here.",
+      writing: ar ? "تُكتب المسوّدة…" : "Writing the draft…",
+      loadFailed: (message: string): string =>
+        ar ? `تعذّر تحميل المشاريع: ${message}` : `Couldn't load the projects: ${message}`,
+      draftFailed: (message: string): string =>
+        ar ? `تعذّرت كتابة المسوّدة: ${message}` : `Couldn't draft: ${message}`,
+      stopped: ar ? "أُوقفت المسوّدة." : "The draft was stopped.",
+      back: ar ? "→ المشاريع" : "← Projects",
+      trackerName: ar ? "اسم المتتبّع" : "Tracker name",
+      linkedProject: ar ? "مرتبط بالمشروع" : "Linked to project",
+      account: ar ? "حساب GitHub" : "GitHub account",
+      noAccount: ar ? "بلا حساب" : "No account",
+      environments: ar ? "البيئات بترتيب الترقية" : "Environments, in promotion order",
+      envName: (index: number): string =>
+        ar ? `اسم البيئة ${n(index)}` : `Environment ${index} name`,
+      moveLeft: ar ? "تقديم" : "Move earlier",
+      moveRight: ar ? "تأخير" : "Move later",
+      remove: ar ? "إزالة" : "Remove",
+      add: ar ? "+ إضافة" : "+ Add",
+      addEnvPrompt: ar ? "اسم البيئة الجديدة" : "New environment name",
+      envInvalid: ar
+        ? "اسم غير صالح: حروف وأرقام و _ و - فقط، حتى ٥٠ حرفًا."
+        : "Not a valid name: letters, digits, _ and - only, up to 50 characters.",
+      envTaken: ar ? "هذه البيئة موجودة." : "That environment already exists.",
+      existingEnv: ar
+        ? "بيئة موجودة في المتتبّع: لا تُزال ولا يُعاد ترتيبها."
+        : "An environment the tracker already has: it can't be removed or reordered.",
+      repository: ar ? "المستودع" : "REPOSITORY",
+      notMapped: ar ? "— غير مربوط —" : "— not mapped —",
+      setByYou: ar ? "حدّدته أنت" : "Set by you",
+      notMappedReason: ar ? "غير مربوط" : "Not mapped",
+      noAccessLabel: ar ? "لا وصول" : "No access",
+      noAccessLeftOut: ar ? "لا وصول: يُترك خارج التطبيق" : "No access: left out of Apply",
+      sure: ar ? "مؤكد" : "Sure",
+      guess: ar ? "تخمين، يُرجى التحقق" : "A guess, please check",
+      notFound: ar ? "غير موجود" : "Not found",
+      confidence: (kind: "sure" | "guess" | "none"): string =>
+        kind === "sure"
+          ? ar
+            ? "مؤكد"
+            : "Sure"
+          : kind === "guess"
+            ? ar
+              ? "تخمين"
+              : "Guess"
+            : ar
+              ? "غير موجود"
+              : "Not found",
+      truncated: ar ? "قائمة الفروع مقتطعة عند ٥٠٠." : "The branch list was cut at 500.",
+      heuristic: ar
+        ? "كُتبت المسوّدة دون ذكاء اصطناعي، بقواعد بسيطة. راجع كل خلية."
+        : "Drafted without AI, by simple rules. Check every cell.",
+      suggestions: ar ? "اقتراحات (غير مفعّلة حتى تحدّدها)" : "Suggestions (off until you tick them)",
+      suggestionLine: (
+        kind: "branch" | "environment-name" | "profile",
+        from: string,
+        to: string,
+      ): string =>
+        kind === "branch"
+          ? ar
+            ? `فرع: ${from} ← ${to}`
+            : `Branch: ${from} → ${to}`
+          : kind === "environment-name"
+            ? ar
+              ? `إعادة تسمية البيئة: ${from} ← ${to}`
+              : `Rename environment: ${from} → ${to}`
+            : ar
+              ? `حساب: ${from} ← ${to}`
+              : `Account: ${from} → ${to}`,
+      askPlaceholder: ar
+        ? "اطلب من الذكاء الاصطناعي تغييرًا، مثل «uat في mobile هو release/2.4»"
+        : "Ask the AI to change something, e.g. “mobile's uat is release/2.4”",
+      ask: ar ? "✨ اسأل" : "✨ Ask",
+      thinking: ar ? "يفكّر…" : "Thinking…",
+      changed: (what: string): string => (ar ? `✅ تغيّر: ${what}` : `✅ Changed: ${what}`),
+      nothingChanged: ar ? "🤔 لم يتغيّر شيء." : "🤔 Nothing changed.",
+      askFailed: (message: string): string =>
+        ar ? `تعذّر الطلب: ${message}` : `Couldn't ask: ${message}`,
+      cellsToCheck: (count: number): string =>
+        ar
+          ? count === 1
+            ? "خلية واحدة للمراجعة"
+            : count === 2
+              ? "خليتان للمراجعة"
+              : count <= 10
+                ? `${n(count)} خلايا للمراجعة`
+                : `${n(count)} خلية للمراجعة`
+          : `${count} cell${count === 1 ? "" : "s"} to check`,
+      allMapped: ar ? "كل شيء مربوط" : "All mapped",
+      discard: ar ? "تجاهل" : "Discard",
+      applyN: (count: number): string =>
+        ar
+          ? count === 1
+            ? "طبّق المتتبّع"
+            : count === 2
+              ? "طبّق المتتبّعين"
+              : count <= 10
+                ? `طبّق ${n(count)} متتبّعات`
+                : `طبّق ${n(count)} متتبّعًا`
+          : count === 1
+            ? "Apply tracker"
+            : `Apply ${count} trackers`,
+      applying: ar ? "يُطبَّق…" : "Applying…",
+      applyFailed: (message: string): string =>
+        ar ? `تعذّر التطبيق: ${message}` : `Couldn't apply: ${message}`,
+      draftError: (message: string): string =>
+        ar ? `لم يُحفظ هذا المتتبّع: ${message}` : `This tracker wasn't saved: ${message}`,
+      savedToast: (count: number): string =>
+        ar
+          ? count === 1
+            ? "✅ حُفظ متتبّع واحد · بدأت أول مزامنة"
+            : `✅ حُفظ ${n(count)} متتبّعات · بدأت أول مزامنة`
+          : `✅ ${count} tracker${count === 1 ? "" : "s"} saved · first sync started`,
+      partialToast: (saved: number, failed: number): string =>
+        ar
+          ? `حُفظ ${n(saved)}، و${n(failed)} تحتاج انتباهًا`
+          : `${saved} saved, ${failed} need attention`,
+      repoCount: (count: number): string =>
+        ar
+          ? count === 1
+            ? "مستودع واحد"
+            : count === 2
+              ? "مستودعان"
+              : count <= 10
+                ? `${n(count)} مستودعات`
+                : `${n(count)} مستودعًا`
+          : `${count} repo${count === 1 ? "" : "s"}`,
+    };
+  },
   // The Tracker route (renderer/tracker-view.ts; PR Tracker port Task 11). English is PR Tracker's
   // own wording (PT catalog §4.1 top bar, §4.17 first-run guide, without the tray and MCP).
   trackerRouteUi: (language: "ar" | "en") => {
