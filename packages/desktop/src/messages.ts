@@ -5882,8 +5882,8 @@ export const MESSAGES = {
         ? "قبول الصور من جهات الاتصال تلقائيًا"
         : "Accept images from contacts automatically",
       imagesDesc: ar
-        ? "PNG أو JPEG أو GIF أو WebP حتى 8 ميغابايت. الملفات الأخرى تطلب موافقتك."
-        : "PNG, JPEG, GIF or WebP up to 8 MiB. Other files still ask.",
+        ? "الصور الجديدة من جهات الاتصال: PNG أو JPEG أو GIF أو WebP حتى 8 ميغابايت. الملفات الأخرى تطلب موافقتك."
+        : "New images from contacts: PNG, JPEG, GIF or WebP up to 8 MiB. Other files still ask.",
       soundsTitle: ar ? "أصوات الإشعارات" : "Notification sounds",
       soundsDesc: ar
         ? "صوت قصير لكل رسالة جديدة. المكالمات ترن دائمًا، إلا في وضع عدم الإزعاج."

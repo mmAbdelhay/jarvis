@@ -179,8 +179,29 @@ function dropPlayer(xfer: string): void {
 const IMAGES_MAX = 50;
 const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 const IMAGE_NAME_RE = /\.(?:gif|png|jpe?g|webp)$/i;
+const IMAGES_BYTES_MAX = 64 * 1024 * 1024;
+const IMAGES_FAILED_MAX = 200;
 const images = new Map<string, HTMLElement>();
+/** Data-URL length held per cached picture. */
+const imageBytes = new Map<string, number>();
+let imageBytesTotal = 0;
 const imagesFailed = new Set<string>();
+function dropImage(xfer: string): void {
+  images.delete(xfer);
+  imageBytesTotal -= imageBytes.get(xfer) ?? 0;
+  imageBytes.delete(xfer);
+}
+/** Evicts the oldest pictures until both the count and the bytes are within bounds. */
+function trimImages(): void {
+  while (images.size > IMAGES_MAX || imageBytesTotal > IMAGES_BYTES_MAX) {
+    const oldest = images.keys().next().value;
+    if (oldest === undefined) break;
+    dropImage(oldest);
+  }
+  while (imagesFailed.size > IMAGES_FAILED_MAX) {
+    imagesFailed.delete(imagesFailed.values().next().value as string);
+  }
+}
 /** The waveform is drawn only for a voice message this small; above it the bars stay flat. */
 const WAVE_DECODE_MAX_BYTES = 2 * 1024 * 1024;
 /** Longest clips the recorder makes, with a little slack: a longer one is not played. */
@@ -1547,11 +1568,15 @@ export function createThread(ctx: Ctx): PeopleThread {
     const cached = images.get(t.xfer);
     if (cached !== undefined) return cached;
     const box = el("div", "chat-image chat-image--loading");
+    box.setAttribute("role", "img");
+    box.setAttribute("aria-label", t.name);
+    box.setAttribute("aria-busy", "true");
     images.set(t.xfer, box);
-    while (images.size > IMAGES_MAX) images.delete(images.keys().next().value as string);
+    trimImages();
     const giveUp = (): void => {
       imagesFailed.add(t.xfer);
-      images.delete(t.xfer);
+      dropImage(t.xfer);
+      trimImages();
       box.replaceWith(plainFileCard(t));
     };
     ctx.api.filesMedia({ xfer: t.xfer }).then((got) => {
@@ -1564,7 +1589,17 @@ export function createThread(ctx: Ctx): PeopleThread {
       img.src = `data:${got.mime};base64,${got.data}`;
       img.addEventListener("error", giveUp, { once: true });
       box.classList.remove("chat-image--loading");
+      box.removeAttribute("role");
+      box.removeAttribute("aria-label");
+      box.removeAttribute("aria-busy");
       box.replaceChildren(img, el("div", "chat-image-name", t.name));
+      // Still ours to keep (not evicted while loading): count its bytes, then trim.
+      if (images.get(t.xfer) === box) {
+        const held = got.data.length + got.mime.length;
+        imageBytes.set(t.xfer, held);
+        imageBytesTotal += held;
+        trimImages();
+      }
     }, giveUp);
     return box;
   };

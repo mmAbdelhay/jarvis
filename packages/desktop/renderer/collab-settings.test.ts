@@ -998,7 +998,7 @@ describe("Settings → Collaboration: Chat card (beta 5)", () => {
       "Accept images from contacts automatically",
     );
     expect(root.textContent).toContain(
-      "PNG, JPEG, GIF or WebP up to 8 MiB. Other files still ask.",
+      "New images from contacts: PNG, JPEG, GIF or WebP up to 8 MiB. Other files still ask.",
     );
     expect(images.getAttribute("aria-checked")).toBe("true");
     images.click();

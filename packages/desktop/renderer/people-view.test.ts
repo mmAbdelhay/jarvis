@@ -1919,6 +1919,53 @@ describe("people chat: received images show inline", () => {
     expect(root.querySelector(".people-file")).not.toBeNull();
   });
 
+  it("keeps the cache within a byte budget: the oldest picture is fetched again", async () => {
+    const big = "A".repeat(10_000_000);
+    const ts = Array.from({ length: 7 }, (_, n) =>
+      png("done", { xfer: `big${n}`.padEnd(22, "z"), name: `big${n}.png` }),
+    );
+    const filesMedia = vi.fn(async () => ({ mime: "image/png", data: big }));
+    // jsdom would parse each 10 MB data URL; only the cache's accounting matters here.
+    const srcDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+    Object.defineProperty(HTMLImageElement.prototype, "src", {
+      configurable: true,
+      get: () => "",
+      set: () => undefined,
+    });
+    const { root, handlers } = build({
+      filesList: vi.fn(async () => ts),
+      filesMedia,
+    });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    await new Promise((r) => setTimeout(r, 50));
+    const first = filesMedia.mock.calls.filter(
+      (c) => (c as unknown as [{ xfer: string }])[0].xfer === ts[0]?.xfer,
+    ).length;
+    handlers.chat?.({ conv: "d1" });
+    await new Promise((r) => setTimeout(r, 50));
+    const again = filesMedia.mock.calls.filter(
+      (c) => (c as unknown as [{ xfer: string }])[0].xfer === ts[0]?.xfer,
+    ).length;
+    if (srcDesc) Object.defineProperty(HTMLImageElement.prototype, "src", srcDesc);
+    expect(again).toBeGreaterThan(first);
+  });
+
+  it("the loading placeholder is named and busy", async () => {
+    const { root } = build({
+      filesList: vi.fn(async () => [png("done", { xfer: "p".repeat(22), name: "slow.png" })]),
+      filesMedia: vi.fn(() => new Promise(() => undefined)),
+    });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    const box = root.querySelector(".chat-image--loading") as HTMLElement;
+    expect(box.getAttribute("role")).toBe("img");
+    expect(box.getAttribute("aria-label")).toBe("slow.png");
+    expect(box.getAttribute("aria-busy")).toBe("true");
+  });
+
   it("an offered image keeps the file card with Accept", async () => {
     const { root } = await open(png("offered", { xfer: "f".repeat(22) }), {
       mime: "image/png",

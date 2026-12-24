@@ -11,6 +11,7 @@
 // Receiving is bounded: per contact (2 at a time) and overall (4 at a time, 100 MiB in
 // flight), by free disk space, and by an inactivity timeout; frames on the `file` label
 // are size-checked before parsing and rate-limited per contact.
+import { imageDimensions, imageSizeAllowed } from "./image-dimensions.js";
 import { createHash, type Hash, randomBytes } from "node:crypto";
 import { constants as fsc } from "node:fs";
 import {
@@ -129,6 +130,10 @@ const isM4a = (b: Buffer): boolean =>
 /** Images a chat shows inline (a phone's photo, a GIF file): by extension and magic bytes. SVG
  *  is never one of them. */
 export const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+export const AUTO_IMAGE_MAX_PER_HOUR = 20;
+export const AUTO_IMAGE_BYTES_PER_HOUR = 64 * 1024 * 1024;
+export const AUTO_IMAGE_MIN_FREE = 1024 * 1024 * 1024;
+const AUTO_IMAGE_WINDOW_MS = 3_600_000;
 const IMAGE_EXT_RE = /\.(?:gif|png|jpe?g|webp)$/i;
 const IMAGE_EXT_MIME: Record<string, string> = {
   gif: "image/gif",
@@ -270,6 +275,9 @@ export function createFilesService(deps: FilesDeps): FilesService {
       return Number(s.bavail) * Number(s.bsize);
     });
   const fileRate = new Map<string, { start: number; count: number }>();
+  /** Images accepted unasked, by contact (a rolling hour), and the transfers among them. */
+  const autoLog = new Map<string, { at: number; size: number }[]>();
+  const autoAccepted = new Set<string>();
   const lastProgress = new Map<string, number>();
 
   /** Each clip lives in a folder of its own under clipsDir: old folders go whole. Only plain
@@ -375,6 +383,7 @@ export function createFilesService(deps: FilesDeps): FilesService {
     try {
       const st = inbound.get(xfer);
       inbound.delete(xfer);
+      autoAccepted.delete(xfer);
       if (st) {
         st.ended = true;
         if (st.idle) clearTimeout(st.idle);
@@ -456,6 +465,56 @@ export function createFilesService(deps: FilesDeps): FilesService {
 
   // ---- the receiving side ----------------------------------------------------
 
+  async function acceptOffer(xfer: string): Promise<void> {
+    const t = store.transfer(xfer);
+    if (t?.direction !== "in" || t.state !== "offered") throw new Error("No such file offer");
+    if (deps.now() - t.createdAt > FILE_OFFER_TTL_MS) {
+      update(t, { state: "failed", error: "expired", updatedAt: deps.now() });
+      throw new Error("That offer has expired");
+    }
+    const contact = store.contact(t.peer);
+    if (contact?.state !== "active") throw new Error("Not a contact");
+    const inFlight = [...inbound.values()].reduce((n, st) => n + st.size, 0);
+    if (inbound.size >= FILE_INBOUND_MAX || inFlight + t.size > FILE_INBOUND_BYTES_MAX) {
+      throw new Error("Too many files are downloading; try again when one has finished");
+    }
+    const dir = await contactDir(contact.login);
+    if ((await freeSpace(dir)) < t.size + inFlight) throw new Error("Not enough disk space");
+    const link = await deps.link(contact);
+    // The checks above awaited: the slot may have been taken meanwhile.
+    if (inbound.has(xfer) || store.transfer(xfer)?.state !== "offered") {
+      throw new Error("No such file offer");
+    }
+    if (inbound.size >= FILE_INBOUND_MAX) {
+      throw new Error("Too many files are downloading; try again when one has finished");
+    }
+    const part = join(dir, `.${xfer}.part`);
+    const fh = await open(part, "wx", 0o600);
+    const st: Inbound = {
+      link,
+      fh,
+      part,
+      hash: createHash("sha256"),
+      next: 0,
+      received: 0,
+      chain: Promise.resolve(),
+      ended: false,
+      size: t.size,
+    };
+    inbound.set(xfer, st);
+    touch(xfer, st);
+    // A slow drip that keeps the inactivity timer alive still ends.
+    const deadlineMs = Math.max(minDeadlineMs, (t.size / FILE_MIN_BYTES_PER_SEC) * 1000);
+    st.deadline = setTimeout(() => void failIn(xfer, "too slow"), deadlineMs);
+    st.deadline.unref?.();
+    update(t, { state: "accepted", path: part, updatedAt: deps.now() });
+    if (!sendOn(link, "chat", { t: "file-accept", xfer })) {
+      await failIn(xfer, "offline");
+      throw new Error("The sender is offline");
+    }
+    // An empty file has no chunks: the sender's `done` finishes it.
+  }
+
   function onOffer(link: PeerLink, from: Contact, msg: Record<string, unknown>): void {
     const self = deps.self();
     if (!self) return;
@@ -501,7 +560,34 @@ export function createFilesService(deps: FilesDeps): FilesService {
       !CLIP_NAME_RE.test(clean) &&
       IMAGE_EXT_RE.test(clean)
     ) {
-      void service.accept({ xfer }).catch(() => undefined);
+      void autoAccept(xfer, from.login, size);
+    }
+  }
+
+  /** Accepts an offered image unasked, within a per-contact hourly budget and a free-space
+   *  margin. Any failure leaves the offer for a manual Accept. */
+  async function autoAccept(xfer: string, login: string, size: number): Promise<void> {
+    const now = deps.now();
+    const log = (autoLog.get(login) ?? []).filter((e) => now - e.at < AUTO_IMAGE_WINDOW_MS);
+    autoLog.set(login, log);
+    if (
+      log.length >= AUTO_IMAGE_MAX_PER_HOUR ||
+      log.reduce((n, e) => n + e.size, 0) + size > AUTO_IMAGE_BYTES_PER_HOUR
+    ) {
+      return;
+    }
+    const entry = { at: now, size };
+    log.push(entry);
+    autoAccepted.add(xfer);
+    if (autoAccepted.size > 500) autoAccepted.delete(autoAccepted.values().next().value as string);
+    try {
+      const dir = await contactDir(login);
+      if ((await freeSpace(dir)) - size < AUTO_IMAGE_MIN_FREE) throw new Error("low disk");
+      await acceptOffer(xfer);
+    } catch {
+      autoAccepted.delete(xfer);
+      const i = log.indexOf(entry);
+      if (i >= 0) log.splice(i, 1);
     }
   }
 
@@ -558,6 +644,15 @@ export function createFilesService(deps: FilesDeps): FilesService {
     let final: string;
     try {
       await st.fh.close();
+      // An image taken unasked must be one: the extension alone proves nothing.
+      if (autoAccepted.has(t.xfer)) {
+        const head = Buffer.alloc(32);
+        const fh = await open(st.part, fsc.O_RDONLY);
+        const { bytesRead } = await fh.read(head, 0, 32, 0).finally(() => fh.close());
+        if (imageMime(t.name, head.subarray(0, bytesRead)) === undefined) {
+          return failIn(t.xfer, "not an image");
+        }
+      }
       final = await publish(resolve(st.part, ".."), t.name, st.part);
     } catch {
       // A full disk, a vanished folder, no free name: the same clean failure as a bad file.
@@ -809,53 +904,9 @@ export function createFilesService(deps: FilesDeps): FilesService {
     },
 
     async accept({ xfer }) {
-      const t = store.transfer(xfer);
-      if (t?.direction !== "in" || t.state !== "offered") throw new Error("No such file offer");
-      if (deps.now() - t.createdAt > FILE_OFFER_TTL_MS) {
-        update(t, { state: "failed", error: "expired", updatedAt: deps.now() });
-        throw new Error("That offer has expired");
-      }
-      const contact = store.contact(t.peer);
-      if (contact?.state !== "active") throw new Error("Not a contact");
-      const inFlight = [...inbound.values()].reduce((n, st) => n + st.size, 0);
-      if (inbound.size >= FILE_INBOUND_MAX || inFlight + t.size > FILE_INBOUND_BYTES_MAX) {
-        throw new Error("Too many files are downloading; try again when one has finished");
-      }
-      const dir = await contactDir(contact.login);
-      if ((await freeSpace(dir)) < t.size + inFlight) throw new Error("Not enough disk space");
-      const link = await deps.link(contact);
-      // The checks above awaited: the slot may have been taken meanwhile.
-      if (inbound.has(xfer) || store.transfer(xfer)?.state !== "offered") {
-        throw new Error("No such file offer");
-      }
-      if (inbound.size >= FILE_INBOUND_MAX) {
-        throw new Error("Too many files are downloading; try again when one has finished");
-      }
-      const part = join(dir, `.${xfer}.part`);
-      const fh = await open(part, "wx", 0o600);
-      const st: Inbound = {
-        link,
-        fh,
-        part,
-        hash: createHash("sha256"),
-        next: 0,
-        received: 0,
-        chain: Promise.resolve(),
-        ended: false,
-        size: t.size,
-      };
-      inbound.set(xfer, st);
-      touch(xfer, st);
-      // A slow drip that keeps the inactivity timer alive still ends.
-      const deadlineMs = Math.max(minDeadlineMs, (t.size / FILE_MIN_BYTES_PER_SEC) * 1000);
-      st.deadline = setTimeout(() => void failIn(xfer, "too slow"), deadlineMs);
-      st.deadline.unref?.();
-      update(t, { state: "accepted", path: part, updatedAt: deps.now() });
-      if (!sendOn(link, "chat", { t: "file-accept", xfer })) {
-        await failIn(xfer, "offline");
-        throw new Error("The sender is offline");
-      }
-      // An empty file has no chunks: the sender's `done` finishes it.
+      // The auto-accept got there first (or is under way): nothing left to do.
+      if (autoAccepted.has(xfer)) return;
+      await acceptOffer(xfer);
     },
 
     async decline({ xfer }) {
@@ -904,7 +955,7 @@ export function createFilesService(deps: FilesDeps): FilesService {
       const t = typeof xfer === "string" ? store.transfer(xfer) : undefined;
       if (!t?.path) return undefined;
       const isClip = CLIP_NAME_RE.test(t.name);
-      const maybeImage = !isClip && /\.(gif|png|jpe?g|webp)$/i.test(t.name);
+      const maybeImage = !isClip && IMAGE_EXT_RE.test(t.name);
       if (!isClip && !maybeImage) return undefined;
       const cap = isClip ? CLIP_MAX_BYTES : IMAGE_MAX_BYTES;
       if (t.size > cap) return undefined;
@@ -924,7 +975,11 @@ export function createFilesService(deps: FilesDeps): FilesService {
         if (t.name.endsWith(".m4a")) mime = isM4a(bytes) ? "audio/mp4" : undefined;
         else if (bytes.subarray(0, 4).equals(WEBM_MAGIC))
           mime = voice ? "audio/webm" : "video/webm";
-      } else mime = imageMime(t.name, bytes);
+      } else {
+        mime = imageMime(t.name, bytes);
+        // Unknown or huge pixel dimensions: a small file can decode to gigabytes.
+        if (!imageSizeAllowed(imageDimensions(bytes))) mime = undefined;
+      }
       if (mime === undefined) return undefined;
       const from = Number.isSafeInteger(offset) && (offset as number) >= 0 ? (offset as number) : 0;
       const len =
