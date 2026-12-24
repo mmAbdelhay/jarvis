@@ -196,6 +196,25 @@ export interface RepositoryAccessCheck {
   message: string;
 }
 
+/** Which GitHub repository to read the facts of, and optionally which profiles may read it. */
+export interface GitHubRepositoryInspectInput {
+  owner: string;
+  name: string;
+  /** Try only these profiles, in this order. Absent: every profile, the owner's own first. */
+  profileIds?: string[];
+}
+
+/** What GitHub says about a repo, read with the first profile whose token could see it. */
+export interface GitHubRepositoryFacts {
+  /** The profile that could read the repo; null when none could. */
+  profileId: string | null;
+  defaultBranch: string | null;
+  /** At most 500 names, as GitHub lists them. */
+  branches: string[];
+  /** The branch list was cut at 500. */
+  truncated: boolean;
+}
+
 /** How a mirror stores its refs; decided once when the mirror is created. */
 export type MirrorRefFormat = "files" | "reftable";
 

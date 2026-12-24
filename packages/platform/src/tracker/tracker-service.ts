@@ -71,6 +71,8 @@ import type {
   PullRequestFilter,
   RepoEnvironmentBranch,
   Repository,
+  GitHubRepositoryFacts,
+  GitHubRepositoryInspectInput,
   RepositoryAccessCheck,
   RepositoryBranch,
   RepositoryInput,
@@ -122,6 +124,7 @@ import {
   DELETE_BRANCHES_KIND,
   describeRefusal,
   entityIdSchema,
+  gitHubRepositoryInspectSchema,
   environmentComparisonFilterSchema,
   environmentListSchema,
   environmentNameSchema,
@@ -483,6 +486,9 @@ const GROUPING_STORE_REFUSED =
 const GROUPING_STORE_REFUSED_AGAIN =
   "The store refused what grouping was about to store twice in a row, so features are not being grouped.";
 
+/** `inspectGitHubRepository` reads at most this many branches: 5 pages of 100. */
+const INSPECT_BRANCH_PAGE_SIZE = 100;
+const INSPECT_BRANCH_PAGES = 5;
 const FEATURE_ID_PATTERN = /^F-(\d+)$/iu;
 const PULL_REQUEST_URL_PATTERN =
   /^https?:\/\/(?:www\.)?github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)(?:[/?#]\S*)?$/iu;
@@ -1059,9 +1065,10 @@ export class TrackerService {
     });
     if (previous.tokenSource === "keychain" && updated.tokenSource === "gh") {
       // The profile no longer uses the pasted token; the update already happened, so a failure here mustn't report it as failed.
-      await this.#dependencies.secretStore
-        .delete(profileTokenKey(updated.id))
-        .catch(() => undefined);
+      await this.#dependencies.secretStore.delete(profileTokenKey(updated.id)).catch((e) => {
+        console.log("DBG", e);
+        return undefined;
+      });
     }
     return updated;
   }
@@ -1223,6 +1230,68 @@ export class TrackerService {
         return recorded;
       }),
     );
+  }
+
+  /**
+   * A GitHub repo's default branch and branch names (at most 500), read with the first account
+   * profile whose token can see it: the owner's own profile first, then gh ones, then keychain
+   * ones, or only `profileIds` in their order. No profile able to read it is an answer, not an error.
+   * Nothing is stored, and no token leaves the service.
+   */
+  async inspectGitHubRepository(
+    input: GitHubRepositoryInspectInput,
+  ): Promise<GitHubRepositoryFacts> {
+    const { owner, name, profileIds } = await this.#run(() =>
+      parseInput(gitHubRepositoryInspectSchema, input, "input"),
+    );
+    const candidates = await this.#run(() => {
+      const all = accountProfiles.listAccountProfiles(this.#database);
+      if (profileIds !== undefined) {
+        return profileIds.flatMap((id) => all.filter((profile) => profile.id === id));
+      }
+      const rank = (profile: AccountProfile): number =>
+        sameText(profile.githubLogin, owner) ? 0 : profile.tokenSource === "gh" ? 1 : 2;
+      return all
+        .map((profile, index) => ({ profile, index }))
+        .sort((a, b) => rank(a.profile) - rank(b.profile) || a.index - b.index)
+        .map(({ profile }) => profile);
+    });
+    for (const profile of candidates) {
+      // A profile that can't read the repo is a reason to try the next one, whatever the cause.
+      // eslint-disable-next-line no-await-in-loop
+      const facts = await this.#readRepositoryFacts(profile, owner, name).catch(() => undefined);
+      if (facts !== undefined) {
+        return facts;
+      }
+    }
+    return { profileId: null, defaultBranch: null, branches: [], truncated: false };
+  }
+
+  async #readRepositoryFacts(
+    profile: AccountProfile,
+    owner: string,
+    name: string,
+  ): Promise<GitHubRepositoryFacts> {
+    const github = await this.#githubClientForProfile(profile);
+    const repository = await github.getRepository(owner, name);
+    const branches: string[] = [];
+    let truncated = false;
+    for (let page = 1; page <= INSPECT_BRANCH_PAGES; page += 1) {
+      // Pages are read one after another: a short one ends the list.
+      // eslint-disable-next-line no-await-in-loop
+      const names = await github.listBranchNames(owner, name, page);
+      branches.push(...names);
+      if (names.length < INSPECT_BRANCH_PAGE_SIZE) {
+        break;
+      }
+      truncated = page === INSPECT_BRANCH_PAGES;
+    }
+    return {
+      profileId: profile.id,
+      defaultBranch: repository.defaultBranch,
+      branches,
+      truncated,
+    };
   }
 
   /** The repo's last stored account check, if it has had one. */
@@ -4194,6 +4263,11 @@ export class TrackerService {
     const profile = await this.#run(() =>
       this.#requireProfile(this.#requireRepository(repositoryId).accountProfileId),
     );
+    return this.#githubClientForProfile(profile);
+  }
+
+  /** A client on one profile's token, never whichever `gh` account is active. */
+  async #githubClientForProfile(profile: AccountProfile): Promise<GitHubClient> {
     const { secretStore, commandRunner, baseEnvironment, fetch, githubBaseUrl, platform } =
       this.#dependencies;
     try {

@@ -48,6 +48,7 @@ const TRACKER_READ_METHODS = [
   "findRepository",
   "getMirrorStatus",
   "listRepositoryBranches",
+  "inspectGitHubRepository",
   "getSyncStatus",
   "getAllSyncStatus",
   "listPullRequests",

@@ -127,6 +127,11 @@ const READ_CASES: Array<[ServiceMethod, unknown[], unknown[]]> = [
   ["findRepository", [" acme/backend "], ["acme/backend"]],
   ["getMirrorStatus", ["repo-backend"], ["repo-backend"]],
   ["listRepositoryBranches", ["repo-backend"], ["repo-backend"]],
+  [
+    "inspectGitHubRepository",
+    [{ owner: " acme ", name: "backend" }],
+    [{ owner: "acme", name: "backend" }],
+  ],
   ["getSyncStatus", ["repo-backend"], ["repo-backend"]],
   ["getAllSyncStatus", [], []],
   ["listPullRequests", ["repo-backend"], ["repo-backend", undefined]],
@@ -1411,7 +1416,10 @@ describe("no tracker answer carries a stored token (real store)", () => {
     // Every read but listGhAccounts, which runs the real `gh` (and never reads a token).
     expect(new Set(reads.map(([method]) => method))).toEqual(
       new Set([
-        ...READ_CASES.map(([method]) => method),
+        // inspectGitHubRepository reads from GitHub, so only the mock-service cases above run it.
+        ...READ_CASES.map(([method]) => method).filter(
+          (method) => method !== "inspectGitHubRepository",
+        ),
         "listAccountProfiles",
         "hasProfileToken",
         "getRepositoryAccessCheck",

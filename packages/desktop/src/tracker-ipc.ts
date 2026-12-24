@@ -28,6 +28,7 @@ import {
   ConflictError,
   EnvironmentBranchUnreadableError,
   entityIdSchema,
+  gitHubRepositoryInspectSchema,
   environmentComparisonFilterSchema,
   environmentListSchema,
   environmentNameSchema,
@@ -390,6 +391,10 @@ export const createTrackerHandlers = (tracker: TrackerIpcDeps): TrackerHandlers 
     getMirrorStatus: (id) => answer(() => service.getMirrorStatus(parse(entityIdSchema, id, "id"))),
     listRepositoryBranches: (id) =>
       answer(() => service.listRepositoryBranches(parse(entityIdSchema, id, "id"))),
+    inspectGitHubRepository: (input) =>
+      answer(() =>
+        service.inspectGitHubRepository(parse(gitHubRepositoryInspectSchema, input, "input")),
+      ),
     getSyncStatus: (id) => answer(() => service.getSyncStatus(parse(entityIdSchema, id, "id"))),
     // The top bar covers every workspace (spec 025 scenario 5).
     getAllSyncStatus: () => answer(() => service.getAllSyncStatus()),

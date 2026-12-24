@@ -1941,6 +1941,9 @@ export type RendererApi = {
   trackerListRepositoryBranches(
     id: string,
   ): Promise<Tracker.TrackerResult<Tracker.RepositoryBranch[]>>;
+  trackerInspectGitHubRepository(
+    input: Tracker.GitHubRepositoryInspectInput,
+  ): Promise<Tracker.TrackerResult<Tracker.GitHubRepositoryFacts>>;
   trackerGetSyncStatus(id: string): Promise<Tracker.TrackerResult<Tracker.RepositorySyncOverview>>;
   /** Every repo of every workspace, for the top bar. */
   trackerGetAllSyncStatus(): Promise<Tracker.TrackerResult<Tracker.RepositorySyncOverview[]>>;

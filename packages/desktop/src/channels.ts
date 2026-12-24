@@ -438,6 +438,7 @@ export const INVOKE_CHANNELS = {
   trackerRemoveRepository: "tracker:removeRepository",
   trackerGetMirrorStatus: "tracker:getMirrorStatus",
   trackerListRepositoryBranches: "tracker:listRepositoryBranches",
+  trackerInspectGitHubRepository: "tracker:inspectGitHubRepository",
   trackerGetSyncStatus: "tracker:getSyncStatus",
   trackerGetAllSyncStatus: "tracker:getAllSyncStatus",
   trackerListPullRequests: "tracker:listPullRequests",

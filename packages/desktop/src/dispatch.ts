@@ -3380,6 +3380,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "tracker:removeRepository": ([id]) => tracker.removeRepository(id),
     "tracker:getMirrorStatus": ([id]) => tracker.getMirrorStatus(id),
     "tracker:listRepositoryBranches": ([id]) => tracker.listRepositoryBranches(id),
+    "tracker:inspectGitHubRepository": ([input]) => tracker.inspectGitHubRepository(input),
     "tracker:getSyncStatus": ([id]) => tracker.getSyncStatus(id),
     "tracker:getAllSyncStatus": () => tracker.getAllSyncStatus(),
     "tracker:listPullRequests": ([id, filter]) => tracker.listPullRequests(id, filter),

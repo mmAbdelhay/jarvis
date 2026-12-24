@@ -168,6 +168,12 @@ export const trackedBranchListOptionsSchema = z.strictObject({
   includeDeleted: z.boolean().optional(),
 });
 
+export const gitHubRepositoryInspectSchema = z.strictObject({
+  owner: z.string().trim().min(1, { error: "Enter the repository owner" }),
+  name: z.string().trim().min(1, { error: "Enter the repository name" }),
+  profileIds: z.array(entityIdSchema).optional(),
+});
+
 /** A full object name as git prints it: SHA-1 or SHA-256, so a shortened or mixed-case one never gets stored. */
 export const objectIdSchema = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u);
 

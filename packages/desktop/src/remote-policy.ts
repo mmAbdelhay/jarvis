@@ -614,6 +614,7 @@ export const CHANNEL_POLICY = {
   "tracker:removeRepository": "desktop-only",
   "tracker:getMirrorStatus": "desktop-only",
   "tracker:listRepositoryBranches": "desktop-only",
+  "tracker:inspectGitHubRepository": "desktop-only",
   "tracker:getSyncStatus": "desktop-only",
   "tracker:getAllSyncStatus": "desktop-only",
   "tracker:listPullRequests": "desktop-only",

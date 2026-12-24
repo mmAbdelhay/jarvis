@@ -579,6 +579,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     trackerRemoveRepository: vi.fn(async () => undefined as never),
     trackerGetMirrorStatus: vi.fn(async () => undefined as never),
     trackerListRepositoryBranches: vi.fn(async () => undefined as never),
+    trackerInspectGitHubRepository: vi.fn(async () => undefined as never),
     trackerGetSyncStatus: vi.fn(async () => undefined as never),
     trackerGetAllSyncStatus: vi.fn(async () => undefined as never),
     trackerListPullRequests: vi.fn(async () => undefined as never),
