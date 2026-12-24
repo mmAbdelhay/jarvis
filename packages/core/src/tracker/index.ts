@@ -27,3 +27,4 @@ export * from "./grouping/group.js";
 export { branchKey } from "./grouping/group.js";
 export * from "./grouping/kind.js";
 export * from "./grouping/names.js";
+export * from "./ai-fill/index.js";
