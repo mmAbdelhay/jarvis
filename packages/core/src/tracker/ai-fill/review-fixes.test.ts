@@ -235,6 +235,52 @@ describe("I7 reason codes", () => {
   });
 });
 
+describe("I7 suggestion reason codes survive an echoing model", () => {
+  const withSuggestion = (): TrackerDraft =>
+    draft({
+      suggestions: [
+        {
+          kind: "branch",
+          target: "Acme/Shop:uat",
+          from: "old",
+          to: "release/2.4",
+          reason: "Default branch on GitHub",
+          reasonCode: { code: "default-branch" },
+          accepted: false,
+        },
+      ],
+    });
+  const replyWith = (reason: string, extra: Record<string, unknown> = {}): string =>
+    `\`\`\`json\n${JSON.stringify([
+      {
+        group: "A",
+        environments: ["dev", "uat"],
+        repos: [],
+        suggestions: [
+          {
+            kind: "branch",
+            target: "acme/shop:UAT",
+            from: "old",
+            to: "release/2.4",
+            reason,
+            accepted: true,
+            ...extra,
+          },
+        ],
+      },
+    ])}\n\`\`\``;
+  it("keeps the code when the model echoes the suggestion, drops it when it rewrote the reason", () => {
+    const echoed = parseRefineReply(replyWith("Default branch on GitHub"), [withSuggestion()]);
+    expect(echoed.drafts[0]?.suggestions[0]?.reasonCode).toEqual({ code: "default-branch" });
+    const rewritten = parseRefineReply(
+      replyWith("my words", { reasonCode: { code: "default-branch" } }),
+      [withSuggestion()],
+    );
+    expect(rewritten.drafts[0]?.suggestions[0]?.reason).toBe("my words");
+    expect(rewritten.drafts[0]?.suggestions[0]?.reasonCode).toBeUndefined();
+  });
+});
+
 describe("I2 reviseDraft keeps the user's choices", () => {
   const known = new Set(["p1", "p2", "stored"]);
   const window = (): TrackerDraft =>

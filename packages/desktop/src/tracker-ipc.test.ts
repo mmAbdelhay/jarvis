@@ -1622,6 +1622,44 @@ describe("AI fill channels", () => {
     drafted: "ai",
   });
 
+  it("a refused request's fill:<code> message reaches the window verbatim", async () => {
+    const failing: TrackerAiFill = {
+      ...aiFill,
+      revise: async () => {
+        throw new Error("fill:expired");
+      },
+      draft: async () => {
+        throw new Error("fill:no-origin:notes");
+      },
+    };
+    const input = { flowId: "f1", projects: ["shop"], grouping: { mode: "together" }, note: "" };
+    await expect(handlers(failing).aiFillDraft(input)).resolves.toMatchObject({
+      ok: false,
+      error: { message: "fill:no-origin:notes" },
+    });
+    await expect(
+      handlers(failing).aiFillRevise({ flowId: "f1", drafts: [validDraft()], request: "x" }),
+    ).resolves.toMatchObject({ ok: false, error: { message: "fill:expired" } });
+  });
+
+  it("a revise request may carry reason codes, but only well-formed ones", async () => {
+    const coded = validDraft();
+    coded.repos[0]!.cells.dev = {
+      ...coded.repos[0]!.cells.dev,
+      reasonCode: { code: "usual-branch", params: { branch: "develop", env: "DEV" } },
+    } as never;
+    await expect(
+      handlers().aiFillRevise({ flowId: "f1", drafts: [coded], request: "x" }),
+    ).resolves.toMatchObject({ ok: true });
+    coded.repos[0]!.cells.dev = {
+      ...coded.repos[0]!.cells.dev,
+      reasonCode: { code: "x", extra: 1 },
+    } as never;
+    await expect(
+      handlers().aiFillRevise({ flowId: "f1", drafts: [coded], request: "x" }),
+    ).resolves.toMatchObject({ ok: false });
+  });
+
   it("lists the projects", async () => {
     await expect(handlers().aiFillProjects()).resolves.toEqual({ ok: true, value: [] });
   });

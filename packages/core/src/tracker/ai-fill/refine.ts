@@ -104,7 +104,17 @@ function merge(fb: TrackerDraft, ai: z.infer<typeof draftSchema>): TrackerDraft 
       const hit = aiRepos.get(repoKey(repo.owner, repo.name));
       return hit ? { ...repo, cells: ownCells(repo.cells, hit.cells) } : repo;
     }),
-    suggestions: ai.suggestions,
+    suggestions: ai.suggestions.map((s) => {
+      // The code is the fallback's: kept only for a suggestion the model left as it was.
+      const was = fb.suggestions.find(
+        (x) =>
+          x.kind === s.kind &&
+          x.target.toLowerCase() === s.target.toLowerCase() &&
+          x.to === s.to &&
+          x.reason === s.reason,
+      );
+      return was?.reasonCode === undefined ? s : { ...s, reasonCode: was.reasonCode };
+    }),
     drafted: "ai",
   };
 }
