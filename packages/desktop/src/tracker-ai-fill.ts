@@ -59,7 +59,11 @@ export interface TrackerAiFillDeps {
   originOf: (path: string) => Promise<string | undefined>;
   tracker: Pick<
     TrackerApi,
-    "listWorkspaces" | "listEnvironments" | "listRepositories" | "inspectGitHubRepository"
+    | "listWorkspaces"
+    | "listEnvironments"
+    | "listRepositories"
+    | "inspectGitHubRepository"
+    | "listAccountProfiles"
   >;
   brainFactory: (systemPrompt: string) => Brain;
   /** Default 30_000. */
@@ -82,6 +86,8 @@ interface Flow {
   note: string;
   groups: Map<string, GroupState>;
   lastUsed: number;
+  /** How the drafts last returned were made; a failed revise keeps it. */
+  drafted: "ai" | "heuristic";
   cancelled: boolean;
   abort: (error: Error) => void;
   aborted: Promise<never>;
@@ -116,7 +122,13 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
   const listeners = new Set<(e: AiFillEvent) => void>();
 
   const emit = (flow: Flow, icon: string, text: string): void => {
-    for (const listener of listeners) listener({ flowId: flow.id, icon, text });
+    for (const listener of listeners) {
+      try {
+        listener({ flowId: flow.id, icon, text });
+      } catch {
+        // A broken listener must not break the flow.
+      }
+    }
   };
 
   const sweep = (): void => {
@@ -195,6 +207,7 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
       note: "",
       groups: new Map(),
       lastUsed: now(),
+      drafted: "heuristic",
       cancelled: false,
       abort,
       aborted,
@@ -227,10 +240,12 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
     owner: string,
     name: string,
     key: string,
+    loginOf: (profileId: string) => string,
   ): Promise<RepoFacts> => {
     try {
       const facts = await step(flow, deps.tracker.inspectGitHubRepository({ owner, name }));
-      const profile = facts.profileId === null ? "No access" : `profile ${facts.profileId}`;
+      const profile =
+        facts.profileId === null ? "No access" : `profile ${loginOf(facts.profileId)}`;
       emit(
         flow,
         facts.profileId === null ? "warn" : "repo",
@@ -291,6 +306,8 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
       return parseRefineReply(answer.text, fallback);
     } catch (error) {
       if (flow.cancelled) throw error;
+      // The timed-out query may still be streaming into that session: never reuse it.
+      flow.brain = deps.brainFactory(TRACKER_FILL_SYSTEM_PROMPT);
       return { drafts: fallback, used: "heuristic" };
     }
   };
@@ -326,6 +343,14 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
         emit(flow, "info", `Reading ${picked.length} project${picked.length === 1 ? "" : "s"}`);
         flow.note = input.note;
         const existing = await step(flow, existingTrackers());
+        const profiles = await step(
+          flow,
+          deps.tracker.listAccountProfiles().catch(() => []),
+        );
+        const loginOf = (id: string): string => {
+          const profile = profiles.find((x) => x.id === id);
+          return profile?.githubLogin || profile?.label || id;
+        };
         const groups = groupProjects(
           picked.map((p) => ({ projectName: p.name, key: p.key })),
           input.grouping,
@@ -333,17 +358,21 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
         );
         for (const group of groups) {
           const facts: RepoFacts[] = [];
-          const seen = new Set<string>();
+          const seen = new Map<string, string>();
           const members = group.projects.flatMap((n) => picked.filter((p) => p.name === n));
           const read = await Promise.all(
             members
               .filter((p) => {
                 const k = repoKey(p.owner, p.repo);
-                if (seen.has(k)) return false;
-                seen.add(k);
+                const first = seen.get(k);
+                if (first !== undefined) {
+                  emit(flow, "repo", `${p.name}: same repo as ${first}`);
+                  return false;
+                }
+                seen.set(k, p.name);
                 return true;
               })
-              .map((p) => readFacts(flow, p.name, p.owner, p.repo, p.key)),
+              .map((p) => readFacts(flow, p.name, p.owner, p.repo, p.key, loginOf)),
           );
           facts.push(...read);
           const tracker = group.workspaceId
@@ -360,6 +389,7 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
         emit(flow, "ai", "Asking the AI to refine the drafts");
         const outcome = await askBrain(flow, heuristic, heuristic, undefined);
         if (outcome.used === "heuristic") emit(flow, "warn", "Drafted without AI");
+        flow.drafted = outcome.used;
         return { flowId: flow.id, drafts: checked(flow, outcome.drafts), drafted: outcome.used };
       } catch (error) {
         flows.delete(flow.id);
@@ -374,9 +404,12 @@ export function createTrackerAiFill(deps: TrackerAiFillDeps): TrackerAiFill {
       const start = checked(flow, input.drafts);
       emit(flow, "ai", "Asking the AI to revise the drafts");
       const outcome = await askBrain(flow, start, start, input.request);
-      if (outcome.used === "heuristic")
+      if (outcome.used === "heuristic") {
         emit(flow, "warn", "Could not revise with AI; drafts unchanged");
-      return { flowId: flow.id, drafts: checked(flow, outcome.drafts), drafted: outcome.used };
+        return { flowId: flow.id, drafts: start, drafted: flow.drafted };
+      }
+      flow.drafted = "ai";
+      return { flowId: flow.id, drafts: checked(flow, outcome.drafts), drafted: "ai" };
     },
 
     cancel(flowId) {

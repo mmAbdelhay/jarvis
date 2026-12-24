@@ -35,6 +35,10 @@ const fakeTracker = (
     listWorkspaces: async () => [],
     listEnvironments: async () => [],
     listRepositories: async () => [],
+    listAccountProfiles: async () => [
+      { id: "me", label: "Work", githubLogin: "work-login" },
+      { id: "nologin", label: "Side label", githubLogin: "" },
+    ],
     inspectGitHubRepository: async (input: { owner: string; name: string }) => {
       inspected.push(`${input.owner}/${input.name}`);
       if (inspect) return inspect(input);
@@ -44,7 +48,11 @@ const fakeTracker = (
     },
   } as unknown as Pick<
     TrackerApi,
-    "listWorkspaces" | "listEnvironments" | "listRepositories" | "inspectGitHubRepository"
+    | "listWorkspaces"
+    | "listEnvironments"
+    | "listRepositories"
+    | "inspectGitHubRepository"
+    | "listAccountProfiles"
   >;
   return { api, inspected };
 };
@@ -73,7 +81,11 @@ const reply = (cells: Record<string, string | null>): BrainReply => {
 
 const setup = (
   brain: Brain,
-  extra: { timeoutMs?: number; tracker?: ReturnType<typeof fakeTracker> } = {},
+  extra: {
+    timeoutMs?: number;
+    tracker?: ReturnType<typeof fakeTracker>;
+    factory?: () => Brain;
+  } = {},
 ) => {
   const tracker = extra.tracker ?? fakeTracker();
   const events: AiFillEvent[] = [];
@@ -84,7 +96,7 @@ const setup = (
     tracker: tracker.api,
     brainFactory: (prompt) => {
       brains.push(prompt);
-      return brain;
+      return extra.factory ? extra.factory() : brain;
     },
     ...(extra.timeoutMs === undefined ? {} : { timeoutMs: extra.timeoutMs }),
   });
@@ -281,5 +293,107 @@ describe("tracker ai fill", () => {
     await expect(
       fill.revise({ flowId: first.flowId, drafts: first.drafts, request: "x" }),
     ).rejects.toThrow("expired");
+  });
+
+  it("after a timeout, revise asks a NEW brain instance", async () => {
+    const hung: Brain = { ask: vi.fn(() => new Promise<BrainReply>(() => undefined)) };
+    const fresh: Brain = { ask: vi.fn(async () => reply({ prod: "main" })) };
+    const made: Brain[] = [];
+    const { fill } = setup(hung, {
+      timeoutMs: 20,
+      factory: () => {
+        const b = made.length === 0 ? hung : fresh;
+        made.push(b);
+        return b;
+      },
+    });
+    const first = await fill.draft({ projects: ["api"], grouping: { mode: "together" }, note: "" });
+    expect(first.drafted).toBe("heuristic");
+    const revised = await fill.revise({ flowId: first.flowId, drafts: first.drafts, request: "x" });
+    expect(made).toHaveLength(2);
+    expect(fresh.ask).toHaveBeenCalledTimes(1);
+    expect(hung.ask).toHaveBeenCalledTimes(1);
+    expect(revised.drafted).toBe("ai");
+  });
+
+  it("a project sharing an already-read repo still gets a log line", async () => {
+    const { fill, events } = setup({ ask: async () => reply({}) });
+    const dup = createTrackerAiFill({
+      projects: () => ({ api: "/p/api", api2: "/p/api" }),
+      originOf: async (path) => origins[path],
+      tracker: fakeTracker().api,
+      brainFactory: () => ({ ask: async () => reply({}) }),
+    });
+    const lines: string[] = [];
+    dup.onEvent((e) => lines.push(e.text));
+    await dup.draft({ projects: ["api", "api2"], grouping: { mode: "together" }, note: "" });
+    expect(lines.some((l) => l.startsWith("api2: same repo as api"))).toBe(true);
+    void fill;
+    void events;
+  });
+
+  it("shows the profile's GitHub login, falling back to its label", async () => {
+    const { fill, events } = setup({ ask: async () => reply({}) });
+    await fill.draft({ projects: ["api"], grouping: { mode: "together" }, note: "" });
+    expect(events.map((e) => e.text).join("\n")).toContain("work-login");
+    const t = fakeTracker(async () => ({
+      ...(factsOf["acme/api"] as GitHubRepositoryFacts),
+      profileId: "nologin",
+    }));
+    const s2 = setup({ ask: async () => reply({}) }, { tracker: t });
+    await s2.fill.draft({ projects: ["api"], grouping: { mode: "together" }, note: "" });
+    expect(s2.events.map((e) => e.text).join("\n")).toContain("Side label");
+  });
+
+  it("a throwing listener cannot break the flow", async () => {
+    const { fill, events } = setup({ ask: async () => reply({ prod: "main" }) });
+    fill.onEvent(() => {
+      throw new Error("listener broke");
+    });
+    const result = await fill.draft({
+      projects: ["api"],
+      grouping: { mode: "together" },
+      note: "",
+    });
+    expect(result.drafts).toHaveLength(1);
+    expect(events.length).toBeGreaterThan(1);
+  });
+
+  it("a failed revise returns the unchanged drafts with the previous drafted value", async () => {
+    let calls = 0;
+    const { fill } = setup({
+      ask: async () => {
+        calls += 1;
+        if (calls > 1) throw new Error("brain down");
+        return reply({ prod: "main" });
+      },
+    });
+    const first = await fill.draft({ projects: ["api"], grouping: { mode: "together" }, note: "" });
+    expect(first.drafted).toBe("ai");
+    const revised = await fill.revise({ flowId: first.flowId, drafts: first.drafts, request: "x" });
+    expect(revised.drafted).toBe("ai");
+    expect(revised.drafts).toEqual(first.drafts);
+  });
+
+  it.each([
+    ["prose", async () => ({ text: "Sure, prod is main.", toolCalls: [] })],
+    ["broken json", async () => ({ text: "```json\n[{oops\n```", toolCalls: [] })],
+    [
+      "a rejection",
+      async (): Promise<BrainReply> => {
+        throw new Error("down");
+      },
+    ],
+  ])("brain answers with %s → full heuristic drafts", async (_name, ask) => {
+    const { fill } = setup({ ask });
+    const result = await fill.draft({
+      projects: ["api", "web"],
+      grouping: { mode: "together" },
+      note: "",
+    });
+    expect(result.drafted).toBe("heuristic");
+    expect(result.drafts).toHaveLength(1);
+    expect(result.drafts[0]?.repos).toHaveLength(2);
+    expect(result.drafts[0]?.repos[0]?.cells["prod"]?.branch).toBe("main");
   });
 });
