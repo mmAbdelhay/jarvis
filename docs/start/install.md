@@ -11,16 +11,16 @@ Every build is on the [releases page](https://github.com/mmAbdelhay/jarvis/relea
 
 ## What the release offers
 
-At the time of writing the current release is 0.5.0. Its files are:
+At the time of writing the current release is 0.5.1. Its files are:
 
 | File | For |
 |---|---|
-| `Jarvis-0.5.0-arm64.dmg` | macOS on Apple Silicon |
-| `Jarvis-0.5.0.AppImage` | Linux, x64 |
-| `jarvis-mobile-0.5.0.apk` | Android phone |
+| `Jarvis-0.5.1-arm64.dmg` | macOS on Apple Silicon |
+| `Jarvis-0.5.1.AppImage` | Linux, x64 |
+| `jarvis-mobile-0.5.1.apk` | Android phone |
 | `SHA256SUMS` | the checksum of each file above |
 
-There is no Windows file in the 0.5.0 release. Windows is built and tested in CI on every change, but there is no Windows download, so Windows users run Jarvis from source: see [From source](#from-source).
+There is no Windows file in the 0.5.1 release. Windows is built and tested in CI on every change, but there is no Windows download, so Windows users run Jarvis from source: see [From source](#from-source).
 
 You also need a coding-agent command-line tool installed, such as `claude`. Jarvis runs it; it does not bundle it, though the welcome wizard can install Claude Code or Codex for you. Until one is installed, Jarvis reports the agent it cannot find.
 
@@ -51,7 +51,7 @@ An AppImage does not add a launcher entry or an icon. [Installation](../guide/in
 
 ## Windows
 
-Windows is CI-tested but the 0.5.0 release has no Windows download, so build it from source (below). On Windows:
+Windows is CI-tested but the 0.5.1 release has no Windows download, so build it from source (below). On Windows:
 
 - The Terminal tab runs PowerShell.
 - The app's own chords are mostly Ctrl+Shift instead of ⌘, as on Linux; [Terminal](../guide/terminal.md) lists the exceptions. The talk shortcut is Alt+Space, or Ctrl+Shift+Space if another app (PowerToys Run, for example) already holds Alt+Space.

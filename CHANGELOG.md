@@ -6,8 +6,12 @@ Each released version has its own page on the
 [releases](https://github.com/mmAbdelhay/jarvis/releases), with the long
 version and the downloads. This file is the index.
 
-## Unreleased
+## [0.5.1] — 2026-12-24
 
+- **Reviews, reworked:** pull requests are grouped by what needs you, with one needs-you count on the laptop and the phone. Every row shows CI, conflicts, diff size, age and stale review requests. Threads are nested and grouped by file, with resolved and outdated marked; bodies render as safe markdown, with suggestion blocks and long or bot comments collapsed.
+- Reviews actions: approve, request changes, resolve threads, check out the branch and copy the link, each with a confirmation. A PR shows its fix room, can start one, and can send review findings to it.
+- Reviews notifications for failed CI, approvals, conflicts and stale requests, grouped per PR, with quiet hours. On the phone: search, Check now, link, unlink and pause, Ask to review, Post summary and Send to session.
+- Reviews keyboard navigation and screen-reader labels, and Arabic layout that keeps names and branches readable.
 - **Fill with AI for trackers:** pick one or more projects, group them (one tracker for all, one
   each, or a mix), and Jarvis reads their repositories and drafts the trackers. You review every
   suggestion, edit what you like, and only the ones you tick are applied. Existing trackers only
@@ -15,6 +19,7 @@ version and the downloads. This file is the index.
 - Settings → Tracker is now a tabbed page: Overview, Environments, Repositories, Accounts and Rules,
   with a **Re-check with AI** on the Overview.
 - Fixed: `gh` is found when Jarvis starts from the Dock, and Accounts shows where it was found.
+- Fixed: a page could scroll the whole window up, leaving the top cut off and empty space below.
 
 ## [0.5.0] — 2026-12-24
 
