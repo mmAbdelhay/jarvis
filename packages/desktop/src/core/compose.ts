@@ -1536,7 +1536,13 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // Reviews poller, it runs in whichever core is live: only one is, bar the
   // seconds of a hand-over to jarvisd, where WAL and the busy timeout cover
   // the two stores and the leaving core's shutdown stops its scheduler.
-  const tracker = await openTrackerService({ platform, home: homedir() });
+  const tracker = await openTrackerService({
+    platform,
+    home: homedir(),
+    // The login-shell PATH, final here: agentEnvReady was awaited above. Without it a
+    // Dock-launched app cannot find Homebrew's gh.
+    baseEnvironment: agentEnv,
+  });
   const reviewStore = createReviewStore(join(homedir(), ".config/jarvis/reviews.json"));
   const reviews = createReviewService({
     shells,

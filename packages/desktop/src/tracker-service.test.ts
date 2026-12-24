@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
@@ -7,12 +7,17 @@ import {
   ServiceClosedError,
   type SyncSchedulerTimer,
 } from "@jarvis/core/tracker";
-import { TrackerService, trackerDataDirectory } from "@jarvis/platform/tracker";
+import {
+  TrackerService,
+  type TrackerServiceOptions,
+  trackerDataDirectory,
+} from "@jarvis/platform/tracker";
 import { MESSAGES } from "./messages.js";
 import {
   openTrackerService,
   TRACKER_METHODS,
   TrackerUnavailableError,
+  createUnavailableTracker,
   type OpenedTracker,
   type TrackerHandleOnlyMethod,
   type TrackerMethod,
@@ -1084,5 +1089,52 @@ describe("openTrackerService with the store open", () => {
     expect(fake.service.close).toHaveBeenCalledTimes(1);
     expect(logged.join("\n")).toContain("closed already");
     expect(logged.join("\n")).toContain("store gone");
+  });
+});
+
+describe("baseEnvironment and ghStatus", () => {
+  const openRecording = async (baseEnvironment?: NodeJS.ProcessEnv) => {
+    const fake = createFakeService();
+    const seen: TrackerServiceOptions[] = [];
+    const handle = await openTrackerService({
+      platform: "darwin",
+      home: "/nowhere",
+      open: (options) => {
+        seen.push(options);
+        return Promise.resolve(fake.opened);
+      },
+      timer: createManualTimer().timer,
+      log: () => undefined,
+      baseEnvironment,
+    });
+    return { handle, seen };
+  };
+
+  it("passes baseEnvironment to the platform open", async () => {
+    const { handle, seen } = await openRecording({ PATH: "/opt/homebrew/bin:/usr/bin" });
+    expect(seen[0]?.baseEnvironment?.PATH).toBe("/opt/homebrew/bin:/usr/bin");
+    await handle.dispose();
+  });
+
+  it("ghStatus finds gh on the given PATH", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "jarvis-gh-"));
+    try {
+      const file = join(directory, process.platform === "win32" ? "gh.exe" : "gh");
+      writeFileSync(file, "#!/bin/sh\n");
+      chmodSync(file, 0o755);
+      const found = await openRecording({ PATH: directory });
+      await expect(found.handle.ghStatus()).resolves.toEqual({ installed: true, path: file });
+      await found.handle.dispose();
+      const missing = await openRecording({ PATH: "/nonexistent" });
+      await expect(missing.handle.ghStatus()).resolves.toEqual({ installed: false });
+      await missing.handle.dispose();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("an unavailable handle still answers ghStatus", async () => {
+    const handle = createUnavailableTracker("broken", "en", { PATH: "/nonexistent" });
+    await expect(handle.ghStatus()).resolves.toEqual({ installed: false });
   });
 });
