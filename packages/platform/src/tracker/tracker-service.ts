@@ -227,6 +227,7 @@ import { gitSupportsReftable } from "./git/installation.js";
 import { GitError, runGit } from "./git/run.js";
 import { parseGitVersion } from "./git/version.js";
 import { createGitHubClient } from "./github/client.js";
+import { GitHubApiError } from "./github/errors.js";
 import type { GitHubClient, GitHubPullRequest } from "./github/client.js";
 import {
   activeRateLimitReset,
@@ -779,6 +780,23 @@ const workspaceNameTaken = (name: string): string => `A workspace named "${name}
 const countOf = (count: number, one: string, many: string): string | undefined =>
   count === 0 ? undefined : `${count} ${count === 1 ? one : many}`;
 
+/** Reasons a profile can't read a repo that another profile might: no token, no network, 401/403/404. */
+const cannotReadRepository = (error: unknown): boolean => {
+  if (error instanceof TokenUnavailableError || error instanceof CommandError) {
+    return true;
+  }
+  if (error instanceof GhError) {
+    return true;
+  }
+  return (
+    error instanceof GitHubApiError &&
+    (error.kind === "network" ||
+      error.kind === "bad-credentials" ||
+      error.kind === "not-found" ||
+      error.kind === "forbidden")
+  );
+};
+
 const sameText = (left: string, right: string): boolean =>
   left.toLowerCase() === right.toLowerCase();
 
@@ -1065,10 +1083,9 @@ export class TrackerService {
     });
     if (previous.tokenSource === "keychain" && updated.tokenSource === "gh") {
       // The profile no longer uses the pasted token; the update already happened, so a failure here mustn't report it as failed.
-      await this.#dependencies.secretStore.delete(profileTokenKey(updated.id)).catch((e) => {
-        console.log("DBG", e);
-        return undefined;
-      });
+      await this.#dependencies.secretStore
+        .delete(profileTokenKey(updated.id))
+        .catch(() => undefined);
     }
     return updated;
   }
@@ -1257,9 +1274,8 @@ export class TrackerService {
         .map(({ profile }) => profile);
     });
     for (const profile of candidates) {
-      // A profile that can't read the repo is a reason to try the next one, whatever the cause.
       // eslint-disable-next-line no-await-in-loop
-      const facts = await this.#readRepositoryFacts(profile, owner, name).catch(() => undefined);
+      const facts = await this.#readRepositoryFacts(profile, owner, name);
       if (facts !== undefined) {
         return facts;
       }
@@ -1267,19 +1283,39 @@ export class TrackerService {
     return { profileId: null, defaultBranch: null, branches: [], truncated: false };
   }
 
+  /**
+   * Undefined when this profile can't see the repo (no token, network error, 401/403/404): the
+   * next one may. Any other failure rejects. Once the repo is read, a later branch page failing
+   * keeps what was read and marks the list truncated.
+   */
   async #readRepositoryFacts(
     profile: AccountProfile,
     owner: string,
     name: string,
-  ): Promise<GitHubRepositoryFacts> {
-    const github = await this.#githubClientForProfile(profile);
-    const repository = await github.getRepository(owner, name);
+  ): Promise<GitHubRepositoryFacts | undefined> {
+    let github: GitHubClient;
+    let repository: Awaited<ReturnType<GitHubClient["getRepository"]>>;
+    try {
+      github = await this.#githubClientForProfile(profile);
+      repository = await github.getRepository(owner, name);
+    } catch (error) {
+      if (cannotReadRepository(error)) {
+        return undefined;
+      }
+      throw error;
+    }
     const branches: string[] = [];
     let truncated = false;
     for (let page = 1; page <= INSPECT_BRANCH_PAGES; page += 1) {
-      // Pages are read one after another: a short one ends the list.
-      // eslint-disable-next-line no-await-in-loop
-      const names = await github.listBranchNames(owner, name, page);
+      let names: string[];
+      try {
+        // Pages are read one after another: a short one ends the list.
+        // eslint-disable-next-line no-await-in-loop
+        names = await github.listBranchNames(owner, name, page);
+      } catch {
+        truncated = true;
+        break;
+      }
       branches.push(...names);
       if (names.length < INSPECT_BRANCH_PAGE_SIZE) {
         break;

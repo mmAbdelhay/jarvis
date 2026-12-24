@@ -178,4 +178,64 @@ describe("TrackerService.inspectGitHubRepository", { timeout: 30_000 }, () => {
       expect(text).not.toContain(token);
     }
   });
+
+  it("moves to the next profile when the network fails", async () => {
+    service.close();
+    let calls = 0;
+    service = await TrackerService.open({
+      platform: process.platform,
+      dataDirectory,
+      secretStore: createMemorySecretStore(),
+      commandRunner: runner,
+      githubBaseUrl: server.url,
+      baseEnvironment: { PATH: process.env.PATH ?? "" },
+      fetch: (input, init) => {
+        calls += 1;
+        return calls === 1
+          ? Promise.reject(new TypeError("fetch failed"))
+          : globalThis.fetch(input, init);
+      },
+    });
+    server.respond("GET", "/repos/acme/backend", { body: repoBody });
+    server.respond("GET", "/repos/acme/backend/branches?per_page=100&page=1", {
+      body: [{ name: "main" }],
+    });
+    const facts = await service.inspectGitHubRepository({ owner: "acme", name: "backend" });
+    expect(facts.profileId).not.toBeNull();
+    expect(calls).toBeGreaterThan(1);
+  });
+
+  it("keeps the profile and marks truncated when a later branch page fails", async () => {
+    server.respond("GET", "/repos/acme/backend", { body: repoBody });
+    server.respond("GET", "/repos/acme/backend/branches?per_page=100&page=1", { body: names(100) });
+    server.respond("GET", "/repos/acme/backend/branches?per_page=100&page=2", {
+      body: names(100, 100),
+    });
+    server.respond("GET", "/repos/acme/backend/branches?per_page=100&page=3", {
+      status: 500,
+      body: { message: "boom" },
+    });
+    const facts = await service.inspectGitHubRepository({ owner: "acme", name: "backend" });
+    expect(facts.profileId).not.toBeNull();
+    expect(facts.branches).toHaveLength(200);
+    expect(facts.truncated).toBe(true);
+  });
+
+  it("surfaces a 500 on the repo instead of trying the next profile", async () => {
+    server.respond("GET", "/repos/acme/backend", { status: 500, body: { message: "boom" } });
+    await expect(
+      service.inspectGitHubRepository({ owner: "acme", name: "backend" }),
+    ).rejects.toThrow();
+    expect(
+      server.requests.filter((request) => request.path === "/repos/acme/backend"),
+    ).toHaveLength(1);
+  });
+
+  it("encodes the owner and name so they can't reach another endpoint", async () => {
+    await service.inspectGitHubRepository({ owner: "acme", name: "x/../user?y=1" });
+    expect(server.requests.length).toBeGreaterThan(0);
+    for (const request of server.requests) {
+      expect(request.path).toContain("/repos/acme/x%2F..%2Fuser%3Fy%3D1");
+    }
+  });
 });
