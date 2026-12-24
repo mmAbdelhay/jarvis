@@ -14,6 +14,8 @@ export interface TrackerOverviewData {
   environments: Tracker.Environment[];
   /** The open tracker's repositories. */
   repositories: Tracker.Repository[];
+  /** The repositories were read: until then "no repositories" is not yet a fact. */
+  repositoriesLoaded: boolean;
   sync: Tracker.RepositorySyncOverview[];
   profiles: Tracker.AccountProfile[];
   /** Formats an ISO time for the reader; the ISO text stays when it is not a date. */
@@ -59,7 +61,12 @@ export function renderTrackerOverview(
   host: HTMLElement,
   data: TrackerOverviewData,
   T: TrackerUi,
-  actions: { recheckWithAi(): void; fillWithAi(): void; addRepositories(): void },
+  actions: {
+    recheckWithAi(): void;
+    fillWithAi(): void;
+    addRepositories(): void;
+    addAccount(): void;
+  },
 ): void {
   const format = data.formatDateTime ?? ((iso: string) => iso);
   const ids = new Set(data.repositories.map((r) => r.id));
@@ -147,7 +154,7 @@ export function renderTrackerOverview(
     branches.body.append(node("p", "settings-note", T.noRepositories));
   }
 
-  if (data.repositories.length === 0) {
+  if (data.repositoriesLoaded && data.repositories.length === 0) {
     const empty = node("div", "tkr-empty");
     empty.dataset["testid"] = "overview-empty";
     const buttons = node("div", "settings-tracker-actions");
@@ -159,7 +166,11 @@ export function renderTrackerOverview(
     hand.type = "button";
     hand.dataset["k"] = "overview:by-hand";
     hand.addEventListener("click", () => actions.addRepositories());
-    buttons.append(fill, hand);
+    const account = node("button", "settings-add", T.emptyAddAccount);
+    account.type = "button";
+    account.dataset["k"] = "overview:add-account";
+    account.addEventListener("click", () => actions.addAccount());
+    buttons.append(fill, hand, account);
     empty.append(
       node("h4", "tkr-empty-title", T.noReposTitle),
       node("p", "settings-note", T.noReposBody),

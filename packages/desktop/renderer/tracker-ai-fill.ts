@@ -44,6 +44,8 @@ export const ENV_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,49}$/;
 const GROUPS: readonly Group[] = ["A", "B", "C"];
 const LOG_ICONS: Record<string, string> = { info: "ℹ️", repo: "🔗", warn: "⚠️", ai: "🧠" };
 const TOAST_MS = 4000;
+/** Core's LABEL_MAX_LENGTH: tracker names and repository labels. */
+const LABEL_MAX = 50;
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -84,6 +86,10 @@ export function openTrackerAiFill(
 ): { close(): void } {
   const ar = options.language === "ar";
   const T = MESSAGES.trackerAiFillUi(options.language);
+  /** A reason the code wrote shows in the user's language; one the model wrote shows as written. */
+  const reasonOf = (x: { reason: string; reasonCode?: Tracker.ReasonCode }): string =>
+    (x.reasonCode === undefined ? undefined : T.reason(x.reasonCode.code, x.reasonCode.params)) ??
+    x.reason;
 
   interface State {
     step: 1 | 2 | 3;
@@ -434,7 +440,11 @@ export function openTrackerAiFill(
       const row = el("div", "tai-line");
       row.append(
         el("span", "tai-line-icon", LOG_ICONS[line.icon] ?? "•"),
-        el("span", undefined, line.text),
+        el(
+          "span",
+          undefined,
+          (line.code === undefined ? undefined : T.eventLine(line.code, line.params)) ?? line.text,
+        ),
       );
       log.append(row);
     }
@@ -495,7 +505,7 @@ export function openTrackerAiFill(
     if (closed || mine !== run) return;
     if (!result.ok) {
       state.step = 1;
-      state.error = T.draftFailed(result.error.message);
+      state.error = T.draftFailed(T.fillError(result.error.message));
       renderProjects();
       return;
     }
@@ -776,7 +786,7 @@ export function openTrackerAiFill(
         });
         wrap.append(dot, select);
         td.append(wrap);
-        if (cell.reason !== "") td.append(el("div", "tai-why", cell.reason));
+        if (cell.reason !== "") td.append(el("div", "tai-why", reasonOf(cell)));
         row.append(td);
       }
       table.append(row);
@@ -802,8 +812,34 @@ export function openTrackerAiFill(
       const text = el("span");
       const from = s.kind === "profile" ? profileLabel(s.from) : s.from;
       const to = s.kind === "profile" ? profileLabel(s.to) : s.to;
-      text.append(ltr(el("span", undefined, T.suggestionLine(s.kind, from, to))));
-      if (s.reason !== "") text.append(el("small", "tai-muted", s.reason));
+      // Which cell this changes: the repo and environment (or the repo, for an account). Only the
+      // data is isolated, so the sentence follows the dialog's direction and the arrow points at
+      // the new value in Arabic too.
+      const at = s.target.lastIndexOf(":");
+      const where =
+        s.kind === "branch" && at >= 0
+          ? `${s.target.slice(0, at)} · ${s.target.slice(at + 1)}`
+          : s.kind === "profile"
+            ? s.target
+            : "";
+      const line = el("span", "tai-suggestion-line");
+      if (where !== "") {
+        const place = ltr(el("b", undefined, where));
+        place.dataset["where"] = String(i);
+        line.append(place, document.createTextNode(" "));
+      }
+      const fromNode = ltr(el("span", undefined, from));
+      fromNode.dataset["from"] = String(i);
+      const toNode = ltr(el("span", undefined, to));
+      toNode.dataset["to"] = String(i);
+      line.append(
+        document.createTextNode(`${T.suggestionKind(s.kind)}: `),
+        fromNode,
+        document.createTextNode(` ${T.arrow} `),
+        toNode,
+      );
+      text.append(line);
+      if (s.reason !== "") text.append(el("small", "tai-muted", reasonOf(s)));
       row.append(box2, text);
       box.append(row);
     });
@@ -855,6 +891,7 @@ export function openTrackerAiFill(
     name.id = "tai-name";
     nameLabel.htmlFor = name.id;
     name.value = d.name;
+    name.maxLength = LABEL_MAX;
     name.dataset["name"] = "";
     name.dataset["k"] = "name";
     name.addEventListener("input", () => {
@@ -1022,7 +1059,7 @@ export function openTrackerAiFill(
       });
       if (closed || mine !== run) return;
       if (!res.ok) {
-        state.askMessage = T.askFailed(res.error.message);
+        state.askMessage = T.askFailed(T.fillError(res.error.message));
       } else {
         state.flowId = res.value.flowId;
         const changed: string[] = [];
@@ -1042,7 +1079,9 @@ export function openTrackerAiFill(
         state.askMessage = changed.length > 0 ? T.changed(changed.join(", ")) : T.nothingChanged;
       }
     } catch (error) {
-      state.askMessage = T.askFailed(error instanceof Error ? error.message : String(error));
+      state.askMessage = T.askFailed(
+        T.fillError(error instanceof Error ? error.message : String(error)),
+      );
     }
     if (closed || mine !== run) return;
     state.asking = false;
@@ -1079,7 +1118,8 @@ export function openTrackerAiFill(
         {
           owner: r.owner,
           name: r.name,
-          label: r.projectName,
+          // The repository's name; the service falls back to owner/name when that label is taken.
+          label: r.name.slice(0, LABEL_MAX),
           profileId,
           existing: r.existing,
           mapping,
@@ -1090,7 +1130,7 @@ export function openTrackerAiFill(
     });
     return {
       workspaceId: d.workspaceId,
-      name: d.name.trim(),
+      name: d.name.trim().slice(0, LABEL_MAX),
       linkProjectKey: link?.key ?? null,
       environments: d.environments.map(rename),
       repos,

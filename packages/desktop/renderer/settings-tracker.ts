@@ -544,8 +544,6 @@ export function renderTrackerSettings(
     menuOpen: false,
     /** "Set up by hand" opened the create form. */
     creating: false,
-    /** "Set up by hand" was pressed on the empty page: show the tabs without any repository. */
-    handSetup: false,
   };
   type Tab = "overview" | "environments" | "repositories" | "accounts" | "rules";
   const TABS: ReadonlyArray<{ id: Tab; part: Part | undefined }> = [
@@ -794,24 +792,6 @@ export function renderTrackerSettings(
   const header = el("div", "tkr-header");
   header.append(partWrap("workspaces"), headerActions);
 
-  const emptyBox = el("div", "tkr-empty");
-  emptyBox.dataset["testid"] = "tracker-empty";
-  const emptyIcon = el("div", "tkr-empty-icon", "🗂️");
-  emptyIcon.setAttribute("aria-hidden", "true");
-  const emptyActions = el("div", "settings-tracker-actions");
-  emptyActions.append(
-    makeButton(T.fillWithAi, () => openFill(), { kind: "primary", k: "tkr:empty-fill-ai" }),
-    makeButton(T.setUpByHand, () => setUpByHand(), { k: "tkr:empty-by-hand" }),
-    makeButton(T.emptyAddAccount, () => openAccounts(), { k: "tkr:empty-accounts" }),
-  );
-  emptyBox.append(
-    emptyIcon,
-    el("h4", "tkr-empty-title", T.emptyTitle),
-    el("p", "settings-note", T.emptyBody),
-    emptyActions,
-    el("p", "settings-note", T.emptyNote),
-  );
-
   const tabPrefix = uid("tkr");
   const tabList = el("div", "tkr-tabs");
   tabList.setAttribute("role", "tablist");
@@ -871,7 +851,7 @@ export function renderTrackerSettings(
   const tabsAndPanels = el("div", "tkr-tabbed");
   tabsAndPanels.append(tabList, ...panels.values());
 
-  host.replaceChildren(header, emptyBox, tabsAndPanels, scrim);
+  host.replaceChildren(header, tabsAndPanels, scrim);
 
   function selectTab(id: Tab, moveFocus = false): void {
     activeTab = id;
@@ -879,27 +859,22 @@ export function renderTrackerSettings(
     if (moveFocus) tabButtons.get(id)?.focus();
   }
 
-  // The empty page is for having no tracker at all; a tracker without repositories keeps its tabs.
-  const isEmptyPage = (): boolean =>
-    data.workspaces.value !== undefined && data.workspaces.value.length === 0 && !wsUi.handSetup;
-  /** Show the tabs even with no tracker, on Accounts (a GitHub account is needed first). */
+  // The store always has a Default tracker, so there is no page for "no tracker": a tracker
+  // without repositories keeps its tabs, and Overview says what to do next.
+  /** Accounts: a GitHub account is needed before a repository can be read. */
   function openAccounts(): void {
-    wsUi.handSetup = true;
     selectTab("accounts");
   }
   let overviewDrawn = "";
-  /** Tab bar, counts, panel visibility, empty state and Overview: cheap, so redrawn after any load. */
+  /** Tab bar, counts, panel visibility and Overview: cheap, so redrawn after any load. */
   function refreshChrome(): void {
-    const empty = isEmptyPage();
-    emptyBox.hidden = !empty;
-    tabList.hidden = empty;
     for (const { id } of TABS) {
       const selected = id === activeTab;
       const tab = tabButtons.get(id);
       tab?.setAttribute("aria-selected", String(selected));
       if (tab !== undefined) tab.tabIndex = selected ? 0 : -1;
       const panel = panels.get(id);
-      if (panel !== undefined) panel.hidden = empty || !selected;
+      if (panel !== undefined) panel.hidden = !selected;
     }
     const counts: Array<[Tab, number | undefined]> = [
       ["environments", data.environments.value?.length],
@@ -917,6 +892,7 @@ export function renderTrackerSettings(
     const sig = JSON.stringify([
       open?.id,
       data.environments.value,
+      data.repositories.value !== undefined,
       openRepositories(),
       data.sync,
       data.profiles.value,
@@ -930,6 +906,7 @@ export function renderTrackerSettings(
         workspaceId: open?.id,
         environments: data.environments.value ?? [],
         repositories: openRepositories(),
+        repositoriesLoaded: data.repositories.value !== undefined,
         sync: data.sync,
         profiles: data.profiles.value ?? [],
         formatDateTime,
@@ -939,6 +916,7 @@ export function renderTrackerSettings(
         recheckWithAi,
         fillWithAi: () => openFill(),
         addRepositories: () => selectTab("repositories"),
+        addAccount: () => openAccounts(),
       },
     );
     if (focused) overviewHost.querySelector<HTMLElement>("[data-k]")?.focus();
@@ -946,7 +924,6 @@ export function renderTrackerSettings(
   refreshChrome();
 
   function setUpByHand(): void {
-    wsUi.handSetup = true;
     wsUi.creating = true;
     if ((data.repositories.value ?? []).length === 0) activeTab = "repositories";
     focus("ws:create");

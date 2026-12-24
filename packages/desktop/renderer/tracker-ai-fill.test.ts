@@ -747,3 +747,144 @@ describe("Fill with AI dialog: no access (manual-check fixes)", () => {
     expect(q(".tai-toast").textContent).toBe("✅ 1 tracker saved");
   });
 });
+
+describe("final review fixes in the dialog", () => {
+  const suggestion = (over: Partial<Tracker.DraftSuggestion> = {}): Tracker.DraftSuggestion => ({
+    kind: "branch",
+    target: "acme/web:prod",
+    from: "main",
+    to: "release",
+    reason: "release looks like prod",
+    accepted: false,
+    ...over,
+  });
+
+  it("I3 and M4: a suggestion names the repo and environment, and isolates only the data", async () => {
+    for (const language of ["en", "ar"] as const) {
+      document.body.replaceChildren();
+      const h = harness([draft({ suggestions: [suggestion()] })]);
+      await toReview(h, ["web"], { language });
+      const row = q(".tai-suggestion-line");
+      expect(q('[data-where="0"]').textContent).toBe("acme/web · prod");
+      for (const part of ["where", "from", "to"]) {
+        expect(q(`[data-${part}="0"]`).dir).toBe("ltr");
+      }
+      expect(q('[data-from="0"]').textContent).toBe("main");
+      expect(q('[data-to="0"]').textContent).toBe("release");
+      // The sentence itself follows the dialog's direction (no dir on the line or its row).
+      expect(row.dir).toBe("");
+      expect(row.textContent).toContain(language === "ar" ? "←" : "→");
+      expect(row.textContent).toContain(language === "ar" ? "فرع" : "Branch");
+    }
+  });
+  it("I3: an account suggestion names its repo; a rename needs no place", async () => {
+    const h = harness([
+      draft({
+        suggestions: [
+          suggestion({ kind: "profile", target: "acme/web", from: "p1", to: "p1" }),
+          suggestion({ kind: "environment-name", target: "dev", from: "dev", to: "development" }),
+        ],
+        existingEnvironments: ["dev"],
+        workspaceId: "w9",
+      }),
+    ]);
+    await toReview(h);
+    expect(q('[data-where="0"]').textContent).toBe("acme/web");
+    expect(document.querySelector('[data-where="1"]')).toBeNull();
+  });
+
+  it("I7: log lines, cell reasons and refused requests are written in Arabic", async () => {
+    const h = harness([
+      draft({
+        repos: [
+          repo("web", {
+            dev: {
+              branch: "develop",
+              confidence: "guess",
+              reason: "develop is a usual DEV branch",
+              reasonCode: { code: "usual-branch", params: { branch: "develop", env: "DEV" } },
+            },
+            prod: {
+              branch: null,
+              confidence: "none",
+              reason: "AI wrote this",
+            },
+          }),
+        ],
+      }),
+    ]);
+    h.draftFn.mockImplementationOnce(async (input: { flowId: string }) => {
+      h.emit({
+        flowId: input.flowId,
+        icon: "info",
+        text: "Reading 2 projects",
+        code: "reading",
+        params: { count: 2 },
+      });
+      return ok({ flowId: input.flowId, drafts: [draft()], drafted: "ai" as const, facts: FACTS });
+    });
+    const handle = openTrackerAiFill(h.api, { language: "ar", onApplied: vi.fn() });
+    await flush();
+    tick('input[data-project="web"]');
+    click('[data-act="draft"]');
+    h.emit({
+      flowId: sentFlowId(h, 0),
+      icon: "info",
+      text: "Reading 2 projects",
+      code: "reading",
+      params: { count: 2 },
+    });
+    expect(q(".tai-log").textContent).toContain("قراءة مشروعين");
+    expect(q(".tai-log").textContent).not.toContain("Reading");
+    handle.close();
+    document.body.replaceChildren();
+
+    const h2 = harness([
+      draft({
+        repos: [
+          repo("web", {
+            dev: {
+              branch: "develop",
+              confidence: "guess",
+              reason: "develop is a usual DEV branch",
+              reasonCode: { code: "usual-branch", params: { branch: "develop", env: "DEV" } },
+            },
+            prod: { branch: null, confidence: "none", reason: "AI wrote this" },
+          }),
+        ],
+      }),
+    ]);
+    await toReview(h2, ["web"], { language: "ar" });
+    const why = [...document.querySelectorAll(".tai-why")].map((n) => n.textContent ?? "");
+    expect(why.some((t) => t.includes("اسم معتاد لفرع DEV"))).toBe(true);
+    expect(why).toContain("AI wrote this");
+    expect(why.some((t) => t.includes("usual"))).toBe(false);
+  });
+  it("I7: a refused request shows its Arabic wording", async () => {
+    const h = harness();
+    h.draftFn.mockResolvedValueOnce({
+      ok: false,
+      error: { kind: "other", message: "fill:no-origin:notes" },
+    });
+    await toReview(h, ["web"], { language: "ar" });
+    expect(q(".tai-error").textContent).toContain("بلا مصدر على GitHub");
+    expect(q(".tai-error").textContent).not.toContain("fill:");
+  });
+
+  it("I6: the label is the repo name and the tracker name is cut to 50", async () => {
+    const long = "x".repeat(80);
+    const h = harness([
+      draft({
+        name: long,
+        repos: [repo("web", {}, { projectName: long })],
+      }),
+    ]);
+    await toReview(h);
+    expect(q<HTMLInputElement>("[data-name]").maxLength).toBe(50);
+    click('[data-act="apply"]');
+    await flush();
+    const input = sent(h)[0];
+    expect(input?.repos[0]?.label).toBe("web");
+    expect(input?.name).toHaveLength(50);
+  });
+});

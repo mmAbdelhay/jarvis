@@ -2350,49 +2350,60 @@ describe("Tabbed page", () => {
     expect(tab("Rules").tabIndex).toBe(-1);
   });
 
-  it("empty state shows Fill with AI and Set up by hand", async () => {
-    await mount({ workspaces: [], repositories: [] });
-    const empty = root.querySelector<HTMLElement>('[data-testid="tracker-empty"]');
-    expect(empty).not.toBeNull();
-    expect(empty?.hidden).toBe(false);
-    expect(hasButton(empty as HTMLElement, "✨ Fill with AI")).toBe(true);
-    expect(hasButton(empty as HTMLElement, "Set up by hand")).toBe(true);
-    expect(root.querySelector<HTMLElement>('[role="tablist"]')?.hidden).toBe(true);
+  it("the store always has a Default tracker: a fresh store shows the tabs, never a separate empty page", async () => {
+    await mount({ repositories: [] });
+    expect(root.querySelector('[data-testid="tracker-empty"]')).toBeNull();
+    expect(root.querySelector<HTMLElement>('[role="tablist"]')?.hidden).toBe(false);
   });
 
-  it("a tracker without repositories keeps its tabs, and Overview offers both ways in", async () => {
+  it("a tracker without repositories keeps its tabs, and Overview offers all three ways in", async () => {
     await mount({ repositories: [] });
-    expect(root.querySelector<HTMLElement>('[data-testid="tracker-empty"]')?.hidden).toBe(true);
-    expect(root.querySelector<HTMLElement>('[role="tablist"]')?.hidden).toBe(false);
     const overview = panelOf(tab("Overview"));
     expect(overview.hidden).toBe(false);
+    expect(text(overview)).toContain("No repositories in this tracker yet");
     expect(hasButton(overview, "✨ Fill with AI")).toBe(true);
     expect(hasButton(overview, "Set up by hand")).toBe(true);
+    expect(hasButton(overview, "Add a GitHub account")).toBe(true);
     tab("Accounts").click();
     expect(panelOf(tab("Accounts")).hidden).toBe(false);
   });
 
-  it("with no tracker at all, Accounts is still one click away", async () => {
-    await mount({ workspaces: [], repositories: [] });
-    const empty = root.querySelector<HTMLElement>('[data-testid="tracker-empty"]') as HTMLElement;
-    button(empty, "Add a GitHub account").click();
+  it("Add a GitHub account in Overview opens the Accounts tab", async () => {
+    await mount({ repositories: [], profiles: [] });
+    button(panelOf(tab("Overview")), "Add a GitHub account").click();
     await flush();
-    expect(empty.hidden).toBe(true);
     expect(tab("Accounts").getAttribute("aria-selected")).toBe("true");
     expect(panelOf(tab("Accounts")).hidden).toBe(false);
   });
 
-  it("Set up by hand shows the create form and the tabs", async () => {
-    await mount({ workspaces: [], repositories: [] });
-    button(
-      root.querySelector('[data-testid="tracker-empty"]') as HTMLElement,
-      "Set up by hand",
-    ).click();
+  it("Overview's Set up by hand opens the Repositories tab", async () => {
+    await mount({ repositories: [] });
+    button(panelOf(tab("Overview")), "Set up by hand").click();
     await flush();
-    expect(root.querySelector<HTMLElement>('[data-testid="tracker-empty"]')?.hidden).toBe(true);
+    expect(tab("Repositories").getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("the header's Set up by hand shows the create form and the tabs", async () => {
+    await mount({ repositories: [] });
+    button(root.querySelector(".tkr-header-actions") as HTMLElement, "Set up by hand").click();
+    await flush();
     expect(root.querySelector<HTMLElement>('[role="tablist"]')?.hidden).toBe(false);
     const box = control(part("workspaces"), "New tracker");
     expect(box.closest("[hidden]")).toBeNull();
+  });
+
+  it("M11: Overview doesn't flash its empty block while repositories load, or after a failed load", async () => {
+    const loading = fakeTracker({ repositories: [BACKEND] });
+    loading.api.trackerListRepositories.mockReturnValue(new Promise(() => undefined));
+    renderTrackerSettings(root, loading.api, { language: "en" });
+    await flush();
+    expect(text(panelOf(tab("Overview")))).not.toContain("No repositories in this tracker yet");
+    root.replaceChildren();
+    const failed = fakeTracker({ repositories: [BACKEND] });
+    failed.api.trackerListRepositories.mockResolvedValue(fail({ kind: "other", message: "x" }));
+    renderTrackerSettings(root, failed.api, { language: "en" });
+    await flush();
+    expect(text(panelOf(tab("Overview")))).not.toContain("No repositories in this tracker yet");
   });
 
   it("Fill with AI opens the dialog", async () => {

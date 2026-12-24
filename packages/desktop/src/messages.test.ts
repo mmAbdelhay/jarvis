@@ -1334,7 +1334,10 @@ describe("trackerAiFillUi", () => {
   const SAMPLES: Record<string, unknown[]> = {
     stepName: [2],
     confidence: ["guess"],
-    suggestionLine: ["branch", "a", "b"],
+    suggestionKind: ["branch"],
+    eventLine: ["repo-read", { project: "api", key: "k", count: 3, more: "", login: "me" }],
+    reason: ["usual-branch", { branch: "develop", env: "DEV" }],
+    fillError: ["fill:expired"],
     picked: [3],
     willDraft: [2],
     cellsToCheck: [4],
@@ -1359,6 +1362,28 @@ describe("trackerAiFillUi", () => {
     expect(read(en)).not.toBe("");
     expect(read(ar)).not.toBe("");
     expect(read(ar)).not.toBe(read(en));
+  });
+
+  it("writes the coded log lines, reasons and refused requests in both languages", () => {
+    const en = MESSAGES.trackerAiFillUi("en");
+    const ar = MESSAGES.trackerAiFillUi("ar");
+    expect(en.eventLine("reading", { count: 1 })).toBe("Reading 1 project");
+    expect(ar.eventLine("reading", { count: 1 })).toBe("قراءة مشروع واحد");
+    expect(ar.eventLine("reading", { count: 2 })).toBe("قراءة مشروعين");
+    expect(ar.eventLine("reading", { count: 4 })).toBe("قراءة ٤ مشاريع");
+    expect(ar.eventLine("reading", { count: 12 })).toBe("قراءة ١٢ مشروعًا");
+    const read = { project: "api", key: "github.com/acme/api", count: 500, more: "+", login: "me" };
+    expect(en.eventLine("repo-read", read)).toContain("500+ branches · profile me");
+    expect(ar.eventLine("repo-read", read)).not.toMatch(/[0-9]/);
+    expect(ar.eventLine("repo-read", read)).toContain("٥٠٠+ فرعًا");
+    expect(en.eventLine("nope")).toBeUndefined();
+    expect(ar.reason("no-like-branch", { env: "UAT" })).toBe("لا فرع يشبه UAT");
+    expect(en.reason("not-found")).toBe("Not found in the repo");
+    expect(ar.reason("unknown")).toBeUndefined();
+    expect(ar.fillError("fill:expired")).toContain("انتهت");
+    expect(en.fillError("fill:no-origin:notes")).toBe("notes has no GitHub origin to read");
+    expect(ar.fillError("fill:no-origin:notes")).toContain("بلا مصدر");
+    expect(ar.fillError("something else")).toBe("something else");
   });
 
   it("counts in Arabic digits", () => {

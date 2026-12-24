@@ -3725,18 +3725,11 @@ export const MESSAGES = {
       tabAccounts: ar ? "الحسابات" : "Accounts",
       tabRules: ar ? "القواعد" : "Rules",
       count: (n: number): string => (ar ? arabicDigits(n) : String(n)),
-      emptyTitle: ar ? "لا يوجد متتبّع بعد" : "No tracker yet",
-      emptyBody: ar
-        ? "المتتبّع يتابع كل فرع ميزة وكل طلب دمج عبر مستودعاتك وبيئاتك. دع الذكاء الاصطناعي يقرأ مشاريعك ويصيغ متتبّعًا، أو أعدّه بنفسك."
-        : "A tracker follows every feature branch and PR across your repos and environments. Let the AI read your projects and draft one, or set it up by hand.",
       emptyAddAccount: ar ? "أضف حساب GitHub" : "Add a GitHub account",
       noReposTitle: ar ? "لا مستودعات في هذا المتتبّع بعد" : "No repositories in this tracker yet",
       noReposBody: ar
         ? "دع الذكاء الاصطناعي يقرأ مشاريعك ويملأ المستودعات والفروع، أو أضفها بنفسك."
         : "Let the AI read your projects and fill in the repositories and branches, or add them yourself.",
-      emptyNote: ar
-        ? "اختر مشروعًا أو عدة مشاريع. تراجع المسودة قبل حفظ أي شيء."
-        : "Pick one project or several. You review the draft before anything is saved.",
       promotionNote: (repos: number): string =>
         ar
           ? `تنتقل الميزة من الأول إلى الأخير. عدد المستودعات التي تتبع هذا الترتيب: ${arabicDigits(repos)}.`
@@ -3949,22 +3942,123 @@ export const MESSAGES = {
         ? "كُتبت المسوّدة دون ذكاء اصطناعي، بقواعد بسيطة. راجع كل خلية."
         : "Drafted without AI, by simple rules. Check every cell.",
       suggestions: ar ? "اقتراحات (غير مفعّلة حتى تحدّدها)" : "Suggestions (off until you tick them)",
-      suggestionLine: (
-        kind: "branch" | "environment-name" | "profile",
-        from: string,
-        to: string,
-      ): string =>
+      // One row of the suggestion list is built from these: kind, the repo and environment it
+      // changes, then `from` arrow `to`. The window isolates the data parts, so the sentence
+      // follows the dialog's direction and the arrow points at the new value in both.
+      suggestionKind: (kind: "branch" | "environment-name" | "profile"): string =>
         kind === "branch"
           ? ar
-            ? `فرع: ${from} ← ${to}`
-            : `Branch: ${from} → ${to}`
+            ? "فرع"
+            : "Branch"
           : kind === "environment-name"
             ? ar
-              ? `إعادة تسمية البيئة: ${from} ← ${to}`
-              : `Rename environment: ${from} → ${to}`
+              ? "إعادة تسمية البيئة"
+              : "Rename environment"
             : ar
-              ? `حساب: ${from} ← ${to}`
-              : `Account: ${from} → ${to}`,
+              ? "حساب"
+              : "Account",
+      arrow: ar ? "←" : "→",
+      // A log line the main process described with a code (AiFillEvent); undefined = unknown code.
+      eventLine: (
+        code: string,
+        params: Record<string, string | number> = {},
+      ): string | undefined => {
+        const text = (key: string): string => String(params[key] ?? "");
+        const num = (key: string): number => Number(params[key] ?? 0);
+        const iso = (value: string): string => (ar ? isolateName(value) : value);
+        const branches = (count: number, more: string): string =>
+          ar
+            ? more === ""
+              ? arabicCounted(count, "فرع واحد", "فرعان", "فروع", "فرعًا")
+              : `${arabicDigits(count)}+ فرعًا`
+            : `${count}${more} branch${count === 1 && more === "" ? "" : "es"}`;
+        const where = `${iso(text("project"))}: ${iso(text("key"))}`;
+        switch (code) {
+          case "reading":
+            return ar
+              ? `قراءة ${arabicCounted(num("count"), "مشروع واحد", "مشروعين", "مشاريع", "مشروعًا")}`
+              : `Reading ${num("count")} project${num("count") === 1 ? "" : "s"}`;
+          case "repo-read":
+            return ar
+              ? `${where} · ${branches(num("count"), text("more"))} · الحساب ${iso(text("login"))}`
+              : `${where} · ${branches(num("count"), text("more"))} · profile ${text("login")}`;
+          case "repo-no-access":
+            return `${where} · ${branches(num("count"), text("more"))} · ${ar ? "لا وصول" : "No access"}`;
+          case "repo-unreadable":
+            return ar
+              ? `${where} · لا وصول (تعذّرت قراءة المستودع)`
+              : `${where} · No access (could not read the repository)`;
+          case "same-repo":
+            return ar
+              ? `${iso(text("project"))}: المستودع نفسه كما في ${iso(text("first"))}`
+              : `${text("project")}: same repo as ${text("first")}`;
+          case "asking":
+            return ar
+              ? "يُطلب من الذكاء الاصطناعي تحسين المسوّدات"
+              : "Asking the AI to refine the drafts";
+          case "no-ai":
+            return ar ? "كُتبت المسوّدة دون ذكاء اصطناعي" : "Drafted without AI";
+          case "asking-revise":
+            return ar
+              ? "يُطلب من الذكاء الاصطناعي مراجعة المسوّدات"
+              : "Asking the AI to revise the drafts";
+          case "revise-failed":
+            return ar
+              ? "تعذّرت المراجعة بالذكاء الاصطناعي؛ المسوّدات كما هي"
+              : "Could not revise with AI; drafts unchanged";
+          default:
+            return undefined;
+        }
+      },
+      // The reason of a cell or suggestion that the code (not the model) wrote; undefined = unknown.
+      reason: (code: string, params: Record<string, string> = {}): string | undefined => {
+        const env = params["env"] ?? "";
+        const branch = params["branch"] ?? "";
+        switch (code) {
+          case "no-like-branch":
+            return ar ? `لا فرع يشبه ${env}` : `No ${env}-like branch found`;
+          case "branch-named":
+            return ar ? `فرع باسم ${isolateName(branch)}` : `Branch named ${branch}`;
+          case "default-branch":
+            return ar ? "الفرع الافتراضي على GitHub" : "Default branch on GitHub";
+          case "usual-branch":
+            return ar
+              ? `${isolateName(branch)} اسم معتاد لفرع ${env}`
+              : `${branch} is a usual ${env} branch`;
+          case "no-access":
+            return ar ? "لا وصول إلى هذا المستودع" : "No access to this repo";
+          case "not-found":
+            return ar ? "غير موجود في المستودع" : "Not found in the repo";
+          case "not-set":
+            return ar ? "غير مضبوط" : "Not set";
+          default:
+            return undefined;
+        }
+      },
+      // What a refused request threw (`fill:<code>[:<project>]`); anything else is shown as it is.
+      fillError: (message: string): string => {
+        const hit = /^fill:([a-z-]+)(?::([\s\S]*))?$/.exec(message);
+        if (hit === null) return message;
+        const name = hit[2] ?? "";
+        switch (hit[1]) {
+          case "unknown-project":
+            return ar ? `مشروع غير معروف: ${isolateName(name)}` : `Unknown project: ${name}`;
+          case "no-origin":
+            return ar
+              ? `${isolateName(name)} بلا مصدر على GitHub يمكن قراءته`
+              : `${name} has no GitHub origin to read`;
+          case "no-projects":
+            return ar ? "لم يُختر أي مشروع" : "No projects picked";
+          case "busy":
+            return ar ? "هذه المسوّدة قيد العمل بالفعل" : "A fill with this id is already running";
+          case "expired":
+            return ar
+              ? "انتهت جلسة المسوّدة؛ اكتبها من جديد"
+              : "The draft session expired; draft again";
+          default:
+            return message;
+        }
+      },
       askPlaceholder: ar
         ? "اطلب من الذكاء الاصطناعي تغييرًا، مثل «uat في mobile هو release/2.4»"
         : "Ask the AI to change something, e.g. “mobile's uat is release/2.4”",
