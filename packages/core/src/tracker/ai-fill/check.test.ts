@@ -261,4 +261,25 @@ describe("checkDraft", () => {
     );
     expect(out.suggestions.map((s) => s.to)).toEqual(["main"]);
   });
+
+  it("forces incoming suggestions to unaccepted", () => {
+    const out = checkDraft(
+      draft({
+        suggestions: [
+          {
+            kind: "branch",
+            target: "acme/shop:prod",
+            from: "old",
+            to: "main",
+            reason: "x",
+            accepted: true,
+          },
+        ],
+      }),
+      [facts],
+      undefined,
+    );
+    expect(out.suggestions).toHaveLength(1);
+    expect(out.suggestions.every((s) => !s.accepted)).toBe(true);
+  });
 });

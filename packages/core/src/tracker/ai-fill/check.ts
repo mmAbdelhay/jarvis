@@ -95,7 +95,9 @@ export function checkDraft(
     });
   }
 
-  const suggestions = draft.suggestions.filter((s) => {
+  const suggestions = draft.suggestions
+    .map((s) => ({ ...s, accepted: false }))
+    .filter((s) => {
     if (s.kind === "environment-name") return ENV_NAME_PATTERN.test(s.to);
     const target = s.kind === "branch" ? s.target.slice(0, s.target.lastIndexOf(":")) : s.target;
     const fact = factsByKey.get(target.toLowerCase());
