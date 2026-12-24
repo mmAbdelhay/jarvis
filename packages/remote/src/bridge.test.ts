@@ -4227,3 +4227,116 @@ describe("createBridge: web listener (Phase 1)", () => {
     expect(bridge.status().web).toMatchObject({ kind: "on" });
   });
 });
+
+describe("createBridge: fcm registration", () => {
+  const fcm = (token: string) => ({
+    token,
+    pushKey: Buffer.alloc(32, 1).toString("base64"),
+    projectId: "my-project-1",
+    language: "en" as const,
+  });
+  const T1 = `APA91b${"a".repeat(70)}`;
+  const T2 = `APA91b${"b".repeat(70)}`;
+
+  it("setFcmToken stores, audits push-registered with service fcm, and never leaks token or key", async () => {
+    const h = makeHarness();
+    const [device] = await seedDevices(h.fs, h.random, h.clock.now, ["Phone"]);
+    const bridge = await createBridge(h.deps);
+    await bridge.apply(ON_127());
+    expect(await bridge.setFcmToken(device?.deviceId ?? "", fcm(T1))).toBe("ok");
+    expect(bridge.fcmTargets()).toHaveLength(1);
+    expect(bridge.status().devices[0]?.push).toBe("android");
+    const status = JSON.stringify(bridge.status());
+    expect(status).not.toContain(T1);
+    const audit = (await auditLines(h.fs)).join("\n");
+    expect(audit).toContain("push-registered");
+    expect(audit).toContain('service="fcm"');
+    expect(audit).not.toContain(T1);
+    expect(audit).not.toContain(Buffer.alloc(32, 1).toString("base64"));
+  });
+
+  it("an unknown device answers unknown-device", async () => {
+    const h = makeHarness();
+    const bridge = await createBridge(h.deps);
+    await bridge.apply(ON_127());
+    expect(await bridge.setFcmToken("f".repeat(32), fcm(T1))).toBe("unknown-device");
+  });
+
+  it("a write failure answers write-failed", async () => {
+    const h = makeHarness();
+    const [device] = await seedDevices(h.fs, h.random, h.clock.now, ["Phone"]);
+    const bridge = await createBridge(h.deps);
+    await bridge.apply(ON_127());
+    h.fs.rename = vi.fn().mockRejectedValue(new Error("rename failed"));
+    expect(await bridge.setFcmToken(device?.deviceId ?? "", fcm(T1))).toBe("write-failed");
+  });
+
+  it("clearFcmToken clears once and audits push-cleared with service fcm; second call is a no-op", async () => {
+    const h = makeHarness();
+    const [device] = await seedDevices(h.fs, h.random, h.clock.now, ["Phone"]);
+    const bridge = await createBridge(h.deps);
+    await bridge.apply(ON_127());
+    await bridge.setFcmToken(device?.deviceId ?? "", fcm(T1));
+    expect(await bridge.clearFcmToken(device?.deviceId ?? "", "unregistered")).toBe(true);
+    expect(await bridge.clearFcmToken(device?.deviceId ?? "", "unregistered")).toBe(false);
+    const cleared = (await auditLines(h.fs)).filter((l) => l.includes("push-cleared"));
+    expect(cleared).toHaveLength(1);
+    expect(cleared[0]).toContain('service="fcm"');
+  });
+
+  it("the same fcm token on a second device audits superseded for the first and emits status", async () => {
+    const h = makeHarness();
+    const devices = await seedDevices(h.fs, h.random, h.clock.now, ["A", "B"]);
+    const bridge = await createBridge(h.deps);
+    await bridge.apply(ON_127());
+    await bridge.setFcmToken(devices[0]?.deviceId ?? "", fcm(T1));
+    h.onStatus.mockClear();
+    await bridge.setFcmToken(devices[1]?.deviceId ?? "", fcm(T1));
+    expect(bridge.fcmTargets().map((t) => t.deviceId)).toEqual([devices[1]?.deviceId]);
+    const lines = (await auditLines(h.fs)).filter(
+      (l) => l.includes("push-cleared") && l.includes('reason="superseded"'),
+    );
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(`deviceId="${devices[0]?.deviceId}"`);
+    expect(lines[0]).toContain('service="fcm"');
+    expect(h.onStatus).toHaveBeenCalled();
+    // identical re-register of B moves nothing: no further superseded line
+    await bridge.setFcmToken(devices[1]?.deviceId ?? "", fcm(T1));
+    expect((await auditLines(h.fs)).filter((l) => l.includes('reason="superseded"'))).toHaveLength(
+      1,
+    );
+  });
+
+  it("setPushToken (Expo) on a device with an fcm registration audits push-cleared superseded service fcm", async () => {
+    const h = makeHarness();
+    const [device] = await seedDevices(h.fs, h.random, h.clock.now, ["Phone"]);
+    const bridge = await createBridge(h.deps);
+    await bridge.apply(ON_127());
+    await bridge.setFcmToken(device?.deviceId ?? "", fcm(T1));
+    await bridge.setPushToken(device?.deviceId ?? "", {
+      token: "ExponentPushToken[cccccccccccc3333]",
+      platform: "ios",
+      language: "en",
+    });
+    expect(bridge.fcmTargets()).toEqual([]);
+    const lines = (await auditLines(h.fs)).filter(
+      (l) => l.includes("push-cleared") && l.includes('service="fcm"'),
+    );
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('reason="superseded"');
+  });
+
+  it("clearAllFcm clears every fcm target and audits push-cleared removed", async () => {
+    const h = makeHarness();
+    const devices = await seedDevices(h.fs, h.random, h.clock.now, ["A", "B"]);
+    const bridge = await createBridge(h.deps);
+    await bridge.apply(ON_127());
+    await bridge.setFcmToken(devices[0]?.deviceId ?? "", fcm(T1));
+    await bridge.setFcmToken(devices[1]?.deviceId ?? "", fcm(T2));
+    expect(await bridge.clearAllFcm("removed")).toBe(2);
+    expect(bridge.fcmTargets()).toEqual([]);
+    const lines = (await auditLines(h.fs)).filter((l) => l.includes('reason="removed"'));
+    expect(lines).toHaveLength(2);
+    expect(await bridge.clearAllFcm("removed")).toBe(0);
+  });
+});

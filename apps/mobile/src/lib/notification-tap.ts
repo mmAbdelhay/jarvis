@@ -16,6 +16,11 @@ import { isPrKey, reviewRoute } from "./reviews-store";
 
 export const NOTIFICATION_NAV_WAIT_MS = 15_000;
 
+/** The most a tap waits while the Jarvis unlock screen is up (state "locked"). That
+ *  time does not count toward NOTIFICATION_NAV_WAIT_MS, but a forgotten tap must not
+ *  navigate hours later. */
+export const NOTIFICATION_LOCKED_WAIT_MS = 300_000;
+
 export type TapPlan =
   | { route: string }
   | { route: undefined; reason: "invalid" | "unknown-session" | "dashboard" };
@@ -78,4 +83,14 @@ export function planNavigation(data: unknown, sessionIds: ReadonlySet<string>): 
     default:
       return { route: undefined, reason: "dashboard" };
   }
+}
+
+/** A tap that launched the app from a native push notification (the extras are flat strings the
+ *  native service copied off the sealed payload). Treated as hostile like any tap: the same
+ *  validation as `planNavigation`. `undefined` when there was no tap. */
+export function planNativeTap(
+  extra: Record<string, string> | null,
+  sessionIds: ReadonlySet<string>,
+): TapPlan | undefined {
+  return extra === null ? undefined : planNavigation(extra, sessionIds);
 }

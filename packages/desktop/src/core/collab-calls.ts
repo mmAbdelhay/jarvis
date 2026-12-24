@@ -178,8 +178,10 @@ export type CallsDeps = {
   link(mbox: string): Promise<PeerLink>;
   iceServers(): IceServer[];
   push(event: CallEvent): void;
-  /** Desktop notification plus phone push; the text is "@login is calling", never more. */
-  notify(body: string): void;
+  /** Desktop notification plus phone push; the text is "@login is calling", never more.
+   *  `ring` is set only for an incoming ring: its call id and kind, which a phone that gets
+   *  its push through the user's Firebase project rings from. */
+  notify(body: string, ring?: { call: string; video: boolean }): void;
   /** A ring that never rang here (Do not disturb, busy in another call): already in the call
    *  history as missed; the Activity log keeps it. */
   missed?(from: string, kind: "audio" | "video"): void;
@@ -731,7 +733,7 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
     calls.set(call.id, live);
     armTimer(live);
     deps.push({ type: "update", call: view(live) });
-    deps.notify(`@${from} is calling`);
+    deps.notify(`@${from} is calling`, { call: call.id, video: call.kind === "video" });
   }
 
   function verified(

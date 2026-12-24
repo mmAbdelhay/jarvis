@@ -985,9 +985,33 @@ describe("push notification catalogue", () => {
     expect(MESSAGES.pushRegisterInvalid("ar")).not.toBe(MESSAGES.pushRegisterInvalid("en"));
   });
 
-  it("declares exactly these three push* builders", () => {
+  it("declares exactly these push* builders", () => {
     const pushKeys = Object.keys(MESSAGES).filter((key) => key.startsWith("push"));
-    expect(pushKeys.sort()).toEqual(["pushBody", "pushRegisterInvalid", "pushTitle"]);
+    expect(pushKeys.sort()).toEqual([
+      "pushBody",
+      "pushOffBody",
+      "pushOffTitle",
+      "pushRegisterInvalid",
+      "pushTestBody",
+      "pushTestTitle",
+      "pushTitle",
+    ]);
+  });
+
+  it("words the Firebase control notes and the call labels in both languages", () => {
+    for (const f of [
+      MESSAGES.pushTestTitle,
+      MESSAGES.pushTestBody,
+      MESSAGES.pushOffTitle,
+      MESSAGES.pushOffBody,
+      MESSAGES.callAccept,
+      MESSAGES.callDecline,
+    ]) {
+      expect(f("ar")).not.toBe(f("en"));
+    }
+    expect(MESSAGES.firebaseReason("remove-failed", "ar")).not.toBe(
+      MESSAGES.firebaseReason("remove-failed", "en"),
+    );
   });
 });
 

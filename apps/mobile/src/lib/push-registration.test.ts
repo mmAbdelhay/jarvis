@@ -5,6 +5,7 @@ import { describe, expect, test, vi } from "vitest";
 import { A_ID, B_ID, C_ID, type FakePrefsFile, seedPhone } from "./fake-machines";
 import type { MachineId } from "./machine-index";
 import { createMachineStore } from "./machine-store";
+import type { FirebaseMode } from "./firebase-push";
 import type { NotificationResponse, NotificationsAdapter, PushPermission } from "./notifications";
 import { createPrefsFacade, loadPushSeed } from "./push-context-support";
 import {
@@ -73,6 +74,7 @@ function createFakeAdapter(overrides: Partial<NotificationsAdapter> = {}): Notif
     isDevice: vi.fn(() => true),
     projectId: vi.fn(() => "proj-1"),
     ensureAndroidChannel: vi.fn(async () => {}),
+    bakedFirebase: vi.fn(() => true),
     getExpoPushToken: vi.fn(async () => "ExponentPushToken[abc12345]"),
     onTokenChanged: vi.fn((cb: () => void) => {
       tokenListeners.add(cb);
@@ -1311,4 +1313,80 @@ describe("createPushRegistration: one registration per machine", () => {
 // too; this just proves push-registration.ts is where it's actually defined.
 test("ANDROID_CHANNEL_ID is 'jarvis'", () => {
   expect(ANDROID_CHANNEL_ID).toBe("jarvis");
+});
+
+describe("createPushRegistration: phone push via the laptop's Firebase", () => {
+  function fakeFirebase(initial: FirebaseMode = { mode: "unsupported" }) {
+    let mode = initial;
+    const listeners = new Set<(m: FirebaseMode) => void>();
+    return {
+      get: () => mode,
+      subscribe(cb: (m: FirebaseMode) => void) {
+        listeners.add(cb);
+        return () => listeners.delete(cb);
+      },
+      sync: vi.fn(async () => {}),
+      disable: vi.fn(async () => {}),
+      dispose: vi.fn(),
+      emit(next: FirebaseMode) {
+        mode = next;
+        for (const l of [...listeners]) l(next);
+      },
+    };
+  }
+
+  test("a build without baked Firebase never fetches an Expo token", async () => {
+    const firebase = fakeFirebase();
+    const { deps, fakeAdapter } = baseDeps({ firebase });
+    vi.mocked(fakeAdapter.bakedFirebase).mockReturnValue(false);
+    const reg = createPushRegistration(deps);
+    await reg.setEnabled(true);
+    expect(fakeAdapter.getExpoPushToken).not.toHaveBeenCalled();
+    expect(reg.get().connected).toBe(true);
+    expect(firebase.sync).toHaveBeenCalled();
+  });
+
+  test("mode push turns connected off and marks the view via firebase", async () => {
+    const firebase = fakeFirebase();
+    const { deps, fakeAdapter } = baseDeps({ firebase });
+    vi.mocked(fakeAdapter.bakedFirebase).mockReturnValue(false);
+    const reg = createPushRegistration(deps);
+    await reg.setEnabled(true);
+    firebase.emit({ mode: "push", projectId: "jarvis-5f4f5" });
+    expect(reg.get()).toMatchObject({
+      connected: false,
+      via: "firebase",
+      firebase: { mode: "push", projectId: "jarvis-5f4f5" },
+    });
+    firebase.emit({ mode: "error" });
+    expect(reg.get()).toMatchObject({ connected: true, firebase: { mode: "error" } });
+    expect(reg.get().via).toBeUndefined();
+  });
+
+  test("a push mode arriving after notifications went off turns nothing on", async () => {
+    const firebase = fakeFirebase();
+    const { deps, fakePrefs } = baseDeps({ firebase });
+    const reg = createPushRegistration(deps);
+    await fakePrefs.prefs.set({ notifications: false });
+    firebase.emit({ mode: "push", projectId: "jarvis-5f4f5" });
+    expect(reg.get().via).toBeUndefined();
+    expect(fakePrefs.sets.some((p) => p.pushRegistered === true)).toBe(false);
+  });
+
+  test("a real open syncs Firebase, a resumed one does not; disable disables it", async () => {
+    const firebase = fakeFirebase();
+    const { deps, fakeClient, fakePrefs, fakeAdapter } = baseDeps({ firebase });
+    vi.mocked(fakeAdapter.bakedFirebase).mockReturnValue(false);
+    vi.mocked(fakeAdapter.getPermission).mockResolvedValue("granted");
+    await fakePrefs.prefs.set({ notifications: true });
+    const reg = createPushRegistration(deps);
+    fakeClient.emitOpen({ resumed: true });
+    await flush();
+    expect(firebase.sync).not.toHaveBeenCalled();
+    fakeClient.emitOpen();
+    await flush();
+    expect(firebase.sync).toHaveBeenCalled();
+    await reg.setEnabled(false);
+    expect(firebase.disable).toHaveBeenCalled();
+  });
 });

@@ -14,7 +14,7 @@ import { type PushData, parsePushData } from "@jarvis/wire";
 import type { MachineId } from "./machine-index";
 import type { MachineSessions } from "./machine-sessions";
 import { planLocalTap } from "./local-tap";
-import { planNavigation } from "./notification-tap";
+import { NOTIFICATION_LOCKED_WAIT_MS, planNavigation } from "./notification-tap";
 import type { NotificationResponse } from "./notifications";
 import type { PushPrefs, PushRegistrationDeps } from "./push-registration";
 import type { ClientState, RpcClient } from "./rpc-client";
@@ -64,6 +64,11 @@ export async function tapMachine(
   return id === undefined ? { kind: "gone" } : { kind: "machine", id };
 }
 
+/** One line per dropped tap, a fixed reason and nothing of the tap itself. */
+export function dropped(reason: string): void {
+  console.warn(`notifications: push tap dropped (${reason})`);
+}
+
 export async function handleNotificationTap(
   deps: {
     sessions: Pick<MachineSessions, "current" | "switchTo">;
@@ -87,7 +92,10 @@ export async function handleNotificationTap(
     }
   }
   const parsed = parsePushData(response.data);
-  if (parsed === undefined) return;
+  if (parsed === undefined) {
+    dropped("unreadable payload");
+    return;
+  }
   if (!recordHandledId(deps.handledIds, response.id, MAX_HANDLED_IDS)) return;
 
   let target: Awaited<ReturnType<typeof tapMachine>>;
@@ -96,6 +104,7 @@ export async function handleNotificationTap(
   } catch {
     // A read that failed says nothing about the machine: it may well be held,
     // so no notice that it is gone, and no route guessed on another.
+    dropped("machine lookup failed");
     return;
   }
   if (target.kind === "gone") {
@@ -106,13 +115,19 @@ export async function handleNotificationTap(
     // Also for the machine on screen, which answers "same": a switch away from
     // it may be in flight, and this tap overrides that.
     const outcome = await deps.sessions.switchTo(target.id);
-    if (outcome === "superseded" || outcome === "unknown") return;
+    if (outcome === "superseded" || outcome === "unknown") {
+      dropped(outcome === "superseded" ? "switch superseded" : "machine unknown");
+      return;
+    }
   }
 
   // Read after the switch: it is the next machine's client that must open.
   const client = deps.sessions.current().client;
   const opened = await deps.waitForOpen(client);
-  if (!opened) return;
+  if (!opened) {
+    dropped("not open in time");
+    return;
+  }
 
   let sessionIds = new Set<string>();
   if (
@@ -121,14 +136,22 @@ export async function handleNotificationTap(
     parsed.kind === "session-waiting"
   ) {
     const result = await client.call("sessions:list", [], { whenNotOpen: "reject" });
-    if (!result.ok) return;
+    if (!result.ok) {
+      dropped("sessions list failed");
+      return;
+    }
     sessionIds = new Set(parseSessionList(result.value).map((row) => row.id));
   }
   const plan = planNavigation(parsed, sessionIds);
   // The machine it was planned on has gone from the screen during the call.
-  if (deps.sessions.current().client !== client) return;
+  if (deps.sessions.current().client !== client) {
+    dropped("machine changed");
+    return;
+  }
   if (plan.route !== undefined) {
     deps.router.push(plan.route);
+  } else {
+    dropped(`no route: ${plan.reason}`);
   }
 }
 
@@ -231,31 +254,62 @@ export function createPrefsFacade(
 }
 
 /** Rule 2: waits for the shared client to report "open", subscribing
- * `onState` rather than polling — gives up (answers `false`) after
- * `waitMs` so a tap that arrives while the phone can't reach the laptop
- * never hangs forever. Answers `true` immediately if the socket is
- * already open. The only real caller (push-context.tsx) passes
- * `NOTIFICATION_NAV_WAIT_MS`. */
+ * `onState` rather than polling. Time in any non-open state but "locked" counts
+ * toward `waitMs`; time in "locked" (the unlock screen, which waits on a person)
+ * counts toward `lockedWaitMs` instead, so an unlock that takes a while does not
+ * drop the tap. Either budget running out answers `false`, so a tap that arrives
+ * while the phone can't reach the laptop never hangs forever. Answers `true`
+ * immediately if the socket is already open. */
 export function waitForOpen(
   client: Pick<RpcClient, "state" | "onState">,
   waitMs: number,
+  lockedWaitMs: number = NOTIFICATION_LOCKED_WAIT_MS,
 ): Promise<boolean> {
   if (client.state() === "open") return Promise.resolve(true);
   return new Promise<boolean>((resolve) => {
     let settled = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const unsubscribe = client.onState((state: ClientState) => {
-      if (settled || state !== "open") return;
-      settled = true;
-      unsubscribe();
-      clearTimeout(timer);
-      resolve(true);
-    });
-    timer = setTimeout(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
+    let locked = client.state() === "locked";
+    let since = Date.now();
+    let normalLeft = waitMs;
+    let lockedLeft = lockedWaitMs;
+
+    const settle = (value: boolean): void => {
       if (settled) return;
       settled = true;
-      unsubscribe();
-      resolve(false);
-    }, waitMs);
+      clearTimeout(timer);
+      unsubscribe?.();
+      resolve(value);
+    };
+    // Charges the time spent in the state just left to its own budget.
+    const charge = (): void => {
+      const now = Date.now();
+      const elapsed = now - since;
+      since = now;
+      if (locked) lockedLeft -= elapsed;
+      else normalLeft -= elapsed;
+    };
+    const arm = (): void => {
+      clearTimeout(timer);
+      const left = locked ? lockedLeft : normalLeft;
+      timer = setTimeout(() => settle(false), Math.max(0, left));
+    };
+
+    unsubscribe = client.onState((state: ClientState) => {
+      if (settled) return;
+      // Charged first: a backgrounded app's timers are frozen, so a stale tap must be
+      // judged by the clock, not by whether its timer ever fired.
+      charge();
+      if (state === "open") {
+        settle(normalLeft > 0 && lockedLeft > 0);
+        return;
+      }
+      locked = state === "locked";
+      arm();
+    });
+    // `onState` may have settled synchronously, before `unsubscribe` was assigned.
+    if (settled) unsubscribe();
+    else arm();
   });
 }

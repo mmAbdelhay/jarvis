@@ -1,4 +1,14 @@
-import type { AuthenticatedDevice, Bridge, BridgeDeps, RemoteStatus } from "@jarvis/remote";
+import { generateKeyPairSync } from "node:crypto";
+import {
+  FCM_OAUTH_URL,
+  FCM_SEND_HOST,
+  openPush,
+  type AuthenticatedDevice,
+  type Bridge,
+  type BridgeDeps,
+  type RemoteStatus,
+  type SealedPush,
+} from "@jarvis/remote";
 import { VOICE_UPLOAD_CHANNEL, type PushRegistration } from "@jarvis/wire";
 import { describe, expect, it, vi } from "vitest";
 import { createBroadcaster } from "./broadcast.js";
@@ -10,9 +20,12 @@ import { MESSAGES } from "./messages.js";
 import { fakeDeps } from "./dispatch.test.js";
 import {
   createRemoteAccess,
+  envelopeOf,
+  fcmKindOf,
   remoteRequestHandler,
   type RemoteAccessDeps,
 } from "./remote-access.js";
+import type { FirebaseSummary, ServiceAccount } from "./core/push-firebase.js";
 import { createBlobTable, type BlobHandler, type BlobTable } from "./remote-blob.js";
 import { remotePushPolicies, type StreamOwners } from "./remote-push-policy.js";
 
@@ -195,6 +208,10 @@ function fakeBridge(): { bridge: Bridge; push: ReturnType<typeof vi.fn> } {
     publishSidecar: vi.fn(() => ({ unavailable: "off" as const })),
     setPushToken: vi.fn(async () => "ok" as const),
     clearPushToken: vi.fn(async () => false),
+    setFcmToken: vi.fn(async () => "ok" as const),
+    clearFcmToken: vi.fn(async () => false),
+    clearAllFcm: vi.fn(async () => 0),
+    fcmTargets: vi.fn(() => []),
     pushTargets: vi.fn(() => []),
     recordPushQueued: vi.fn(),
     watchingDevices: vi.fn(() => new Set<string>()),
@@ -1264,7 +1281,7 @@ describe("createRemoteAccess: pushSettings/registerPush/unregisterPush", () => {
     (bridge.pushTargets as ReturnType<typeof vi.fn>).mockReturnValue(targets);
     (bridge.watchingDevices as ReturnType<typeof vi.fn>).mockReturnValue(new Set(["d1"]));
 
-    expect(remoteAccess.pushTargets()).toBe(targets);
+    expect(remoteAccess.pushTargets()).toEqual(targets.map((t) => ({ ...t, service: "expo" })));
     expect(remoteAccess.watchingDevices("terminal:data", "p1")).toEqual(new Set(["d1"]));
     expect(bridge.watchingDevices).toHaveBeenCalledWith("terminal:data", "p1");
   });
@@ -1437,5 +1454,491 @@ describe("createRemoteAccess: sendPush", () => {
 
     expect(fetchFn).not.toHaveBeenCalled();
     expect(bridge.stop).toHaveBeenCalledTimes(1);
+  });
+});
+
+// phone-push Task 6: the Firebase side of remote-access.ts.
+const EXPO_TOKEN = "ExponentPushToken[abcdefgh12345678]";
+const FCM_TOKEN = `APA91b${"A".repeat(80)}`;
+const FCM_TOKEN_2 = `APA91b${"B".repeat(80)}`;
+const FCM_KEY = Buffer.alloc(32, 7).toString("base64");
+const FCM_PROJECT = "jarvis-5f4f5";
+const FAKE_RSA = generateKeyPairSync("rsa", { modulusLength: 2048 })
+  .privateKey.export({ type: "pkcs8", format: "pem" })
+  .toString();
+const ACCOUNT: ServiceAccount = {
+  projectId: FCM_PROJECT,
+  clientEmail: "jarvis@jarvis-5f4f5.iam.gserviceaccount.com",
+  keyId: "a".repeat(40),
+  privateKey: FAKE_RSA,
+};
+const SUMMARY: FirebaseSummary = {
+  projectId: FCM_PROJECT,
+  senderId: "123456789012",
+  appId: "1:123456789012:android:0123456789abcdef",
+  apiKey: `AIza${"A".repeat(35)}`,
+  clientEmail: ACCOUNT.clientEmail,
+};
+const FCM_REG = {
+  token: FCM_TOKEN,
+  pushKey: FCM_KEY,
+  projectId: FCM_PROJECT,
+  language: "en" as const,
+};
+
+type FcmWire = {
+  token: string;
+  data: SealedPush;
+  android: { priority: "HIGH" | "NORMAL" };
+};
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+}
+
+function firebaseHarness(
+  opts: { oauth?: number; sendReply?: { status: number; body?: unknown } } = {},
+) {
+  const { timers, now, advance } = fakePushTimers();
+  const expo: { to: string; data: Record<string, string> }[] = [];
+  const fcm: FcmWire[] = [];
+  const log = vi.fn();
+  const fetchFn = vi.fn(async (url: string, init?: { body?: string }) => {
+    if (url === FCM_OAUTH_URL) {
+      if ((opts.oauth ?? 200) !== 200)
+        return { status: opts.oauth as number, json: async () => ({}) };
+      return { status: 200, json: async () => ({ access_token: "at", expires_in: 3600 }) };
+    }
+    if (url.startsWith(FCM_SEND_HOST)) {
+      const sent = JSON.parse(init?.body ?? "{}") as { message: Record<string, unknown> };
+      const m = sent.message as {
+        token: string;
+        data: SealedPush;
+        android: { priority: "HIGH" | "NORMAL" };
+      };
+      fcm.push({ token: m.token, data: m.data, android: m.android });
+      const reply = opts.sendReply ?? { status: 200 };
+      return { status: reply.status, json: async () => reply.body ?? {} };
+    }
+    const sent = JSON.parse(init?.body ?? "[]") as unknown;
+    for (const m of (Array.isArray(sent) ? sent : [sent]) as {
+      to: string;
+      data: Record<string, string>;
+    }[]) {
+      expo.push(m);
+    }
+    return { status: 200, json: async () => ({ data: [] }) };
+  });
+  const h = harness({
+    fetch: fetchFn as never,
+    io: {
+      dir: "/tmp/remote",
+      fs: {} as never,
+      random: (() => Buffer.alloc(0)) as never,
+      now,
+      timers: timers as never,
+      listen: (async () => ({ port: 0, close: async () => {} })) as never,
+      loadCertificate: async () => ({
+        cert: "",
+        key: "",
+        fingerprint: "",
+        source: "self-signed" as const,
+        dnsNames: [],
+      }),
+      createProxy: () => undefined,
+      enforceFileModes: false,
+      hostname: () => "test-host",
+      log,
+    },
+  });
+  vi.mocked(h.bridge.pushTargets).mockReturnValue([
+    { deviceId: "dx", token: EXPO_TOKEN, platform: "ios", language: "en" },
+  ]);
+  vi.mocked(h.bridge.fcmTargets).mockReturnValue([
+    { deviceId: "df", token: FCM_TOKEN, pushKey: FCM_KEY, projectId: FCM_PROJECT, language: "en" },
+  ]);
+  const settleSend = async () => {
+    advance(1000);
+    await settle();
+  };
+  return { ...h, expo, fcm, log, fetchFn, settleSend };
+}
+
+const ON = { ...REMOTE_CONFIG, push: { enabled: true, includeProjectNames: false } };
+const msgTo = (to: string, data: Record<string, string> = { kind: "chat", conv: "c9" }) => ({
+  ...pushMessage(to),
+  title: "Jarvis",
+  body: "Alice: hi",
+  data,
+});
+
+describe("createRemoteAccess: Firebase routing", () => {
+  it("routes each target to its own sender, never both, and sends only ciphertext through Google", async () => {
+    const h = await (async () => {
+      const x = firebaseHarness();
+      await x.remoteAccess.start(ON);
+      x.remoteAccess.setFirebase(ACCOUNT, SUMMARY);
+      return x;
+    })();
+    h.remoteAccess.sendPush([msgTo(EXPO_TOKEN), msgTo(FCM_TOKEN)]);
+    await h.settleSend();
+
+    expect(h.expo.map((m) => m.to)).toEqual([EXPO_TOKEN]);
+    expect(h.fcm.map((m) => m.token)).toEqual([FCM_TOKEN]);
+    expect(JSON.stringify(h.fcm)).not.toContain("Alice: hi");
+    expect(openPush(FCM_KEY, h.fcm[0]?.data as SealedPush)).toMatchObject({
+      t: "Jarvis",
+      b: "Alice: hi",
+      id: "c9",
+      d: { kind: "chat", conv: "c9" },
+    });
+    expect(h.fcm[0]?.data.kind).toBe("message");
+  });
+
+  it("call extras seal a ring with labels; Expo never sees them", async () => {
+    const h = firebaseHarness();
+    await h.remoteAccess.start(ON);
+    h.remoteAccess.setFirebase(ACCOUNT, SUMMARY);
+    h.remoteAccess.sendPush(
+      [msgTo(EXPO_TOKEN, { kind: "call" }), msgTo(FCM_TOKEN, { kind: "call" })],
+      {
+        kind: "call",
+        call: { id: "c1", video: true },
+      },
+    );
+    await h.settleSend();
+
+    expect(openPush(FCM_KEY, h.fcm[0]?.data as SealedPush)).toMatchObject({
+      id: "c1",
+      c: { id: "c1", video: true, accept: "Accept", decline: "Decline" },
+    });
+    expect(JSON.stringify(h.expo)).not.toContain("c1");
+    expect(h.expo[0]).not.toHaveProperty("call");
+  });
+
+  it("call-end goes NORMAL priority to FCM only; Expo phones get nothing", async () => {
+    const h = firebaseHarness();
+    await h.remoteAccess.start(ON);
+    h.remoteAccess.setFirebase(ACCOUNT, SUMMARY);
+    h.remoteAccess.sendPush(
+      [msgTo(EXPO_TOKEN, { kind: "call" }), { ...msgTo(FCM_TOKEN, { kind: "call" }), body: "" }],
+      { kind: "call-end", call: { id: "c1", video: false } },
+    );
+    await h.settleSend();
+
+    expect(h.expo).toEqual([]);
+    expect(h.fcm).toHaveLength(1);
+    expect(h.fcm[0]?.android.priority).toBe("NORMAL");
+    expect(h.fcm[0]?.data.kind).toBe("call-end");
+  });
+
+  it("a normal push is HIGH priority", async () => {
+    const h = firebaseHarness();
+    await h.remoteAccess.start(ON);
+    h.remoteAccess.setFirebase(ACCOUNT, SUMMARY);
+    h.remoteAccess.sendPush([msgTo(FCM_TOKEN)]);
+    await h.settleSend();
+    expect(h.fcm[0]?.android.priority).toBe("HIGH");
+  });
+
+  it("push off drops both services", async () => {
+    const h = firebaseHarness();
+    await h.remoteAccess.start(REMOTE_CONFIG);
+    h.remoteAccess.setFirebase(ACCOUNT, SUMMARY);
+    h.remoteAccess.sendPush([msgTo(EXPO_TOKEN), msgTo(FCM_TOKEN)]);
+    await h.settleSend();
+    expect(h.expo).toEqual([]);
+    expect(h.fcm).toEqual([]);
+  });
+
+  it("with Firebase removed, an FCM-bound message is dropped rather than sent anywhere", async () => {
+    const h = firebaseHarness();
+    await h.remoteAccess.start(ON);
+    h.remoteAccess.setFirebase(ACCOUNT, SUMMARY);
+    h.remoteAccess.setFirebase(undefined, undefined);
+    h.remoteAccess.sendPush([msgTo(FCM_TOKEN)]);
+    await h.settleSend();
+    expect(h.fcm).toEqual([]);
+    expect(h.expo).toEqual([]);
+  });
+
+  it("setFirebase resets the sender: a queued message never goes out afterwards", async () => {
+    const h = firebaseHarness();
+    await h.remoteAccess.start(ON);
+    h.remoteAccess.setFirebase(ACCOUNT, SUMMARY);
+    h.remoteAccess.sendPush([msgTo(FCM_TOKEN)]);
+    h.remoteAccess.setFirebase(ACCOUNT, SUMMARY);
+    await h.settleSend();
+    expect(h.fcm).toEqual([]);
+  });
+
+  it("a dead FCM token clears only the device that owns it", async () => {
+    const h = firebaseHarness({
+      sendReply: {
+        status: 404,
+        body: {
+          error: {
+            details: [
+              {
+                "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError",
+                errorCode: "UNREGISTERED",
+              },
+            ],
+          },
+        },
+      },
+    });
+    vi.mocked(h.bridge.fcmTargets).mockReturnValue([
+      {
+        deviceId: "df",
+        token: FCM_TOKEN,
+        pushKey: FCM_KEY,
+        projectId: FCM_PROJECT,
+        language: "en",
+      },
+      {
+        deviceId: "dg",
+        token: FCM_TOKEN_2,
+        pushKey: FCM_KEY,
+        projectId: FCM_PROJECT,
+        language: "en",
+      },
+    ]);
+    await h.remoteAccess.start(ON);
+    h.remoteAccess.setFirebase(ACCOUNT, SUMMARY);
+    h.remoteAccess.sendPush([msgTo(FCM_TOKEN)]);
+    await h.settleSend();
+
+    expect(h.bridge.clearFcmToken).toHaveBeenCalledWith("df", "not-registered");
+    expect(h.bridge.clearFcmToken).not.toHaveBeenCalledWith("dg", expect.anything());
+    for (const call of h.log.mock.calls) expect(String(call[0])).not.toContain(FCM_TOKEN);
+  });
+
+  it("an OAuth refusal flags the auth failure, never logs a secret, and a Save clears the flag", async () => {
+    const h = firebaseHarness({ oauth: 401 });
+    await h.remoteAccess.start(ON);
+    h.remoteAccess.setFirebase(ACCOUNT, SUMMARY);
+    expect(h.remoteAccess.fcmAuthFailed()).toBe(false);
+    h.remoteAccess.sendPush([msgTo(FCM_TOKEN)]);
+    await h.settleSend();
+
+    expect(h.remoteAccess.fcmAuthFailed()).toBe(true);
+    expect(JSON.stringify(h.log.mock.calls)).not.toContain("PRIVATE KEY");
+    h.remoteAccess.setFirebase(ACCOUNT, SUMMARY);
+    expect(h.remoteAccess.fcmAuthFailed()).toBe(false);
+  });
+
+  it("a successful FCM send clears an earlier auth failure", async () => {
+    const h = firebaseHarness();
+    await h.remoteAccess.start(ON);
+    h.remoteAccess.setFirebase(ACCOUNT, SUMMARY);
+    h.remoteAccess.sendPush([msgTo(FCM_TOKEN)]);
+    await h.settleSend();
+    expect(h.remoteAccess.fcmAuthFailed()).toBe(false);
+  });
+
+  it("an unusable private key yields no credentials rather than a throw", async () => {
+    const h = firebaseHarness();
+    await h.remoteAccess.start(ON);
+    h.remoteAccess.setFirebase({ ...ACCOUNT, privateKey: "not a key" }, SUMMARY);
+    expect(() => h.remoteAccess.sendPush([msgTo(FCM_TOKEN)])).not.toThrow();
+    await h.settleSend();
+    expect(h.fcm).toEqual([]);
+  });
+});
+
+describe("createRemoteAccess: Firebase control pushes", () => {
+  it("test sends a visible note to every FCM phone, even with push switched off, and answers the count", async () => {
+    const h = firebaseHarness();
+    await h.remoteAccess.start(REMOTE_CONFIG);
+    h.remoteAccess.setFirebase(ACCOUNT, SUMMARY);
+
+    expect(await h.remoteAccess.sendFirebaseControl("test")).toBe(1);
+
+    expect(h.fcm).toHaveLength(1);
+    expect(h.fcm[0]?.data.kind).toBe("test");
+    expect(openPush(FCM_KEY, h.fcm[0]?.data as SealedPush)).toMatchObject({
+      t: "Jarvis push works",
+      b: "This is a test from your laptop.",
+      id: "jarvis-test",
+    });
+    expect(h.expo).toEqual([]);
+  });
+
+  it("unregister sends the Phone-push-is-off note", async () => {
+    const h = firebaseHarness();
+    await h.remoteAccess.start(REMOTE_CONFIG);
+    h.remoteAccess.setFirebase(ACCOUNT, SUMMARY);
+    expect(await h.remoteAccess.sendFirebaseControl("unregister")).toBe(1);
+    expect(h.fcm[0]?.data.kind).toBe("unregister");
+    expect(openPush(FCM_KEY, h.fcm[0]?.data as SealedPush)).toMatchObject({
+      t: "Phone push is off",
+    });
+  });
+
+  it("answers 0 with no FCM phones, and with no Firebase account", async () => {
+    const h = firebaseHarness();
+    await h.remoteAccess.start(ON);
+    expect(await h.remoteAccess.sendFirebaseControl("test")).toBe(0);
+    h.remoteAccess.setFirebase(ACCOUNT, SUMMARY);
+    vi.mocked(h.bridge.fcmTargets).mockReturnValue([]);
+    expect(await h.remoteAccess.sendFirebaseControl("test")).toBe(0);
+  });
+
+  it("an OAuth refusal during a control push raises the auth flag", async () => {
+    const h = firebaseHarness({ oauth: 401 });
+    await h.remoteAccess.start(ON);
+    h.remoteAccess.setFirebase(ACCOUNT, SUMMARY);
+    await h.remoteAccess.sendFirebaseControl("test");
+    expect(h.remoteAccess.fcmAuthFailed()).toBe(true);
+  });
+});
+
+describe("createRemoteAccess: Firebase registration", () => {
+  it("offers none until Save, then only the client options", async () => {
+    const { remoteAccess } = harness();
+    expect(remoteAccess.pushFirebaseOffer()).toEqual({ kind: "none" });
+    remoteAccess.setFirebase(ACCOUNT, SUMMARY);
+    const offer = remoteAccess.pushFirebaseOffer();
+    expect(offer).toEqual({
+      kind: "firebase",
+      options: {
+        projectId: SUMMARY.projectId,
+        senderId: SUMMARY.senderId,
+        appId: SUMMARY.appId,
+        apiKey: SUMMARY.apiKey,
+      },
+    });
+    expect(JSON.stringify(offer)).not.toContain("PRIVATE KEY");
+    expect(JSON.stringify(offer)).not.toContain(ACCOUNT.clientEmail);
+    remoteAccess.setFirebase(undefined, undefined);
+    expect(remoteAccess.pushFirebaseOffer()).toEqual({ kind: "none" });
+  });
+
+  it("is off unless the account and the summary are both there and name the same project", () => {
+    const { remoteAccess } = harness();
+    remoteAccess.setFirebase(ACCOUNT, undefined);
+    expect(remoteAccess.pushFirebaseOffer()).toEqual({ kind: "none" });
+    remoteAccess.setFirebase(undefined, SUMMARY);
+    expect(remoteAccess.pushFirebaseOffer()).toEqual({ kind: "none" });
+    remoteAccess.setFirebase({ ...ACCOUNT, projectId: "other-project" }, SUMMARY);
+    expect(remoteAccess.pushFirebaseOffer()).toEqual({ kind: "none" });
+  });
+
+  it("registerFcm stores the registration under the authenticated device", async () => {
+    const { remoteAccess, bridge } = harness();
+    await remoteAccess.start(ON);
+    remoteAccess.setFirebase(ACCOUNT, SUMMARY);
+    expect(await remoteAccess.registerFcm("d1", FCM_REG)).toEqual({
+      registered: true,
+      laptopEnabled: true,
+    });
+    expect(bridge.setFcmToken).toHaveBeenCalledWith("d1", FCM_REG);
+  });
+
+  it("registerFcm refuses a foreign project, Firebase being off, and a missing bridge", async () => {
+    const off = harness();
+    expect(await off.remoteAccess.registerFcm("d1", FCM_REG)).toMatchObject({ registered: false });
+
+    const { remoteAccess, bridge } = harness();
+    await remoteAccess.start(ON);
+    expect(await remoteAccess.registerFcm("d1", FCM_REG)).toMatchObject({ registered: false });
+    remoteAccess.setFirebase(ACCOUNT, SUMMARY);
+    expect(
+      await remoteAccess.registerFcm("d1", { ...FCM_REG, projectId: "someone-else" }),
+    ).toMatchObject({ registered: false });
+    expect(bridge.setFcmToken).not.toHaveBeenCalled();
+
+    const early = harness();
+    early.remoteAccess.setFirebase(ACCOUNT, SUMMARY);
+    expect(await early.remoteAccess.registerFcm("d1", FCM_REG)).toMatchObject({
+      registered: false,
+    });
+  });
+
+  it("maps a bridge failure to the same refusal", async () => {
+    const { remoteAccess, bridge } = harness();
+    vi.mocked(bridge.setFcmToken).mockResolvedValue("write-failed");
+    await remoteAccess.start(ON);
+    remoteAccess.setFirebase(ACCOUNT, SUMMARY);
+    expect(await remoteAccess.registerFcm("d1", FCM_REG)).toMatchObject({ registered: false });
+  });
+
+  it("pushTargets lists both services, and never an FCM push key", async () => {
+    const { remoteAccess, bridge } = harness();
+    await remoteAccess.start(ON);
+    vi.mocked(bridge.pushTargets).mockReturnValue([
+      { deviceId: "dx", token: EXPO_TOKEN, platform: "ios", language: "en" },
+    ]);
+    vi.mocked(bridge.fcmTargets).mockReturnValue([
+      {
+        deviceId: "df",
+        token: FCM_TOKEN,
+        pushKey: FCM_KEY,
+        projectId: FCM_PROJECT,
+        language: "ar",
+      },
+    ]);
+    const targets = remoteAccess.pushTargets();
+    expect(targets).toEqual([
+      { deviceId: "dx", token: EXPO_TOKEN, platform: "ios", language: "en", service: "expo" },
+      { deviceId: "df", token: FCM_TOKEN, platform: "android", language: "ar", service: "fcm" },
+    ]);
+    expect(JSON.stringify(targets)).not.toContain(FCM_KEY);
+  });
+
+  it("unregisterPush clears either kind of registration", async () => {
+    const { remoteAccess, bridge } = harness();
+    await remoteAccess.start(ON);
+    await remoteAccess.unregisterPush("d1");
+    expect(bridge.clearPushToken).toHaveBeenCalledWith("d1", "unregistered");
+    expect(bridge.clearFcmToken).toHaveBeenCalledWith("d1", "unregistered");
+  });
+});
+
+describe("fcmKindOf / envelopeOf", () => {
+  it.each([
+    [{ kind: "chat" }, undefined, "message"],
+    [{ kind: "call" }, { call: { id: "c", video: false } }, "call"],
+    [{ kind: "call" }, undefined, "other"],
+    [{ kind: "reply" }, undefined, "other"],
+    [{ kind: "session-done" }, undefined, "other"],
+    [{ kind: "chat" }, { kind: "missed" as const }, "missed"],
+    [{}, undefined, "other"],
+  ])("%j with %j gives %s", (data, extras, kind) => {
+    expect(fcmKindOf(data, extras)).toBe(kind);
+  });
+
+  it("envelopeOf takes title, body and data, picks the tag, and adds labels only for a call", () => {
+    const m = { ...msgTo(FCM_TOKEN), data: { kind: "chat", conv: "c9" } };
+    expect(envelopeOf(m, "message", "ar")).toEqual({
+      t: "Jarvis",
+      b: "Alice: hi",
+      id: "c9",
+      d: { kind: "chat", conv: "c9" },
+    });
+    // No conversation or call: each push gets its own id, so two never replace each other.
+    const idOf = (data: Record<string, string>, kind: "other" | "missed" | "request") =>
+      envelopeOf({ ...m, data }, kind, "en").id;
+    expect(idOf({ kind: "reply" }, "other")).toMatch(/^jarvis-other-[0-9a-f]{8}$/);
+    expect(idOf({ kind: "reply" }, "other")).not.toBe(idOf({ kind: "reply" }, "other"));
+    expect(idOf({ kind: "call-missed" }, "missed")).not.toBe(
+      idOf({ kind: "call-missed" }, "missed"),
+    );
+    expect(idOf({ kind: "session-done", sessionId: "s1" }, "other")).toBe("jarvis-other-s1");
+    expect(idOf({ kind: "session-done", sessionId: "s2" }, "other")).toBe("jarvis-other-s2");
+    expect(idOf({ kind: "review", pr: "p7" }, "request")).toBe("jarvis-request-p7");
+    expect(envelopeOf(m, "call", "en", { call: { id: "k1", video: true } }).c).toEqual({
+      id: "k1",
+      video: true,
+      accept: "Accept",
+      decline: "Decline",
+    });
+    expect(
+      envelopeOf({ ...m, data: {} }, "call", "ar", { call: { id: "k1", video: true } }),
+    ).toMatchObject({
+      id: "k1",
+      c: { accept: MESSAGES.callAccept("ar"), decline: MESSAGES.callDecline("ar") },
+    });
   });
 });

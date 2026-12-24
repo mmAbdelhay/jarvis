@@ -3,7 +3,17 @@
 // connected-mode host reads, so a switch takes effect at once, without a restart.
 import { type PrefsStore, loadPrefs, savePrefs } from "./prefs";
 
-export type ConnectedPrefsValue = { keepConnected: boolean; notificationPreviews: boolean };
+/** `keepConnected: undefined` means never chosen. */
+export type ConnectedPrefsValue = {
+  keepConnected: boolean | undefined;
+  notificationPreviews: boolean;
+};
+
+/** An explicit choice wins; never chosen reads as on, except when phone push is carrying the
+ *  notifications, where the quiet always-on notification is not needed. */
+export function effectiveKeepConnected(stored: boolean | undefined, pushActive: boolean): boolean {
+  return stored ?? !pushActive;
+}
 
 export type ConnectedPrefs = {
   get(): ConnectedPrefsValue;
@@ -17,7 +27,7 @@ export function createConnectedPrefs(deps: {
   store: PrefsStore;
   localeTag: string;
 }): ConnectedPrefs {
-  let value: ConnectedPrefsValue = { keepConnected: true, notificationPreviews: true };
+  let value: ConnectedPrefsValue = { keepConnected: undefined, notificationPreviews: true };
   const listeners = new Set<(v: ConnectedPrefsValue) => void>();
   const publish = (next: ConnectedPrefsValue) => {
     value = next;
@@ -34,22 +44,22 @@ export function createConnectedPrefs(deps: {
     async load() {
       const p = await loadPrefs(deps.store, deps.localeTag);
       publish({
-        keepConnected: p.keepConnected !== false,
+        keepConnected: p.keepConnected,
         notificationPreviews: p.notificationPreviews !== false,
       });
     },
     async set(patch) {
       // Re-read, then write: never clobbers a field another writer owns.
       const current = await loadPrefs(deps.store, deps.localeTag);
-      const next = {
-        keepConnected: patch.keepConnected ?? current.keepConnected !== false,
+      const next: ConnectedPrefsValue = {
+        keepConnected: "keepConnected" in patch ? patch.keepConnected : current.keepConnected,
         notificationPreviews: patch.notificationPreviews ?? current.notificationPreviews !== false,
       };
-      // Only an explicit "off" is stored (prefs.ts): on is the absence of the key.
+      // An explicit true/false is stored (prefs.ts); absence means never chosen.
       const { keepConnected: _k, notificationPreviews: _n, ...rest } = current;
       await savePrefs(deps.store, {
         ...rest,
-        ...(next.keepConnected ? {} : { keepConnected: false as const }),
+        ...(next.keepConnected === undefined ? {} : { keepConnected: next.keepConnected }),
         ...(next.notificationPreviews ? {} : { notificationPreviews: false as const }),
       });
       publish(next);

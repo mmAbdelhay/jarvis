@@ -113,6 +113,7 @@ function createFakeAdapter(): NotificationsAdapter & {
     lastResponse: vi.fn(async () => undefined),
     setForegroundHandler: vi.fn(),
     platform: vi.fn(() => "ios" as const),
+    bakedFirebase: () => true,
     setAutoServerRegistrationEnabled: vi.fn(async () => {}),
     responseListeners,
   };

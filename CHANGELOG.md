@@ -8,6 +8,19 @@ version and the downloads. This file is the index.
 
 ## Unreleased
 
+## [0.5.0] — 2026-12-24
+
+- **PR fix rooms:** on a PR thread you track, **Open fix room** (laptop) gathers the people you
+  pick to fix one PR's review comments together. The reviewer files each finding as a task, an
+  agent on the author's side fixes it, the reviewer confirms it, and a person approves every push.
+- **Phone notifications with the app closed:** set up your own Firebase project in Settings →
+  Phone push, the same way as the Cloudflare relay. Messages, calls, missed calls and room
+  milestones then reach the phone even when Jarvis is swiped away or the phone has just
+  restarted. Each push is end-to-end encrypted for that phone, and the key never leaves the laptop.
+- An incoming call rings full-screen over the phone's lock screen. Accept asks you to unlock the
+  phone first.
+- Tapping a notification opens its chat, even when Jarvis has to be unlocked first.
+
 ## [0.4.5] — 2026-12-23
 
 - Fixed: projects in the Vertical tree changed places when a project's last tab was closed or opened again.

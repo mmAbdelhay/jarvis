@@ -13,7 +13,19 @@ export type ConnectedNative = {
   canUseFullScreenIntent(): boolean;
   openFullScreenIntentSettings(): void;
   takePendingAction(): CallAction | null;
+  setBootPolicy(reconnectNote: boolean, title: string, body: string): void;
+  isIgnoringBatteryOptimizations(): boolean;
+  requestIgnoreBatteryOptimizations(): void;
+  openSleepingAppsSettings(): boolean;
   addListener(event: "onCallAction", listener: (event: CallAction) => void): { remove(): void };
+};
+
+/** The phone's battery exemption: `ignoring` is true once Android no longer restricts Jarvis. */
+export type BatteryControl = {
+  ignoring: boolean;
+  request(): void;
+  /** True when a settings page opened (the Samsung one, else the system list). */
+  openSleepingApps(): boolean;
 };
 
 export type ConnectedService = {
@@ -27,6 +39,11 @@ export type ConnectedService = {
   onCallAction(listener: (event: CallAction) => void): () => void;
   /** An Accept/Decline made while JS was not listening, once. */
   takePending(): CallAction | undefined;
+  /** Undefined without the native module (or when it cannot say). Read fresh each call. */
+  battery(): BatteryControl | undefined;
+  /** What the boot receiver posts after a restart: on = "Jarvis is not connected · tap to
+   *  reconnect" (it never starts the service itself). */
+  setBootPolicy(on: boolean, title: string, body: string): void;
 };
 
 const isAction = (v: unknown): v is CallAction =>
@@ -67,6 +84,17 @@ export function buildConnectedService(get: () => ConnectedNative | null): Connec
       const pending = safe((n) => n.takePendingAction(), null);
       return isAction(pending) ? pending : undefined;
     },
+    battery() {
+      return safe<BatteryControl | undefined>(
+        (n) => ({
+          ignoring: n.isIgnoringBatteryOptimizations() === true,
+          request: () => safe(() => n.requestIgnoreBatteryOptimizations(), undefined),
+          openSleepingApps: () => safe(() => n.openSleepingAppsSettings() === true, false),
+        }),
+        undefined,
+      );
+    },
+    setBootPolicy: (on, title, body) => safe((n) => n.setBootPolicy(on, title, body), undefined),
   };
 }
 

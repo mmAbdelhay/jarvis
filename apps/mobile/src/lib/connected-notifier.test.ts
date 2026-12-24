@@ -310,6 +310,8 @@ describe("connected notifier: calls", () => {
         video: true,
         acceptLabel: "Accept",
         declineLabel: "Decline",
+        caller: "alice",
+        rtl: false,
       },
     ]);
     // The same ring again is not a second notification.

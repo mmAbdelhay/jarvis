@@ -61,13 +61,13 @@ describe("validateIncomingMessage", () => {
     });
   });
   it("too-long counts UTF-8 bytes", () => {
-    const max = "€".repeat(5461) + "a"; // 16384 bytes
+    const max = `${"€".repeat(5461)}a`; // 16384 bytes
     expect(validateIncomingMessage(msg({ text: max }), ctx).ok).toBe(true);
     expect(validateIncomingMessage(msg({ text: `${max}a` }), ctx)).toEqual({
       ok: false,
       reason: "too-long",
     });
-    expect(validateIncomingMessage(msg({ text: "€".repeat(5461) + "ab" }), ctx).ok).toBe(false);
+    expect(validateIncomingMessage(msg({ text: `${"€".repeat(5461)}ab` }), ctx).ok).toBe(false);
   });
 });
 

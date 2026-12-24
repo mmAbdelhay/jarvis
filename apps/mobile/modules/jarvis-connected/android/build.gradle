@@ -15,3 +15,15 @@ android {
     versionName "1.0.0"
   }
 }
+
+dependencies {
+  // Same version expo-notifications pins; no google-services plugin is applied, Firebase is
+  // initialised at runtime from options the user configures (PushStore).
+  implementation 'com.google.firebase:firebase-messaging:25.0.1'
+  // JarvisMessagingService extends expo-notifications' service so non-Jarvis pushes still work.
+  // Expo SDK 57 ships expo modules as prebuilt Maven artifacts (no ':expo-notifications' project
+  // exists in the build), so depend on the artifact at the version the app has installed.
+  def notificationsPackage = new File(projectDir, '../../../node_modules/expo-notifications/package.json')
+  def notificationsVersion = new groovy.json.JsonSlurper().parse(notificationsPackage).version
+  implementation "host.exp.exponent:expo.modules.notifications:${notificationsVersion}"
+}

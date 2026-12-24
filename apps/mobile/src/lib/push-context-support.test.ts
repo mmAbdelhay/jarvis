@@ -239,6 +239,7 @@ function createFakeAdapter(): NotificationsAdapter {
     lastResponse: vi.fn(async () => undefined),
     setForegroundHandler: vi.fn(),
     platform: vi.fn(() => "ios" as const),
+    bakedFirebase: () => true,
     setAutoServerRegistrationEnabled: vi.fn(async () => {}),
   };
 }
@@ -316,6 +317,164 @@ describe("waitForOpen", () => {
     const promise = waitForOpen(client, 1_000);
     await vi.advanceTimersByTimeAsync(1_000);
     await expect(promise).resolves.toBe(false);
+  });
+});
+
+describe("waitForOpen across the unlock screen", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const LOCKED_MS = 300_000;
+
+  function stateClient(initial: ClientState) {
+    let state = initial;
+    const handlers = new Set<StateHandler>();
+    const unsubscribed = vi.fn();
+    const client: Pick<RpcClient, "state" | "onState"> = {
+      state: () => state,
+      onState: (handler: StateHandler) => {
+        handlers.add(handler);
+        return () => {
+          unsubscribed();
+          handlers.delete(handler);
+        };
+      },
+    };
+    return {
+      client,
+      unsubscribed,
+      listeners: () => handlers.size,
+      set(next: ClientState) {
+        state = next;
+        for (const handler of [...handlers]) handler(next, {});
+      },
+    };
+  }
+
+  function track(promise: Promise<boolean>) {
+    const box: { value?: boolean } = {};
+    void promise.then((v) => {
+      box.value = v;
+    });
+    return box;
+  }
+
+  it("locked for 60 s, then open -> true", async () => {
+    const fake = stateClient("locked");
+    const box = track(waitForOpen(fake.client, 15_000, LOCKED_MS));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(box.value).toBeUndefined();
+    fake.set("open");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(box.value).toBe(true);
+  });
+
+  it("locked for 299 s then open -> true; locked for 300 s -> false", async () => {
+    const a = stateClient("locked");
+    const boxA = track(waitForOpen(a.client, 15_000, LOCKED_MS));
+    await vi.advanceTimersByTimeAsync(299_000);
+    a.set("open");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(boxA.value).toBe(true);
+
+    const b = stateClient("locked");
+    const boxB = track(waitForOpen(b.client, 15_000, LOCKED_MS));
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(boxB.value).toBe(false);
+  });
+
+  it("connecting 10 s, locked 60 s, connecting 6 s (16 s not locked) -> false", async () => {
+    const fake = stateClient("connecting");
+    const box = track(waitForOpen(fake.client, 15_000, LOCKED_MS));
+    await vi.advanceTimersByTimeAsync(10_000);
+    fake.set("locked");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(box.value).toBeUndefined();
+    fake.set("connecting");
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(box.value).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(box.value).toBe(false);
+  });
+
+  it("connecting 10 s, locked 60 s, then open -> true", async () => {
+    const fake = stateClient("connecting");
+    const box = track(waitForOpen(fake.client, 15_000, LOCKED_MS));
+    await vi.advanceTimersByTimeAsync(10_000);
+    fake.set("locked");
+    await vi.advanceTimersByTimeAsync(60_000);
+    fake.set("open");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(box.value).toBe(true);
+  });
+
+  it("never opens and is never locked -> false at 15 s", async () => {
+    const fake = stateClient("connecting");
+    const box = track(waitForOpen(fake.client, 15_000, LOCKED_MS));
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(box.value).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(box.value).toBe(false);
+  });
+
+  it("locked with frozen timers: 301 s of wall clock then open -> false", async () => {
+    vi.setSystemTime(0);
+    const fake = stateClient("locked");
+    const box = track(waitForOpen(fake.client, 15_000, LOCKED_MS));
+    // A backgrounded app's timers do not fire; only the clock moves.
+    vi.setSystemTime(301_000);
+    fake.set("open");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(box.value).toBe(false);
+  });
+
+  it("locked with frozen timers: 200 s of wall clock then open -> true", async () => {
+    vi.setSystemTime(0);
+    const fake = stateClient("locked");
+    const box = track(waitForOpen(fake.client, 15_000, LOCKED_MS));
+    vi.setSystemTime(200_000);
+    fake.set("open");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(box.value).toBe(true);
+  });
+
+  it("connecting with frozen timers: 16 s of wall clock then open -> false", async () => {
+    vi.setSystemTime(0);
+    const fake = stateClient("connecting");
+    const box = track(waitForOpen(fake.client, 15_000, LOCKED_MS));
+    vi.setSystemTime(16_000);
+    fake.set("open");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(box.value).toBe(false);
+  });
+
+  it("locked and still pending at 299 999 ms", async () => {
+    const fake = stateClient("locked");
+    const box = track(waitForOpen(fake.client, 15_000, LOCKED_MS));
+    await vi.advanceTimersByTimeAsync(299_999);
+    expect(box.value).toBeUndefined();
+  });
+
+  it("after settling, no listener remains and no timer is left", async () => {
+    const opened = stateClient("locked");
+    waitForOpen(opened.client, 15_000, LOCKED_MS);
+    opened.set("open");
+    expect(opened.unsubscribed).toHaveBeenCalledTimes(1);
+    expect(opened.listeners()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+
+    const timedOut = stateClient("connecting");
+    const box = track(waitForOpen(timedOut.client, 15_000, LOCKED_MS));
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(box.value).toBe(false);
+    expect(timedOut.unsubscribed).toHaveBeenCalledTimes(1);
+    expect(timedOut.listeners()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 
@@ -905,5 +1064,98 @@ describe("handleNotificationTap: a connected-mode notification", () => {
     await handleNotificationTap(deps as never, response);
     await handleNotificationTap(deps as never, response);
     expect(pushed).toEqual([`/chat?conv=${"a".repeat(22)}`]);
+  });
+});
+
+describe("handleNotificationTap: a dropped tap says why, and only why", () => {
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    warn.mockRestore();
+  });
+
+  it("not open in time", async () => {
+    const h = machinesHarness();
+    await h.start();
+    const { deps } = tapHarness(h);
+    await handleNotificationTap(
+      { ...deps, waitForOpen: async () => false },
+      sessionTap("t1", deviceOf(B_ID)),
+    );
+    expect(warn.mock.calls).toEqual([["notifications: push tap dropped (not open in time)"]]);
+  });
+
+  it("switch superseded", async () => {
+    const h = machinesHarness();
+    await h.start();
+    const { deps } = tapHarness(h);
+    const sessions = { current: h.sessions.current, switchTo: async () => "superseded" as const };
+    await handleNotificationTap({ ...deps, sessions }, sessionTap("t1", deviceOf(B_ID)));
+    expect(warn.mock.calls).toEqual([["notifications: push tap dropped (switch superseded)"]]);
+  });
+
+  it("sessions list failed", async () => {
+    const h = machinesHarness();
+    await h.start();
+    const { deps } = tapHarness(h);
+    const failing = { call: async () => ({ ok: false as const, error: "x" }) };
+    const sessions = {
+      current: () => ({ ...h.sessions.current(), client: failing }) as unknown as MachineScope,
+      switchTo: h.sessions.switchTo,
+    };
+    await handleNotificationTap(
+      { ...deps, sessions, waitForOpen: async () => true },
+      sessionTap("t1"),
+    );
+    expect(warn.mock.calls).toEqual([["notifications: push tap dropped (sessions list failed)"]]);
+  });
+
+  it("machine changed", async () => {
+    const h = machinesHarness();
+    await h.start();
+    const { deps } = tapHarness(h);
+    const left = {
+      call: async () => {
+        await h.sessions.switchTo(B_ID);
+        return { ok: true as const, value: ROWS };
+      },
+    };
+    const sessions = {
+      current: () =>
+        h.sessions.current().id === A_ID
+          ? ({ ...h.sessions.current(), client: left } as unknown as MachineScope)
+          : h.sessions.current(),
+      switchTo: h.sessions.switchTo,
+    };
+    await handleNotificationTap(
+      { ...deps, sessions, waitForOpen: async () => true },
+      sessionTap("t1"),
+    );
+    expect(warn.mock.calls).toEqual([["notifications: push tap dropped (machine changed)"]]);
+  });
+
+  it("no route: the planner's reason only", async () => {
+    const h = machinesHarness();
+    await h.start();
+    await h.unlockCurrent();
+    const { deps } = tapHarness(h);
+    const tap = handleNotificationTap(deps, sessionTap("t-noroute", deviceOf(A_ID)));
+    await settle();
+    answer(h.socketOf(A_ID), "sessions:list", []);
+    await tap;
+    expect(warn.mock.calls).toEqual([
+      ["notifications: push tap dropped (no route: unknown-session)"],
+    ]);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("t-noroute");
+  });
+
+  it("an unreadable payload", async () => {
+    const h = machinesHarness();
+    await h.start();
+    const { deps } = tapHarness(h);
+    await handleNotificationTap(deps, { ...sessionTap("t1"), data: { nonsense: 1 } } as never);
+    expect(warn.mock.calls).toEqual([["notifications: push tap dropped (unreadable payload)"]]);
   });
 });

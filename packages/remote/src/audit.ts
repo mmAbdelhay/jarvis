@@ -48,11 +48,18 @@ export type AuditEvent =
   | { kind: "error"; detail: string }
   // M10: a phone's Expo push registration beside its device record — never
   // the token itself, only the platform (or, on clearing, why).
-  | { kind: "push-registered"; deviceId: string; platform: "ios" | "android" }
+  // phone-push: `service: "fcm"` marks a Firebase registration (absent = Expo).
+  | {
+      kind: "push-registered";
+      deviceId: string;
+      platform: "ios" | "android";
+      service?: "fcm";
+    }
   | {
       kind: "push-cleared";
       deviceId: string;
-      reason: "unregistered" | "not-registered" | "superseded";
+      reason: "unregistered" | "not-registered" | "superseded" | "removed";
+      service?: "fcm";
     }
   // M11: recorded whenever the sidecar registry loses one or more live
   // handles at once — a single device's revoke, or every handle at a

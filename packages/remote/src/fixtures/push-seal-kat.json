@@ -1,0 +1,17 @@
+{
+  "envelope": {
+    "t": "Sara",
+    "b": "مرحبا — see you at 5",
+    "id": "conv-1",
+    "d": {
+      "kind": "message",
+      "conversationId": "conv-1"
+    }
+  },
+  "sealed": {
+    "v": "1",
+    "kind": "message",
+    "iv": "CQkJCQkJCQkJCQkJ",
+    "ct": "DpgJ7W0duOTDMnttJ8a37VuscNzoJw8dgd9vWz0ijPwUve2cS89zYq1PsgPJHKvmVaepGFCvCWgCQSHsp4tQVuZ71O4BONo8GFiw1B3NAA8M3twrrTrUMvbxGQm6Y0H2QUJ1Y/HKUNbbga2MUAxF+2y+vOBFbFLlIQnMubU="
+  }
+}

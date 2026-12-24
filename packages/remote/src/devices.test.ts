@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fakeClock } from "./clock-double.js";
-import type { DevicePush } from "./devices.js";
+import type { DeviceFcm, DevicePush } from "./devices.js";
 import {
   createDeviceStore,
   deviceClientKind,
@@ -587,5 +587,113 @@ describe("createDeviceStore: client", () => {
     const { fs, store } = makeStore();
     await store.add("Phone");
     expect(JSON.parse(fs.files.get(PATH)?.data ?? "{}").devices[0]).not.toHaveProperty("client");
+  });
+});
+
+describe("createDeviceStore: fcm", () => {
+  const FCM: DeviceFcm = {
+    token: `APA91b${"x".repeat(70)}`,
+    pushKey: Buffer.alloc(32, 1).toString("base64"),
+    projectId: "my-project-1",
+    language: "en",
+    registeredAt: 0,
+  };
+  const EXPO: DevicePush = { token: TOKEN_A, platform: "ios", language: "en", registeredAt: 0 };
+  const fileWith = (extra: Record<string, unknown>) =>
+    JSON.stringify({
+      version: 1,
+      devices: [
+        {
+          id: "a".repeat(32),
+          name: "P",
+          salt: "a".repeat(32),
+          hash: "a".repeat(128),
+          pairedAt: 1,
+          ...extra,
+        },
+      ],
+    });
+
+  it("a device holds push or fcm, never both", async () => {
+    const { store } = makeStore();
+    const { deviceId } = await store.add("P");
+    await store.setPush(deviceId, EXPO);
+    expect(await store.setFcm(deviceId, FCM)).toBe("ok");
+    expect(store.pushTargets()).toEqual([]);
+    expect(store.fcmTargets()).toEqual([
+      {
+        deviceId,
+        token: FCM.token,
+        pushKey: FCM.pushKey,
+        projectId: FCM.projectId,
+        language: "en",
+      },
+    ]);
+    await store.setPush(deviceId, EXPO);
+    expect(store.fcmTargets()).toEqual([]);
+    expect(store.pushTargets()).toHaveLength(1);
+  });
+
+  it("the same fcm token on another device clears the first", async () => {
+    const { store } = makeStore();
+    const a = await store.add("A");
+    const b = await store.add("B");
+    await store.setFcm(a.deviceId, FCM);
+    await store.setFcm(b.deviceId, FCM);
+    expect(store.fcmTargets().map((t) => t.deviceId)).toEqual([b.deviceId]);
+  });
+
+  it("unknown device answers unknown-device; undefined clears", async () => {
+    const { store } = makeStore();
+    expect(await store.setFcm("f".repeat(32), FCM)).toBe("unknown-device");
+    const { deviceId } = await store.add("P");
+    await store.setFcm(deviceId, FCM);
+    await store.setFcm(deviceId, undefined);
+    expect(store.fcmTargets()).toEqual([]);
+  });
+
+  it("fcm round-trips through the file, as a separate field, keeping file mode", async () => {
+    const { fs, store } = makeStore();
+    const { deviceId } = await store.add("P");
+    await store.setFcm(deviceId, FCM);
+    const text = fs.files.get(PATH)?.data ?? "";
+    expect(JSON.parse(text).devices[0].fcm.token).toBe(FCM.token);
+    expect(JSON.parse(text).devices[0].push).toBeUndefined();
+    expect(fs.files.get(PATH)?.mode).toBe(0o600);
+    const again = makeStore({ fs }).store;
+    await again.load();
+    expect(again.fcmTargets()).toHaveLength(1);
+  });
+
+  it("a file with both push and fcm on one record is refused", async () => {
+    const fs = memoryFs();
+    fs.files.set(PATH, {
+      data: fileWith({
+        push: { token: TOKEN_A, platform: "ios", language: "en", registeredAt: 1 },
+        fcm: { ...FCM },
+      }),
+      mode: 0o600,
+    });
+    await expect(makeStore({ fs }).store.load()).rejects.toThrow();
+  });
+
+  it.each([
+    { token: "short" },
+    { pushKey: "nope" },
+    { projectId: "BAD" },
+    { language: "fr" },
+    { registeredAt: "1" },
+  ])("a malformed fcm field %j is refused", async (bad) => {
+    const fs = memoryFs();
+    fs.files.set(PATH, { data: fileWith({ fcm: { ...FCM, ...bad } }), mode: 0o600 });
+    await expect(makeStore({ fs }).store.load()).rejects.toThrow();
+  });
+
+  it("list() never carries the FCM token or key, and reports push: android", async () => {
+    const { store } = makeStore();
+    const { deviceId } = await store.add("P");
+    await store.setFcm(deviceId, FCM);
+    expect(store.list()[0]?.push).toBe("android");
+    expect(JSON.stringify(store.list())).not.toMatch(/APA91b|AQEBAQ/);
   });
 });

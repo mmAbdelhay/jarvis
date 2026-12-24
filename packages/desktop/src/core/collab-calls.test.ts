@@ -37,6 +37,7 @@ type Node = {
   calls: CollabCalls;
   events: CallEvent[];
   notes: string[];
+  rings: ({ call: string; video: boolean } | undefined)[];
   missedFrom: string[];
   links: Map<string, PeerLink>;
   /** Raw frames this node received, per sender. */
@@ -108,6 +109,7 @@ async function node(login: string): Promise<Node> {
     store,
     events: [],
     notes: [],
+    rings: [],
     missedFrom: [],
     links: new Map(),
     inbox: [],
@@ -123,7 +125,10 @@ async function node(login: string): Promise<Node> {
     },
     iceServers: () => [{ urls: "stun:stun.example" }],
     push: (e) => n.events.push(e),
-    notify: (body) => n.notes.push(body),
+    notify: (body, ring) => {
+      n.notes.push(body);
+      n.rings.push(ring);
+    },
     missed: (from, kind) => n.missedFrom.push(`${from}:${kind}`),
     now: () => clock,
     ownerConnected: (origin) => bridgeUp.has(origin),
@@ -209,6 +214,8 @@ describe("collab-calls", () => {
     });
     // The normalized login, never the contact's chosen display casing.
     expect(bob.notes).toEqual(["@alice is calling"]);
+    // The ring itself names the call and its kind, for the phone's ring screen.
+    expect(bob.rings).toEqual([{ call, video: true }]);
     const acc = await bob.calls.accept("remote:phone1", call);
     expect(acc.ok).toBe(true);
     await flush();
@@ -1137,6 +1144,8 @@ describe("moving a call between my own devices (handoff)", () => {
     expect(await alice.calls.moveRequest("desktop", call)).toEqual({ ok: true });
     expect(of(alice, "move-request")).toEqual([{ type: "move-request", call, to: "phone" }]);
     expect(alice.notes.at(-1)).toMatch(/tap to join/i);
+    // The handoff note is not a ring.
+    expect(alice.rings.at(-1)).toBeUndefined();
     expect(await alice.calls.moveRequest("remote:alicePhone", call)).toEqual({
       ok: false,
       error: "not-owner",

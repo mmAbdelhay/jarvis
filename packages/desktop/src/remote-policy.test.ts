@@ -512,6 +512,24 @@ describe("remote policy", () => {
     expect(isRemoteAllowed(channel)).toBe(true);
   });
 
+  // phone-push: the phone's two Firebase channels are remote; the laptop's four are not.
+  it.each([
+    ["remote:pushFirebase", "remote", true],
+    ["remote:registerFcm", "remote", true],
+    ["remote:firebaseInfo", "desktop-only", false],
+    ["remote:firebaseSave", "desktop-only", false],
+    ["remote:firebaseTest", "desktop-only", false],
+    ["remote:firebaseRemove", "desktop-only", false],
+  ])("classifies %s as %s", (channel, policy, allowed) => {
+    expect(CHANNEL_POLICY[channel as keyof typeof CHANNEL_POLICY]).toBe(policy);
+    expect(isRemoteAllowed(channel)).toBe(allowed);
+  });
+
+  it("audits the Firebase registration as a mutation and the offer as a read", () => {
+    expect(auditPolicyFor("remote:registerFcm", () => false)).toBe("always");
+    expect(auditPolicyFor("remote:pushFirebase", () => false)).toBe("never");
+  });
+
   // [bite-proof: mark `terminal:commandFinished` `remote`; this fails]
   it("keeps terminal:commandFinished desktop-only", () => {
     expect(CHANNEL_POLICY["terminal:commandFinished"]).toBe("desktop-only");

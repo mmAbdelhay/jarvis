@@ -199,9 +199,47 @@ export const PHONE2_STRINGS = {
     en: "Notifications that reach a closed app need push from Firebase, which this build does not have. Until then, Jarvis notifies you while it is connected.",
     ar: "الإشعارات التي تصل إلى تطبيق مغلق تحتاج إلى Firebase، وهذا الإصدار لا يحتويه. حتى ذلك الحين ينبّهك Jarvis أثناء اتصاله.",
   },
+  // ---- Phone push through the laptop's Firebase ----
+  "settings.mode.push": {
+    en: "Push via your laptop's Firebase",
+    ar: "إشعارات عبر Firebase الخاص بالكمبيوتر",
+  },
+  "settings.mode.pushHelp": {
+    en: "Works when the app is closed. A force-stopped app gets nothing until you open it.",
+    ar: "تعمل والتطبيق مغلق. التطبيق الذي أُوقف بالقوة لا يتلقى شيئًا حتى تفتحه.",
+  },
+  "settings.mode.elsewhere": {
+    en: "Connected mode · push comes from {name}",
+    ar: "وضع الاتصال · الإشعارات تأتي من {name}",
+  },
+  "settings.mode.connected": { en: "Connected mode", ar: "وضع الاتصال" },
+  "settings.mode.otherLaptop": { en: "another laptop", ar: "كمبيوتر آخر" },
+  "notify.pushFallbackTitle": { en: "Jarvis", ar: "جارفيس" },
+  "notify.pushFallbackBody": {
+    en: "Open Jarvis to see what's new",
+    ar: "افتح Jarvis لتعرف الجديد",
+  },
   "settings.keepConnected": {
     en: 'Stay connected in the background (shows a quiet "Jarvis is connected" notification)',
     ar: "البقاء متصلًا في الخلفية (يعرض إشعارًا هادئًا «Jarvis متصل»)",
+  },
+  // ---- Boot note and battery (Android) ----
+  "notify.bootTitle": { en: "Jarvis is not connected", ar: "Jarvis غير متصل" },
+  "notify.bootBody": {
+    en: "Tap to reconnect to your laptop",
+    ar: "اضغط لإعادة الاتصال بالكمبيوتر",
+  },
+  "settings.battery.hint": {
+    en: "Android may put Jarvis to sleep in the background, which delays notifications.",
+    ar: "قد يضع أندرويد Jarvis في وضع السكون في الخلفية، مما يؤخر الإشعارات.",
+  },
+  "settings.battery.allow": {
+    en: "Allow unrestricted battery",
+    ar: "السماح باستخدام البطارية دون قيود",
+  },
+  "settings.battery.samsung": {
+    en: "Samsung: remove Jarvis from Sleeping apps",
+    ar: "سامسونج: أزل Jarvis من التطبيقات النائمة",
   },
   "settings.timeFormat": { en: "Time format", ar: "تنسيق الوقت" },
   "settings.timeFormat.auto": { en: "Automatic (system)", ar: "تلقائي (النظام)" },

@@ -242,6 +242,16 @@ describe("buildNotificationsAdapter: lastResponse", () => {
 });
 
 describe("buildNotificationsAdapter: device / project / platform", () => {
+  test("bakedFirebase is true only when the build config says so", () => {
+    const modules = createFakeModules();
+    expect(buildNotificationsAdapter(() => modules).bakedFirebase()).toBe(false);
+    const baked = {
+      ...modules,
+      Constants: { expoConfig: { extra: { push: { bakedFirebase: true } } } },
+    };
+    expect(buildNotificationsAdapter(() => baked).bakedFirebase()).toBe(true);
+  });
+
   test("isDevice reads Device.isDevice", () => {
     const modules = createFakeModules();
     modules.Device.isDevice = false;

@@ -195,6 +195,18 @@ function createFakePushBridge(): {
       if (had) auditLines.push(`push-cleared device=${deviceId} reason=${reason}`);
       return had;
     },
+    async setFcmToken() {
+      return "ok" as const;
+    },
+    async clearFcmToken() {
+      return false;
+    },
+    async clearAllFcm() {
+      return 0;
+    },
+    fcmTargets() {
+      return [];
+    },
     pushTargets() {
       return [...registered.entries()].map(([deviceId, p]) => ({ deviceId, ...p }));
     },
@@ -454,7 +466,7 @@ describe("remote-push.integration: laptop, everything real but the socket, the E
     });
     expect(JSON.stringify(socket.sent)).not.toContain(EXPO_TOKEN);
     expect(remoteAccess.pushTargets()).toEqual([
-      { deviceId: D1.id, token: EXPO_TOKEN, platform: "ios", language: "ar" },
+      { deviceId: D1.id, token: EXPO_TOKEN, platform: "ios", language: "ar", service: "expo" },
     ]);
 
     // 2. push.enabled:true — s1 (acme, "rm -rf build") running -> done,
@@ -603,7 +615,13 @@ describe("remote-push.integration: laptop, everything real but the socket, the E
     expect(batch.find((m) => m.to === EXPO_TOKEN)?.data.device).toBe(D1.id);
     expect(batch.find((m) => m.to === EXPO_TOKEN_2)?.data.device).toBe(D2.id);
     expect(remoteAccess.pushTargets()).toEqual([
-      { deviceId: D2.id, token: EXPO_TOKEN_2, platform: "android", language: "en" },
+      {
+        deviceId: D2.id,
+        token: EXPO_TOKEN_2,
+        platform: "android",
+        language: "en",
+        service: "expo",
+      },
     ]);
     expect(auditLines.some((l) => l.includes("push-cleared") && l.includes("not-registered"))).toBe(
       true,
@@ -616,7 +634,7 @@ describe("remote-push.integration: laptop, everything real but the socket, the E
     expect(resFor(socket, reRegId)).toMatchObject({ v: { registered: true } });
     expect(remoteAccess.pushTargets()).toEqual(
       expect.arrayContaining([
-        { deviceId: D1.id, token: EXPO_TOKEN, platform: "ios", language: "ar" },
+        { deviceId: D1.id, token: EXPO_TOKEN, platform: "ios", language: "ar", service: "expo" },
       ]),
     );
     expect(remoteAccess.pushTargets()).toHaveLength(2);
@@ -625,7 +643,7 @@ describe("remote-push.integration: laptop, everything real but the socket, the E
     await tick();
     expect(resFor(d2.socket, unreg2Id)).toBeDefined();
     expect(remoteAccess.pushTargets()).toEqual([
-      { deviceId: D1.id, token: EXPO_TOKEN, platform: "ios", language: "ar" },
+      { deviceId: D1.id, token: EXPO_TOKEN, platform: "ios", language: "ar", service: "expo" },
     ]);
 
     // 6. remote:unregisterPush from d1 -> pushTargets() is empty

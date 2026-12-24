@@ -1,5 +1,6 @@
 import type { ClientPlatform } from "./client-platform";
-import type { Language, MessageKey } from "./i18n";
+import { type Language, type MessageKey, t } from "./i18n";
+import type { PushView } from "./push-registration";
 import { firstChildSide, splitLayout, type SplitLayout } from "./session-nav";
 
 export type SettingsSection = {
@@ -70,4 +71,43 @@ export function settingsScopes(
     browser: sections.filter((section) => sectionScope(section.id) === "browser"),
     laptop: sections.filter((section) => sectionScope(section.id) === "laptop"),
   };
+}
+
+/** The one line under the Notifications switch saying how notifications reach a closed app. */
+export function modeLine(
+  view: PushView,
+  names: ReadonlyMap<string, string>,
+  language: Language,
+): string {
+  if (view.via === "firebase") return t(language, "settings.mode.push");
+  if (view.firebase?.mode === "elsewhere") {
+    const name = names.get(view.firebase.owner) ?? t(language, "settings.mode.otherLaptop");
+    return t(language, "settings.mode.elsewhere").replace("{name}", name);
+  }
+  return t(language, "settings.mode.connected");
+}
+
+/** Extra help under the mode line; only Firebase push has any. */
+export function modeHelp(view: PushView, language: Language): string | undefined {
+  return view.via === "firebase" ? t(language, "settings.mode.pushHelp") : undefined;
+}
+
+/** True for a Samsung device (`Platform.constants.Manufacturer`; case differs between builds). */
+export function isSamsung(manufacturer: unknown): boolean {
+  return typeof manufacturer === "string" && manufacturer.toLowerCase() === "samsung";
+}
+
+/** Which battery rows Settings → Notifications shows under the switch, Android only and only
+ *  with the native module: "battery" until Jarvis is exempt, "samsung" on a Samsung phone. */
+export function notificationRows(view: {
+  platform: string;
+  moduleAvailable: boolean;
+  ignoring: boolean;
+  manufacturer: unknown;
+}): string[] {
+  if (view.platform !== "android" || !view.moduleAvailable) return [];
+  const rows: string[] = [];
+  if (!view.ignoring) rows.push("battery");
+  if (isSamsung(view.manufacturer)) rows.push("samsung");
+  return rows;
 }

@@ -31,6 +31,7 @@ import {
   type TrackerSettingsOpen,
   type TrackerSettingsView,
 } from "./settings-tracker.js";
+import { mountFirebaseSettings } from "./push-firebase-settings.js";
 import { setTerminalFontBase } from "./terminal-font.js";
 import { isTerminalFontSize } from "../src/terminal-font-size.js";
 import { TREE_SCALE_MAX, TREE_SCALE_MIN, TREE_SCALE_STEP } from "../src/tree-scale.js";
@@ -2233,6 +2234,21 @@ let otherBindPicked = false;
  *  could drift out from under a hand-copied string. */
 const DEFAULT_BIND_ADDRESS = "127.0.0.1";
 
+let firebaseView: ReturnType<typeof mountFirebaseSettings> | undefined;
+
+/** Phone push (Firebase): mounted once into its section, then asked to redraw. Looked up
+ *  without the throwing `$()` — settings.test.ts's harness lays down only the fields it covers. */
+function renderRemoteFirebase(): void {
+  const root = document.getElementById("settings-remote-firebase");
+  if (root === null) return;
+  if (firebaseView === undefined) {
+    const view = mountFirebaseSettings(root, window.jarvis, () => PRIMARY_LANGUAGE);
+    firebaseView = view;
+    window.jarvis.onPushFirebaseChanged(() => void view.refresh());
+  }
+  void firebaseView.refresh();
+}
+
 function renderRemote(): void {
   if (draft === undefined) return;
   const remote = draft.remote;
@@ -2276,6 +2292,7 @@ function renderRemote(): void {
   certBusy = false;
   clearRemoteCertError();
   renderRemoteCertRow();
+  renderRemoteFirebase();
   ($("settings-remote-push") as HTMLInputElement).checked = remote.push.enabled;
   ($("settings-remote-idle") as HTMLInputElement).value = String(remote.idleDisableMinutes);
   ($("settings-remote-push-projects") as HTMLInputElement).checked =

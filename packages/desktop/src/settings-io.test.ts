@@ -446,6 +446,76 @@ describe("writeSettingsFile", () => {
     });
   });
 
+  // The Firebase store's alone (core/push-firebase.ts): a Settings draft read
+  // before Save/Remove must not put the old summary back, or lose the new one.
+  describe("remote.push.firebase", () => {
+    const FIREBASE = {
+      projectId: "jarvis-5f4f5",
+      senderId: "123456789012",
+      appId: "1:123456789012:android:0123456789abcdef",
+      apiKey: `AIza${"A".repeat(35)}`,
+      clientEmail: "jarvis@jarvis-5f4f5.iam.gserviceaccount.com",
+    };
+    const yaml = (extra: string) =>
+      `remote:\n  push:\n    enabled: true\n    includeProjectNames: false\n${extra}`;
+    const FILE_WITH = yaml(
+      `    firebase:\n${Object.entries(FIREBASE)
+        .map(([k, v]) => `      ${k}: ${JSON.stringify(v)}\n`)
+        .join("")}`,
+    );
+    const withPush = (firebase: typeof FIREBASE | undefined): JarvisConfig => ({
+      ...draft,
+      remote: {
+        ...draft.remote,
+        push: { enabled: true, includeProjectNames: true, ...(firebase ? { firebase } : {}) },
+      },
+    });
+    const inFile = async (path: string) =>
+      parseConfig(parse(await readFile(path, "utf8"))).remote.push;
+
+    it("a stale draft without the summary leaves the one on disk, and still saves the push switches", async () => {
+      const path = join(await tempDir(), "jarvis.yaml");
+      await writeFile(path, FILE_WITH);
+
+      await writeSettingsFile(path, withPush(undefined));
+
+      expect(await inFile(path)).toEqual({
+        enabled: true,
+        includeProjectNames: true,
+        firebase: FIREBASE,
+      });
+    });
+
+    it("a stale draft carrying an old summary does not overwrite the one on disk", async () => {
+      const path = join(await tempDir(), "jarvis.yaml");
+      await writeFile(path, FILE_WITH);
+
+      await writeSettingsFile(path, withPush({ ...FIREBASE, projectId: "stale-project-1" }));
+
+      expect((await inFile(path)).firebase).toEqual(FIREBASE);
+    });
+
+    it("a stale draft carrying a summary adds none to a file without one", async () => {
+      const path = join(await tempDir(), "jarvis.yaml");
+      await writeFile(path, yaml(""));
+
+      await writeSettingsFile(path, withPush(FIREBASE));
+
+      expect((await inFile(path)).firebase).toBeUndefined();
+    });
+
+    it("an updater read inside the queue may set and clear it", async () => {
+      const path = join(await tempDir(), "jarvis.yaml");
+      await writeFile(path, yaml(""));
+
+      await writeSettingsFile(path, withPush(FIREBASE), { writesFirebase: true });
+      expect((await inFile(path)).firebase).toEqual(FIREBASE);
+
+      await writeSettingsFile(path, withPush(undefined), { writesFirebase: true });
+      expect((await inFile(path)).firebase).toBeUndefined();
+    });
+  });
+
   // The Tailscale access switch's alone (tailnet-switch.ts): a Settings draft
   // read before the switch moved must not move it back.
   describe("remote.tailnet", () => {

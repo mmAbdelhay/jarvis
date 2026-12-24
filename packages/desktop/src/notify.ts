@@ -55,6 +55,8 @@ export type PushTarget = {
   token: string;
   platform: "ios" | "android";
   language: "ar" | "en";
+  /** Which service carries this phone's pushes: Expo's, or the user's own Firebase project. */
+  service: "expo" | "fcm";
 };
 
 export type NotifyContext = {

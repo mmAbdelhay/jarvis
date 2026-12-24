@@ -80,6 +80,8 @@ describe("the local notification sink", () => {
       video: false,
       acceptLabel: "Accept",
       declineLabel: "Decline",
+      caller: "alice",
+      rtl: false,
     });
     expect(t.showCall).toHaveBeenCalledWith(
       "C".repeat(22),
@@ -88,6 +90,8 @@ describe("the local notification sink", () => {
       false,
       "Accept",
       "Decline",
+      "alice",
+      false,
     );
     await t.sink.cancelCall("C".repeat(22));
     expect(t.cancelCall).toHaveBeenCalledWith("C".repeat(22));

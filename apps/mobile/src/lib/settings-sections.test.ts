@@ -4,6 +4,10 @@ import {
   SETTINGS_SCOPES,
   settingsScopes,
   settingsSections,
+  modeHelp,
+  modeLine,
+  notificationRows,
+  isSamsung,
   settingsWideLayout,
 } from "./settings-sections";
 
@@ -96,5 +100,63 @@ describe("settingsScopes", () => {
   it("opens on This browser", () => {
     expect(SETTINGS_SCOPES[0]).toBe("browser");
     expect(sectionScope("security")).toBe("browser");
+  });
+});
+
+describe("modeLine", () => {
+  const base = { phase: "on", laptopEnabled: undefined, registered: false } as const;
+  const names = new Map([["m0", "Work Mac"]]);
+  it("says where push comes from, in both languages", () => {
+    const push = {
+      ...base,
+      connected: false,
+      via: "firebase",
+      firebase: { mode: "push", projectId: "jarvis-5f4f5" },
+    } as const;
+    expect(modeLine(push, names, "en")).toBe("Push via your laptop's Firebase");
+    expect(modeLine(push, names, "ar")).toBe("إشعارات عبر Firebase الخاص بالكمبيوتر");
+    expect(modeHelp(push, "en")).toBe(
+      "Works when the app is closed. A force-stopped app gets nothing until you open it.",
+    );
+    expect(modeHelp(push, "ar")).toMatch(/\S/);
+  });
+  it("names the laptop that owns push, else plain connected mode", () => {
+    const elsewhere = {
+      ...base,
+      connected: true,
+      firebase: { mode: "elsewhere", owner: "m0" },
+    } as never;
+    expect(modeLine(elsewhere, names, "en")).toBe("Connected mode · push comes from Work Mac");
+    expect(modeLine(elsewhere, names, "ar")).toBe("وضع الاتصال · الإشعارات تأتي من Work Mac");
+    expect(modeLine({ ...base, connected: true }, names, "en")).toBe("Connected mode");
+    expect(modeLine({ ...base, connected: true }, names, "ar")).toBe("وضع الاتصال");
+    expect(modeHelp({ ...base, connected: true }, "en")).toBeUndefined();
+  });
+});
+
+describe("notificationRows", () => {
+  const base = {
+    platform: "android",
+    moduleAvailable: true,
+    ignoring: false,
+    manufacturer: "Google",
+  };
+  it("battery row shows until exempt", () => {
+    expect(notificationRows(base)).toEqual(["battery"]);
+    expect(notificationRows({ ...base, ignoring: true })).toEqual([]);
+  });
+  it("Samsung row only on a Samsung phone, in either battery state", () => {
+    expect(notificationRows({ ...base, manufacturer: "samsung" })).toEqual(["battery", "samsung"]);
+    expect(notificationRows({ ...base, ignoring: true, manufacturer: "SAMSUNG" })).toEqual([
+      "samsung",
+    ]);
+    expect(isSamsung(undefined)).toBe(false);
+  });
+  it("nothing off Android or without the module", () => {
+    expect(notificationRows({ ...base, platform: "ios" })).toEqual([]);
+    expect(notificationRows({ ...base, platform: "web" })).toEqual([]);
+    expect(notificationRows({ ...base, moduleAvailable: false, manufacturer: "samsung" })).toEqual(
+      [],
+    );
   });
 });

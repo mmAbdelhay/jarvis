@@ -86,7 +86,7 @@ export type {
   RequestOutcome,
 } from "./connection.js";
 export type { CertificateConfig, CertificateMaterial } from "./certificate.js";
-export type { DevicePush, DeviceSummary } from "./devices.js";
+export type { DeviceFcm, DevicePush, DeviceSummary } from "./devices.js";
 export * from "./interfaces.js";
 export type { Clock, RandomBytes, RemoteFs, SocketLike, Timers } from "./io.js";
 export { createOutbox, OUTBOX_TICK_MS } from "./outbox.js";
@@ -172,3 +172,26 @@ export type {
   SidecarRegistry,
   SidecarTarget,
 } from "./sidecar-registry.js";
+export {
+  buildFcmBody,
+  classifyFcmResponse,
+  createFcmSender,
+  FCM_DATA_MAX_BYTES,
+  FCM_JWT_LIFETIME_S,
+  FCM_OAUTH_URL,
+  FCM_SCOPE,
+  FCM_SEND_HOST,
+  FCM_TOKEN_EARLY_REFRESH_MS,
+  fcmSendUrl,
+  jwtSigningInput,
+} from "./fcm.js";
+export type {
+  FcmCredentials,
+  FcmMessage,
+  FcmOutcome,
+  FcmSender,
+  Rs256Sign,
+  SealedPush,
+} from "./fcm.js";
+export { createRs256Signer, openPush, PUSH_PLAINTEXT_MAX_BYTES, sealPush } from "./push-seal.js";
+export type { PushEnvelope } from "./push-seal.js";

@@ -48,10 +48,10 @@ export type Prefs = {
   // page load needs a passkey or the password (web-device-auth.ts).
   // The native app ignores it.
   keepSignedIn: boolean;
-  // Connected mode (notifications without Firebase): keep the bridge alive in the background
-  // with a quiet "Jarvis is connected" notification (Android foreground service). On by
-  // default; Settings turns it off. Only an explicit `false` is stored: absent reads as on.
-  keepConnected?: false;
+  // Connected mode: keep the bridge alive in the background with a quiet "Jarvis is connected"
+  // notification (Android foreground service). An explicit true/false is stored; absent means
+  // never chosen, which reads as on without phone push and off with it (connected-prefs.ts).
+  keepConnected?: boolean;
   // "Show message previews in notifications": off shows "@login sent you a message". Same
   // storage rule: only `false` is stored.
   notificationPreviews?: false;
@@ -203,7 +203,8 @@ export async function loadPrefs(store: PrefsStore, localeTag: string): Promise<P
     : DEFAULT_IDLE_LOCK_MINUTES;
   const refreshTokenStored = raw.refreshTokenStored === true;
   const keepSignedIn = raw.keepSignedIn === true;
-  const keepConnected = raw.keepConnected === false ? { keepConnected: false as const } : {};
+  const keepConnected =
+    typeof raw.keepConnected === "boolean" ? { keepConnected: raw.keepConnected } : {};
   const notificationPreviews =
     raw.notificationPreviews === false ? { notificationPreviews: false as const } : {};
   const welcomeSeen = raw.welcomeSeen === true ? { welcomeSeen: true as const } : {};

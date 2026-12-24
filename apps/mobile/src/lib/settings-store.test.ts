@@ -458,6 +458,56 @@ describe("createSettingsStore: setSpeakReplies (M8 Task 7, rule 17)", () => {
   });
 });
 
+describe("createSettingsStore: stay connected default (phone push)", () => {
+  const FIREBASE_VIEW: PushView = {
+    phase: "on",
+    laptopEnabled: true,
+    registered: true,
+    connected: false,
+    via: "firebase",
+  };
+
+  it("never chosen: off with push, on without; the toggle stores an explicit value", async () => {
+    const { deps, push } = baseDeps();
+    const sets: unknown[] = [];
+    const store = createSettingsStore({
+      ...deps,
+      connectedPrefs: {
+        get: () => ({ keepConnected: undefined, notificationPreviews: true }),
+        set: async (patch) => void sets.push(patch),
+      },
+    });
+    await flush();
+    const unsubscribe = store.subscribe(() => {});
+    expect(store.get().keepConnected).toBe(true);
+    push.emit(FIREBASE_VIEW);
+    expect(store.get().keepConnected).toBe(false);
+    await store.setKeepConnected(true);
+    expect(sets).toEqual([{ keepConnected: true }]);
+    expect(store.get().keepConnected).toBe(true);
+    push.emit({ ...FIREBASE_VIEW, via: undefined });
+    expect(store.get().keepConnected).toBe(true);
+    unsubscribe();
+  });
+
+  it("an explicit stored choice wins over push", async () => {
+    const { deps, push } = baseDeps();
+    const store = createSettingsStore({
+      ...deps,
+      prefs: createFakePrefsStore(JSON.stringify({ keepConnected: true })),
+      connectedPrefs: {
+        get: () => ({ keepConnected: true, notificationPreviews: true }),
+        set: async () => undefined,
+      },
+    });
+    await flush();
+    const unsubscribe = store.subscribe(() => {});
+    push.emit(FIREBASE_VIEW);
+    expect(store.get().keepConnected).toBe(true);
+    unsubscribe();
+  });
+});
+
 describe("createSettingsStore: notifications (M10 Task 5, rule 10)", () => {
   it("the view's notifications mirrors deps.push.get() at construction", async () => {
     const { deps, push } = baseDeps();

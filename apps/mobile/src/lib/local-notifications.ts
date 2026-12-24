@@ -34,6 +34,8 @@ export type CallNative = {
     video: boolean,
     accept: string,
     decline: string,
+    caller?: string,
+    rtl?: boolean,
   ): void;
   cancelCall(id: string): void;
 };
@@ -100,7 +102,16 @@ export function buildLocalSink(deps: LocalSinkDeps): NotifySink {
     async showCall(note: CallNote): Promise<void> {
       deps
         .native()
-        ?.showCall(note.id, note.title, note.body, note.video, note.acceptLabel, note.declineLabel);
+        ?.showCall(
+          note.id,
+          note.title,
+          note.body,
+          note.video,
+          note.acceptLabel,
+          note.declineLabel,
+          note.caller,
+          note.rtl,
+        );
     },
     async cancelCall(id: string): Promise<void> {
       deps.native()?.cancelCall(id);

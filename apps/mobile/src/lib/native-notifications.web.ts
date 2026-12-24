@@ -10,6 +10,7 @@ export function createNativeNotificationsAdapter(): NotificationsAdapter {
     requestPermission: async () => "denied",
     isDevice: () => false,
     projectId: () => undefined,
+    bakedFirebase: () => false,
     ensureAndroidChannel: async () => {},
     getExpoPushToken: async () => {
       throw new Error("push is not available in the browser");

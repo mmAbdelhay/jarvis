@@ -8,6 +8,10 @@ function native(over: Partial<ConnectedNative> = {}): ConnectedNative {
     canUseFullScreenIntent: vi.fn(() => true),
     openFullScreenIntentSettings: vi.fn(),
     takePendingAction: vi.fn(() => null),
+    setBootPolicy: vi.fn(),
+    isIgnoringBatteryOptimizations: vi.fn(() => false),
+    requestIgnoreBatteryOptimizations: vi.fn(),
+    openSleepingAppsSettings: vi.fn(() => true),
     addListener: vi.fn(() => ({ remove: vi.fn() })),
     ...over,
   };
@@ -75,5 +79,51 @@ describe("buildConnectedService", () => {
         native({ takePendingAction: () => ({ action: "accept", call: "no good" }) }),
       ).takePending(),
     ).toBeUndefined();
+  });
+});
+
+describe("battery and boot policy", () => {
+  it("battery is undefined without the module and reflects it with one", () => {
+    expect(buildConnectedService(() => null).battery()).toBeUndefined();
+    const n = native({ isIgnoringBatteryOptimizations: vi.fn(() => false) });
+    const b = buildConnectedService(() => n).battery()!;
+    expect(b.ignoring).toBe(false);
+    b.request();
+    expect(n.requestIgnoreBatteryOptimizations).toHaveBeenCalled();
+    expect(b.openSleepingApps()).toBe(true);
+    expect(
+      buildConnectedService(() =>
+        native({ isIgnoringBatteryOptimizations: vi.fn(() => true) }),
+      ).battery()!.ignoring,
+    ).toBe(true);
+  });
+
+  it("native throws are contained", () => {
+    const boom = () => {
+      throw new Error("x");
+    };
+    const s = buildConnectedService(() =>
+      native({ isIgnoringBatteryOptimizations: boom, setBootPolicy: boom }),
+    );
+    expect(s.battery()).toBeUndefined();
+    expect(() => s.setBootPolicy(true, "a", "b")).not.toThrow();
+  });
+
+  it("passes the boot policy through, and is a no-op without the module", () => {
+    const n = native();
+    buildConnectedService(() => n).setBootPolicy(true, "t", "b");
+    expect(n.setBootPolicy).toHaveBeenCalledWith(true, "t", "b");
+    expect(() => buildConnectedService(() => null).setBootPolicy(false, "t", "b")).not.toThrow();
+  });
+
+  it("a failing open of the settings page reads as false", () => {
+    const b = buildConnectedService(() =>
+      native({
+        openSleepingAppsSettings: () => {
+          throw new Error("x");
+        },
+      }),
+    ).battery()!;
+    expect(b.openSleepingApps()).toBe(false);
   });
 });

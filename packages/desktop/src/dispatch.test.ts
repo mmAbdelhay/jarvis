@@ -224,6 +224,14 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
       signOutEverywhere: vi.fn(async () => {}),
       registerPush: vi.fn(async () => ({ registered: true as const, laptopEnabled: false })),
       unregisterPush: vi.fn(async () => undefined),
+      registerFcm: vi.fn(async () => ({ registered: true as const, laptopEnabled: false })),
+      pushFirebaseOffer: vi.fn(() => ({ kind: "none" as const })),
+    },
+    pushFirebase: {
+      info: vi.fn(async () => ({ state: "off" as const })),
+      save: vi.fn(async () => ({ ok: true as const, info: { state: "off" as const } })),
+      test: vi.fn(async () => ({ ok: true as const, sent: 1 })),
+      remove: vi.fn(async () => ({ ok: true as const, info: { state: "off" as const } })),
     },
     sidecars: {
       publish: vi.fn(() => ({ ok: true as const, url: "" })),
@@ -4430,6 +4438,121 @@ describe("remote:registerPush / remote:unregisterPush / terminal:commandFinished
 
     await call(table, "remote:unregisterPush");
     expect(deps.remote.unregisterPush).toHaveBeenCalledTimes(1);
+  });
+
+  it("every new Firebase channel has a policy row", () => {
+    for (const c of [
+      "remote:pushFirebase",
+      "remote:registerFcm",
+      "remote:firebaseInfo",
+      "remote:firebaseSave",
+      "remote:firebaseTest",
+      "remote:firebaseRemove",
+    ]) {
+      expect(Object.hasOwn(CHANNEL_POLICY, c)).toBe(true);
+    }
+    expect(CHANNEL_POLICY["remote:pushFirebase"]).toBe("remote");
+    expect(CHANNEL_POLICY["remote:registerFcm"]).toBe("remote");
+    expect(CHANNEL_POLICY["remote:firebaseSave"]).toBe("desktop-only");
+  });
+
+  describe("remote:pushFirebase / remote:registerFcm", () => {
+    const FCM_REGISTRATION = {
+      token: `APA91b${"A".repeat(80)}`,
+      pushKey: Buffer.alloc(32, 7).toString("base64"),
+      projectId: "jarvis-5f4f5",
+      language: "en" as const,
+    };
+
+    it("remote:pushFirebase answers the offer to a phone, and refuses a desktop origin", async () => {
+      const deps = fakeDeps();
+      const offer = {
+        kind: "firebase" as const,
+        options: {
+          projectId: "jarvis-5f4f5",
+          senderId: "123456789012",
+          appId: "1:123456789012:android:0123456789abcdef",
+          apiKey: `AIza${"A".repeat(35)}`,
+        },
+      };
+      vi.mocked(deps.remote.pushFirebaseOffer).mockReturnValue(offer);
+      const table = createDispatchTable(deps);
+      expect(await callAs(table, REMOTE_ORIGIN, "remote:pushFirebase")).toEqual(offer);
+      expect(await call(table, "remote:pushFirebase")).toEqual({ kind: "none" });
+      expect(deps.remote.pushFirebaseOffer).toHaveBeenCalledTimes(1);
+    });
+
+    it("remote:registerFcm forwards origin.deviceId and the parsed registration only", async () => {
+      const deps = fakeDeps();
+      const table = createDispatchTable(deps);
+      const result = await callAs(table, REMOTE_ORIGIN, "remote:registerFcm", {
+        ...FCM_REGISTRATION,
+        deviceId: "someone-elses-device",
+      });
+      expect(result).toEqual({ registered: true, laptopEnabled: false });
+      expect(deps.remote.registerFcm).toHaveBeenCalledWith("d1", FCM_REGISTRATION);
+    });
+
+    it("remote:registerFcm refuses an Expo token, a bad key, a bad project and a desktop origin", async () => {
+      const deps = fakeDeps();
+      const table = createDispatchTable(deps);
+      for (const bad of [
+        { ...FCM_REGISTRATION, token: "ExponentPushToken[abcdefgh12345678]" },
+        { ...FCM_REGISTRATION, pushKey: "short" },
+        { ...FCM_REGISTRATION, projectId: "NOT A PROJECT" },
+        { ...FCM_REGISTRATION, language: "fr" },
+      ]) {
+        expect(await callAs(table, REMOTE_ORIGIN, "remote:registerFcm", bad)).toMatchObject({
+          registered: false,
+        });
+      }
+      expect(await call(table, "remote:registerFcm", FCM_REGISTRATION)).toMatchObject({
+        registered: false,
+      });
+      expect(deps.remote.registerFcm).not.toHaveBeenCalled();
+    });
+
+    it("remote:registerPush refuses an FCM token", async () => {
+      const deps = fakeDeps();
+      const table = createDispatchTable(deps);
+      const result = await callAs(table, REMOTE_ORIGIN, "remote:registerPush", {
+        token: FCM_REGISTRATION.token,
+        platform: "android",
+        language: "en",
+      });
+      expect(result).toMatchObject({ registered: false });
+      expect(deps.remote.registerPush).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("the desktop-only Firebase settings channels", () => {
+    it("run for the desktop and answer the settings' own result", async () => {
+      const deps = fakeDeps();
+      const table = createDispatchTable(deps);
+      const input = { appConfig: "a", serviceAccount: "b" };
+      expect(await call(table, "remote:firebaseInfo")).toEqual({ state: "off" });
+      expect(await call(table, "remote:firebaseSave", input)).toMatchObject({ ok: true });
+      expect(deps.pushFirebase.save).toHaveBeenCalledWith(input);
+      expect(await call(table, "remote:firebaseTest")).toEqual({ ok: true, sent: 1 });
+      expect(await call(table, "remote:firebaseRemove")).toMatchObject({ ok: true });
+    });
+
+    it("refuse a remote origin outright, touching nothing", async () => {
+      const deps = fakeDeps();
+      const table = createDispatchTable(deps);
+      for (const [channel, args] of [
+        ["remote:firebaseInfo", []],
+        ["remote:firebaseSave", [{ appConfig: "a", serviceAccount: "b" }]],
+        ["remote:firebaseTest", []],
+        ["remote:firebaseRemove", []],
+      ] as const) {
+        expect(await callAs(table, REMOTE_ORIGIN, channel, ...args)).toBeUndefined();
+      }
+      expect(deps.pushFirebase.info).not.toHaveBeenCalled();
+      expect(deps.pushFirebase.save).not.toHaveBeenCalled();
+      expect(deps.pushFirebase.test).not.toHaveBeenCalled();
+      expect(deps.pushFirebase.remove).not.toHaveBeenCalled();
+    });
   });
 
   it("terminal:commandFinished forwards a valid call to notifier.commandFinished", async () => {

@@ -18,6 +18,7 @@ import {
   PUSH_UNREGISTER_CHANNEL,
   parsePushRegisterResult,
 } from "@jarvis/wire";
+import type { FirebaseMode, FirebasePush } from "./firebase-push";
 import type { Language } from "./i18n";
 import type { NotificationsAdapter } from "./notifications";
 import type { RpcClient } from "./rpc-client";
@@ -41,6 +42,10 @@ export type PushView = {
   /** Firebase (FCM) is not set up in this build: notifications run locally while the app is
    *  connected (connected-notifier.ts) instead of through a push. Closed-app push needs it. */
   connected?: boolean;
+  /** What carries notifications for a closed app: the laptop's Firebase, or Expo's push. */
+  via?: "firebase" | "expo";
+  /** What the laptop's Firebase offer came to (firebase-push.ts). */
+  firebase?: FirebaseMode;
   // Rule 3: a `registered:false` register result carries the laptop's own
   // explanation, shown verbatim by the screen — never translated through
   // i18n.ts, same discipline as every other server-text field in this app.
@@ -62,6 +67,8 @@ export type PushRegistrationDeps = {
   };
   language: () => Language;
   channelName: () => string;
+  /** Phone push through the laptop's own Firebase; absent on a build without it. */
+  firebase?: FirebasePush;
   log(line: string): void;
 };
 
@@ -166,7 +173,9 @@ export function createPushRegistration(deps: PushRegistrationDeps): PushRegistra
       if (!deps.prefs.get().notifications || token === undefined) return;
       setView({
         phase: "on",
+        // Firebase push, when active, keeps carrying the notifications.
         connected: false,
+        via: deps.firebase?.get().mode === "push" ? "firebase" : "expo",
         laptopEnabled: parsed.laptopEnabled,
         registered: true,
         serverText: undefined,
@@ -200,7 +209,10 @@ export function createPushRegistration(deps: PushRegistrationDeps): PushRegistra
       setView({ phase: "unavailable" });
       return;
     }
-    if (!deps.adapter.isDevice() || projectId === undefined) {
+    // An Expo token only when this build baked Firebase in: once the phone-push native module
+    // starts a default FirebaseApp at runtime, getExpoPushTokenAsync would succeed and register
+    // an Expo token that clears the laptop's fcm registration.
+    if (!deps.adapter.bakedFirebase() || !deps.adapter.isDevice() || projectId === undefined) {
       setView({ phase: "on", connected: true, registered: false });
       return;
     }
@@ -236,11 +248,14 @@ export function createPushRegistration(deps: PushRegistrationDeps): PushRegistra
       // No token yet in this instance (the restart gap above) needs its own
       // non-prompting resume path; once a token is held, every later "open"
       // is the ordinary retry.
-      if (token === undefined) {
-        void resumeAfterRestart();
-      } else {
-        void register();
-      }
+      void (async () => {
+        try {
+          if (token === undefined) await resumeAfterRestart();
+          else await register();
+        } finally {
+          await deps.firebase?.sync();
+        }
+      })();
     } else if (prefsNow.pushRegistered) {
       void unregisterOnce();
     }
@@ -254,6 +269,29 @@ export function createPushRegistration(deps: PushRegistrationDeps): PushRegistra
   // never calling anything below before a subscription fires or the owner
   // asks through `syncIfOpen`, is what keeps construction itself a no-op
   // (bite-proof: "register at construction").
+  // The laptop's Firebase: a mode of "push" takes the notifications over from connected mode;
+  // anything else (error included) leaves the Expo or connected result as it was.
+  const unsubscribeFirebase = deps.firebase?.subscribe((firebase) => {
+    if (disposed) return;
+    // A registration that finished after the switch went off must not turn anything back on.
+    if (firebase.mode === "push" && !deps.prefs.get().notifications) return;
+    if (firebase.mode === "push") {
+      setView({ firebase, connected: false, via: "firebase" });
+      void deps.prefs.set({ pushRegistered: true });
+      return;
+    }
+    if (view.via === "firebase") {
+      // Back to whatever else was carrying notifications: an Expo registration, or connected mode.
+      setView({
+        firebase,
+        via: view.registered ? "expo" : undefined,
+        connected: view.phase === "on" && !view.registered,
+      });
+      return;
+    }
+    setView({ firebase });
+  });
+
   const unsubscribeState = deps.client.onState((state, detail) => {
     if (state !== "open") return;
     // Task 5 (M12 background/foreground): an "open" that only marks a
@@ -356,8 +394,9 @@ export function createPushRegistration(deps: PushRegistrationDeps): PushRegistra
     }
 
     const projectId = deps.adapter.projectId();
-    if (!deps.adapter.isDevice() || projectId === undefined) {
+    if (!deps.adapter.bakedFirebase() || !deps.adapter.isDevice() || projectId === undefined) {
       await enterConnectedMode();
+      await deps.firebase?.sync();
       return;
     }
 
@@ -367,6 +406,7 @@ export function createPushRegistration(deps: PushRegistrationDeps): PushRegistra
       // Typically "Default FirebaseApp is not initialized": no google-services.json in this build.
       deps.log(`push: token fetch failed kind=${errorKind(error)}`);
       await enterConnectedMode();
+      await deps.firebase?.sync();
       return;
     }
 
@@ -379,6 +419,7 @@ export function createPushRegistration(deps: PushRegistrationDeps): PushRegistra
     await deps.prefs.set({ notifications: true });
     setView({ connected: false });
     await register();
+    await deps.firebase?.sync();
   }
 
   async function disable(): Promise<void> {
@@ -396,6 +437,7 @@ export function createPushRegistration(deps: PushRegistrationDeps): PushRegistra
     setView({
       phase: "off",
       connected: false,
+      via: undefined,
       serverText: undefined,
       language: undefined,
       laptopEnabled: undefined,
@@ -410,6 +452,11 @@ export function createPushRegistration(deps: PushRegistrationDeps): PushRegistra
     // `enable()` does not need to re-enable this separately: Expo's
     // getExpoPushTokenAsync re-enables auto-registration after each
     // successful token fetch.
+    try {
+      await deps.firebase?.disable();
+    } catch (error) {
+      deps.log(`push: firebase disable failed kind=${errorKind(error)}`);
+    }
     try {
       await deps.adapter.setAutoServerRegistrationEnabled(false);
     } catch (error) {
@@ -450,6 +497,7 @@ export function createPushRegistration(deps: PushRegistrationDeps): PushRegistra
     disposed = true;
     unsubscribeState();
     unsubscribeToken();
+    unsubscribeFirebase?.();
     listeners.clear();
   }
 

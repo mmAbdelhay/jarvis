@@ -5,6 +5,13 @@ import { isIP } from "node:net";
 import { isAbsolute, join, normalize, sep } from "node:path";
 import { parse } from "yaml";
 import { DEFAULT_IMPORT_WINDOW_DAYS, parseSessions } from "./sessions-config.js";
+import {
+  FIREBASE_API_KEY_PATTERN,
+  FIREBASE_APP_ID_PATTERN,
+  FIREBASE_PROJECT_ID_PATTERN,
+  FIREBASE_SENDER_ID_PATTERN,
+  type FirebaseClientOptions,
+} from "@jarvis/wire";
 import { DEFAULT_GREETING, DEFAULT_REVIEWS_CONFIG } from "@jarvis/core";
 import type {
   AgentConfig,
@@ -226,7 +233,13 @@ export type RemoteConfig = {
    *  once and pinned through the pairing QR. */
   tls: { certPath?: string; keyPath?: string };
   /** The one part of the feature that involves a third party. */
-  push: { enabled: boolean; includeProjectNames: boolean };
+  push: {
+    enabled: boolean;
+    includeProjectNames: boolean;
+    /** The non-secret summary of the user's Firebase project; the service-account
+     *  key itself lives in the 0600 secret file, never here. */
+    firebase?: FirebaseClientOptions & { clientEmail: string };
+  };
   /** Phase 1: the browser client's own listener, off by default. `port`
    *  absent means the bridge port + 1 — see `effectiveWebPort`. */
   web: { enabled: boolean; port?: number };
@@ -1353,7 +1366,38 @@ function parseRemotePush(rawPush: unknown): RemoteConfig["push"] {
     }
     return value;
   };
-  return { enabled: flag("enabled"), includeProjectNames: flag("includeProjectNames") };
+  const firebase = parseRemotePushFirebase(push["firebase"]);
+  return {
+    enabled: flag("enabled"),
+    includeProjectNames: flag("includeProjectNames"),
+    ...(firebase ? { firebase } : {}),
+  };
+}
+
+const FIREBASE_CLIENT_EMAIL_PATTERN = /^[^@\s]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$/;
+
+export function parseRemotePushFirebase(
+  raw: unknown,
+): NonNullable<RemoteConfig["push"]["firebase"]> | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("Config `remote.push.firebase` must be an object");
+  }
+  const fb = raw as Record<string, unknown>;
+  const field = (key: string, pattern: RegExp): string => {
+    const value = fb[key];
+    if (typeof value !== "string" || !pattern.test(value)) {
+      throw new Error(`Config \`remote.push.firebase.${key}\` is invalid`);
+    }
+    return value;
+  };
+  return {
+    projectId: field("projectId", FIREBASE_PROJECT_ID_PATTERN),
+    senderId: field("senderId", FIREBASE_SENDER_ID_PATTERN),
+    appId: field("appId", FIREBASE_APP_ID_PATTERN),
+    apiKey: field("apiKey", FIREBASE_API_KEY_PATTERN),
+    clientEmail: field("clientEmail", FIREBASE_CLIENT_EMAIL_PATTERN),
+  };
 }
 
 export function parseRemoteTailnet(rawTailnet: unknown): RemoteConfig["tailnet"] {

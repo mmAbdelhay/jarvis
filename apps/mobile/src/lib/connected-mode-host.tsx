@@ -17,7 +17,14 @@ import { useLanguage } from "./language-context";
 import { acceptRoute } from "./local-tap";
 import { createNativeLocalSink } from "./local-notifications";
 import type { PushRegistration, PushView } from "./push-registration";
-import { connectedModeGate } from "./connected-mode-gate";
+import {
+  appStateFlags,
+  bootPolicy,
+  connectedModeGate,
+  foregroundSink,
+} from "./connected-mode-gate";
+import { effectiveKeepConnected } from "./connected-prefs";
+import { pushNative } from "./push-native";
 import { useMachineId, useRpcClient } from "./rpc-context";
 import { useStatus } from "./use-status";
 
@@ -71,11 +78,13 @@ export function ConnectedModeHost(props: { registration: PushRegistration }): nu
   // unpaired phone must not show "Jarvis is connected". The foreground service: only where the
   // native module exists, only in connected mode, only while "Stay connected in the background"
   // is on.
-  const { on, service } = connectedModeGate({
+  const pushActive = view.via === "firebase";
+  const { on, service, notify } = connectedModeGate({
     phase: view.phase,
     connected: view.connected,
+    push: pushActive,
     machineId,
-    keepConnected: prefs.keepConnected,
+    keepConnected: effectiveKeepConnected(prefs.keepConnected, pushActive),
     platform: Platform.OS,
   });
   const serviceRef = useRef(service);
@@ -83,7 +92,12 @@ export function ConnectedModeHost(props: { registration: PushRegistration }): nu
 
   useEffect(() => {
     if (!on) return;
-    const sink = createNativeLocalSink(() => latest.current.language);
+    const local = createNativeLocalSink(() => latest.current.language);
+    // With push carrying notifications, the local notifier only speaks while the app is open.
+    const sink =
+      notify === "foreground"
+        ? foregroundSink(local, () => AppState.currentState === "active")
+        : local;
     const notifier = createConnectedNotifier({
       client,
       sink,
@@ -120,7 +134,27 @@ export function ConnectedModeHost(props: { registration: PushRegistration }): nu
       notifier.stop();
       notifierRef.current = undefined;
     };
-  }, [on, client]);
+  }, [on, client, notify]);
+
+  // The native push service reads these to avoid posting what is already on screen: only the
+  // owner laptop's live feed counts, so a push for laptop A still posts while B is on screen.
+  const [appActive, setAppActive] = useState(AppState.currentState === "active");
+  const [socketOpen, setSocketOpen] = useState(client.state() === "open");
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (s) => setAppActive(s === "active"));
+    return () => sub.remove();
+  }, []);
+  useEffect(() => {
+    setSocketOpen(client.state() === "open");
+    return client.onState((s) => setSocketOpen(s === "open"));
+  }, [client]);
+  // Re-read on every render: the owner changes when the firebase mode does (a view update).
+  const isOwner = machineId !== null && pushNative.owner() === machineId;
+  useEffect(() => {
+    const [live, conv] = appStateFlags(appActive, socketOpen, isOwner, pathname, params.conv);
+    pushNative.setAppState(live, conv);
+  }, [appActive, socketOpen, isOwner, pathname, params.conv]);
+  useEffect(() => () => pushNative.setAppState(false, null), []);
 
   // With the service running the four feeds stay on the wire in the background (the client
   // otherwise drops every subscription when the app backgrounds).
@@ -137,6 +171,17 @@ export function ConnectedModeHost(props: { registration: PushRegistration }): nu
     if (!started) console.log("connected: the foreground service could not start");
     return () => connectedService.stop();
   }, [service]);
+
+  // After a restart the boot receiver posts "Jarvis is not connected" only when the service is
+  // wanted and no push will wake the app. It never starts the service itself.
+  const boot = bootPolicy({ service, push: pushActive });
+  useEffect(() => {
+    connectedService.setBootPolicy(
+      boot,
+      t(language, "notify.bootTitle"),
+      t(language, "notify.bootBody"),
+    );
+  }, [boot, language]);
 
   // Accept and Decline on the incoming-call notification.
   const handled = useMemo(() => new Set<string>(), []);

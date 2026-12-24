@@ -53,7 +53,7 @@ import { type AvatarFetch, createAvatarCache } from "../collab-avatar.js";
 import { createPhonePhotos } from "../phone-photo.js";
 import { withCollabAudit } from "../collab-audit.js";
 import { createCaptionTranslator } from "../call-translate.js";
-import { type CallEvent, createCollabCalls } from "./collab-calls.js";
+import { createCollabCalls } from "./collab-calls.js";
 import { createStatusService, type StatusService } from "./collab-status.js";
 import { type ChatService, createChatService } from "./collab-chat.js";
 import { createPrsService, type PrsService } from "./collab-prs.js";
@@ -109,6 +109,10 @@ import {
   type VoiceUploadDeps,
 } from "../voice-upload.js";
 import { createAuditLog, createBridge, PUSH_TTL_SECONDS } from "@jarvis/remote";
+import { createFileSecretStore } from "@jarvis/platform/tracker";
+import type { FcmKind } from "@jarvis/wire";
+import { createCallAlerts } from "./call-alerts.js";
+import { createFirebaseStore, createPushFirebaseSettings } from "./push-firebase.js";
 import {
   buildWebManifest,
   createSidecarProxy,
@@ -118,7 +122,7 @@ import {
   nodeFs,
   nodeTimers,
 } from "@jarvis/remote/listen";
-import { createRemoteAccess, type RemoteAccess } from "../remote-access.js";
+import { createRemoteAccess, type PushExtras, type RemoteAccess } from "../remote-access.js";
 import { createWebManifestLoader, nodeWebExportFs } from "../web-export.js";
 import { disableRemoteOnDisk } from "../remote-idle.js";
 import {
@@ -1924,6 +1928,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       const result = await writeSettingsFile(DEFAULT_CONFIG_PATH, draft, {
         writesTailnet: typeof input === "function",
         writesCollab: typeof input === "function",
+        writesFirebase: typeof input === "function",
       });
       if (result.ok) {
         // Keep the same object identities held by already-running handlers.
@@ -1972,6 +1977,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     broadcast,
     language: PRIMARY_LANGUAGE,
     createBridge,
+    logInfo: (line) => console.log(line),
     io: {
       dir: remoteDir,
       fs: nodeFs,
@@ -2053,6 +2059,30 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // A join comes from the bridge's listener, which starts after the
     // notifier below exists.
     onDeviceJoined: () => notifier.deviceJoined(),
+  });
+
+  // phone-push: the user's own Firebase project. The service-account key lives only in this
+  // 0600 secret file and in the sender's memory; jarvis.yaml gets the non-secret summary.
+  const firebaseStore = createFirebaseStore({
+    secrets: createFileSecretStore(join(remoteDir, "push-secrets.json"), { platform }),
+    writeSummary: (summary) =>
+      writeConfig((current) => {
+        const { firebase: _previous, ...push } = current.remote.push;
+        return {
+          ...current,
+          remote: {
+            ...current.remote,
+            push: summary === undefined ? push : { ...push, firebase: summary },
+          },
+        };
+      }),
+    summary: () => config.remote.push.firebase,
+  });
+  const pushFirebase = createPushFirebaseSettings({
+    store: firebaseStore,
+    remote: remoteAccess,
+    changed: () => broadcast.send("remote:pushFirebaseChanged", null),
+    lastAuthFailed: () => remoteAccess.fcmAuthFailed(),
   });
 
   // M10 Task 4: built right after remoteAccess and before wiring.start(),
@@ -2837,11 +2867,20 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // desktop-alerts.ts, with a click target) and the window sounds them; an Expo push goes to
   // paired phones when push is on. Status rules: Do not disturb shows nothing, Busy shows
   // without sound or push, calls are rung by the call service.
+  // The kind a Firebase phone seals a collaboration alert as (the others follow the push's own
+  // `kind`: a chat push is a message, a ring is sent by the call service itself).
+  const FCM_KIND_OF_ALERT: Partial<Record<CollabAlert["kind"], FcmKind>> = {
+    message: "message",
+    "missed-call": "missed",
+    online: "quiet",
+    other: "request",
+  };
   const soundsOn = (): boolean => config.collab?.notificationSounds !== false;
   const sendPushes = (
     body: string,
     kind?: "call" | "chat",
     chat?: { conv?: string; thread?: string },
+    extras?: PushExtras,
   ): void => {
     if (!remoteAccess.pushSettings().enabled) return;
     // A chat push also names its conversation and thread (opaque ids, no text): a tap opens it.
@@ -2861,6 +2900,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         channelId: "jarvis",
         ttl: PUSH_TTL_SECONDS,
       })),
+      extras,
     );
   };
   // The Activity log: everything below that notified the user is written here too, shown or not
@@ -2891,10 +2931,16 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     broadcast.local("collab:alert", { ...alert, sound: policy.sound });
     if (policy.push && pushBody !== undefined) {
       // A chat push says so: the phone's "Sound for chat messages" switch looks at the kind.
-      sendPushes(pushBody, pushKindOf(alert.kind), {
-        ...(alert.conv === undefined ? {} : { conv: alert.conv }),
-        ...(alert.thread === undefined ? {} : { thread: alert.thread }),
-      });
+      const fcmKind = FCM_KIND_OF_ALERT[alert.kind];
+      sendPushes(
+        pushBody,
+        pushKindOf(alert.kind),
+        {
+          ...(alert.conv === undefined ? {} : { conv: alert.conv }),
+          ...(alert.thread === undefined ? {} : { thread: alert.thread }),
+        },
+        fcmKind === undefined ? undefined : { kind: fcmKind },
+      );
     }
   };
   // `pushBody` defaults to the desktop text; the approval notice passes one without the action.
@@ -3242,49 +3288,15 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   let statusRef: StatusService | undefined;
   // "Notify me when @x is online": one-time, fired from the presence pushes below.
   const onlineWatch = createOnlineWatch();
-  /** Incoming calls ringing here: their native alert, and a missed-call one if they lapse. */
-  const ringing = new Map<string, { caller: string; kind: "audio" | "video" }>();
-  const callAlerts = (event: CallEvent): void => {
-    if (event.type === "update") {
-      const v = event.call;
-      // A call that connects settles any missed-call line from those people.
-      if (v.phase === "connected") {
-        for (const m of v.members) if (m !== v.self) activity.readCalls({ login: m });
-      }
-      const rings = v.direction === "in" && v.phase !== "ended" && v.status[v.self] === "ringing";
-      if (rings && !ringing.has(v.call)) {
-        ringing.set(v.call, { caller: v.caller, kind: v.kind });
-        notifyAlert({
-          kind: "call",
-          title: "Jarvis",
-          body: v.kind === "video" ? `@${v.caller} is video calling` : `@${v.caller} is calling`,
-          call: v.call,
-          login: v.caller,
-        });
-      } else if (!rings && ringing.has(v.call)) {
-        // An ended call's own "ended" event follows this update and settles it (it decides
-        // between a missed call and one that was answered), so the entry stays until then.
-        if (v.phase === "ended") return;
-        ringing.delete(v.call);
-        notifyAlert({ kind: "call-end", title: "Jarvis", body: "", call: v.call });
-      }
-      return;
-    }
-    if (event.type !== "ended") return;
-    const r = ringing.get(event.call);
-    if (r === undefined) return;
-    ringing.delete(event.call);
-    notifyAlert({ kind: "call-end", title: "Jarvis", body: "", call: event.call });
-    // It rang here and nobody here answered it.
-    if (event.reason === "cancelled" || event.reason === "missed" || event.reason === "no-answer") {
-      notifyAlert({
-        kind: "missed-call",
-        title: "Jarvis",
-        body: `Missed ${r.kind === "video" ? "video" : "voice"} call from @${r.caller}`,
-        login: r.caller,
-      });
-    }
-  };
+  // The call-end push of a pushed ring is sent outside alertPolicy (Busy included): the ring
+  // itself bypasses it, so its end must too. Only Firebase phones get it (remote-access.ts).
+  const callAlertsService = createCallAlerts({
+    notifyAlert: (alert, pushBody) => notifyAlert(alert, pushBody),
+    pushCallEnd: (call) =>
+      sendPushes("", "call", undefined, { kind: "call-end", call: { id: call, video: false } }),
+    readCalls: (login) => activity.readCalls({ login }),
+  });
+  const callAlerts = callAlertsService.event;
   const calls = createCollabCalls({
     store: collabStore,
     identity: async () => collabRef?.identity(),
@@ -3310,7 +3322,17 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // The phone's push: "@login is calling" and nothing more (no call id or call kind); the
     // payload's push kind "call" only makes a tap open the phone's call screen. The desktop's
     // own alert (with Accept and Decline) comes from the call events (callAlerts).
-    notify: (body) => sendPushes(body, "call"),
+    notify: (body, ring) => {
+      if (ring === undefined) {
+        sendPushes(body, "call");
+        return;
+      }
+      callAlertsService.ringPushed(ring.call);
+      sendPushes(body, "call", undefined, {
+        kind: "call",
+        call: { id: ring.call, video: ring.video },
+      });
+    },
     now: () => Date.now(),
     // Only the device behind the origin, owner-unlocked; the desktop origin never matches.
     ownerConnected: (origin) =>
@@ -4542,6 +4564,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     remote: remoteAccess,
     sidecars: { publish: remoteAccess.publishSidecar },
     notifier,
+    pushFirebase,
     tailscaleCert: { obtain: () => obtainCertificate(tailscaleCertDeps) },
     writeConfig,
     tailnet: {
@@ -5043,8 +5066,11 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // failing bridge start must not hold up the window's first paint, and
     // any rejection is logged rather than becoming an unhandled one.
     startRemote: () => {
-      void remoteAccess
-        .start(config.remote)
+      // The key is read from its secret file before the bridge can send anything.
+      void firebaseStore
+        .load()
+        .then((account) => remoteAccess.setFirebase(account, config.remote.push.firebase))
+        .then(() => remoteAccess.start(config.remote))
         .catch((error: unknown) =>
           console.error(`remote bridge: start failed: ${errorMessage(error)}`),
         );

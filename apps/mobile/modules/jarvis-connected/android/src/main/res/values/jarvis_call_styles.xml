@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Not the .Fullscreen parent: that hides the status bar and the cutout band turns black. -->
+  <style name="JarvisCallTheme" parent="@android:style/Theme.Material.NoActionBar">
+    <item name="android:windowBackground">#0B0D12</item>
+    <item name="android:statusBarColor">@android:color/transparent</item>
+    <item name="android:navigationBarColor">@android:color/transparent</item>
+    <item name="android:windowLightStatusBar">false</item>
+  </style>
+</resources>
