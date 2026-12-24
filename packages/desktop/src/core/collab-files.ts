@@ -662,6 +662,7 @@ export function createFilesService(deps: FilesDeps): FilesService {
     if (st.idle) clearTimeout(st.idle);
     if (st.deadline) clearTimeout(st.deadline);
     inbound.delete(t.xfer);
+    autoAccepted.delete(t.xfer);
     update(t, { state: "done", received: st.received, path: final, updatedAt: deps.now() });
     sendOn(st.link, "file", { x: t.xfer, ok: true });
   }
@@ -906,6 +907,13 @@ export function createFilesService(deps: FilesDeps): FilesService {
     async accept({ xfer }) {
       // The auto-accept got there first (or is under way): nothing left to do.
       if (autoAccepted.has(xfer)) return;
+      // Or it already finished: a late click on a stale card is not a failure.
+      const t = store.transfer(xfer);
+      if (
+        t?.direction === "in" &&
+        (t.state === "accepted" || t.state === "streaming" || t.state === "done")
+      )
+        return;
       await acceptOffer(xfer);
     },
 
