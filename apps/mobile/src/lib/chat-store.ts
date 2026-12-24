@@ -78,7 +78,13 @@ export type PrStatus =
   | "closed"
   | "draft";
 export type PrTurn = "me" | "them" | "none";
-export type PrManualState = "changes-requested" | "approved" | "fixed" | "merged" | "closed";
+export type PrManualState =
+  | "changes-requested"
+  | "approved"
+  | "fixed"
+  | "merged"
+  | "closed"
+  | "reopened";
 export type PrEventInfo = { at: number; kind: string; by?: string; comments?: number };
 
 /** A thread that links (or tracks) a pull request. The laptop derives everything: the phone has
@@ -102,6 +108,8 @@ export type PrInfo = {
   fixRoom?: FixRoomInfo;
   /** False when the laptop's owner may not open this PR's room (not its author or first tracker). */
   canOpenFixRoom?: false;
+  /** Done only by a manual mark, not by GitHub: "Reopen" can undo it. */
+  canReopen?: true;
 };
 
 /** A push an agent asks the PR's author to approve: only what the card shows (no path, URL,
@@ -363,7 +371,14 @@ const PR_STATUSES = new Set<string>([
   "closed",
   "draft",
 ]);
-const PR_STATES = new Set<string>(["changes-requested", "approved", "fixed", "merged", "closed"]);
+const PR_STATES = new Set<string>([
+  "changes-requested",
+  "approved",
+  "fixed",
+  "merged",
+  "closed",
+  "reopened",
+]);
 const PR_EVENTS = new Set<string>([
   "asked",
   "changes-requested",
@@ -372,6 +387,7 @@ const PR_EVENTS = new Set<string>([
   "pushed",
   "merged",
   "closed",
+  "reopened",
 ]);
 
 const ROOM_KINDS = new Set<string>([
@@ -480,6 +496,7 @@ export function parsePr(v: unknown): PrInfo | undefined {
     ...(isCount(v.checkedAt) ? { checkedAt: v.checkedAt } : {}),
     ...(events === undefined ? {} : { events }),
     ...(v.canOpenFixRoom === false ? { canOpenFixRoom: false as const } : {}),
+    ...(v.canReopen === true ? { canReopen: true as const } : {}),
     ...(parseFixRoom(v.fixRoom) === undefined
       ? {}
       : { fixRoom: parseFixRoom(v.fixRoom) as FixRoomInfo }),

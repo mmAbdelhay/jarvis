@@ -51,6 +51,8 @@ export type PrView = {
   fixRoom?: FixRoomView;
   /** False when this Jarvis may not open the PR's fix room (not its author nor first tracker). */
   canOpenFixRoom?: false;
+  /** Done only by a manual "merged" or "closed" mark, so "Reopen" can undo it. */
+  canReopen?: true;
 };
 
 export type PrListFilter = "all" | "me" | "them" | "done";
@@ -155,6 +157,12 @@ function eventsOf(json: string): PrEvent[] {
   }
 }
 
+/** Only GitHub's own word is final: it ends polling, and nothing here undoes it. */
+function doneOnGithub(row: PrThreadRow): boolean {
+  const state = parseSnapshot(row.gh)?.state;
+  return state === "MERGED" || state === "CLOSED";
+}
+
 function toView(row: PrThreadRow): PrView {
   return {
     repo: row.repo,
@@ -170,6 +178,7 @@ function toView(row: PrThreadRow): PrView {
     github: row.ghState as "ok" | "unavailable" | "unknown",
     ...(row.checkedAt === 0 ? {} : { checkedAt: row.checkedAt }),
     events: eventsOf(row.events),
+    ...(terminal(row.status) && !doneOnGithub(row) ? { canReopen: true as const } : {}),
   };
 }
 
@@ -303,7 +312,7 @@ export function createPrsService(deps: PrsDeps): PrsService {
       failures.delete(k);
       store.putPrThread({
         ...row,
-        gh: JSON.stringify({ ...result.snapshot, fetchedAt: deps.now() }),
+        gh: JSON.stringify(result.snapshot),
         ghState: "ok",
         checkedAt: deps.now(),
         title: result.snapshot.title || row.title,
@@ -509,9 +518,8 @@ export function createPrsService(deps: PrsDeps): PrsService {
             store.deletePrThread(row.conv, row.root);
             continue;
           }
-          // Only GitHub's own word ends polling; a manual "merged" marker is checked now and then.
-          const ghState = parseSnapshot(row.gh)?.state;
-          if (ghState === "MERGED" || ghState === "CLOSED") continue;
+          // A manual "merged" marker is still checked now and then.
+          if (doneOnGithub(row)) continue;
           const k = key(row.conv, row.root);
           const wait = prPollDelay({
             active: active && !terminal(row.status),

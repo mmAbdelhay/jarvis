@@ -6676,6 +6676,7 @@ export const MESSAGES = {
       prMore: ar ? "المزيد" : "More",
       prMarkMerged: ar ? "تعليم كمدموج" : "Mark merged",
       prMarkClosed: ar ? "تعليم كمغلق" : "Mark closed",
+      prReopen: ar ? "إعادة فتح" : "Reopen",
       prStop: ar ? "إيقاف التتبع" : "Stop tracking",
       prAlsoGh: ar ? "وعلى GitHub أيضًا" : "Also on GitHub",
       prGhUnavailable: ar
@@ -6695,6 +6696,7 @@ export const MESSAGES = {
             fixed: ar ? "تم التعديل · جاهز لإعادة المراجعة" : "Fixed · ready for re-review",
             merged: ar ? "تم الدمج" : "Merged",
             closed: ar ? "أُغلق" : "Closed",
+            reopened: ar ? "أُعيد فتحه" : "Reopened",
           }) as Record<string, string>
         )[kind] ?? kind,
       prEvent: (kind: string, by: string, comments?: number): string => {
@@ -6707,6 +6709,7 @@ export const MESSAGES = {
           pushed: ar ? `${by} دفع تعديلات · إعادة مراجعة` : `${by} pushed fixes · re-review`,
           merged: ar ? "تم الدمج" : "Merged",
           closed: ar ? "أُغلق" : "Closed",
+          reopened: ar ? `${by} أعاد فتحه` : `${by} reopened it`,
         };
         return text[kind] ?? kind;
       },

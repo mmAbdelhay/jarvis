@@ -88,6 +88,34 @@ describe("parsePr", () => {
     });
   });
 
+  it("knows a thread marked done by hand, and its reopened marker and event", () => {
+    const raw = { repo: "a/b", number: 1, mode: "tracking", status: "merged" };
+    expect(parsePr({ ...raw, canReopen: true })?.canReopen).toBe(true);
+    expect(parsePr({ ...raw, canReopen: "yes" })).not.toHaveProperty("canReopen");
+    const events = [{ at: 1, kind: "reopened", by: "bob" }];
+    expect(parsePr({ ...raw, events })?.events).toEqual(events);
+    const [m] =
+      parseMessages([
+        {
+          id: "m".padEnd(22, "x"),
+          from: "bob",
+          at: 1,
+          text: "x",
+          mine: false,
+          prMarker: { kind: "reopened" },
+        },
+      ]) ?? [];
+    expect(m?.prMarker).toBe("reopened");
+    expect(prMarkerLabel("reopened", "en")).toBe("Reopened");
+    expect(prEventLabel({ kind: "reopened", by: "bob" }, "en")).toBe("@bob reopened it");
+  });
+
+  it("offers Reopen only on a thread marked done by hand", () => {
+    expect(prHeaderActions(pr({ status: "merged", canReopen: true }), "me").reopen).toBe(true);
+    expect(prHeaderActions(pr({ status: "merged" }), "me").reopen).toBe(false);
+    expect(prHeaderActions(pr(), "me").reopen).toBe(false);
+  });
+
   it("refuses anything malformed", () => {
     for (const bad of [
       null,
@@ -205,6 +233,7 @@ describe("header actions", () => {
       changes: true,
       fixed: true,
       mark: true,
+      reopen: false,
       primary: "approve",
     });
     expect(prHeaderActions(pr({ author: "me" }), "Me")).toMatchObject({
