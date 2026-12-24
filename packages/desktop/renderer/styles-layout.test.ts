@@ -12,7 +12,7 @@ function rule(selector: string): string {
   const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const m = new RegExp(`(?:^|\\n)\\s*${esc}\\s*\\{([^}]*)\\}`).exec(css);
   if (!m) throw new Error(`rule not found: ${selector}`);
-  return m[1];
+  return m[1] ?? "";
 }
 
 describe("shell never scrolls", () => {
