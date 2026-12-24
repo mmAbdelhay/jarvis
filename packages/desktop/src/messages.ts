@@ -3713,6 +3713,58 @@ export const MESSAGES = {
           : `Remove its ${enCount(block.count, "repo", "repos")} first`;
       },
       globalSettings: ar ? "الإعدادات العامة" : "Global settings",
+      // The tabbed page (Task 10).
+      setUpByHand: ar ? "إعداد يدوي" : "Set up by hand",
+      fillWithAi: ar ? "✨ املأ بالذكاء الاصطناعي" : "✨ Fill with AI",
+      recheckWithAi: ar ? "✨ أعد الفحص بالذكاء الاصطناعي" : "✨ Re-check with AI",
+      trackerActions: ar ? "إجراءات المتتبّع" : "Tracker actions",
+      tabsLabel: ar ? "أقسام المتتبّع" : "Tracker sections",
+      tabOverview: ar ? "نظرة عامة" : "Overview",
+      tabEnvironments: ar ? "البيئات" : "Environments",
+      tabRepositories: ar ? "المستودعات" : "Repositories",
+      tabAccounts: ar ? "الحسابات" : "Accounts",
+      tabRules: ar ? "القواعد" : "Rules",
+      count: (n: number): string => (ar ? arabicDigits(n) : String(n)),
+      emptyTitle: ar ? "لا يوجد متتبّع بعد" : "No tracker yet",
+      emptyBody: ar
+        ? "المتتبّع يتابع كل فرع ميزة وكل طلب دمج عبر مستودعاتك وبيئاتك. دع الذكاء الاصطناعي يقرأ مشاريعك ويصيغ متتبّعًا، أو أعدّه بنفسك."
+        : "A tracker follows every feature branch and PR across your repos and environments. Let the AI read your projects and draft one, or set it up by hand.",
+      emptyNote: ar
+        ? "اختر مشروعًا أو عدة مشاريع. تراجع المسودة قبل حفظ أي شيء."
+        : "Pick one project or several. You review the draft before anything is saved.",
+      promotionNote: (repos: number): string =>
+        ar
+          ? `تنتقل الميزة من الأول إلى الأخير. عدد المستودعات التي تتبع هذا الترتيب: ${arabicDigits(repos)}.`
+          : `A feature moves from first to last. ${repos} ${repos === 1 ? "repo follows" : "repos follow"} this order.`,
+      noEnvironmentsYet: ar ? "لا بيئات بعد." : "No environments yet.",
+      syncCardTitle: ar ? "المزامنة" : "Sync",
+      syncStatusLabel: ar ? "الحالة" : "Status",
+      syncHealthy: ar ? "● سليمة" : "● Healthy",
+      syncProblems: (n: number): string =>
+        ar
+          ? `⚠ عدد المستودعات التي بها مشكلات: ${arabicDigits(n)}`
+          : `⚠ ${n} ${n === 1 ? "repo has a problem" : "repos have problems"}`,
+      syncNoRepos: ar ? "لا مستودعات" : "No repos",
+      accountCardTitle: ar ? "الحساب" : "Account",
+      accountProfile: ar ? "الملف الشخصي" : "Profile",
+      accountNone: ar ? "لا ملف شخصي بعد" : "No profile yet",
+      accountAccess: ar ? "المستودعات" : "Repos",
+      accountAccessOf: (withProfile: number, total: number): string =>
+        ar
+          ? `${arabicDigits(withProfile)} من ${arabicDigits(total)} لها ملف شخصي`
+          : `${withProfile} of ${total} have a profile`,
+      branchesByEnvironment: ar ? "الفرع لكل بيئة" : "Branch for each environment",
+      ghAt: (path: string): string => (ar ? `gh في ${path}` : `gh at ${path}`),
+      ghFound: ar ? "تم العثور على GitHub CLI" : "GitHub CLI found",
+      ghMissing: ar
+        ? "GitHub CLI (gh) غير مثبّت. ثبّته أو الصق رمز وصول في ملف شخصي."
+        : "GitHub CLI (gh) isn't installed. Install it, or paste a token into a profile.",
+      ghUnknown: ar ? "تعذّر التحقق من GitHub CLI." : "Couldn't check for the GitHub CLI.",
+      rulesIntro: ar ? "القواعد مشتركة بين كل المتتبّعات." : "Rules are shared by every tracker.",
+      ruleSync: ar ? "المزامنة" : "Sync",
+      ruleLifecycle: ar ? "دورة الحياة" : "Lifecycle",
+      ruleBranches: ar ? "الفروع" : "Branches",
+      ruleAgentWrites: ar ? "كتابات الوكلاء" : "Agent writes",
       branchTableTitle: ar ? "الفروع حسب البيئة" : "Branches by environment",
       linked: (name: string): string =>
         ar ? `رُبط المتتبّع بالمشروع ${isolateName(name)}.` : `Tracker linked to ${name}.`,

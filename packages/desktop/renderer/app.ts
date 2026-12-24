@@ -504,6 +504,10 @@ function openTrackerSettings(section?: "environments"): void {
       `#settings-tracker [data-tracker-part="${section}"]`,
     );
     if (part === null) return false;
+    // The part sits in a tab panel: open its tab first, or the heading can't take focus.
+    document
+      .querySelector<HTMLElement>(`#settings-tracker [role="tab"][data-tab-part="${section}"]`)
+      ?.click();
     part.scrollIntoView?.({ block: "start" });
     part.querySelector<HTMLElement>(".settings-tracker-h")?.focus({ preventScroll: true });
     return true;

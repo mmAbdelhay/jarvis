@@ -1223,6 +1223,11 @@ describe("trackerSettingsUi", () => {
     movedTo: ["dev", 2, 3],
     approvalOption: ["self"],
     approvalMode: ["user"],
+    count: [3],
+    promotionNote: [2],
+    syncProblems: [2],
+    accountAccessOf: [1, 2],
+    ghAt: ["/opt/gh"],
     overrideKindName: ["delete-branches"],
     overrideKindHint: ["rebase-stack-child"],
   };

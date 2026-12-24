@@ -10391,6 +10391,61 @@ button.todos-tw:hover { color: var(--text); }
 .settings-tracker-dialog-title { margin: 0; font-size: 15px; font-weight: 700; color: var(--text); }
 .settings-tracker-dialog-body p { margin: 0 0 var(--s2); font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
 
+/* The tabbed Tracker page (Task 10): header with picker and ⋯ menu, empty state, tab bar, one panel
+   per tab. Logical properties only, so Arabic mirrors without a second set of rules. */
+.settings-tracker-panel { position: relative; display: flex; flex-direction: column; gap: var(--s3); padding-block-start: var(--s4); }
+.settings-tracker-panel[hidden], .tkr-tabs[hidden], .tkr-empty[hidden], .tkr-create[hidden], .tkr-menu[hidden] { display: none; }
+.settings-tracker-panel .settings-tracker-part { padding-block-start: 0; border-block-start: 0; }
+.tkr-header { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s3); }
+.tkr-header > .settings-tracker-part { flex: 1 1 320px; padding-block-start: 0; border-block-start: 0; min-width: 0; }
+.tkr-header-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }
+.tkr-picker-row { display: flex; align-items: center; gap: var(--s2); }
+.tkr-picker-row select { min-width: 210px; }
+.tkr-menu-wrap { position: relative; }
+.tkr-menu-toggle { min-width: 32px; font-size: 16px; line-height: 1; }
+.tkr-menu { position: absolute; inset-block-start: calc(100% + 4px); inset-inline-start: 0; z-index: 30; display: flex; flex-direction: column; gap: var(--s1); min-width: 200px; max-width: 280px; padding: var(--s1); border: 1px solid var(--border); border-radius: var(--r-panel); background: var(--surface-raised); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35); }
+.tkr-menu > button { justify-content: flex-start; text-align: start; width: 100%; }
+.tkr-menu-note { margin: 0; padding: var(--s1) var(--s2); }
+.tkr-create { align-self: stretch; }
+.tkr-btn-ai { background: linear-gradient(135deg, var(--violet), var(--accent)); border-color: transparent; color: var(--ground); }
+.tkr-empty { display: flex; flex-direction: column; align-items: center; gap: var(--s3); padding: var(--s6, 40px) var(--s4); text-align: center; }
+.tkr-empty > p { max-width: 520px; margin: 0; }
+.tkr-empty-icon { font-size: 40px; }
+.tkr-empty-title { margin: 0; font-size: 20px; font-weight: 800; color: var(--text); }
+.tkr-tabs { display: flex; gap: var(--s1); margin-block-start: var(--s3); border-block-end: 1px solid var(--hairline); overflow-x: auto; }
+.tkr-tab { display: inline-flex; align-items: center; gap: var(--s1); padding: var(--s2) var(--s3); margin-block-end: -1px; border: 0; border-block-end: 2px solid transparent; background: none; color: var(--text-muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.tkr-tab:hover { color: var(--text); }
+.tkr-tab[aria-selected="true"] { color: var(--text); border-block-end-color: var(--accent); }
+.tkr-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tkr-tab-count { font-size: 11px; font-weight: 600; color: var(--text-dim); }
+.tkr-overview { display: flex; flex-direction: column; gap: var(--s3); }
+.tkr-overview-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--s3); }
+.tkr-card { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s3) var(--s4); border: 1px solid var(--hairline-soft); border-radius: var(--r-panel); background: var(--surface-raised); min-width: 0; }
+.tkr-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
+.tkr-card-title { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-muted); }
+.tkr-card-body { display: flex; flex-direction: column; gap: var(--s2); min-width: 0; }
+.tkr-pipe { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin: 0; padding: 0; list-style: none; }
+.tkr-pipe-item { display: inline-flex; align-items: center; gap: var(--s2); }
+.tkr-arrow { color: var(--text-dim); }
+[dir="rtl"] .tkr-arrow, :dir(rtl) > .tkr-arrow { display: inline-block; transform: scaleX(-1); }
+.tkr-env { padding: 4px var(--s3); border: 1px solid var(--border); border-radius: 999px; background: var(--surface-alt); font-size: 13px; font-weight: 700; color: var(--text); }
+.tkr-kv { display: grid; grid-template-columns: max-content 1fr; gap: var(--s1) var(--s3); margin: 0; font-size: 13px; }
+.tkr-kv dt { color: var(--text-dim); }
+.tkr-kv dd { margin: 0; overflow-wrap: anywhere; color: var(--text); }
+.tkr-tone-good { color: var(--good-text); }
+.tkr-tone-bad { color: var(--bad-text); }
+.tkr-btn { padding: 6px 12px; font: inherit; font-size: 12px; font-weight: 600; color: var(--text); border: 1px solid var(--border); border-radius: var(--r-control); background: var(--surface-alt); cursor: pointer; }
+.tkr-btn:hover { border-color: var(--accent); }
+.tkr-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tkr-callout { display: flex; align-items: center; gap: var(--s2); align-self: stretch; max-width: 680px; padding: var(--s2) var(--s3); border: 1px solid var(--hairline-soft); border-radius: var(--r-panel); background: var(--accent-quiet); font-size: 13px; color: var(--text); }
+.tkr-callout--warn { background: var(--warn-ground); border-color: var(--warn); }
+.tkr-mono { font-family: var(--font-mono); font-size: 12px; }
+.tkr-rules-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: var(--s3); align-items: start; }
+.tkr-rule-card { display: flex; flex-direction: column; gap: var(--s3); padding: var(--s3) var(--s4); border: 1px solid var(--hairline-soft); border-radius: var(--r-panel); background: var(--surface-raised); min-width: 0; }
+.tkr-rule-title { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-muted); }
+.tkr-rule-card > .settings-tracker-card { max-width: none; padding: 0; border: 0; background: none; }
+.tkr-rule-card > .settings-tracker-card:first-of-type > h4 { display: none; }
+
 /* The Tracker route (tracker-view.ts; PR Tracker port, design.md §5): PT's top bar over a left
    rail and the screen pane, or the first-run guide as the empty state. Tokens only. */
 .main--tracker { flex-direction: column; padding: 0; gap: 0; overflow: hidden; min-height: 0; }

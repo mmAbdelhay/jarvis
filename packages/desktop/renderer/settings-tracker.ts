@@ -32,7 +32,9 @@ import {
   type ProjectRef,
   trackerOptions,
 } from "./project-trackers.js";
+import { renderTrackerOverview } from "./settings-tracker-overview.js";
 import { renderBranchTable, renderTrackerPicker } from "./settings-tracker-picker.js";
+import { openTrackerAiFill, type TrackerAiFillApi } from "./tracker-ai-fill.js";
 import { onViewChange } from "./views.js";
 import {
   type ApprovalOverridesForm,
@@ -129,8 +131,11 @@ export type TrackerSettingsApi = Pick<
   | "trackerListEnvironments"
   | "trackerUpdateEnvironments"
   | "trackerRenameEnvironment"
+  | "trackerGhStatus"
   | "onTrackerChanged"
 > &
+  // "Fill with AI" and "Re-check with AI" open the dialog on this same object.
+  TrackerAiFillApi &
   // The add form's suggestions: Jarvis projects with their origin as `host/owner/name`. The
   // channel answers whether or not collaboration is on (compose.ts reads config.projects).
   Partial<Pick<RendererApi, "collabProjects">>;
@@ -471,6 +476,8 @@ export function renderTrackerSettings(
     checks: new Map<string, CheckState>(),
     /** undefined = never loaded (or no channel): a linked tracker then keeps its stored name. */
     projects: undefined as ProjectRef[] | undefined,
+    /** The GitHub CLI: found (with its path), missing, or the check itself failed. */
+    gh: undefined as { installed: boolean; path?: string } | { error: string } | undefined,
   };
   const openWorkspace = (): Tracker.Workspace | undefined =>
     resolveOpenWorkspace(data.settings.value?.openWorkspaceId, data.workspaces.value ?? []);
@@ -533,7 +540,22 @@ export function renderTrackerSettings(
     linking: false,
     error: "",
     pending: false,
+    /** The ⋯ menu is open. */
+    menuOpen: false,
+    /** "Set up by hand" opened the create form. */
+    creating: false,
+    /** "Set up by hand" was pressed on the empty page: show the tabs without any repository. */
+    handSetup: false,
   };
+  type Tab = "overview" | "environments" | "repositories" | "accounts" | "rules";
+  const TABS: ReadonlyArray<{ id: Tab; part: Part | undefined }> = [
+    { id: "overview", part: undefined },
+    { id: "environments", part: "environments" },
+    { id: "repositories", part: "repositories" },
+    { id: "accounts", part: "profiles" },
+    { id: "rules", part: "app" },
+  ];
+  let activeTab: Tab = "overview";
 
   /** Whether a part has a form open (or typing in a box) that a redraw could disturb. */
   function hasOpenForm(name: Part): boolean {
@@ -585,6 +607,8 @@ export function renderTrackerSettings(
     wsUi.create = "";
     wsUi.linking = false;
     wsUi.error = "";
+    wsUi.menuOpen = false;
+    wsUi.creating = false;
     for (const region of announcers.values()) region.textContent = "";
     focusRequest = undefined;
   }
@@ -649,19 +673,12 @@ export function renderTrackerSettings(
   const announcers = new Map<Part, HTMLElement>();
   /** Parts a pushed reload held back (focus in an open form); drawn once focus leaves. */
   const stale = new Set<Part>();
-  const intro = el("p", "settings-note", T.intro);
-  const dividers: HTMLElement[] = [];
-  const parts = PARTS.map((name) => {
+  PARTS.forEach((name) => {
     const wrap = el("div", "settings-tracker-part");
     wrap.dataset["trackerPart"] = name;
-    const heading = el("h3", "settings-tracker-h", T.partTitle(name));
+    // The tab (or the header) names each part, so its heading is for screen readers and focus.
+    const heading = el("h3", "settings-tracker-h sr-only", T.partTitle(name));
     heading.tabIndex = -1;
-    if (name === "profiles") {
-      // Everything above belongs to the open tracker; everything below is shared by all of them.
-      const divider = el("div", "settings-tracker-divider");
-      divider.append(el("h3", "settings-tracker-h", T.globalSettings));
-      dividers.push(divider);
-    }
     const region = el("p", "sr-only");
     region.setAttribute("role", "status");
     region.dataset["role"] = "announcement";
@@ -677,7 +694,6 @@ export function renderTrackerSettings(
         if (stale.has(name) && !holdsOpenForm(name)) render(name);
       });
     });
-    return wrap;
   });
   const announce = (name: Part, text: string): void => {
     const region = announcers.get(name);
@@ -718,7 +734,13 @@ export function renderTrackerSettings(
           ? null
           : (wraps.get(back.part)?.querySelector<HTMLElement>(`[data-k="${CSS.escape(key)}"]`) ??
             null);
-      return same ?? headings.get(back.part) ?? null;
+      if (same !== null && same.closest(".tkr-menu[hidden]") === null) return same;
+      // A ⋯ menu item closed with its menu: focus goes back to the menu's button.
+      const menuButton =
+        back.part === "workspaces"
+          ? (wraps.get("workspaces")?.querySelector<HTMLElement>('[data-k="ws:menu"]') ?? null)
+          : null;
+      return menuButton ?? headings.get(back.part) ?? null;
     },
   });
   // Leaving Settings with the dialog open closes it (an answer of no), which also releases its
@@ -756,15 +778,203 @@ export function renderTrackerSettings(
     });
   };
 
-  const [divider] = dividers;
-  const profilesAt = PARTS.indexOf("profiles");
-  host.replaceChildren(
-    intro,
-    ...parts.slice(0, profilesAt),
-    ...(divider === undefined ? [] : [divider]),
-    ...parts.slice(profilesAt),
-    scrim,
+  // --- page chrome: header, empty state, tabs ---------------------------------------------------
+  // Header: the tracker picker with its ⋯ menu (the "workspaces" part), then the two ways to make
+  // a tracker. Below: the empty state, or the tab bar over one panel per tab.
+  const partWrap = (name: Part): HTMLElement => {
+    const found = wraps.get(name);
+    if (found === undefined) throw new Error(`no part ${name}`);
+    return found;
+  };
+  const byHand = makeButton(T.setUpByHand, () => setUpByHand(), { k: "tkr:by-hand" });
+  const fillAi = makeButton(T.fillWithAi, () => openFill(), { kind: "primary", k: "tkr:fill-ai" });
+  fillAi.classList.add("tkr-btn-ai");
+  const headerActions = el("div", "tkr-header-actions");
+  headerActions.append(byHand, fillAi);
+  const header = el("div", "tkr-header");
+  header.append(partWrap("workspaces"), headerActions);
+
+  const emptyBox = el("div", "tkr-empty");
+  emptyBox.dataset["testid"] = "tracker-empty";
+  const emptyIcon = el("div", "tkr-empty-icon", "🗂️");
+  emptyIcon.setAttribute("aria-hidden", "true");
+  const emptyActions = el("div", "settings-tracker-actions");
+  emptyActions.append(
+    makeButton(T.fillWithAi, () => openFill(), { kind: "primary", k: "tkr:empty-fill-ai" }),
+    makeButton(T.setUpByHand, () => setUpByHand(), { k: "tkr:empty-by-hand" }),
   );
+  emptyBox.append(
+    emptyIcon,
+    el("h4", "tkr-empty-title", T.emptyTitle),
+    el("p", "settings-note", T.emptyBody),
+    emptyActions,
+    el("p", "settings-note", T.emptyNote),
+  );
+
+  const tabPrefix = uid("tkr");
+  const tabList = el("div", "tkr-tabs");
+  tabList.setAttribute("role", "tablist");
+  tabList.setAttribute("aria-label", T.tabsLabel);
+  const tabButtons = new Map<Tab, HTMLButtonElement>();
+  const tabCounts = new Map<Tab, HTMLElement>();
+  const panels = new Map<Tab, HTMLElement>();
+  const overviewHost = el("div", "tkr-overview");
+  const tabLabel = (id: Tab): string =>
+    id === "overview"
+      ? T.tabOverview
+      : id === "environments"
+        ? T.tabEnvironments
+        : id === "repositories"
+          ? T.tabRepositories
+          : id === "accounts"
+            ? T.tabAccounts
+            : T.tabRules;
+  for (const { id, part } of TABS) {
+    const tab = el("button", "tkr-tab");
+    tab.type = "button";
+    tab.id = `${tabPrefix}-tab-${id}`;
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-controls", `${tabPrefix}-panel-${id}`);
+    if (part !== undefined) tab.dataset["tabPart"] = part;
+    tab.dataset["k"] = `tkr:tab:${id}`;
+    const count = el("span", "tkr-tab-count");
+    tabCounts.set(id, count);
+    tab.append(el("span", undefined, tabLabel(id)), count);
+    tab.addEventListener("click", () => selectTab(id));
+    tab.addEventListener("keydown", (event) => {
+      const at = TABS.findIndex((t) => t.id === activeTab);
+      // The tab strip follows the reading direction: ArrowRight is "next" in English, and
+      // "previous" in Arabic, where the first tab sits at the right.
+      const rtl = language === "ar";
+      let to = -1;
+      if (event.key === "ArrowRight") to = at + (rtl ? -1 : 1);
+      else if (event.key === "ArrowLeft") to = at + (rtl ? 1 : -1);
+      else if (event.key === "Home") to = 0;
+      else if (event.key === "End") to = TABS.length - 1;
+      else return;
+      event.preventDefault();
+      const next = TABS[(to + TABS.length) % TABS.length];
+      if (next !== undefined) selectTab(next.id, true);
+    });
+    tabButtons.set(id, tab);
+    tabList.append(tab);
+    const panel = el("div", "settings-tracker-panel");
+    panel.id = `${tabPrefix}-panel-${id}`;
+    panel.setAttribute("role", "tabpanel");
+    panel.setAttribute("aria-labelledby", tab.id);
+    panel.dataset["panel"] = id;
+    panel.append(part === undefined ? overviewHost : partWrap(part));
+    if (id === "rules") panel.prepend(el("p", "settings-note", T.rulesIntro));
+    panels.set(id, panel);
+  }
+  const tabsAndPanels = el("div", "tkr-tabbed");
+  tabsAndPanels.append(tabList, ...panels.values());
+
+  host.replaceChildren(header, emptyBox, tabsAndPanels, scrim);
+
+  function selectTab(id: Tab, moveFocus = false): void {
+    activeTab = id;
+    refreshChrome();
+    if (moveFocus) tabButtons.get(id)?.focus();
+  }
+
+  const isEmptyPage = (): boolean =>
+    data.repositories.value !== undefined &&
+    data.repositories.value.length === 0 &&
+    !wsUi.handSetup;
+  let overviewDrawn = "";
+  /** Tab bar, counts, panel visibility, empty state and Overview: cheap, so redrawn after any load. */
+  function refreshChrome(): void {
+    const empty = isEmptyPage();
+    emptyBox.hidden = !empty;
+    tabList.hidden = empty;
+    for (const { id } of TABS) {
+      const selected = id === activeTab;
+      const tab = tabButtons.get(id);
+      tab?.setAttribute("aria-selected", String(selected));
+      if (tab !== undefined) tab.tabIndex = selected ? 0 : -1;
+      const panel = panels.get(id);
+      if (panel !== undefined) panel.hidden = empty || !selected;
+    }
+    const counts: Array<[Tab, number | undefined]> = [
+      ["environments", data.environments.value?.length],
+      [
+        "repositories",
+        data.repositories.value === undefined ? undefined : openRepositories().length,
+      ],
+      ["accounts", data.profiles.value?.length],
+    ];
+    for (const [id, n] of counts) {
+      const node = tabCounts.get(id);
+      if (node !== undefined) node.textContent = n === undefined ? "" : T.count(n);
+    }
+    const open = openWorkspace();
+    const sig = JSON.stringify([
+      open?.id,
+      data.environments.value,
+      openRepositories(),
+      data.sync,
+      data.profiles.value,
+    ]);
+    if (sig === overviewDrawn) return;
+    overviewDrawn = sig;
+    const focused = overviewHost.contains(document.activeElement);
+    renderTrackerOverview(
+      overviewHost,
+      {
+        workspaceId: open?.id,
+        environments: data.environments.value ?? [],
+        repositories: openRepositories(),
+        sync: data.sync,
+        profiles: data.profiles.value ?? [],
+        formatDateTime,
+      },
+      T,
+      { recheckWithAi },
+    );
+    if (focused) overviewHost.querySelector<HTMLElement>("[data-k]")?.focus();
+  }
+  refreshChrome();
+
+  function setUpByHand(): void {
+    wsUi.handSetup = true;
+    wsUi.creating = true;
+    if ((data.repositories.value ?? []).length === 0) activeTab = "repositories";
+    focus("ws:create");
+    render("workspaces");
+    refreshChrome();
+  }
+
+  /** The dialog saved trackers: read everything again and open the first one on Overview. */
+  async function applied(ids: string[]): Promise<void> {
+    activeTab = "overview";
+    const first = ids[0];
+    if (first === undefined) {
+      await load({ all: true });
+      return;
+    }
+    await openById(first);
+  }
+  function openFill(preselect?: string[]): void {
+    openTrackerAiFill(api, {
+      language,
+      ...(preselect === undefined ? {} : { preselect }),
+      onApplied: (ids) => void applied(ids),
+    });
+  }
+  /** Re-check: tick the project the open tracker is linked to, if it is linked. */
+  function recheckWithAi(): void {
+    const key = openWorkspace()?.projectKey;
+    if (key === undefined) {
+      openFill();
+      return;
+    }
+    void (async () => {
+      const listed = await call(() => api.trackerAiFillProjects());
+      const name = listed.ok ? listed.value.find((p) => p.key === key)?.name : undefined;
+      openFill(name === undefined ? undefined : [name]);
+    })();
+  }
 
   // --- rendering ------------------------------------------------------------------------------
   type FocusRequest = { part: Part; keys: string[]; scope?: () => Element | null };
@@ -805,7 +1015,7 @@ export function renderTrackerSettings(
       case "app":
         return JSON.stringify([data.settings, data.overrides, data.repositories]);
       case "profiles":
-        return JSON.stringify([data.profiles, [...data.tokens], data.repositories]);
+        return JSON.stringify([data.profiles, [...data.tokens], data.repositories, data.gh]);
       case "repositories":
         return JSON.stringify([
           data.repositories,
@@ -858,6 +1068,7 @@ export function renderTrackerSettings(
     body.replaceChildren(...children);
     drawn.set(name, signature(name));
     stale.delete(name);
+    refreshChrome();
     if (keepKey !== undefined) {
       const back = body.querySelector<HTMLElement>(`[data-k="${CSS.escape(keepKey)}"]`);
       back?.focus();
@@ -870,7 +1081,12 @@ export function renderTrackerSettings(
       if (focusRequest === request) focusRequest = undefined;
       for (const key of request.keys) {
         const target = body.querySelector<HTMLElement>(`[data-k="${CSS.escape(key)}"]`);
-        if (target !== null) {
+        // A control in the closed ⋯ menu, or a disabled one, can't take focus: try the next key.
+        if (
+          target !== null &&
+          target.closest(".tkr-menu[hidden]") === null &&
+          !(target instanceof HTMLButtonElement && target.disabled)
+        ) {
           target.focus();
           break;
         }
@@ -879,6 +1095,7 @@ export function renderTrackerSettings(
   };
   const renderAll = (): void => {
     for (const name of PARTS) render(name);
+    refreshChrome();
   };
   /**
    * After a reload: the parts whose data changed, the part an action asked for, and any part
@@ -895,6 +1112,7 @@ export function renderTrackerSettings(
       }
       render(name);
     }
+    refreshChrome();
   };
 
   /** Loading, load failed (Try again), or reload failed above what is still shown. */
@@ -1016,11 +1234,27 @@ export function renderTrackerSettings(
       el("p", "settings-note", T.appIntro),
       ...reloadError("app", data.settings.error),
     ];
-    for (const { id } of CARDS) {
+    // Four cards for the reader, each holding the forms that belong to it (each form still
+    // saves on its own): Sync · Lifecycle · Branches · Agent writes.
+    const form = (id: CardId): HTMLElement[] => {
       const card = cards.get(id);
-      if (card !== undefined) out.push(renderCard(id, card));
-    }
-    out.push(renderOverridesCard());
+      return card === undefined ? [] : [renderCard(id, card)];
+    };
+    const group = (id: string, title: string, forms: HTMLElement[]): HTMLElement => {
+      const box = el("section", "tkr-rule-card");
+      box.dataset["testid"] = "rules-card";
+      box.dataset["group"] = id;
+      box.append(el("h4", "tkr-rule-title", title), ...forms);
+      return box;
+    };
+    const grid = el("div", "tkr-rules-grid");
+    grid.append(
+      group("sync", T.ruleSync, form("sync")),
+      group("lifecycle", T.ruleLifecycle, form("thresholds")),
+      group("branches", T.ruleBranches, [...form("branches"), ...form("kinds")]),
+      group("agents", T.ruleAgentWrites, [...form("agents"), renderOverridesCard()]),
+    );
+    out.push(grid);
     return out;
   }
 
@@ -1674,8 +1908,37 @@ export function renderTrackerSettings(
     render("profiles");
   }
 
+  /** The GitHub CLI line over the profiles: where gh was found, or that it is missing. */
+  function renderGhStatus(): HTMLElement | undefined {
+    const gh = data.gh;
+    if (gh === undefined) return undefined;
+    const box = el("div", "tkr-callout");
+    box.dataset["testid"] = "gh-status";
+    if ("error" in gh) {
+      box.classList.add("tkr-callout--warn");
+      box.append(el("span", undefined, T.ghUnknown));
+      return box;
+    }
+    if (gh.installed && gh.path !== undefined) {
+      const line = el("div", undefined);
+      line.append(el("strong", undefined, T.ghFound), " ");
+      const where = el("span", "tkr-mono", T.ghAt(gh.path));
+      where.dir = "ltr";
+      line.append(where);
+      box.append(line);
+    } else {
+      box.classList.add("tkr-callout--warn");
+      box.append(el("span", undefined, T.ghMissing));
+    }
+    return box;
+  }
+
   function renderProfiles(): Node[] {
-    const out: Node[] = [el("p", "settings-note", T.profilesIntro)];
+    const gh = renderGhStatus();
+    const out: Node[] = [
+      ...(gh === undefined ? [] : [gh]),
+      el("p", "settings-note", T.profilesIntro),
+    ];
     const state = loadState(data.profiles, "profiles");
     if (state !== "ready") return [...out, ...state];
     out.push(...reloadError("profiles", data.profiles.error));
@@ -3167,6 +3430,7 @@ export function renderTrackerSettings(
       const result = await call(() => api.trackerCreateWorkspace(name));
       if (result.ok) {
         wsUi.create = "";
+        wsUi.creating = false;
         announce("workspaces", T.workspaceCreated(result.value.name));
       } else wsUi.error = result.error.message;
     });
@@ -3176,7 +3440,7 @@ export function renderTrackerSettings(
       const result = await call(() => api.trackerRenameWorkspace(id, name));
       if (result.ok) announce("workspaces", T.workspaceRenamed(result.value.name));
       else wsUi.error = result.error.message;
-      focus(`ws:rename:${id}`);
+      focus([`ws:rename:${id}`, "ws:menu"]);
     });
 
   async function deleteWorkspace(workspace: Tracker.Workspace): Promise<void> {
@@ -3253,7 +3517,7 @@ export function renderTrackerSettings(
         const name = data.projects?.find((p) => p.key === projectKey)?.name ?? projectKey;
         announce("workspaces", T.linked(name));
       }
-      focus(projectKey === null ? "ws:link" : "ws:unlink");
+      focus([projectKey === null ? "ws:link" : "ws:unlink", "ws:menu"]);
     });
 
   function renderWorkspaces(): Node[] {
@@ -3264,6 +3528,21 @@ export function renderTrackerSettings(
     const workspaces = data.workspaces.value ?? [];
     const open = openWorkspace();
     const linking = wsUi.linking && open !== undefined && open.projectKey === undefined;
+    // A linked tracker is named by its project, so only an unlinked one is renamed (from the menu).
+    let renameItem: HTMLButtonElement | undefined;
+    if (open !== undefined && open.projectKey === undefined && wsUi.renaming?.id !== open.id) {
+      renameItem = makeButton(
+        `✎ ${T.rename}`,
+        () => {
+          if (wsUi.pending) return;
+          wsUi.renaming = { id: open.id, name: open.name, value: open.name };
+          focus("ws:rename-box");
+          render("workspaces");
+        },
+        { aria: T.renameNamed(open.name), k: `ws:rename:${open.id}` },
+      );
+      renameItem.disabled = wsUi.pending;
+    }
     out.push(
       ...renderTrackerPicker({
         el,
@@ -3275,6 +3554,16 @@ export function renderTrackerSettings(
         linkable: linkableProjects(data.projects ?? [], workspaces),
         linking,
         pending: wsUi.pending,
+        menuOpen: wsUi.menuOpen,
+        extraItems: renameItem === undefined ? [] : [renameItem],
+        onToggleMenu: (menuOpen, how) => {
+          wsUi.menuOpen = menuOpen;
+          if (how === "escape") focus("ws:menu");
+          else if (how === "key" && menuOpen) {
+            focus([`ws:rename:${open?.id ?? ""}`, "ws:link", "ws:unlink", "ws:delete"]);
+          }
+          render("workspaces");
+        },
         deleteUnknown: data.repositories.value === undefined,
         deleteBlock:
           open === undefined || data.repositories.value === undefined
@@ -3294,7 +3583,7 @@ export function renderTrackerSettings(
         },
         onCancelLink: () => {
           wsUi.linking = false;
-          focus("ws:link");
+          focus(["ws:link", "ws:menu"]);
           render("workspaces");
         },
         onLink: (key) => {
@@ -3308,25 +3597,9 @@ export function renderTrackerSettings(
         },
       }),
     );
-    // A linked tracker is named by its project, so only an unlinked one is renamed here.
-    if (open !== undefined && open.projectKey === undefined) {
-      const renaming = wsUi.renaming;
-      if (renaming !== undefined && renaming.id === open.id)
-        out.push(renderRenameWorkspace(renaming));
-      else {
-        const rename = makeButton(
-          `✎ ${T.rename}`,
-          () => {
-            if (wsUi.pending) return;
-            wsUi.renaming = { id: open.id, name: open.name, value: open.name };
-            focus("ws:rename-box");
-            render("workspaces");
-          },
-          { aria: T.renameNamed(open.name), k: `ws:rename:${open.id}` },
-        );
-        rename.disabled = wsUi.pending;
-        out.push(rename);
-      }
+    const renaming = wsUi.renaming;
+    if (open !== undefined && open.projectKey === undefined && renaming?.id === open.id) {
+      out.push(renderRenameWorkspace(renaming));
     }
     const create = el("form", "settings-tracker-inline-form");
     create.noValidate = true;
@@ -3352,7 +3625,11 @@ export function renderTrackerSettings(
       event.preventDefault();
       void createWorkspace();
     });
-    out.push(create);
+    // "Set up by hand" shows it; kept in the page while hidden so what was typed survives.
+    const createBox = el("div", "tkr-create");
+    createBox.hidden = !wsUi.creating;
+    createBox.append(create);
+    out.push(createBox);
     const error = statusLine(wsUi.error === "" ? undefined : { text: wsUi.error, error: true });
     error.dataset["testid"] = "workspaces-error";
     out.push(error);
@@ -3377,7 +3654,7 @@ export function renderTrackerSettings(
     save.disabled = wsUi.pending;
     const cancel = makeButton(T.cancel, () => {
       wsUi.renaming = undefined;
-      focus(`ws:rename:${state.id}`);
+      focus([`ws:rename:${state.id}`, "ws:menu"]);
       render("workspaces");
     });
     form.append(label, input, save, cancel);
@@ -3397,13 +3674,14 @@ export function renderTrackerSettings(
       : { ...(slot.value === undefined ? {} : { value: slot.value }), error: result.error.message };
 
   async function loadOnce(): Promise<void> {
-    const [settings, overrides, workspaces, profiles, repositories, sync] = await Promise.all([
+    const [settings, overrides, workspaces, profiles, repositories, sync, gh] = await Promise.all([
       call(() => api.trackerGetSettings()),
       call(() => api.trackerGetApprovalOverrides()),
       call(() => api.trackerListWorkspaces()),
       call(() => api.trackerListAccountProfiles()),
       call(() => api.trackerListRepositories()),
       call(() => api.trackerGetAllSyncStatus()),
+      call(() => api.trackerGhStatus()),
     ]);
     data.settings = settle(data.settings, settings);
     data.overrides = settle(data.overrides, overrides);
@@ -3411,6 +3689,8 @@ export function renderTrackerSettings(
     data.profiles = settle(data.profiles, profiles);
     data.repositories = settle(data.repositories, repositories);
     if (sync.ok) data.sync = sync.value;
+    if (gh.ok) data.gh = gh.value;
+    else if (data.gh === undefined) data.gh = { error: gh.error.message };
     const environments = await freshEnvironments();
     data.environments = settle(data.environments, environments);
     // Opening the screen reads the stored checks and token states; it never runs a check.
@@ -3477,6 +3757,29 @@ export function renderTrackerSettings(
   /** After an action in `part` (always redrawn), or a push from the tracker (no part). */
   const reload = (part?: Part): Promise<void> => load(part === undefined ? {} : { part });
 
+  /** Opens a tracker (stored as null for the first one) and redraws everything. */
+  async function openById(id: string): Promise<void> {
+    const first = data.workspaces.value?.[0]?.id;
+    const opened = await call(() =>
+      api.trackerUpdateSettings({ openWorkspaceId: id === first ? null : id }),
+    );
+    wsUi.error = opened.ok ? "" : opened.error.message;
+    await load({ all: true });
+    if (opened.ok) headings.get("workspaces")?.focus();
+  }
+
+  // A click anywhere else closes the ⋯ menu. The path is read at dispatch, so a click on the
+  // button itself (which redraws it away) still counts as inside.
+  document.addEventListener("click", (event) => {
+    if (!host.isConnected || !wsUi.menuOpen) return;
+    const inside = event
+      .composedPath()
+      .some((n) => n instanceof Element && n.classList.contains("tkr-menu-wrap"));
+    if (inside) return;
+    wsUi.menuOpen = false;
+    render("workspaces");
+  });
+
   renderAll();
   api.onTrackerChanged(() => void reload());
   void reload();
@@ -3487,15 +3790,8 @@ export function renderTrackerSettings(
     },
     open: async (request) => {
       if ("workspaceId" in request) {
-        const first = data.workspaces.value?.[0]?.id;
-        const opened = await call(() =>
-          api.trackerUpdateSettings({
-            openWorkspaceId: request.workspaceId === first ? null : request.workspaceId,
-          }),
-        );
-        wsUi.error = opened.ok ? "" : opened.error.message;
-        await load({ all: true });
-        if (opened.ok) headings.get("workspaces")?.focus();
+        activeTab = "overview";
+        await openById(request.workspaceId);
         return;
       }
       profilesUi.note = MESSAGES.projectTrackerUi(language).addProfileFirst(request.addProfileFor);
