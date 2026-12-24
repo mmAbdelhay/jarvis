@@ -224,6 +224,7 @@
   html, body {
     margin: 0;
     height: 100%;
+    overflow: hidden;
     background: var(--ground);
     color: var(--text);
     font-family: var(--font-ui);
@@ -3380,6 +3381,7 @@
     flex-grow: 1;
     min-height: 0;
     overflow-y: auto;
+    position: relative;
     padding: var(--s5) var(--s5) var(--s6);
   }
 
