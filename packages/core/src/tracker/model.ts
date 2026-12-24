@@ -230,8 +230,12 @@ export interface ApplyDraftInput {
     profileId: string;
     /** Already tracked in `workspaceId`: only its empty environment cells are filled. */
     existing: boolean;
-    /** Only filled cells and accepted suggestions. */
+    /** Only filled cells; for an existing repo, gaps only (a cell already set is left alone). */
     mapping: { environment: string; branch: string }[];
+    /** Accepted branch suggestions on an existing repo: each overwrites that cell, set or not. */
+    overrides: { environment: string; branch: string }[];
+    /** An accepted account suggestion: set `profileId` on an existing repo (it is checked again). */
+    profileOverride: boolean;
   }[];
   /** Accepted environment-name suggestions. */
   renames: { from: string; to: string }[];

@@ -697,6 +697,15 @@ export const applyDraftsSchema = z
                 }),
               )
               .max(500),
+            overrides: z
+              .array(
+                z.strictObject({
+                  environment: draftEnvironmentNameSchema,
+                  branch: z.string().trim().min(1).max(255),
+                }),
+              )
+              .max(500),
+            profileOverride: z.boolean(),
           }),
         )
         .max(500),

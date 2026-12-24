@@ -53,6 +53,8 @@ describe("TrackerService.applyTrackerDrafts", { timeout: 30_000 }, () => {
     profileId,
     existing,
     mapping,
+    overrides: [],
+    profileOverride: false,
   });
 
   const newDraft = (overrides: Partial<ApplyDraftInput> = {}): ApplyDraftInput => ({
@@ -86,7 +88,7 @@ describe("TrackerService.applyTrackerDrafts", { timeout: 30_000 }, () => {
         ],
       }),
     ]);
-    expect(result?.ok).toBe(true);
+    expect(result).toMatchObject({ ok: true });
     if (result?.ok !== true) return;
     expect(await envNames(result.workspaceId)).toEqual(["dev", "uat", "prod"]);
     const workspace = (await service.listWorkspaces()).find(({ id }) => id === result.workspaceId);
@@ -208,7 +210,7 @@ describe("TrackerService.applyTrackerDrafts", { timeout: 30_000 }, () => {
         renames: [{ from: "master", to: "prod" }],
       },
     ]);
-    expect(result?.ok).toBe(true);
+    expect(result).toMatchObject({ ok: true });
     expect(await envNames(workspace.id)).toEqual(["dev", "uat", "prod"]);
     expect((await repoById(added.id)).environments).toEqual([
       { environment: "prod", branch: "main" },
@@ -314,6 +316,72 @@ describe("TrackerService.applyTrackerDrafts", { timeout: 30_000 }, () => {
       ]);
       const stored = (await service.listWorkspaces()).find(({ id }) => id === workspace.id);
       expect(stored?.projectKey).toBe("github.com/acme/y");
+    });
+  });
+
+  describe("accepted suggestions (overrides)", () => {
+    const seed = async () => {
+      const workspace = await service.createWorkspace("Existing");
+      const added = await service.addRepository({
+        owner: "acme",
+        name: "api",
+        label: "api",
+        accountProfileId: profileId,
+        workspaceId: workspace.id,
+        environments: [{ environment: "dev", branch: "dev-original" }],
+      });
+      return { workspace, added };
+    };
+    const draftFor = (
+      workspaceId: string,
+      entry: Partial<ApplyDraftInput["repos"][number]>,
+    ): ApplyDraftInput => ({
+      workspaceId,
+      name: "Existing",
+      linkProjectKey: null,
+      environments: ["dev", "uat", "master", "prod"],
+      repos: [{ ...repo("api", [], true), ...entry }],
+      renames: [],
+    });
+
+    it("an accepted override changes a filled cell", async () => {
+      const { workspace, added } = await seed();
+      const [result] = await service.applyTrackerDrafts([
+        draftFor(workspace.id, { overrides: [{ environment: "dev", branch: "develop" }] }),
+      ]);
+      expect(result).toMatchObject({ ok: true });
+      expect((await repoById(added.id)).environments).toEqual([
+        { environment: "dev", branch: "develop" },
+      ]);
+    });
+
+    it("without an override the filled cell is untouched", async () => {
+      const { workspace, added } = await seed();
+      await service.applyTrackerDrafts([
+        draftFor(workspace.id, { mapping: [{ environment: "dev", branch: "develop" }] }),
+      ]);
+      expect((await repoById(added.id)).environments).toEqual([
+        { environment: "dev", branch: "dev-original" },
+      ]);
+    });
+
+    it("profileOverride sets the profile; without it the profile stays", async () => {
+      const { workspace, added } = await seed();
+      const other = (
+        await service.addAccountProfile({
+          ...workProfile,
+          label: "other",
+          githubLogin: "jane-other",
+          sshHost: "github-other",
+        })
+      ).id;
+      await service.applyTrackerDrafts([draftFor(workspace.id, { profileId: other })]);
+      expect((await repoById(added.id)).accountProfileId).toBe(profileId);
+      const [result] = await service.applyTrackerDrafts([
+        draftFor(workspace.id, { profileId: other, profileOverride: true }),
+      ]);
+      expect(result).toMatchObject({ ok: true });
+      expect((await repoById(added.id)).accountProfileId).toBe(other);
     });
   });
 });

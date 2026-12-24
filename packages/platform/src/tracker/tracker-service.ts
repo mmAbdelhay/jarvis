@@ -2227,21 +2227,36 @@ export class TrackerService {
         if (current === undefined || current.workspaceId !== workspaceId) {
           throw new ConflictError(`Repository ${entry.owner}/${entry.name} isn't in this tracker.`);
         }
-        // Add and fill gaps only: a cell that already names a branch is never overwritten.
+        // Gaps are filled; a cell that already names a branch changes only through an accepted
+        // suggestion (`overrides`), never through `mapping`.
+        const overrides = parseInput(repositoryEnvironmentListSchema, entry.overrides, "overrides");
+        this.#assertEnvironmentsExist(overrides, workspaceId);
         const filled = new Set(
           current.environments
             .filter(({ branch }) => branch !== "")
             .map(({ environment }) => environment),
         );
-        const gaps = mapping.filter(({ environment }) => !filled.has(environment));
-        if (gaps.length > 0) {
+        const overridden = new Set(overrides.map(({ environment }) => environment));
+        const gaps = mapping.filter(
+          ({ environment }) => !filled.has(environment) && !overridden.has(environment),
+        );
+        const changes = [...gaps, ...overrides];
+        if (changes.length > 0) {
           const kept = current.environments.filter(
-            ({ environment }) => !gaps.some((gap) => gap.environment === environment),
+            ({ environment }) => !changes.some((change) => change.environment === environment),
           );
           repositories.replaceRepositoryEnvironments(this.#database, current.id, [
             ...kept,
-            ...gaps,
+            ...changes,
           ]);
+        }
+        if (entry.profileOverride && entry.profileId !== current.accountProfileId) {
+          this.#requireProfile(entry.profileId);
+          repositories.updateRepository(this.#database, current.id, {
+            accountProfileId: entry.profileId,
+          });
+          // A new account must pass its check again, which also enables the repo.
+          repositoryIds.push(current.id);
         }
         continue;
       }
