@@ -15,18 +15,24 @@ const DEV = ["develop", "development", "dev"];
 const UAT = ["uat", "staging", "stage", "qa", "test"];
 const PROD = ["main", "master", "production", "prod"];
 
+/** Workspace names and repository labels are at most this long (LABEL_MAX_LENGTH). */
+const NAME_MAX = 50;
+
 export function draftName(projects: string[]): string {
-  if (projects.length <= 1) return projects[0] ?? "";
-  const parts = projects.map((p) => p.split(/[-_]/));
-  const first = parts[0] ?? [];
-  const common: string[] = [];
-  for (let i = 0; i < first.length; i++) {
-    const original = first[i] ?? "";
-    const token = original.toLowerCase();
-    if (token && parts.every((p) => (p[i] ?? "").toLowerCase() === token)) common.push(original);
-    else break;
-  }
-  return common.length > 0 ? common.join("-") : (projects[0] ?? "");
+  const raw = (() => {
+    if (projects.length <= 1) return projects[0] ?? "";
+    const parts = projects.map((p) => p.split(/[-_]/));
+    const first = parts[0] ?? [];
+    const common: string[] = [];
+    for (let i = 0; i < first.length; i++) {
+      const original = first[i] ?? "";
+      const token = original.toLowerCase();
+      if (token && parts.every((p) => (p[i] ?? "").toLowerCase() === token)) common.push(original);
+      else break;
+    }
+    return common.length > 0 ? common.join("-") : (projects[0] ?? "");
+  })();
+  return raw.slice(0, NAME_MAX).trim();
 }
 
 function pickFrom(list: string[], branches: string[]): string | null {
@@ -37,6 +43,9 @@ function pickFrom(list: string[], branches: string[]): string | null {
   return null;
 }
 
+/** Environment names that mean "production": a tracker made by hand starts with `master`. */
+const PROD_NAMES = ["prod", "production", "master", "main"];
+
 export function heuristicCell(env: string, facts: RepoFacts): DraftCell {
   const envLower = env.toLowerCase();
   const label = env.toUpperCase();
@@ -44,28 +53,53 @@ export function heuristicCell(env: string, facts: RepoFacts): DraftCell {
     branch: null,
     confidence: "none",
     reason: `No ${label}-like branch found`,
+    reasonCode: { code: "no-like-branch", params: { env: label } },
   };
   const branches = realBranches(facts);
+  const named = branches.find((b) => b.toLowerCase() === envLower) ?? null;
+  const defaultLower = facts.defaultBranch?.toLowerCase() ?? null;
+  // Gitflow: the default branch is the dev or the uat line, so it is not production.
+  const defaultIsPreProd =
+    defaultLower !== null && (DEV.includes(defaultLower) || UAT.includes(defaultLower));
   let branch: string | null = null;
   let isDefault = false;
   if (envLower === "dev") branch = pickFrom(DEV, branches);
   else if (envLower === "uat") branch = pickFrom(UAT, branches);
-  else if (envLower === "prod") {
-    if (facts.defaultBranch !== null) {
+  else if (PROD_NAMES.includes(envLower)) {
+    if (envLower !== "prod" && named !== null) branch = named;
+    else if (facts.defaultBranch !== null && !defaultIsPreProd) {
       branch = facts.defaultBranch;
       isDefault = true;
     } else branch = pickFrom(PROD, branches);
   } else {
-    branch = branches.find((b) => b.toLowerCase() === envLower) ?? null;
+    branch = named;
   }
   if (branch === null) return none;
   const lower = branch.toLowerCase();
-  if (lower === envLower) return { branch, confidence: "sure", reason: `Branch named ${branch}` };
-  if (isDefault) return { branch, confidence: "sure", reason: "Default branch on GitHub" };
-  if (envLower === "dev" && lower === "develop") {
-    return { branch, confidence: "sure", reason: `${branch} is a usual ${label} branch` };
+  if (lower === envLower) {
+    return {
+      branch,
+      confidence: "sure",
+      reason: `Branch named ${branch}`,
+      reasonCode: { code: "branch-named", params: { branch } },
+    };
   }
-  return { branch, confidence: "guess", reason: `${branch} is a usual ${label} branch` };
+  if (isDefault) {
+    return {
+      branch,
+      confidence: "sure",
+      reason: "Default branch on GitHub",
+      reasonCode: { code: "default-branch" },
+    };
+  }
+  return {
+    branch,
+    // `develop` is only a usual name for dev; `dev` and `development` are what the team called it.
+    confidence:
+      envLower === "dev" && (lower === "dev" || lower === "development") ? "sure" : "guess",
+    reason: `${branch} is a usual ${label} branch`,
+    reasonCode: { code: "usual-branch", params: { branch, env: label } },
+  };
 }
 
 export function draftHeuristic(
@@ -75,9 +109,8 @@ export function draftHeuristic(
 ): TrackerDraft {
   const existingEnvironments = existing ? [...existing.environments] : [];
   const environments = [...existingEnvironments];
-  for (const env of STANDARD_ENVS) {
-    if (!environments.some((e) => e.toLowerCase() === env)) environments.push(env);
-  }
+  // A tracker that exists keeps its own environments; the user can add any other.
+  if (!existing) environments.push(...STANDARD_ENVS);
 
   const repos: DraftRepo[] = [];
   const suggestions: DraftSuggestion[] = [];
@@ -100,11 +133,17 @@ export function draftHeuristic(
             from: mapped,
             to: guessed.branch,
             reason: guessed.reason,
+            ...(guessed.reasonCode === undefined ? {} : { reasonCode: guessed.reasonCode }),
             accepted: false,
           });
         }
       } else if (f.profileId === null) {
-        cells[env] = { branch: null, confidence: "none", reason: "No access to this repo" };
+        cells[env] = {
+          branch: null,
+          confidence: "none",
+          reason: "No access to this repo",
+          reasonCode: { code: "no-access" },
+        };
       } else {
         cells[env] = heuristicCell(env, f);
       }

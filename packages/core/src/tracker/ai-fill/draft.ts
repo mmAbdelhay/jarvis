@@ -11,10 +11,20 @@ export interface RepoFacts {
   profileId: string | null;
 }
 
+/**
+ * A reason the code wrote (not the model): the window shows it from its own strings, in the
+ * user's language. `reason` stays the English text for anything that doesn't know the code.
+ */
+export interface ReasonCode {
+  code: string;
+  params?: Record<string, string>;
+}
+
 export interface DraftCell {
   branch: string | null;
   confidence: Confidence;
   reason: string;
+  reasonCode?: ReasonCode;
   /** Set by checkDraft only: the tracker already maps this cell, so only a suggestion changes it. */
   locked?: boolean;
 }
@@ -29,6 +39,7 @@ export interface DraftSuggestion {
   from: string;
   to: string;
   reason: string;
+  reasonCode?: ReasonCode;
   accepted: boolean;
 }
 

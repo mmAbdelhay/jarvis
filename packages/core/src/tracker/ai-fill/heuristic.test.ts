@@ -21,7 +21,8 @@ describe("draftHeuristic", () => {
     const d = draftHeuristic(group, [facts(["develop", "staging", "main"])], undefined);
     expect(d.environments).toEqual(["dev", "uat", "prod"]);
     const cells = d.repos[0]!.cells;
-    expect(cells.dev).toMatchObject({ branch: "develop", confidence: "sure" });
+    // develop is only a usual name for dev (I5): a guess, not a sure.
+    expect(cells.dev).toMatchObject({ branch: "develop", confidence: "guess" });
     expect(cells.uat).toMatchObject({
       branch: "staging",
       confidence: "guess",
@@ -58,6 +59,7 @@ describe("draftHeuristic", () => {
         branch: null,
         confidence: "none",
         reason: `No ${env.toUpperCase()}-like branch found`,
+        reasonCode: { code: "no-like-branch", params: { env: env.toUpperCase() } },
       });
     }
   });
@@ -72,6 +74,7 @@ describe("draftHeuristic", () => {
       branch: null,
       confidence: "none",
       reason: "No access to this repo",
+      reasonCode: { code: "no-access" },
     });
   });
   it("existing tracker: mapped cells kept, differing guess becomes an unaccepted suggestion, no environment removed", () => {
@@ -95,8 +98,8 @@ describe("draftHeuristic", () => {
       [facts(["develop", "uat", "main", "release"])],
       existing,
     );
-    expect(d.environments.slice(0, 2)).toEqual(["prod", "demo"]);
-    expect(d.environments).toEqual(expect.arrayContaining(["dev", "uat"]));
+    // R20: an existing tracker keeps exactly its own environments; none are appended.
+    expect(d.environments).toEqual(["prod", "demo"]);
     expect(d.existingEnvironments).toEqual(["prod", "demo"]);
     expect(d.workspaceId).toBe("w1");
     const repo = d.repos[0]!;
@@ -106,8 +109,6 @@ describe("draftHeuristic", () => {
       confidence: "sure",
       reason: "Already set",
     });
-    expect(repo.cells.dev?.reason).toBe("Already set");
-    expect(repo.cells.uat?.branch).toBe("uat");
     expect(d.suggestions).toEqual([
       {
         kind: "branch",
@@ -115,6 +116,7 @@ describe("draftHeuristic", () => {
         from: "release",
         to: "main",
         reason: "Default branch on GitHub",
+        reasonCode: { code: "default-branch" },
         accepted: false,
       },
     ]);
@@ -166,7 +168,7 @@ describe("draftHeuristic", () => {
       confidence: "sure",
       reason: "Already set",
     });
-    expect(d.repos[0]?.cells.prod?.reason).toBe("No access to this repo");
+    expect(Object.keys(d.repos[0]?.cells ?? {})).toEqual(["dev"]);
     expect(d.suggestions).toEqual([]);
   });
 });

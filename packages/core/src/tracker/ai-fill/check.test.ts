@@ -50,6 +50,7 @@ describe("checkDraft", () => {
       branch: null,
       confidence: "none",
       reason: "Not found in the repo",
+      reasonCode: { code: "not-found" },
     });
     expect(out.repos[0]!.cells.dev?.branch).toBe("develop");
   });

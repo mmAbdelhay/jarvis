@@ -2,14 +2,21 @@
 // Strict: an unknown key is refused. Bounds keep a hostile or buggy renderer from handing the
 // model an unbounded prompt.
 import { z } from "zod";
-import { ENV_NAME_PATTERN, type TrackerDraft } from "./draft.js";
-import type { Grouping } from "./draft.js";
+import { environmentNameSchema } from "../schemas.js";
+import type { Grouping, TrackerDraft } from "./draft.js";
 
 const MAX_PROJECTS = 50;
 const MAX_TEXT = 2000;
 
 const text = (max: number) => z.string().max(max);
-const environmentName = z.string().regex(ENV_NAME_PATTERN);
+// An existing tracker's environment names come from the store, which allows more than a new
+// name may use (a leading "_", for one), so the window can always send them back.
+const environmentName = environmentNameSchema;
+
+const reasonCodeSchema = z.strictObject({
+  code: z.string().min(1).max(40),
+  params: z.record(z.string().max(30), z.string().max(255)).exactOptional(),
+});
 
 export const groupingSchema = z.union([
   z.strictObject({ mode: z.enum(["together", "each"]) }),
@@ -30,6 +37,7 @@ const draftCellSchema = z.strictObject({
   branch: text(255).nullable(),
   confidence: z.enum(["sure", "guess", "none"]),
   reason: text(500),
+  reasonCode: reasonCodeSchema.exactOptional(),
   locked: z.boolean().exactOptional(),
 });
 
@@ -49,6 +57,7 @@ const draftSuggestionSchema = z.strictObject({
   from: text(500),
   to: text(500),
   reason: text(500),
+  reasonCode: reasonCodeSchema.exactOptional(),
   accepted: z.boolean(),
 });
 
