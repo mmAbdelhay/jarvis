@@ -244,7 +244,7 @@ export type OpenTrackerDeps = {
   /**
    * The environment the tracker runs `gh` and `git` with: compose.ts passes the login-shell
    * `agentEnv`, as a Dock-launched app's own PATH lacks Homebrew. Defaults (in the platform
-   * service) to process.env.
+   * service) to process.env; ghStatus then sees no PATH and reports not installed.
    */
   baseEnvironment?: NodeJS.ProcessEnv;
   /** Defaults to `TrackerService.open`. */
@@ -288,7 +288,7 @@ const unrefTimer: SyncSchedulerTimer = {
 /** Finds `gh` on the PATH of `environment` (`Path` on Windows); executable files only. */
 const findGh = async (
   environment: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
+  platform: NodeJS.Platform | undefined,
 ): Promise<GhStatus> => {
   const windows = platform === "win32";
   const pathValue = environment.PATH ?? (windows ? environment.Path : undefined) ?? "";
@@ -312,8 +312,8 @@ const findGh = async (
 export const createUnavailableTracker = (
   reason: string,
   language: "ar" | "en" = PRIMARY_LANGUAGE,
-  baseEnvironment: NodeJS.ProcessEnv = process.env,
-  platform: NodeJS.Platform = process.platform,
+  baseEnvironment: NodeJS.ProcessEnv = {},
+  platform?: NodeJS.Platform,
 ): TrackerHandle => {
   const message = `${MESSAGES.trackerUnavailable(language)} ${reason}`;
   const refuse = (): Promise<never> => Promise.reject(new TrackerUnavailableError(message, reason));
@@ -535,7 +535,7 @@ export const openTrackerService = async (deps: OpenTrackerDeps): Promise<Tracker
       })();
       return disposing;
     },
-    ghStatus: () => findGh(deps.baseEnvironment ?? process.env, deps.platform),
+    ghStatus: () => findGh(deps.baseEnvironment ?? {}, deps.platform),
     available: true,
   };
 };
