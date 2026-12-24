@@ -196,6 +196,56 @@ export interface RepositoryAccessCheck {
   message: string;
 }
 
+/** Which GitHub repository to read the facts of, and optionally which profiles may read it. */
+export interface GitHubRepositoryInspectInput {
+  owner: string;
+  name: string;
+  /** Try only these profiles, in this order. Absent: every profile, the owner's own first. */
+  profileIds?: string[];
+}
+
+/** What GitHub says about a repo, read with the first profile whose token could see it. */
+export interface GitHubRepositoryFacts {
+  /** The profile that could read the repo; null when none could. */
+  profileId: string | null;
+  defaultBranch: string | null;
+  /** At most 500 names, as GitHub lists them. */
+  branches: string[];
+  /** The branch list was cut at 500. */
+  truncated: boolean;
+}
+
+/** One reviewed AI fill draft: one tracker (workspace) to create, or to add to and fill gaps in. */
+export interface ApplyDraftInput {
+  /** The existing tracker to fill; null for a new one. */
+  workspaceId: string | null;
+  name: string;
+  linkProjectKey: string | null;
+  /** The final order. For an existing tracker it starts with its current list (after `renames`). */
+  environments: string[];
+  repos: {
+    owner: string;
+    name: string;
+    label: string;
+    profileId: string;
+    /** Already tracked in `workspaceId`: only its empty environment cells are filled. */
+    existing: boolean;
+    /** Only filled cells; for an existing repo, gaps only (a cell already set is left alone). */
+    mapping: { environment: string; branch: string }[];
+    /** Accepted branch suggestions on an existing repo: each overwrites that cell, set or not. */
+    overrides: { environment: string; branch: string }[];
+    /** An accepted account suggestion: set `profileId` on an existing repo (it is checked again). */
+    profileOverride: boolean;
+  }[];
+  /** Accepted environment-name suggestions. */
+  renames: { from: string; to: string }[];
+}
+
+/** A draft either applied whole or stored nothing; `error` is a short message for the user. */
+export type ApplyDraftResult =
+  | { ok: true; workspaceId: string; repositoryIds: string[] }
+  | { ok: false; error: string };
+
 /** How a mirror stores its refs; decided once when the mirror is created. */
 export type MirrorRefFormat = "files" | "reftable";
 

@@ -12,11 +12,14 @@ export function ActionSheet(props: {
   visible: boolean;
   title: string;
   actions: readonly SheetAction[];
+  /** Shown above the actions, e.g. when there is nothing to pick from. */
+  emptyText?: string;
   onClose(): void;
 }) {
   return (
     <Sheet visible={props.visible} onClose={props.onClose} title={props.title}>
       <View style={styles.list}>
+        {props.emptyText !== undefined && <Text style={styles.empty}>{props.emptyText}</Text>}
         {props.actions.map((action) => (
           <Pressable
             key={action.key}
@@ -48,5 +51,6 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.hairline,
     backgroundColor: theme.colors.surface,
   },
+  empty: { ...theme.type.body, color: theme.colors.textMuted },
   name: { ...theme.type.rowTitle, color: theme.colors.text },
 });

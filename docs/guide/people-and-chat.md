@@ -269,7 +269,7 @@ when you are both online.
   (`**bold**`, `_italic_`, `__underline__`, `~~strike~~`, `` `code` ``,
   ```` ``` ```` blocks, `[label](https://…)`, `- ` and `1. ` lists, `> `
   quotes), so the Jarvis app on a phone shows it readably as it is.
-- **＋** sends a file (the other person accepts it first).
+- **＋** sends a file. Images from your contacts (PNG, JPEG, GIF or WebP up to 8 MiB) arrive without Accept and show in the chat, unless you turn that off in Settings → Collaboration → Chat; other files still ask the other person to accept first.
   You can also **paste** a screenshot or copied files into the box, or **drag
   files onto the chat**: they appear as chips (a thumbnail for images, the name
   and size, and ✕ to remove) and go with your message when you press Enter or

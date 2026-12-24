@@ -302,9 +302,14 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
         paused: [],
         repos: [],
         repoErrors: {},
+        rateLimitedUntil: null,
+        lastOkAt: null,
+        intervalSeconds: 60,
+        truncated: [],
       })),
       list: vi.fn(async () => []),
       thread: vi.fn(async () => undefined),
+      prUrl: vi.fn((): string | undefined => undefined),
       reply: vi.fn(async () => ({}) as never),
       link: vi.fn(async () => undefined),
       pause: vi.fn(async () => undefined),
@@ -312,7 +317,12 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
       deliverNow: vi.fn(async () => ({ sent: true as const })),
       sendReview: vi.fn(async () => ({ sent: true as const })),
       postSummary: vi.fn(async () => ({ sent: true as const })),
-      pollNow: vi.fn(async () => undefined),
+      cancelInstruction: vi.fn(async () => false),
+      submitReview: vi.fn(async () => ({ ok: true as const })),
+      resolveThread: vi.fn(async () => ({ ok: true as const })),
+      sendFindings: vi.fn(async () => ({ ok: true as const })),
+      checkout: vi.fn(async () => ({ ok: true as const, paneKey: "tab-1" })),
+      pollNow: vi.fn(async () => ({ ran: true as const })),
     },
     todos: {
       snapshot: vi.fn(() => ({
@@ -347,6 +357,7 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
     tracker: {
       service: {} as DispatchDeps["tracker"]["service"],
       refresh: vi.fn(async () => ({ outcome: "not-running" as const, results: [] })),
+      ghStatus: vi.fn(async () => ({ installed: false })),
     },
     awake: {
       status: vi.fn(() => AWAKE_OFF),
@@ -2385,9 +2396,13 @@ describe("dispatch table: collab", () => {
       expect(await call(table, "chat:prefs")).toEqual({
         previews: true,
         sounds: false,
+        images: true,
         volume: 55,
         timeFormat: "12h",
       });
+      await call(table, "chat:setPrefs", { images: false });
+      expect(prefs.set).toHaveBeenCalledWith({ images: false });
+      await expect(call(table, "chat:setPrefs", { images: "no" })).rejects.toThrow();
       await call(table, "chat:setPrefs", { sounds: true });
       expect(prefs.set).toHaveBeenCalledWith({ sounds: true });
       await call(table, "chat:setPrefs", { volume: 30, timeFormat: "24h" });

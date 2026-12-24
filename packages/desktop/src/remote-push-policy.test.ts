@@ -39,6 +39,7 @@ const DESKTOP_ONLY = new Set([
   "tracker:changed",
   // P4: an action's change, its native notice and a clicked notice's open request.
   "tracker:actionChanged",
+  "tracker:aiFillEvent",
   "tracker:alert",
   "tracker:openApproval",
   // The page a tray menu item opens in this window.

@@ -319,6 +319,7 @@ function Item(props: {
           card={item.card}
           refused={item.refused}
           body={props.workView.bodies[item.card.id]}
+          bodyFailed={props.workView.bodyFailed[item.card.id] === true}
           busy={props.workView.busy.includes(item.card.id)}
           language={language}
           work={props.work}
@@ -413,6 +414,7 @@ function EditItem(props: {
   card: WorkCard;
   refused: boolean;
   body: WorkBody | undefined;
+  bodyFailed: boolean;
   busy: boolean;
   language: Language;
   work: WorkStore;
@@ -457,6 +459,19 @@ function EditItem(props: {
       {sensitive && !props.refused && (
         <Text style={styles.warn}>
           {`${t(language, "work.sensitive")}\n${(card.sensitive ?? []).join("\n")}`}
+        </Text>
+      )}
+      {open && diff === undefined && props.bodyFailed && !props.refused && (
+        <Text style={styles.error} accessibilityRole="alert">
+          {t(language, "inbox.diffFailed")}
+          <Text
+            style={styles.link}
+            accessibilityRole="button"
+            onPress={() => props.work.retryBody(card.id)}
+          >
+            {" · "}
+            {t(language, "inbox.retry")}
+          </Text>
         </Text>
       )}
       {open && diff !== undefined && !props.refused && (

@@ -27,6 +27,12 @@ export interface PickerDeps {
   /** The repo count isn't known yet: Delete stays disabled, with no reason. */
   deleteUnknown?: boolean;
   deleteBlock: { kind: "default" } | { kind: "repositories"; count: number } | null;
+  /** The ⋯ menu is open. */
+  menuOpen: boolean;
+  /** Menu items placed ahead of link / unlink / delete (the rename button). */
+  extraItems?: HTMLButtonElement[];
+  /** `how` says what asked: the button (click), ArrowDown/Up on it (key), Escape, an item, or Tab. */
+  onToggleMenu(open: boolean, how: "click" | "key" | "escape" | "item" | "away"): void;
   onPick(workspaceId: string): void;
   onStartLink(): void;
   onCancelLink(): void;
@@ -64,10 +70,29 @@ export function renderTrackerPicker(deps: PickerDeps): Node[] {
     select.append(optgroup);
   }
   select.addEventListener("change", () => deps.onPick(select.value));
-  out.push(select);
+  const row = el("div", "tkr-picker-row");
+  row.append(select);
+  out.push(row);
 
   const open = deps.options.find((o) => o.workspaceId === deps.openId);
   if (open === undefined) return out;
+
+  // The ⋯ menu: rename, link / unlink and delete for the open tracker.
+  const menuId = "settings-tracker-menu";
+  const toggle = makeButton("⋯", () => deps.onToggleMenu(!deps.menuOpen, "click"), {
+    aria: T.trackerActions,
+    k: "ws:menu",
+  });
+  toggle.classList.add("tkr-menu-toggle");
+  toggle.setAttribute("aria-haspopup", "menu");
+  toggle.setAttribute("aria-expanded", String(deps.menuOpen));
+  toggle.setAttribute("aria-controls", menuId);
+  const menu = el("div", "tkr-menu");
+  menu.id = menuId;
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("aria-label", T.trackerActions);
+  menu.hidden = !deps.menuOpen;
+  const items: HTMLButtonElement[] = [...(deps.extraItems ?? [])];
   const actions = el("div", "settings-tracker-inline-form");
   if (open.projectKey === undefined) {
     if (deps.linking) {
@@ -92,26 +117,65 @@ export function renderTrackerPicker(deps: PickerDeps): Node[] {
     } else {
       const start = makeButton(T.linkToProject, () => deps.onStartLink(), { k: "ws:link" });
       start.disabled = deps.pending || deps.linkable.length === 0;
-      actions.append(start);
+      items.push(start);
     }
   } else {
     const unlink = makeButton(T.unlink, () => deps.onUnlink(), { k: "ws:unlink" });
     unlink.disabled = deps.pending;
-    actions.append(unlink);
+    items.push(unlink);
   }
   const del = makeButton(T.deleteTracker, () => deps.onDelete(), {
     kind: "danger",
     k: "ws:delete",
   });
   del.disabled = deps.pending || deps.deleteBlock !== null || deps.deleteUnknown === true;
-  actions.append(del);
-  out.push(actions);
+  items.push(del);
+  for (const item of items) {
+    item.setAttribute("role", "menuitem");
+    item.tabIndex = -1;
+    menu.append(item);
+  }
+  menu.addEventListener("keydown", (event) => {
+    const live = items.filter((i) => !i.disabled);
+    const at = live.indexOf(document.activeElement as HTMLButtonElement);
+    const go = (to: number): void => {
+      event.preventDefault();
+      live[(to + live.length) % live.length]?.focus();
+    };
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      deps.onToggleMenu(false, "escape");
+    } else if (event.key === "ArrowDown") go(at + 1);
+    else if (event.key === "ArrowUp") go(at < 0 ? -1 : at - 1);
+    else if (event.key === "Home") go(0);
+    else if (event.key === "End") go(-1);
+    else if (event.key === "Tab") deps.onToggleMenu(false, "away");
+  });
+  toggle.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (deps.menuOpen) items.find((i) => !i.disabled)?.focus();
+      else deps.onToggleMenu(true, "key");
+    }
+  });
+  // An item has done its work (its own handler ran first): the menu closes behind it.
+  menu.addEventListener("click", (event) => {
+    if (event.target instanceof Element && event.target.closest("button") !== null) {
+      deps.onToggleMenu(false, "item");
+    }
+  });
+  const wrap = el("div", "tkr-menu-wrap");
+  wrap.append(toggle, menu);
+  row.append(wrap);
+  if (actions.childElementCount > 0) out.push(actions);
   if (deps.deleteBlock !== null) {
-    const note = el("p", "settings-note", T.cantDeleteReason(deps.deleteBlock));
+    // Inside the menu, so the reason shows beside the disabled Delete it explains.
+    const note = el("p", "settings-note tkr-menu-note", T.cantDeleteReason(deps.deleteBlock));
     note.dataset["testid"] = "delete-reason";
     note.id = `settings-tracker-delete-reason`;
     del.setAttribute("aria-describedby", note.id);
-    out.push(note);
+    menu.append(note);
   }
   return out;
 }

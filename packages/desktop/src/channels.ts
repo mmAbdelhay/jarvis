@@ -7,6 +7,7 @@ import type { AwakeStatus } from "./keep-awake.js";
 import type { MachineViewState } from "./machine-views.js";
 import type { ScreenshotOutcome } from "./screenshot.js";
 import type { TrackerActionChange, TrackerAlert } from "./tracker-action-events.js";
+import type { AiFillEvent } from "./tracker-ai-fill.js";
 
 import type { UpdateState } from "./updater.js";
 
@@ -81,6 +82,9 @@ export type PushChannels = IpcChannels & {
   // Tracker P4 (D13): an action event that needs the user, for main to show natively (like
   // collab:alert); a click opens Tracker → Approvals on it. Never forwarded to phones.
   "tracker:alert": TrackerAlert;
+  // Fill with AI: one log line of the Reading step. flowId lets the window cancel a pending draft;
+  // never a token. Desktop-only (D10).
+  "tracker:aiFillEvent": AiFillEvent;
   // Main → window: a Tracker notification was clicked; open Approvals on that action id. The
   // window then takes it with trackerTakeOpenApproval, which also covers a click before it listened.
   "tracker:openApproval": string;
@@ -389,9 +393,16 @@ export const INVOKE_CHANNELS = {
   reviewsSendReview: "reviews:sendReview",
   reviewsPostSummary: "reviews:postSummary",
   reviewsPollNow: "reviews:pollNow",
+  reviewsPanes: "reviews:panes",
   reviewsRequeue: "reviews:requeue",
+  reviewsCancelInstruction: "reviews:cancelInstruction",
+  reviewsSubmitReview: "reviews:submitReview",
+  reviewsResolveThread: "reviews:resolveThread",
+  reviewsCheckout: "reviews:checkout",
   // Desktop-only: opens the PR in the laptop's own browser.
   reviewsOpenOnGithub: "reviews:openOnGithub",
+  // Desktop-only: posts review comments into a fix room as the user.
+  reviewsSendFindings: "reviews:sendFindings",
   // Todos: the todo service's surface. Policy per channel in remote-policy.ts;
   // dispatch.ts checks every argument first regardless of origin.
   todosSnapshot: "todos:snapshot",
@@ -438,6 +449,7 @@ export const INVOKE_CHANNELS = {
   trackerRemoveRepository: "tracker:removeRepository",
   trackerGetMirrorStatus: "tracker:getMirrorStatus",
   trackerListRepositoryBranches: "tracker:listRepositoryBranches",
+  trackerInspectGitHubRepository: "tracker:inspectGitHubRepository",
   trackerGetSyncStatus: "tracker:getSyncStatus",
   trackerGetAllSyncStatus: "tracker:getAllSyncStatus",
   trackerListPullRequests: "tracker:listPullRequests",
@@ -449,6 +461,12 @@ export const INVOKE_CHANNELS = {
   trackerDeleteWorkspace: "tracker:deleteWorkspace",
   trackerLinkWorkspaceProject: "tracker:linkWorkspaceProject",
   trackerSetUpProjectTracker: "tracker:setUpProjectTracker",
+  trackerApplyTrackerDrafts: "tracker:applyTrackerDrafts",
+  trackerAiFillProjects: "tracker:aiFillProjects",
+  trackerAiFillDraft: "tracker:aiFillDraft",
+  trackerAiFillRevise: "tracker:aiFillRevise",
+  trackerAiFillCancel: "tracker:aiFillCancel",
+  trackerGhStatus: "tracker:ghStatus",
   trackerResolveWorkspace: "tracker:resolveWorkspace",
   trackerListEnvironments: "tracker:listEnvironments",
   trackerUpdateEnvironments: "tracker:updateEnvironments",
@@ -755,6 +773,7 @@ export const PUSH_CHANNELS = {
   onTrackerChanged: "tracker:changed",
   onTrackerActionChanged: "tracker:actionChanged",
   onTrackerAlert: "tracker:alert",
+  onTrackerAiFillEvent: "tracker:aiFillEvent",
   onTrackerOpenApproval: "tracker:openApproval",
   onAwakeChanged: "awake:changed",
   onTabPlans: "workspace:tabPlans",

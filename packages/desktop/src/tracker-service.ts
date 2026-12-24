@@ -9,6 +9,9 @@
 // after open only when a repo exists (or the repos can't be read), or the first
 // time one is added through the handle. Every side effect — the open, the timer, the platform, the home
 // folder — is injected; compose.ts passes the real ones.
+import { constants } from "node:fs";
+import { access } from "node:fs/promises";
+import { delimiter, join } from "node:path";
 import {
   type ActionEvent,
   createSyncScheduler,
@@ -45,6 +48,7 @@ const TRACKER_READ_METHODS = [
   "findRepository",
   "getMirrorStatus",
   "listRepositoryBranches",
+  "inspectGitHubRepository",
   "getSyncStatus",
   "getAllSyncStatus",
   "listPullRequests",
@@ -118,6 +122,7 @@ const TRACKER_WRITE_METHODS = [
   "deleteWorkspace",
   "linkWorkspaceProject",
   "setUpProjectTracker",
+  "applyTrackerDrafts",
   "updateEnvironments",
   "renameEnvironment",
   // P2: the organise writes (docs/06 "Organise"), each one transaction: a rejection stored nothing.
@@ -148,6 +153,7 @@ const TRACKER_WRITE_METHODS = [
  */
 const TRACKER_SETTLED_WRITE_METHODS: ReadonlySet<TrackerWriteMethod> = new Set([
   "checkRepositoryAccess",
+  "applyTrackerDrafts",
   "syncRepositoryMirror",
   "syncAllMirrors",
   "syncRepository",
@@ -192,6 +198,9 @@ export type StoppedSyncCycle = { outcome: "stopped"; results: []; message?: stri
 /** What the handle's refresh answers: the scheduler's cycle, or `stopped`. */
 export type TrackerCycle = SyncCycle | StoppedSyncCycle;
 
+/** Where `gh` was found, if anywhere. */
+export type GhStatus = { installed: boolean; path?: string };
+
 export type TrackerHandle = {
   service: TrackerApi;
   /** Runs a sync cycle now or joins the running one; never rejects. */
@@ -220,6 +229,11 @@ export type TrackerHandle = {
    * rejects.
    */
   dispose(): Promise<void>;
+  /**
+   * Whether `gh` is on the environment's PATH (the one the tracker runs it with). Never runs
+   * `gh` itself, so never touches `gh auth`. Never rejects.
+   */
+  ghStatus(): Promise<GhStatus>;
   /** False when the store would not open: every call rejects with TrackerUnavailableError. */
   available: boolean;
 };
@@ -229,6 +243,12 @@ export type OpenTrackerDeps = {
   platform: NodeJS.Platform;
   /** The home folder the data folder is built from (`~/.config/jarvis/tracker`). */
   home: string;
+  /**
+   * The environment the tracker runs `gh` and `git` with: compose.ts passes the login-shell
+   * `agentEnv`, as a Dock-launched app's own PATH lacks Homebrew. Defaults (in the platform
+   * service) to process.env; ghStatus then sees no PATH and reports not installed.
+   */
+  baseEnvironment?: NodeJS.ProcessEnv;
   /** Defaults to `TrackerService.open`. */
   open?: (options: TrackerServiceOptions) => Promise<OpenedTracker>;
   /**
@@ -267,10 +287,35 @@ const unrefTimer: SyncSchedulerTimer = {
   },
 };
 
+/** Finds `gh` on the PATH of `environment` (`Path` on Windows); executable files only. */
+const findGh = async (
+  environment: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform | undefined,
+): Promise<GhStatus> => {
+  const windows = platform === "win32";
+  const pathValue = environment.PATH ?? (windows ? environment.Path : undefined) ?? "";
+  const names = windows ? ["gh.exe", "gh.cmd", "gh"] : ["gh"];
+  for (const directory of pathValue.split(delimiter)) {
+    if (directory === "") continue;
+    for (const name of names) {
+      const candidate = join(directory, name);
+      try {
+        await access(candidate, windows ? constants.F_OK : constants.X_OK);
+        return { installed: true, path: candidate };
+      } catch {
+        // Not here: try the next.
+      }
+    }
+  }
+  return { installed: false };
+};
+
 /** The handle for a store that would not open. Exported for the IPC tests (Task 9). */
 export const createUnavailableTracker = (
   reason: string,
   language: "ar" | "en" = PRIMARY_LANGUAGE,
+  baseEnvironment: NodeJS.ProcessEnv = {},
+  platform?: NodeJS.Platform,
 ): TrackerHandle => {
   const message = `${MESSAGES.trackerUnavailable(language)} ${reason}`;
   const refuse = (): Promise<never> => Promise.reject(new TrackerUnavailableError(message, reason));
@@ -283,6 +328,8 @@ export const createUnavailableTracker = (
     pauseActions: () => Promise.resolve(),
     resumeActions: () => undefined,
     dispose: () => Promise.resolve(),
+    // gh does not need the store: the page can still say whether it is installed.
+    ghStatus: () => findGh(baseEnvironment, platform),
     available: false,
   };
 };
@@ -301,11 +348,12 @@ export const openTrackerService = async (deps: OpenTrackerDeps): Promise<Tracker
       dataDirectory,
       keepStatusSnapshot: true,
       recoverInterruptedActions: true,
+      ...(deps.baseEnvironment === undefined ? {} : { baseEnvironment: deps.baseEnvironment }),
     });
   } catch (error) {
     const reason = errorMessage(error);
     log(`tracker: unavailable, could not open ${dataDirectory}: ${reason}`);
-    return createUnavailableTracker(reason, deps.language);
+    return createUnavailableTracker(reason, deps.language, deps.baseEnvironment, deps.platform);
   }
 
   const listeners = new Set<() => void>();
@@ -361,6 +409,21 @@ export const openTrackerService = async (deps: OpenTrackerDeps): Promise<Tracker
     schedulerStarted = true;
     scheduler.start();
   };
+  // Applied AI fill drafts may have added repos: start the background sync if it isn't running
+  // and ask it for a cycle now, unawaited, so the first clone isn't waited for.
+  const queueFirstSyncs = (results: unknown): void => {
+    const added =
+      Array.isArray(results) &&
+      results.some(
+        (entry: { ok?: boolean; repositoryIds?: unknown[] }) =>
+          entry.ok === true && (entry.repositoryIds?.length ?? 0) > 0,
+      );
+    if (!added) return;
+    startScheduler();
+    void scheduler.requestRefresh().catch((error: unknown) => {
+      log(`tracker: first sync after applying drafts failed: ${errorMessage(error)}`);
+    });
+  };
   const stopped = (): StoppedSyncCycle => ({ outcome: "stopped", results: [] });
 
   const service: Record<string, unknown> = {};
@@ -373,7 +436,9 @@ export const openTrackerService = async (deps: OpenTrackerDeps): Promise<Tracker
     if (TRACKER_SETTLED_WRITE_METHODS.has(method)) {
       service[method] = async (...args: unknown[]) => {
         try {
-          return await call.apply(opened, args);
+          const result = await call.apply(opened, args);
+          if (method === "applyTrackerDrafts") queueFirstSyncs(result);
+          return result;
         } finally {
           changed();
         }
@@ -489,6 +554,7 @@ export const openTrackerService = async (deps: OpenTrackerDeps): Promise<Tracker
       })();
       return disposing;
     },
+    ghStatus: () => findGh(deps.baseEnvironment ?? {}, deps.platform),
     available: true,
   };
 };

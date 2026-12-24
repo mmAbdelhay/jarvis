@@ -1901,6 +1901,14 @@ describe("parseConfig collab", () => {
     expect(parseConfig({ ...valid, collab: { messagePreviews: true } }).collab).toBeUndefined();
   });
 
+  it("collab.autoAcceptImages: absent means on; false round-trips", () => {
+    expect(parseConfig({ ...valid }).collab?.autoAcceptImages).toBeUndefined();
+    expect(parseConfig({ ...valid, collab: { autoAcceptImages: true } }).collab).toBeUndefined();
+    expect(parseConfig({ ...valid, collab: { autoAcceptImages: false } }).collab).toEqual({
+      autoAcceptImages: false,
+    });
+  });
+
   it("keeps collab.soundVolume only when it is a whole 0..100 other than 80", () => {
     expect(parseConfig({ ...valid, collab: { soundVolume: 30 } }).collab).toEqual({
       soundVolume: 30,
@@ -1996,6 +2004,26 @@ describe("reviews", () => {
     expect(parsed.repos).not.toBe(DEFAULT_REVIEWS_CONFIG.repos);
   });
 
+  it("quietHours parses HH:MM pairs and rejects equal or malformed ones", () => {
+    expect(parseReviews({ quietHours: { from: "22:00", to: "08:00" } }).quietHours).toEqual({
+      from: "22:00",
+      to: "08:00",
+    });
+    expect(parseReviews({}).quietHours).toBeNull();
+    const msg =
+      'Config `reviews.quietHours` must be { from: "HH:MM", to: "HH:MM" } with different times';
+    expect(() => parseReviews({ quietHours: { from: "8:00", to: "09:00" } })).toThrow(msg);
+    expect(() => parseReviews({ quietHours: { from: "09:00", to: "09:00" } })).toThrow(msg);
+  });
+
+  it("reads the four new notify switches", () => {
+    expect(parseReviews({ notify: { ciFailed: false, stale: false } }).notify).toEqual({
+      ...DEFAULT_REVIEWS_CONFIG.notify,
+      ciFailed: false,
+      stale: false,
+    });
+  });
+
   it("reads every key and keeps defaults for the rest", () => {
     const parsed = parseReviews({
       intervalSeconds: 15,
@@ -2010,7 +2038,7 @@ describe("reviews", () => {
       repos: { "acme/app": true, "acme/old": false },
       authors: ["alice"],
       requireText: "@jarvis",
-      notify: { comment: true, queued: false, requested: true },
+      notify: { ...DEFAULT_REVIEWS_CONFIG.notify, queued: false },
     });
   });
 
@@ -2032,8 +2060,14 @@ describe("reviews", () => {
     [{ authors: "alice" }, "Config `reviews.authors` must be an array of strings"],
     [{ requireText: 3 }, "Config `reviews.requireText` must be a string"],
     [{ notify: { comment: 1 } }, "Config `reviews.notify.comment` must be true or false"],
+    [{ trust: "x" }, 'Config `reviews.trust` must be "collaborators" or "anyone"'],
   ])("refuses %j", (reviews, message) => {
     expect(() => parseConfig({ ...base, reviews })).toThrow(message);
+  });
+
+  it("trust defaults to collaborators and accepts anyone", () => {
+    expect(parseConfig({ ...base, reviews: {} }).reviews?.trust).toBe("collaborators");
+    expect(parseConfig({ ...base, reviews: { trust: "anyone" } }).reviews?.trust).toBe("anyone");
   });
 });
 

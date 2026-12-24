@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createDispatchTable, DESKTOP_ORIGIN, type Origin } from "./dispatch.js";
 import { fakeDeps } from "./dispatch.test.js";
 import { MAX_REVIEW_BODY_CHARS } from "./dispatch.js";
+import { CHANNEL_POLICY, REMOTE_EFFECT } from "./remote-policy.js";
 
 const REMOTE_ORIGIN: Origin = { kind: "remote", deviceId: "d1", deviceName: "Phone" };
 
@@ -70,6 +71,10 @@ describe("reviews:* dispatch: routing", () => {
       paused: [],
       repos: ["acme/web"],
       repoErrors: { "acme/web": "boom" },
+      rateLimitedUntil: null,
+      lastOkAt: null,
+      intervalSeconds: 60,
+      truncated: [],
     };
     const items = [{ pr: PULL, link: { kind: "none" }, queued: 1, delivered: 0 }];
     const table = createDispatchTable(
@@ -122,21 +127,29 @@ describe("reviews:* dispatch: routing", () => {
   });
 
   it("reviews:openOnGithub opens the PR's own https URL, from the service", async () => {
-    const deps = withReviews({ thread: vi.fn(async () => ({ pr: PULL }) as never) });
+    const deps = withReviews({ prUrl: vi.fn(() => PULL.url) });
     const table = createDispatchTable(deps);
     await call(table, "reviews:openOnGithub", PR);
     expect(deps.openExternal).toHaveBeenCalledWith(PULL.url);
   });
 
+  it("openOnGithub reads the URL without reading the thread", async () => {
+    const deps = withReviews({ prUrl: vi.fn(() => PULL.url) });
+    const table = createDispatchTable(deps);
+    await call(table, "reviews:openOnGithub", PR);
+    expect(deps.reviews.thread).not.toHaveBeenCalled();
+    expect(deps.reviews.prUrl).toHaveBeenCalledWith(PR);
+  });
+
   it("reviews:openOnGithub refuses a non-GitHub URL and an unknown PR", async () => {
-    const thread = vi
-      .fn()
-      .mockResolvedValueOnce({ pr: { ...PULL, url: "file:///etc/passwd" } })
-      .mockResolvedValueOnce({ pr: { ...PULL, url: "https://evil.example/acme/web/pull/18" } })
-      .mockResolvedValueOnce({ pr: { ...PULL, url: "https://github.com.evil.example/x" } })
-      .mockResolvedValueOnce({ pr: { ...PULL, url: "http://github.com/acme/web/pull/18" } })
-      .mockResolvedValueOnce(undefined);
-    const deps = withReviews({ thread });
+    const prUrl = vi
+      .fn<(k: string) => string | undefined>()
+      .mockReturnValueOnce("file:///etc/passwd")
+      .mockReturnValueOnce("https://evil.example/acme/web/pull/18")
+      .mockReturnValueOnce("https://github.com.evil.example/x")
+      .mockReturnValueOnce("http://github.com/acme/web/pull/18")
+      .mockReturnValueOnce(undefined);
+    const deps = withReviews({ prUrl });
     const table = createDispatchTable(deps);
     for (let i = 0; i < 5; i++) {
       await expect(call(table, "reviews:openOnGithub", PR)).rejects.toThrow();
@@ -218,5 +231,195 @@ describe("reviews:* dispatch: argument checks", () => {
     const table = createDispatchTable(deps);
     await expect(call(table, "reviews:pause", "pane-1", "yes")).rejects.toThrow(/invalid paused/);
     expect(deps.reviews.pause).not.toHaveBeenCalled();
+  });
+});
+
+describe("reviews:cancelInstruction", () => {
+  it("validates its prKey and id, then routes to the service", async () => {
+    const deps = withReviews({ cancelInstruction: vi.fn(async () => true) });
+    const table = createDispatchTable(deps);
+    const bad: unknown[] = [
+      "../x",
+      "",
+      7,
+      undefined,
+      "other:acme/web#18",
+      "review:acme/web",
+      "review:../x#1",
+      "summary:acme/web#18;rm",
+      `review:${"a".repeat(160)}/b#1`,
+    ];
+    for (const id of bad) {
+      await expect(
+        callAs(table, REMOTE_ORIGIN, "reviews:cancelInstruction", PR, id),
+      ).rejects.toThrow("reviews:cancelInstruction: invalid id");
+    }
+    await expect(
+      callAs(table, REMOTE_ORIGIN, "reviews:cancelInstruction", "nope", "review:acme/web#18"),
+    ).rejects.toThrow("reviews:cancelInstruction: invalid prKey");
+    expect(deps.reviews.cancelInstruction).not.toHaveBeenCalled();
+    expect(
+      await callAs(table, REMOTE_ORIGIN, "reviews:cancelInstruction", PR, "summary:acme/web#18"),
+    ).toBe(true);
+    expect(deps.reviews.cancelInstruction).toHaveBeenCalledWith(PR, "summary:acme/web#18");
+  });
+});
+
+describe("reviews quick actions", () => {
+  it("are remote-mutate channels", () => {
+    for (const channel of ["reviews:submitReview", "reviews:resolveThread", "reviews:checkout"]) {
+      expect(CHANNEL_POLICY[channel as keyof typeof CHANNEL_POLICY]).toBe("remote");
+      expect(REMOTE_EFFECT[channel as keyof typeof REMOTE_EFFECT]).toBe("mutate");
+    }
+  });
+
+  it("request-changes needs a body; approve may be empty", async () => {
+    const deps = withReviews({});
+    const table = createDispatchTable(deps);
+    await expect(
+      callAs(table, REMOTE_ORIGIN, "reviews:submitReview", PR, "request-changes", "  "),
+    ).rejects.toThrow("reviews:submitReview: invalid body");
+    await expect(
+      callAs(
+        table,
+        REMOTE_ORIGIN,
+        "reviews:submitReview",
+        PR,
+        "approve",
+        "x".repeat(MAX_REVIEW_BODY_CHARS + 1),
+      ),
+    ).rejects.toThrow("reviews:submitReview: invalid body");
+    await expect(
+      callAs(table, REMOTE_ORIGIN, "reviews:submitReview", PR, "merge", ""),
+    ).rejects.toThrow("reviews:submitReview: invalid kind");
+    await expect(
+      callAs(table, REMOTE_ORIGIN, "reviews:submitReview", "nope", "approve", ""),
+    ).rejects.toThrow("reviews:submitReview: invalid prKey");
+    expect(deps.reviews.submitReview).not.toHaveBeenCalled();
+    await callAs(table, REMOTE_ORIGIN, "reviews:submitReview", PR, "approve", "");
+    expect(deps.reviews.submitReview).toHaveBeenCalledWith(PR, "approve", "");
+  });
+
+  it("resolveThread checks the node id and the flag", async () => {
+    const deps = withReviews({});
+    const table = createDispatchTable(deps);
+    for (const id of ["x y", "", 7, "a".repeat(101), "PRRT;rm"]) {
+      await expect(
+        callAs(table, REMOTE_ORIGIN, "reviews:resolveThread", PR, id, true),
+      ).rejects.toThrow("reviews:resolveThread: invalid threadId");
+    }
+    await expect(
+      callAs(table, REMOTE_ORIGIN, "reviews:resolveThread", PR, "PRRT_1", "yes"),
+    ).rejects.toThrow("reviews:resolveThread: invalid resolved");
+    expect(deps.reviews.resolveThread).not.toHaveBeenCalled();
+    await callAs(table, REMOTE_ORIGIN, "reviews:resolveThread", PR, "PRRT_kw=1-a", false);
+    expect(deps.reviews.resolveThread).toHaveBeenCalledWith(PR, "PRRT_kw=1-a", false);
+  });
+
+  it("checkout checks the prKey, then routes", async () => {
+    const deps = withReviews({});
+    const table = createDispatchTable(deps);
+    await expect(callAs(table, REMOTE_ORIGIN, "reviews:checkout", "../x#1")).rejects.toThrow(
+      "reviews:checkout: invalid prKey",
+    );
+    expect(await callAs(table, REMOTE_ORIGIN, "reviews:checkout", PR)).toEqual({
+      ok: true,
+      paneKey: "tab-1",
+    });
+    expect(deps.reviews.checkout).toHaveBeenCalledWith(PR);
+  });
+});
+
+describe("reviews:panes", () => {
+  it("is remote-readable", () => {
+    expect(CHANNEL_POLICY["reviews:panes"]).toBe("remote");
+    expect(REMOTE_EFFECT["reviews:panes"]).toBe("read");
+  });
+
+  it("labels only live panes of terminal tabs, from a phone too", async () => {
+    const base = fakeDeps();
+    const deps = fakeDeps({
+      language: "en",
+      workspace: {
+        ...base.workspace,
+        state: vi.fn(() => ({
+          tabs: [
+            { id: "tab-1", kind: "terminal", project: "jarvis", title: "zsh" },
+            { id: "tab-10", kind: "terminal", project: "api", title: "", customTitle: "server" },
+            { id: "w", kind: "web", project: "x", title: "Docs" },
+          ],
+          activeTabId: undefined,
+        })) as never,
+      },
+      shells: {
+        ...base.shells,
+        panes: vi.fn(() => [
+          { paneKey: "tab-1", exited: false },
+          { paneKey: "tab-1:p2", exited: false },
+          { paneKey: "tab-1:p3", exited: true },
+          { paneKey: "tab-10", exited: false },
+        ]) as never,
+      },
+    });
+    const table = createDispatchTable(deps);
+    expect(await callAs(table, REMOTE_ORIGIN, "reviews:panes")).toEqual([
+      { paneKey: "tab-1", label: "jarvis — zsh · 1" },
+      { paneKey: "tab-1:p2", label: "jarvis — zsh · 2" },
+      { paneKey: "tab-10", label: "api — server" },
+    ]);
+  });
+});
+
+describe("reviews:pollNow wait", () => {
+  it("adds the wait relative to the laptop's own clock when a check ran moments ago", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
+    try {
+      const table = createDispatchTable(
+        withReviews({ pollNow: vi.fn(async () => ({ ran: false as const, retryAt: 1_004_000 })) }),
+      );
+      expect(await callAs(table, REMOTE_ORIGIN, "reviews:pollNow")).toEqual({
+        ran: false,
+        retryAt: 1_004_000,
+        retryInMs: 4000,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+const TEAM = "j-0123456789ab";
+
+describe("reviews:sendFindings", () => {
+  it("is desktop-only by policy and refused for a phone by the handler itself", async () => {
+    expect(CHANNEL_POLICY["reviews:sendFindings"]).toBe("desktop-only");
+    const deps = withReviews({});
+    const table = createDispatchTable(deps);
+    await expect(
+      callAs(table, REMOTE_ORIGIN, "reviews:sendFindings", PR, TEAM, ["101"]),
+    ).rejects.toThrow();
+    expect(deps.reviews.sendFindings).not.toHaveBeenCalled();
+  });
+
+  it("checks the key, the team and the ids, then routes for the desktop", async () => {
+    const deps = withReviews({});
+    const table = createDispatchTable(deps);
+    const bad: [unknown, unknown, unknown, string][] = [
+      ["nope", TEAM, ["101"], "invalid prKey"],
+      [PR, 7, ["101"], "invalid team"],
+      [PR, "j-zz;", ["101"], "invalid team"],
+      [PR, TEAM, ["c1"], "invalid ids"],
+      [PR, TEAM, "101", "invalid ids"],
+      [PR, TEAM, Array.from({ length: 201 }, () => "1"), "invalid ids"],
+    ];
+    for (const [k, t, ids, msg] of bad) {
+      await expect(call(table, "reviews:sendFindings", k, t, ids)).rejects.toThrow(msg);
+    }
+    expect(deps.reviews.sendFindings).not.toHaveBeenCalled();
+    await call(table, "reviews:sendFindings", PR, TEAM, []);
+    expect(deps.reviews.sendFindings).toHaveBeenCalledWith(PR, TEAM, []);
+    await call(table, "reviews:sendFindings", PR, TEAM, ["101"]);
+    expect(deps.reviews.sendFindings).toHaveBeenCalledWith(PR, TEAM, ["101"]);
   });
 });

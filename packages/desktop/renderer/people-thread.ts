@@ -130,6 +130,8 @@ export type PeopleThread = {
   openThreadId(): string | undefined;
   /** Opens a thread's panel; its first message must be in the loaded messages. */
   openThread(root: string): void;
+  /** Shows the fix room pane of the PR thread whose first message is `root` (Reviews → Open fix room). */
+  openFixRoom(root: string): void;
   /** Scrolls to a message and flashes it (a thread reply opens its thread's panel). */
   jump(id: string): void;
   /** The Activity log changed (a PR turn found by polling): an open thread reads its lines again. */
@@ -171,6 +173,34 @@ function dropPlayer(xfer: string): void {
   players.delete(xfer);
   p.media?.pause();
   if (p.url !== undefined) URL.revokeObjectURL(p.url);
+}
+/** Received pictures by transfer (the element survives a re-render), and those the core could
+ *  not give us, which keep their file card. */
+const IMAGES_MAX = 50;
+const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+const IMAGE_NAME_RE = /\.(?:gif|png|jpe?g|webp)$/i;
+const IMAGES_BYTES_MAX = 64 * 1024 * 1024;
+const IMAGES_FAILED_MAX = 200;
+const images = new Map<string, HTMLElement>();
+/** Data-URL length held per cached picture. */
+const imageBytes = new Map<string, number>();
+let imageBytesTotal = 0;
+const imagesFailed = new Set<string>();
+function dropImage(xfer: string): void {
+  images.delete(xfer);
+  imageBytesTotal -= imageBytes.get(xfer) ?? 0;
+  imageBytes.delete(xfer);
+}
+/** Evicts the oldest pictures until both the count and the bytes are within bounds. */
+function trimImages(): void {
+  while (images.size > IMAGES_MAX || imageBytesTotal > IMAGES_BYTES_MAX) {
+    const oldest = images.keys().next().value;
+    if (oldest === undefined) break;
+    dropImage(oldest);
+  }
+  while (imagesFailed.size > IMAGES_FAILED_MAX) {
+    imagesFailed.delete(imagesFailed.values().next().value as string);
+  }
 }
 /** The waveform is drawn only for a voice message this small; above it the bars stay flat. */
 const WAVE_DECODE_MAX_BYTES = 2 * 1024 * 1024;
@@ -1532,10 +1562,66 @@ export function createThread(ctx: Ctx): PeopleThread {
     return box;
   };
 
+  /** An image we sent or received in full, shown in the conversation; its file card stands in
+   *  while it loads and when the core cannot give the picture. */
+  const imageCard = (t: TransferView): HTMLElement => {
+    const cached = images.get(t.xfer);
+    if (cached !== undefined) return cached;
+    const box = el("div", "chat-image chat-image--loading");
+    box.setAttribute("role", "img");
+    box.setAttribute("aria-label", t.name);
+    box.setAttribute("aria-busy", "true");
+    images.set(t.xfer, box);
+    trimImages();
+    const giveUp = (): void => {
+      imagesFailed.add(t.xfer);
+      dropImage(t.xfer);
+      trimImages();
+      box.replaceWith(plainFileCard(t));
+    };
+    ctx.api.filesMedia({ xfer: t.xfer }).then((got) => {
+      if (got === undefined || !got.mime.startsWith("image/") || got.mime.includes("svg")) {
+        giveUp();
+        return;
+      }
+      const img = document.createElement("img");
+      img.alt = t.name;
+      img.src = `data:${got.mime};base64,${got.data}`;
+      img.addEventListener("error", giveUp, { once: true });
+      box.classList.remove("chat-image--loading");
+      box.removeAttribute("role");
+      box.removeAttribute("aria-label");
+      box.removeAttribute("aria-busy");
+      box.replaceChildren(img, el("div", "chat-image-name", t.name));
+      // Still ours to keep (not evicted while loading): count its bytes, then trim.
+      if (images.get(t.xfer) === box) {
+        const held = got.data.length + got.mime.length;
+        imageBytes.set(t.xfer, held);
+        imageBytesTotal += held;
+        trimImages();
+      }
+    }, giveUp);
+    return box;
+  };
+
   const fileCard = (t: TransferView): HTMLElement => {
     const clip = CLIP_NAME_RE.test(t.name);
     const playable = clip && (t.direction === "out" || t.state === "done");
     if (playable) return clipPlayer(t);
+    if (
+      !clip &&
+      IMAGE_NAME_RE.test(t.name) &&
+      t.size <= IMAGE_MAX_BYTES &&
+      (t.direction === "out" || t.state === "done") &&
+      !imagesFailed.has(t.xfer)
+    ) {
+      return imageCard(t);
+    }
+    return plainFileCard(t);
+  };
+
+  function plainFileCard(t: TransferView): HTMLElement {
+    const clip = CLIP_NAME_RE.test(t.name);
     const card = el("div", `people-file${t.direction === "out" ? " people-file--mine" : ""}`);
     const glyphEl = el("span", "people-ibtn");
     glyphEl.append(icon("file", 16));
@@ -1573,7 +1659,7 @@ export function createThread(ctx: Ctx): PeopleThread {
       );
     }
     return card;
-  };
+  }
 
   /** The message's own content: a tombstone, a GIF, a lone code block, or formatted text. */
   /** An attachment's message, linked to its transfer by the file's hash (one transfer each). */
@@ -2886,6 +2972,11 @@ export function createThread(ctx: Ctx): PeopleThread {
     },
     openThread: (id) => {
       if (s.messages.some((m) => m.id === id)) openThreadPanel(id);
+    },
+    openFixRoom: (id) => {
+      const m = s.messages.find((x) => x.id === id);
+      const room = m?.pr?.fixRoom;
+      if (m !== undefined && room !== undefined) prActions(m).fixRoom?.openRoom(room);
     },
     zoomBy: (dir) => setZoom({ ...zoom, percent: stepZoom(zoom.percent, dir) }),
   };

@@ -102,6 +102,8 @@ export type WorkState = {
   viewing: WorkViewing[];
   /** Fetched card bodies by card id. */
   bodies: Record<string, WorkBody>;
+  /** Cards whose `work:body` failed; cleared by a good body or `retryBody`. */
+  bodyFailed: Record<string, true>;
   /** The text of the share being watched (`watching`). */
   watching?: string;
   watchText: string;
@@ -116,6 +118,8 @@ export type WorkStore = {
   open(): void;
   close(): void;
   refresh(): void;
+  /** Fetches a card's body again after it failed. */
+  retryBody(id: string): void;
   /** `as` (and `sessionId`): how a pending request is handled. */
   approve(id: string, how?: { as: HandleAs; sessionId?: string }): Promise<void>;
   reject(id: string): Promise<void>;
@@ -400,6 +404,7 @@ export function createWorkStore(deps: { client: RpcClient; appState?: AppStateLi
     shares: [],
     viewing: [],
     bodies: {},
+    bodyFailed: {},
     watchText: "",
     busy: [],
   };
@@ -435,6 +440,8 @@ export function createWorkStore(deps: { client: RpcClient; appState?: AppStateLi
     const ids = new Set(parsed.cards.map((c) => c.id));
     const bodies: Record<string, WorkBody> = {};
     for (const [id, body] of Object.entries(state.bodies)) if (ids.has(id)) bodies[id] = body;
+    const bodyFailed: Record<string, true> = {};
+    for (const id of Object.keys(state.bodyFailed)) if (ids.has(id)) bodyFailed[id] = true;
     for (const id of [...bodyKeys.keys()]) if (!ids.has(id)) bodyKeys.delete(id);
     applyViewing(parsed.viewing, {
       cards: parsed.cards,
@@ -442,6 +449,7 @@ export function createWorkStore(deps: { client: RpcClient; appState?: AppStateLi
       grants: parsed.grants,
       sent: parsed.sent,
       bodies,
+      bodyFailed,
     });
     fetchBodies();
     return true;
@@ -464,10 +472,14 @@ export function createWorkStore(deps: { client: RpcClient; appState?: AppStateLi
           const body = result.ok ? parseBody(result.value, card.id) : undefined;
           if (body === undefined) {
             if (bodyKeys.get(card.id) === key) bodyKeys.delete(card.id);
+            if (state.cards.some((c) => c.id === card.id)) {
+              setState({ bodyFailed: { ...state.bodyFailed, [card.id]: true } });
+            }
             return;
           }
           if (!state.cards.some((c) => c.id === card.id)) return;
-          setState({ bodies: { ...state.bodies, [card.id]: body } });
+          const { [card.id]: _cleared, ...stillFailed } = state.bodyFailed;
+          setState({ bodies: { ...state.bodies, [card.id]: body }, bodyFailed: stillFailed });
         });
     }
   }
@@ -587,6 +599,13 @@ export function createWorkStore(deps: { client: RpcClient; appState?: AppStateLi
     },
     refresh() {
       if (attached) load();
+    },
+    retryBody(id) {
+      if (!attached) return;
+      const { [id]: _cleared, ...rest } = state.bodyFailed;
+      setState({ bodyFailed: rest });
+      bodyKeys.delete(id);
+      fetchBodies();
     },
     approve: (id, how) => act("work:approve", id, { id, ...(how ?? {}) }),
     reject: (id) => act("work:reject", id, { id }),

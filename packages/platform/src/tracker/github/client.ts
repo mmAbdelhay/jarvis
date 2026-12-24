@@ -154,6 +154,8 @@ export interface GitHubClient {
   readonly lastRateLimit: GitHubRateLimit | undefined;
   getAuthenticatedUser(): Promise<GitHubUser>;
   getRepository(owner: string, name: string): Promise<GitHubRepository>;
+  /** One page (1-based, 100 per page) of the repo's branch names, as GitHub lists them. */
+  listBranchNames(owner: string, name: string, page: number): Promise<string[]>;
   getRepositorySettings(
     owner: string,
     name: string,
@@ -853,6 +855,17 @@ export const createGitHubClient = ({
         },
       );
       return page.data;
+    },
+
+    listBranchNames: async (owner, name, page) => {
+      if (!Number.isInteger(page) || page < 1) {
+        throw invalidInput("Refused a GitHub request: a page number must be a positive integer.");
+      }
+      const branches = await getJson(
+        `${repositoryPath(owner, name)}/branches?per_page=${PER_PAGE}&page=${page}`,
+        z.array(z.object({ name: z.string().min(1) })),
+      );
+      return branches.map((branch) => branch.name);
     },
 
     getRepository: async (owner, name) => {

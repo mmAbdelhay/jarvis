@@ -65,6 +65,7 @@ import { initStatusStore } from "./status-ui.js";
 import { mountAddPerson } from "./add-person.js";
 import { type Inbox, mountInbox, wireInboxChord } from "./inbox-view.js";
 import { mountPeopleView } from "./people-view.js";
+import { openConnectPicker, openFixRoomDialog } from "./fix-room-dialogs.js";
 import { onRoomSummary, roomCount, roomSummary } from "./room-summary.js";
 import { installRoomView, mountRoomView } from "./room-view.js";
 import { installCoeditStrip, mountCoeditStrip } from "./coedit-strip.js";
@@ -504,6 +505,10 @@ function openTrackerSettings(section?: "environments"): void {
       `#settings-tracker [data-tracker-part="${section}"]`,
     );
     if (part === null) return false;
+    // The part sits in a tab panel: open its tab first, or the heading can't take focus.
+    document
+      .querySelector<HTMLElement>(`#settings-tracker [role="tab"][data-tab-part="${section}"]`)
+      ?.click();
     part.scrollIntoView?.({ block: "start" });
     part.querySelector<HTMLElement>(".settings-tracker-h")?.focus({ preventScroll: true });
     return true;
@@ -682,6 +687,33 @@ function wireNav(): void {
       openPane: (paneKey) => {
         focusTerminalPane(paneKey);
       },
+      openSettings: () => {
+        document.getElementById("nav-settings")?.click();
+        document.getElementById("settings-nav-reviews")?.click();
+      },
+      openPrThread: (conv, root) => {
+        window.dispatchEvent(new CustomEvent("jarvis:open-pr-thread", { detail: { conv, root } }));
+      },
+      openFixRoom: (conv, root) => {
+        window.dispatchEvent(new CustomEvent("jarvis:open-fix-room", { detail: { conv, root } }));
+      },
+      startFixRoom: (o) =>
+        openFixRoomDialog(window.jarvis, {
+          conv: o.conv,
+          root: o.root,
+          repo: o.repo,
+          number: o.number,
+          fail: o.fail,
+          onOpened: (team) => {
+            o.onOpened(team);
+            openConnectPicker(window.jarvis, {
+              team,
+              title: MESSAGES.fixRoomUi(PRIMARY_LANGUAGE).roomName(`${o.repo}#${o.number}`),
+              fail: o.fail,
+              onConnected: () => o.onOpened(team),
+            });
+          },
+        }),
     });
     void reviews.refresh();
   } catch {
@@ -700,6 +732,28 @@ function wireNav(): void {
     releaseVoice();
     showView("reviews");
     void reviews?.open(prKey);
+  });
+  // Reviews → "Open PR thread": the People route on that conversation, the thread panel open.
+  window.addEventListener("jarvis:open-pr-thread", (event) => {
+    const detail = (event as CustomEvent<unknown>).detail as
+      | { conv?: unknown; root?: unknown }
+      | null
+      | undefined;
+    if (typeof detail?.conv !== "string" || typeof detail.root !== "string") return;
+    releaseVoice();
+    showView("people");
+    people?.openThread(detail.conv, detail.root);
+  });
+  // Reviews → "Open fix room": the People route on that PR thread, its room pane shown.
+  window.addEventListener("jarvis:open-fix-room", (event) => {
+    const detail = (event as CustomEvent<unknown>).detail as
+      | { conv?: unknown; root?: unknown }
+      | null
+      | undefined;
+    if (typeof detail?.conv !== "string" || typeof detail.root !== "string") return;
+    releaseVoice();
+    showView("people");
+    people?.openFixRoom(detail.conv, detail.root);
   });
   // The Tracker route (PR Tracker port, Task 11). Guarded like Reviews: a minimal harness may
   // lay down none of its markup. It reads once now, then on every tracker:changed push and its

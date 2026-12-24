@@ -10,6 +10,7 @@ import {
   NOTIFY_COALESCE_MS,
   NOTIFY_STATE_MAX,
   relevantChannels,
+  REVIEW_PUSH_KINDS,
   shouldNotify,
   WAITING_QUIET_MS,
 } from "./notify.js";
@@ -92,6 +93,11 @@ describe("relevantChannels", () => {
     [{ kind: "review-comment", pr: "acme/web#18" }, [{ channel: "reviews:changed" }]],
     [{ kind: "review-queued", pr: "acme/web#18" }, [{ channel: "reviews:changed" }]],
     [{ kind: "review-requested", pr: "acme/web#18" }, [{ channel: "reviews:changed" }]],
+    [{ kind: "review-ci-failed", pr: "acme/web#18" }, [{ channel: "reviews:changed" }]],
+    [{ kind: "review-approved", pr: "acme/web#18" }, [{ channel: "reviews:changed" }]],
+    [{ kind: "review-conflict", pr: "acme/web#18" }, [{ channel: "reviews:changed" }]],
+    [{ kind: "review-stale", pr: "acme/web#18" }, [{ channel: "reviews:changed" }]],
+    [{ kind: "review-digest", count: 3 }, [{ channel: "reviews:changed" }]],
     // A join alert is news to whoever is looking at any screen.
     [{ kind: "device-joined" }, []],
   ])("maps %j to %j", (event, expected) => {
@@ -332,6 +338,8 @@ describe("buildPushMessage", () => {
     { kind: "review-comment", pr: "acme/web#18" },
     { kind: "review-queued", pr: "acme/web#18" },
     { kind: "review-requested", pr: "acme/web#18" },
+    { kind: "review-ci-failed", pr: "acme/web#18" },
+    { kind: "review-digest", count: 3 },
     { kind: "device-joined" },
   ])("$kind: data.device is each target's own id, and adds no name or project", (event) => {
     const first = buildPushMessage(d1, event, false);
@@ -838,5 +846,61 @@ describe("createNotifier", () => {
     expect(joined).not.toContain("ExponentPushToken");
     expect(joined).not.toContain("p1");
     notifier.dispose();
+  });
+});
+
+describe("review push kinds", () => {
+  it("every review kind has an en and ar body that never includes a title", () => {
+    expect(REVIEW_PUSH_KINDS).toHaveLength(8);
+    for (const kind of REVIEW_PUSH_KINDS) {
+      for (const language of ["en", "ar"] as const) {
+        const body = MESSAGES.pushBody(
+          kind,
+          undefined,
+          language,
+          undefined,
+          { number: 18, repo: "acme/web" },
+          3,
+        );
+        expect(body.length).toBeGreaterThan(0);
+        expect(body).not.toContain("Secret title");
+      }
+    }
+  });
+
+  it("a digest names its count, and its PR when it has one", () => {
+    expect(MESSAGES.pushBody("review-digest", undefined, "en", undefined, undefined, 3)).toBe(
+      "3 review updates.",
+    );
+    expect(MESSAGES.pushBody("review-digest", undefined, "en", undefined, { number: 18 }, 2)).toBe(
+      "2 review updates on #18.",
+    );
+  });
+
+  it("a digest push carries its pr only when it has one", () => {
+    const withPr = buildPushMessage(
+      d1,
+      { kind: "review-digest", pr: "acme/web#18", count: 2 },
+      true,
+    );
+    expect(withPr.data).toEqual({ kind: "review-digest", device: d1.deviceId, pr: "acme/web#18" });
+    const without = buildPushMessage(d1, { kind: "review-digest", count: 2 }, true);
+    expect(without.data).toEqual({ kind: "review-digest", device: d1.deviceId });
+  });
+});
+
+describe("digest and stale wording", () => {
+  it("uses singular and plural forms", () => {
+    expect(MESSAGES.pushBody("review-digest", undefined, "en", undefined, { number: 18 }, 1)).toBe(
+      "1 review update on #18.",
+    );
+    expect(MESSAGES.pushBody("review-digest", undefined, "ar", undefined, undefined, 2)).toBe(
+      "تحديثان للمراجعة.",
+    );
+  });
+  it("a stale notice with a count and no PR says how many are waiting", () => {
+    expect(MESSAGES.pushBody("review-stale", undefined, "en", undefined, undefined, 4)).toBe(
+      "4 review requests are waiting over 2 days.",
+    );
   });
 });

@@ -25,6 +25,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TrackerService, testNoopExecutor, trackerDataDirectory } from "@jarvis/platform/tracker";
+import type { AiFillDraftResult, TrackerAiFill } from "./tracker-ai-fill.js";
 import { afterAll, beforeAll, describe, expect, expectTypeOf, it } from "vitest";
 import { INVOKE_CHANNELS } from "./channels.js";
 import { createDispatchTable, DESKTOP_ORIGIN, type DispatchDeps } from "./dispatch.js";
@@ -73,11 +74,21 @@ const createFakeService = (failure?: Error): FakeService => {
   return { service, touched, calls };
 };
 
+// Not service methods: the AI fill flow's and the handle's own gh check.
+const AI_FILL_METHODS = [
+  "aiFillProjects",
+  "aiFillDraft",
+  "aiFillRevise",
+  "aiFillCancel",
+  "ghStatus",
+];
+
 const NOT_RUNNING: SyncCycle = { outcome: "not-running", results: [] };
 
 const trackerFor = (fake: FakeService, cycle: TrackerCycle = NOT_RUNNING): TrackerDeps => ({
   service: fake.service,
   refresh: () => Promise.resolve(cycle),
+  ghStatus: () => Promise.resolve({ installed: false }),
 });
 
 const handlersFor = (fake: FakeService, cycle?: TrackerCycle): TrackerHandlers =>
@@ -127,6 +138,11 @@ const READ_CASES: Array<[ServiceMethod, unknown[], unknown[]]> = [
   ["findRepository", [" acme/backend "], ["acme/backend"]],
   ["getMirrorStatus", ["repo-backend"], ["repo-backend"]],
   ["listRepositoryBranches", ["repo-backend"], ["repo-backend"]],
+  [
+    "inspectGitHubRepository",
+    [{ owner: " acme ", name: "backend" }],
+    [{ owner: "acme", name: "backend" }],
+  ],
   ["getSyncStatus", ["repo-backend"], ["repo-backend"]],
   ["getAllSyncStatus", [], []],
   ["listPullRequests", ["repo-backend"], ["repo-backend", undefined]],
@@ -219,6 +235,55 @@ const WORKSPACE_CASES: Array<[ServiceMethod, unknown[], unknown[]]> = [
     "setUpProjectTracker",
     [{ projectKey: "github.com/acme/api", projectName: " api " }],
     [{ projectKey: "github.com/acme/api", projectName: "api" }],
+  ],
+  [
+    "applyTrackerDrafts",
+    [
+      [
+        {
+          workspaceId: null,
+          name: " Payments ",
+          linkProjectKey: null,
+          environments: ["dev", "prod"],
+          repos: [
+            {
+              owner: "acme",
+              name: "api",
+              label: "api",
+              profileId: "profile-work",
+              existing: false,
+              mapping: [{ environment: "dev", branch: "develop" }],
+              overrides: [{ environment: "prod", branch: "main" }],
+              profileOverride: true,
+            },
+          ],
+          renames: [{ from: "master", to: "prod" }],
+        },
+      ],
+    ],
+    [
+      [
+        {
+          workspaceId: null,
+          name: "Payments",
+          linkProjectKey: null,
+          environments: ["dev", "prod"],
+          repos: [
+            {
+              owner: "acme",
+              name: "api",
+              label: "api",
+              profileId: "profile-work",
+              existing: false,
+              mapping: [{ environment: "dev", branch: "develop" }],
+              overrides: [{ environment: "prod", branch: "main" }],
+              profileOverride: true,
+            },
+          ],
+          renames: [{ from: "master", to: "prod" }],
+        },
+      ],
+    ],
   ],
 ];
 
@@ -413,7 +478,9 @@ describe("tracker IPC contract", () => {
   it("has a handler for every service method but the direct syncs, plus refresh", () => {
     const handlers = handlersFor(createFakeService());
 
-    expect(Object.keys(handlers).sort()).toEqual([...TRACKER_IPC_METHODS, "refresh"].sort());
+    expect(Object.keys(handlers).sort()).toEqual(
+      [...TRACKER_IPC_METHODS, "refresh", ...AI_FILL_METHODS].sort(),
+    );
   });
 
   it("covers every service method with a channel in the cases", () => {
@@ -421,7 +488,7 @@ describe("tracker IPC contract", () => {
   });
 
   it("exposes no direct sync call: syncs go through the scheduler's refresh, as in PT", () => {
-    const handlers = handlersFor(createFakeService()) as Record<string, unknown>;
+    const handlers = handlersFor(createFakeService()) as unknown as Record<string, unknown>;
     const table = createDispatchTable(fakeDeps()) as Record<string, unknown>;
     const channels = Object.values(INVOKE_CHANNELS) as string[];
 
@@ -437,7 +504,7 @@ describe("tracker IPC contract", () => {
   it("names each channel tracker:<method> and each RendererApi method tracker<Method>", () => {
     const channels = INVOKE_CHANNELS as Record<string, string>;
     // takeOpenApproval answers from main's own state (a clicked notification), never the core's.
-    const methods = [...TRACKER_IPC_METHODS, "refresh", "takeOpenApproval"];
+    const methods = [...TRACKER_IPC_METHODS, "refresh", "takeOpenApproval", ...AI_FILL_METHODS];
 
     for (const method of methods) {
       expect(channels[`tracker${capitalized(method)}`]).toBe(`tracker:${method}`);
@@ -497,6 +564,37 @@ describe("tracker handlers", () => {
       "setUpProjectTracker",
       [{ projectKey: "github.com/a/b", projectName: "x", extra: 1 }],
       "extra",
+    ],
+    [
+      "applyTrackerDrafts",
+      [
+        [
+          {
+            workspaceId: null,
+            name: "x",
+            linkProjectKey: null,
+            environments: [],
+            repos: [],
+            renames: [],
+            extra: 1,
+          },
+        ],
+      ],
+      "drafts.0.extra",
+    ],
+    [
+      "applyTrackerDrafts",
+      [
+        Array.from({ length: 51 }, () => ({
+          workspaceId: null,
+          name: "x",
+          linkProjectKey: null,
+          environments: [],
+          repos: [],
+          renames: [],
+        })),
+      ],
+      "drafts",
     ],
     ["updateSettings", [{ syncIntervalMinutes: 0 }], "syncIntervalMinutes"],
     ["updateSettings", [{ colour: "red" }], "colour"],
@@ -866,6 +964,7 @@ describe("tracker handlers", () => {
     const handlers = createTrackerHandlers({
       service,
       refresh: () => Promise.resolve(NOT_RUNNING),
+      ghStatus: () => Promise.resolve({ installed: false }),
     });
 
     expect(await handlers.setProfileToken("profile-work", PASTED_TOKEN)).toEqual({
@@ -902,7 +1001,11 @@ describe("tracker handlers", () => {
     } as unknown as TrackerDeps["service"];
 
     const result = await dispatch(
-      { service, refresh: () => Promise.resolve(NOT_RUNNING) },
+      {
+        service,
+        refresh: () => Promise.resolve(NOT_RUNNING),
+        ghStatus: () => Promise.resolve({ installed: false }),
+      },
       "checkRepositoryAccess",
       ["repo-backend"],
     );
@@ -1050,6 +1153,7 @@ describe("tracker:refresh", () => {
     const handlers = createTrackerHandlers({
       service: createFakeService().service,
       refresh: () => Promise.reject(new Error("scheduler broke")),
+      ghStatus: () => Promise.resolve({ installed: false }),
     });
 
     await expect(handlers.refresh()).resolves.toEqual({
@@ -1411,7 +1515,10 @@ describe("no tracker answer carries a stored token (real store)", () => {
     // Every read but listGhAccounts, which runs the real `gh` (and never reads a token).
     expect(new Set(reads.map(([method]) => method))).toEqual(
       new Set([
-        ...READ_CASES.map(([method]) => method),
+        // inspectGitHubRepository reads from GitHub, so only the mock-service cases above run it.
+        ...READ_CASES.map(([method]) => method).filter(
+          (method) => method !== "inspectGitHubRepository",
+        ),
         "listAccountProfiles",
         "hasProfileToken",
         "getRepositoryAccessCheck",
@@ -1462,5 +1569,240 @@ type RendererAnswers = {
 describe("RendererApi tracker methods", () => {
   it("answer exactly what their handlers answer", () => {
     expectTypeOf<RendererAnswers>().toEqualTypeOf<HandlerAnswers>();
+  });
+});
+
+// Fill with AI: the draft, revise, cancel, projects and gh-status channels. The flow itself is
+// tracker-ai-fill.ts's; these handlers only validate what the renderer sends and answer a result.
+describe("AI fill channels", () => {
+  const RESULT: AiFillDraftResult = {
+    flowId: "f1",
+    drafts: [],
+    drafted: "heuristic",
+    facts: {},
+  };
+  const calls: Record<string, unknown[]> = {};
+  const aiFill: TrackerAiFill = {
+    listProjects: async () => [],
+    draft: async (input) => {
+      calls.draft = [input];
+      return RESULT;
+    },
+    revise: async (input) => {
+      calls.revise = [input];
+      return RESULT;
+    },
+    cancel: (flowId) => {
+      calls.cancel = [flowId];
+    },
+    onEvent: () => () => {},
+  };
+  const handlers = (fill: TrackerAiFill | null = aiFill) =>
+    createTrackerHandlers(trackerFor(createFakeService()), fill ?? undefined);
+
+  const validDraft = (environments: string[] = ["dev", "prod"]) => ({
+    group: "A",
+    name: "Shop",
+    linkProject: "shop",
+    workspaceId: null,
+    environments,
+    existingEnvironments: [],
+    repos: [
+      {
+        projectName: "shop",
+        owner: "acme",
+        name: "shop",
+        profileId: null,
+        existing: false,
+        cells: { dev: { branch: "develop", confidence: "sure", reason: "named dev" } },
+        truncated: false,
+      },
+    ],
+    suggestions: [],
+    drafted: "ai",
+  });
+
+  it("a refused request's fill:<code> message reaches the window verbatim", async () => {
+    const failing: TrackerAiFill = {
+      ...aiFill,
+      revise: async () => {
+        throw new Error("fill:expired");
+      },
+      draft: async () => {
+        throw new Error("fill:no-origin:notes");
+      },
+    };
+    const input = { flowId: "f1", projects: ["shop"], grouping: { mode: "together" }, note: "" };
+    await expect(handlers(failing).aiFillDraft(input)).resolves.toMatchObject({
+      ok: false,
+      error: { message: "fill:no-origin:notes" },
+    });
+    await expect(
+      handlers(failing).aiFillRevise({ flowId: "f1", drafts: [validDraft()], request: "x" }),
+    ).resolves.toMatchObject({ ok: false, error: { message: "fill:expired" } });
+  });
+
+  it("a revise request may carry reason codes, but only well-formed ones", async () => {
+    const coded = validDraft();
+    coded.repos[0]!.cells.dev = {
+      ...coded.repos[0]!.cells.dev,
+      reasonCode: { code: "usual-branch", params: { branch: "develop", env: "DEV" } },
+    } as never;
+    await expect(
+      handlers().aiFillRevise({ flowId: "f1", drafts: [coded], request: "x" }),
+    ).resolves.toMatchObject({ ok: true });
+    coded.repos[0]!.cells.dev = {
+      ...coded.repos[0]!.cells.dev,
+      reasonCode: { code: "x", extra: 1 },
+    } as never;
+    await expect(
+      handlers().aiFillRevise({ flowId: "f1", drafts: [coded], request: "x" }),
+    ).resolves.toMatchObject({ ok: false });
+  });
+
+  it("lists the projects", async () => {
+    await expect(handlers().aiFillProjects()).resolves.toEqual({ ok: true, value: [] });
+  });
+
+  it("passes a valid draft request through", async () => {
+    const input = { flowId: "f1", projects: ["shop"], grouping: { mode: "together" }, note: "" };
+    await expect(handlers().aiFillDraft(input)).resolves.toEqual({ ok: true, value: RESULT });
+    expect(calls.draft).toEqual([input]);
+    const mix = {
+      flowId: "f2",
+      projects: ["shop"],
+      grouping: { mode: "mix", groups: { shop: "B" } },
+      note: "x",
+    };
+    await expect(handlers().aiFillDraft(mix)).resolves.toMatchObject({ ok: true });
+  });
+
+  it.each([
+    ["an unknown grouping mode", { projects: ["a"], grouping: { mode: "weird" }, note: "" }],
+    ["no projects given", { grouping: { mode: "each" }, note: "" }],
+    ["an empty project name", { projects: [""], grouping: { mode: "each" }, note: "" }],
+    [
+      "more than 50 projects",
+      {
+        projects: Array.from({ length: 51 }, (_, i) => `p${i}`),
+        grouping: { mode: "each" },
+        note: "",
+      },
+    ],
+    [
+      "a note over 2000 characters",
+      { projects: ["a"], grouping: { mode: "each" }, note: "x".repeat(2001) },
+    ],
+    ["an unknown key", { projects: ["a"], grouping: { mode: "each" }, note: "", extra: 1 }],
+    [
+      "a group letter that doesn't exist",
+      { projects: ["a"], grouping: { mode: "mix", groups: { a: "Z" } }, note: "" },
+    ],
+    ["mix without groups", { projects: ["a"], grouping: { mode: "mix" }, note: "" }],
+    [
+      "together with groups",
+      { projects: ["a"], grouping: { mode: "together", groups: {} }, note: "" },
+    ],
+    ["not an object", "shop"],
+    ["an empty flow id", { flowId: "", projects: ["a"], grouping: { mode: "each" }, note: "" }],
+    [
+      "a flow id over 100 characters",
+      { flowId: "x".repeat(101), projects: ["a"], grouping: { mode: "each" }, note: "" },
+    ],
+  ])("refuses a draft request with %s", async (_label, raw) => {
+    delete calls.draft;
+    const input =
+      typeof raw === "object" && raw !== null && !("flowId" in raw) ? { flowId: "f", ...raw } : raw;
+    await expect(handlers().aiFillDraft(input)).resolves.toMatchObject({
+      ok: false,
+      error: { kind: "validation" },
+    });
+    expect(calls.draft).toBeUndefined();
+  });
+
+  it("passes a valid revise through", async () => {
+    const input = { flowId: "f1", drafts: [validDraft()], request: "rename prod" };
+    await expect(handlers().aiFillRevise(input)).resolves.toEqual({ ok: true, value: RESULT });
+    expect(calls.revise).toHaveLength(1);
+  });
+
+  it.each([
+    ["a 51-character environment name", { drafts: [validDraft(["a".repeat(51)])] }],
+    ["an environment name starting with a dash", { drafts: [validDraft(["-dev"])] }],
+    ["more than 50 drafts", { drafts: Array.from({ length: 51 }, () => validDraft()) }],
+    ["a request over 2000 characters", { request: "x".repeat(2001) }],
+    ["no flow id", { flowId: undefined }],
+    ["an unknown key on a draft", { drafts: [{ ...validDraft(), extra: 1 }] }],
+    [
+      "a bad confidence",
+      {
+        drafts: [
+          {
+            ...validDraft(),
+            repos: [
+              {
+                ...validDraft().repos[0],
+                cells: { dev: { branch: null, confidence: "maybe", reason: "" } },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  ])("refuses a revise with %s", async (_label, change) => {
+    delete calls.revise;
+    const input = { flowId: "f1", drafts: [validDraft()], request: "r", ...change };
+    await expect(handlers().aiFillRevise(input)).resolves.toMatchObject({
+      ok: false,
+      error: { kind: "validation" },
+    });
+    expect(calls.revise).toBeUndefined();
+  });
+
+  it("cancels by flow id and refuses a bad one", async () => {
+    await expect(handlers().aiFillCancel("f1")).resolves.toEqual({ ok: true, value: undefined });
+    expect(calls.cancel).toEqual(["f1"]);
+    for (const bad of ["", "x".repeat(101), 5, null]) {
+      await expect(handlers().aiFillCancel(bad)).resolves.toMatchObject({ ok: false });
+    }
+  });
+
+  it("answers a short refusal when fill with AI isn't there", async () => {
+    const none = handlers(null);
+    await expect(none.aiFillProjects()).resolves.toMatchObject({ ok: false });
+    await expect(
+      none.aiFillDraft({ flowId: "f", projects: ["a"], grouping: { mode: "each" }, note: "" }),
+    ).resolves.toMatchObject({ ok: false });
+    await expect(none.aiFillCancel("f1")).resolves.toMatchObject({ ok: false });
+  });
+
+  it("turns a failing flow into a failed result", async () => {
+    const failing = handlers({
+      ...aiFill,
+      draft: async () => {
+        throw new Error("brain down");
+      },
+    });
+    await expect(
+      failing.aiFillDraft({ flowId: "f", projects: ["a"], grouping: { mode: "each" }, note: "" }),
+    ).resolves.toMatchObject({ ok: false, error: { message: "brain down" } });
+  });
+
+  it("answers the gh status from the handle", async () => {
+    await expect(handlers().ghStatus()).resolves.toEqual({ ok: true, value: { installed: false } });
+  });
+
+  it("reaches the handlers through the dispatch table, desktop-only", async () => {
+    const result = await dispatch(trackerFor(createFakeService()), "ghStatus", []);
+    expect(result).toEqual({ ok: true, value: { installed: false } });
+    for (const channel of [
+      "tracker:aiFillProjects",
+      "tracker:aiFillDraft",
+      "tracker:aiFillRevise",
+      "tracker:aiFillCancel",
+      "tracker:ghStatus",
+    ] as const) {
+      expect(CHANNEL_POLICY[channel]).toBe("desktop-only");
+    }
   });
 });

@@ -60,6 +60,8 @@ describe("remote policy", () => {
     "plans:openLink",
     // Reviews: opens the laptop's own browser.
     "reviews:openOnGithub",
+    // Reviews: posts PR comment text into a fix room as the user.
+    "reviews:sendFindings",
     // Todos: lists, deletes, comment edits and session links wait for the phone PR.
     "todos:createList",
     "todos:renameList",
@@ -650,13 +652,28 @@ describe("tracker:* policy", () => {
     }
   });
 
-  it.each(["tracker:changed", "tracker:actionChanged", "tracker:alert", "tracker:openApproval"])(
-    "keeps the %s push desktop-only",
-    (channel) => {
-      expect(REMOTE_PUSH_POLICY[channel as keyof typeof REMOTE_PUSH_POLICY]).toBe("desktop-only");
-      expect(remotePushPolicies().has(channel)).toBe(false);
-    },
-  );
+  it("lists the AI fill and gh status channels, all desktop-only", () => {
+    for (const channel of [
+      "tracker:aiFillProjects",
+      "tracker:aiFillDraft",
+      "tracker:aiFillRevise",
+      "tracker:aiFillCancel",
+      "tracker:ghStatus",
+    ]) {
+      expect(trackerChannels).toContain(channel);
+    }
+  });
+
+  it.each([
+    "tracker:changed",
+    "tracker:actionChanged",
+    "tracker:alert",
+    "tracker:openApproval",
+    "tracker:aiFillEvent",
+  ])("keeps the %s push desktop-only", (channel) => {
+    expect(REMOTE_PUSH_POLICY[channel as keyof typeof REMOTE_PUSH_POLICY]).toBe("desktop-only");
+    expect(remotePushPolicies().has(channel)).toBe(false);
+  });
 });
 
 // The phone's chat view of a terminal pane: a read, a verified prompt

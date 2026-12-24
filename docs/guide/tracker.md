@@ -5,7 +5,7 @@ description: "Follow GitHub branches and pull requests across your repositories:
 
 # Tracker
 
-The Tracker route follows the branches and pull requests of your GitHub repositories, so you can see what reached which environment (`dev`, `uat`, `master`, …). It is a port of PR Tracker into Jarvis. This page is for anyone who wants to set it up: it covers Settings → Tracker, the route's top bar, syncing and where the data lives.
+The Tracker route follows the branches and pull requests of your GitHub repositories, so you can see what reached which environment (`dev`, `uat`, `master`, …). It is a port of PR Tracker into Jarvis. This page is for anyone who wants to set it up: it covers Settings → Tracker (its tabs and Fill with AI), the route's top bar, syncing and where the data lives.
 
 Write actions, such as sending a feature to an environment or cleaning up branches, show their plan first and run only when you confirm. A GitHub write that an AI agent asks for waits for your approval on the Approvals screen.
 
@@ -73,19 +73,34 @@ The button is disabled, with a tooltip saying why, when the project has no GitHu
 
 ### In Settings → Tracker
 
-The page opens on one project's tracker. A **project picker** at the top lists linked projects first, then the **Other** trackers. Below it:
+The page opens on one project's tracker. At the top is a header with the **tracker picker** (linked projects first, then the **Other** trackers), a **⋯** menu (rename, link to a project, unlink, delete), **Set up by hand** and **✨ Fill with AI**. Below the header the page has five tabs:
 
 ![Settings → Tracker opened on storefront's tracker: the project picker, Unlink, and Delete tracker disabled with its reason.](../media/shots/tracker-settings-tracker-picker.webp)
 
-![The Repositories card: the branches-by-environment table maps storefront's dev, uat and master to develop, staging and main.](../media/shots/tracker-settings-branch-table.webp)
+- **Overview**: the promotion order, the sync status, the account status and a branch table, plus **✨ Re-check with AI**.
+- **Environments**: the steps your branches are promoted through, for the picked tracker.
+- **Repositories**: the tracker's repositories and a repository × environment table showing the branch for each. A new tracker starts with `dev`, `uat` and `master`, and its branches empty until you set them. Adding a repository lists your other Jarvis projects first; typing an owner and name still works for repositories that aren't Jarvis projects.
+- **Accounts**: the profiles and tokens. It also says where the GitHub CLI (`gh`) was found. Jarvis finds `gh` even when it starts from the Dock, which gives apps a short `PATH` without Homebrew: it asks your login shell for the real one.
+- **Rules**: four cards, **Sync**, **Lifecycle**, **Branches** and **Agent writes**. They apply to every tracker.
 
-- **Environments** and **Repositories** for the picked tracker. The repositories card lists your other Jarvis projects first when you add one; typing an owner and name still works for repositories that aren't Jarvis projects.
-- **Branches by environment**: a table of repository × environment showing the branch for each. A new tracker starts with `dev`, `uat` and `master`, and its branches empty until you set them.
-- **Link to project…** for an **Other** tracker, which lists the projects that have no tracker. **Link** confirms it. **Unlink** takes a linked tracker back to **Other**. The Default tracker can be linked and unlinked too.
+![The Repositories tab: the branches-by-environment table maps storefront's dev, uat and master to develop, staging and main.](../media/shots/tracker-settings-branch-table.webp)
+
+Menu actions:
+
+- **Link to project…** for an **Other** tracker lists the projects that have no tracker. **Link** confirms it. **Unlink** takes a linked tracker back to **Other**. The Default tracker can be linked and unlinked too.
 - **New tracker** adds an unlinked tracker.
 - **Delete tracker**. It is refused, with the reason beside the disabled button, for the Default tracker ("The default tracker can't be deleted") and while the tracker still has repositories ("Remove its 2 repos first"). Otherwise it deletes the tracker with its features, grouping, holds and targets; the action history stays and GitHub isn't touched.
 
-The global cards (profiles and tokens, sync, thresholds, branch rules and agent approvals) sit below a divider, because they apply to every tracker.
+## Fill with AI
+
+**✨ Fill with AI** sets up trackers for you from your Jarvis projects. It uses the AI account the orchestrator uses. Tokens never go to the AI; it sees only project names, remotes and branch names.
+
+1. **Pick projects.** Choose one or more Jarvis projects, then say how to group them: **One tracker for all**, **One tracker each**, or **Mix**, where you put each project in Tracker A, B or C.
+2. **Reading.** The AI looks at each project's repositories and branches. A live log shows what it is doing, and **Stop** ends it. If it takes longer than 30 seconds or fails, you get a draft made without AI, marked **Drafted without AI**.
+3. **Review.** Each tracker has its own tab. Edit its name, link, account, environments and the branch cells. A dot beside each value shows how sure the AI is. Suggestions start **unticked**, and only the ones you tick are applied. For a tracker that already exists, Fill with AI only adds and fills gaps: a value that is already set changes only through a ticked suggestion, and nothing is removed.
+4. **Apply.** Each tracker is saved on its own, so some can save while others report an error. New repositories are access-checked and their first sync starts.
+
+**✨ Re-check with AI** on the Overview tab runs the same review for the tracker you have open.
 
 ## The top bar
 
@@ -128,6 +143,7 @@ If `tracker.db` can't be opened (corrupt, locked, or made by a newer Jarvis), th
 
 ## Troubleshooting
 
+- **"gh not found" when started from the Dock.** Jarvis reads your login shell's `PATH`, so `gh` installed with Homebrew is found. **Settings → Tracker → Accounts** shows the path it found.
 - **A repository stays Off.** Run **Test connection** and read which part failed: the token, the SSH key or the remote.
 - **"The last sync left problems".** The list under it names each repository that failed and why. The next sync tries again.
 - **Last sync never changes.** Check that at least one repository is on.

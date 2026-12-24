@@ -902,7 +902,7 @@ export const MESSAGES = {
   reviewsSettingsGhLabel: (language: "ar" | "en"): string =>
     language === "ar" ? "حساب GitHub" : "GitHub login",
   reviewsSettingsGhState: (
-    state: "unknown" | "no-gh" | "logged-out" | "ok",
+    state: "unknown" | "no-gh" | "logged-out" | "unreachable" | "ok",
     login: string,
     language: "ar" | "en",
   ): string => {
@@ -914,6 +914,8 @@ export const MESSAGES = {
         return ar ? "gh غير مثبت" : "gh is not installed";
       case "logged-out":
         return ar ? "gh غير مسجل الدخول" : "gh not signed in";
+      case "unreachable":
+        return ar ? "تعذّر الوصول إلى GitHub" : "can't reach GitHub";
       case "ok":
         return ar ? `مسجل الدخول باسم ${login}` : `signed in as ${login}`;
     }
@@ -968,6 +970,24 @@ export const MESSAGES = {
     language === "ar"
       ? "تعليق جديد، تعليق ينتظر بلا جلسة، طلب مراجعة. لا يحمل الإشعار نص التعليق أبدًا."
       : "New comment, comment waiting with no session, review requested. A notification never carries the comment text.",
+  reviewsSettingsNotifyCi: (language: "ar" | "en"): string =>
+    language === "ar" ? "إشعار عند فشل CI في طلباتي" : "Notify when CI fails on my PRs",
+  reviewsSettingsNotifyApproved: (language: "ar" | "en"): string =>
+    language === "ar" ? "إشعار عند الموافقة على طلباتي" : "Notify when my PRs are approved",
+  reviewsSettingsNotifyConflicts: (language: "ar" | "en"): string =>
+    language === "ar" ? "إشعار عند ظهور تعارضات في طلباتي" : "Notify when my PRs get conflicts",
+  reviewsSettingsNotifyStale: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "إشعار بطلبات المراجعة المتأخرة"
+      : "Notify about review requests waiting too long",
+  reviewsSettingsQuietHours: (language: "ar" | "en"): string =>
+    language === "ar" ? "ساعات الهدوء" : "Quiet hours",
+  reviewsSettingsQuietFrom: (language: "ar" | "en"): string => (language === "ar" ? "من" : "From"),
+  reviewsSettingsQuietTo: (language: "ar" | "en"): string => (language === "ar" ? "إلى" : "To"),
+  reviewsSettingsQuietNote: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "خلال ساعات الهدوء لا يصلك إشعار؛ تصلك رسالة واحدة بالعدد بعدها."
+      : "During quiet hours nothing is sent; you get one count afterwards.",
   // ---- end Reviews (Task 12)
   planEmptyTitle: (language: "ar" | "en"): string =>
     language === "ar" ? "لا توجد خطة لهذه الجلسة بعد" : "No plan for this session yet",
@@ -3713,6 +3733,56 @@ export const MESSAGES = {
           : `Remove its ${enCount(block.count, "repo", "repos")} first`;
       },
       globalSettings: ar ? "الإعدادات العامة" : "Global settings",
+      // The tabbed page (Task 10).
+      setUpByHand: ar ? "إعداد يدوي" : "Set up by hand",
+      fillWithAi: ar ? "✨ املأ بالذكاء الاصطناعي" : "✨ Fill with AI",
+      recheckWithAi: ar ? "✨ أعد الفحص بالذكاء الاصطناعي" : "✨ Re-check with AI",
+      trackerActions: ar ? "إجراءات المتتبّع" : "Tracker actions",
+      tabsLabel: ar ? "أقسام المتتبّع" : "Tracker sections",
+      tabOverview: ar ? "نظرة عامة" : "Overview",
+      tabEnvironments: ar ? "البيئات" : "Environments",
+      tabRepositories: ar ? "المستودعات" : "Repositories",
+      tabAccounts: ar ? "الحسابات" : "Accounts",
+      tabRules: ar ? "القواعد" : "Rules",
+      count: (n: number): string => (ar ? arabicDigits(n) : String(n)),
+      emptyAddAccount: ar ? "أضف حساب GitHub" : "Add a GitHub account",
+      noReposTitle: ar ? "لا مستودعات في هذا المتتبّع بعد" : "No repositories in this tracker yet",
+      noReposBody: ar
+        ? "دع الذكاء الاصطناعي يقرأ مشاريعك ويملأ المستودعات والفروع، أو أضفها بنفسك."
+        : "Let the AI read your projects and fill in the repositories and branches, or add them yourself.",
+      promotionNote: (repos: number): string =>
+        ar
+          ? `تنتقل الميزة من الأول إلى الأخير. عدد المستودعات التي تتبع هذا الترتيب: ${arabicDigits(repos)}.`
+          : `A feature moves from first to last. ${repos} ${repos === 1 ? "repo follows" : "repos follow"} this order.`,
+      noEnvironmentsYet: ar ? "لا بيئات بعد." : "No environments yet.",
+      syncCardTitle: ar ? "المزامنة" : "Sync",
+      syncStatusLabel: ar ? "الحالة" : "Status",
+      syncHealthy: ar ? "● سليمة" : "● Healthy",
+      syncProblems: (n: number): string =>
+        ar
+          ? `⚠ عدد المستودعات التي بها مشكلات: ${arabicDigits(n)}`
+          : `⚠ ${n} ${n === 1 ? "repo has a problem" : "repos have problems"}`,
+      syncNoRepos: ar ? "لا مستودعات" : "No repos",
+      accountCardTitle: ar ? "الحساب" : "Account",
+      accountProfile: ar ? "الملف الشخصي" : "Profile",
+      accountNone: ar ? "لا ملف شخصي بعد" : "No profile yet",
+      accountAccess: ar ? "المستودعات" : "Repos",
+      accountAccessOf: (withProfile: number, total: number): string =>
+        ar
+          ? `${arabicDigits(withProfile)} من ${arabicDigits(total)} لها ملف شخصي`
+          : `${withProfile} of ${total} have a profile`,
+      branchesByEnvironment: ar ? "الفرع لكل بيئة" : "Branch for each environment",
+      ghAt: (path: string): string => (ar ? `gh في ${path}` : `gh at ${path}`),
+      ghFound: ar ? "تم العثور على GitHub CLI" : "GitHub CLI found",
+      ghMissing: ar
+        ? "GitHub CLI (gh) غير مثبّت. ثبّته أو الصق رمز وصول في ملف شخصي."
+        : "GitHub CLI (gh) isn't installed. Install it, or paste a token into a profile.",
+      ghUnknown: ar ? "تعذّر التحقق من GitHub CLI." : "Couldn't check for the GitHub CLI.",
+      rulesIntro: ar ? "القواعد مشتركة بين كل المتتبّعات." : "Rules are shared by every tracker.",
+      ruleSync: ar ? "المزامنة" : "Sync",
+      ruleLifecycle: ar ? "دورة الحياة" : "Lifecycle",
+      ruleBranches: ar ? "الفروع" : "Branches",
+      ruleAgentWrites: ar ? "كتابات الوكلاء" : "Agent writes",
       branchTableTitle: ar ? "الفروع حسب البيئة" : "Branches by environment",
       linked: (name: string): string =>
         ar ? `رُبط المتتبّع بالمشروع ${isolateName(name)}.` : `Tracker linked to ${name}.`,
@@ -3769,6 +3839,320 @@ export const MESSAGES = {
         ar
           ? `حُذف المتتبّع ${isolateName(name)}. تعذّر فتح الافتراضي: ${error}`
           : `Tracker ${name} deleted. Opening the default failed: ${error}`,
+    };
+  },
+  // Settings → Tracker → "Fill with AI" dialog (renderer/tracker-ai-fill.ts). Text from the
+  // orchestrator, GitHub and the user (branch names, reasons, tracker names) is never in this table.
+  trackerAiFillUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    const n = (count: number): string => (ar ? arabicDigits(count) : String(count));
+    return {
+      title: ar ? "✨ املأ المتتبّع بالذكاء الاصطناعي" : "✨ Fill the tracker with AI",
+      subtitle: ar
+        ? "ينسّق الذكاء الاصطناعي قراءة مستودعات مشاريعك وفروعها ويكتب مسوّدة متتبّع. لا يُحفظ شيء قبل أن تطبّق."
+        : "The orchestrator reads your projects' repos and branches and drafts a tracker. Nothing is saved until you apply.",
+      stepName: (step: 1 | 2 | 3): string =>
+        step === 1
+          ? ar
+            ? "١ · المشاريع"
+            : "1 · Projects"
+          : step === 2
+            ? ar
+              ? "٢ · القراءة"
+              : "2 · Reading"
+            : ar
+              ? "٣ · المراجعة"
+              : "3 · Review",
+      stepsLabel: ar ? "خطوات الملء" : "Fill steps",
+      whichProjects: ar ? "أي المشاريع؟" : "Which projects?",
+      picked: (count: number): string => (ar ? `${n(count)} مختار` : `${count} picked`),
+      putIn: ar ? "ضعها في" : "Put them in",
+      modeTogether: ar ? "متتبّع واحد للكل" : "One tracker for all",
+      modeEach: ar ? "متتبّع لكل مشروع" : "One tracker each",
+      modeMix: ar ? "مزيج" : "Mix",
+      trackerLetter: (letter: string): string => (ar ? `المتتبّع ${letter}` : `Tracker ${letter}`),
+      ownTracker: ar ? "متتبّع خاص" : "Own tracker",
+      noOrigin: ar ? "لا مصدر على GitHub: لا يمكن تتبّعه" : "No GitHub origin: can't be tracked",
+      hasTracker: (name: string): string => (ar ? `له متتبّع ${name}` : `Has tracker ${name}`),
+      trackedIn: (name: string): string => (ar ? `متتبَّع في ${name}` : `Tracked in ${name}`),
+      noProjects: ar ? "لا مشاريع بعد." : "No projects yet.",
+      loading: ar ? "جارٍ تحميل المشاريع…" : "Loading projects…",
+      noteLabel: ar ? "هل من شيء يجب أن يعرفه الذكاء الاصطناعي؟" : "Anything the AI should know?",
+      noteOptional: ar ? "(اختياري)" : "(optional)",
+      notePlaceholder: ar
+        ? "مثال: qa هو UAT في مستودع الواجهة · النشر للإنتاج من وسوم الإصدار"
+        : "e.g. qa is our UAT in the API repo · prod deploys from release tags",
+      hintTogether: ar
+        ? "الميزات التي تمتد عبر هذه المستودعات تظهر صفًا واحدًا."
+        : "Features that span these repos show as one row.",
+      hintEach: ar
+        ? "كل مشروع يحصل على متتبّعه. الميزة في مستودعين تظهر في متتبّعين."
+        : "Each project gets its own tracker. A feature in two repos shows in two trackers.",
+      hintMix: ar
+        ? "اجمع المشاريع التي تُشحن معًا. كل مجموعة تصبح متتبّعًا واحدًا."
+        : "Group projects that ship together. Each group becomes one tracker.",
+      willDraft: (count: number): string =>
+        ar
+          ? count === 1
+            ? "سيُكتب متتبّع واحد"
+            : count === 2
+              ? "سيُكتب متتبّعان"
+              : count <= 10
+                ? `ستُكتب ${n(count)} متتبّعات`
+                : `سيُكتب ${n(count)} متتبّعًا`
+          : `Will draft ${count} tracker${count === 1 ? "" : "s"}`,
+      pickOne: ar ? "اختر مشروعًا واحدًا على الأقل" : "Pick at least one project",
+      draftButton: ar ? "✨ اكتب المسوّدة" : "✨ Draft with AI",
+      cancel: ar ? "إلغاء" : "Cancel",
+      stop: ar ? "إيقاف" : "Stop",
+      readOnly: ar
+        ? "للقراءة فقط: يقرأ الذكاء الاصطناعي git وGitHub هنا فقط."
+        : "Read-only: the AI only reads git and GitHub here.",
+      writing: ar ? "تُكتب المسوّدة…" : "Writing the draft…",
+      loadFailed: (message: string): string =>
+        ar ? `تعذّر تحميل المشاريع: ${message}` : `Couldn't load the projects: ${message}`,
+      draftFailed: (message: string): string =>
+        ar ? `تعذّرت كتابة المسوّدة: ${message}` : `Couldn't draft: ${message}`,
+      stopped: ar ? "أُوقفت المسوّدة." : "The draft was stopped.",
+      back: ar ? "→ المشاريع" : "← Projects",
+      trackerName: ar ? "اسم المتتبّع" : "Tracker name",
+      linkedProject: ar ? "مرتبط بالمشروع" : "Linked to project",
+      account: ar ? "حساب GitHub" : "GitHub account",
+      noAccount: ar ? "بلا حساب" : "No account",
+      environments: ar ? "البيئات بترتيب الترقية" : "Environments, in promotion order",
+      envName: (index: number): string =>
+        ar ? `اسم البيئة ${n(index)}` : `Environment ${index} name`,
+      moveLeft: ar ? "تقديم" : "Move earlier",
+      moveRight: ar ? "تأخير" : "Move later",
+      remove: ar ? "إزالة" : "Remove",
+      add: ar ? "+ إضافة" : "+ Add",
+      addEnvPrompt: ar ? "اسم البيئة الجديدة" : "New environment name",
+      envInvalid: ar
+        ? "اسم غير صالح: حروف وأرقام و _ و - فقط، حتى ٥٠ حرفًا."
+        : "Not a valid name: letters, digits, _ and - only, up to 50 characters.",
+      envTaken: ar ? "هذه البيئة موجودة." : "That environment already exists.",
+      existingEnv: ar
+        ? "بيئة موجودة في المتتبّع: لا تُزال ولا يُعاد ترتيبها."
+        : "An environment the tracker already has: it can't be removed or reordered.",
+      repository: ar ? "المستودع" : "REPOSITORY",
+      notMapped: ar ? "— غير مربوط —" : "— not mapped —",
+      alreadySet: ar ? "مضبوط مسبقًا" : "Already set",
+      mixed: ar ? "متعدّد" : "Mixed",
+      setByYou: ar ? "حدّدته أنت" : "Set by you",
+      notMappedReason: ar ? "غير مربوط" : "Not mapped",
+      noAccessLabel: ar ? "لا وصول" : "No access",
+      noAccessLeftOut: ar ? "لا وصول: يُترك خارج التطبيق" : "No access: left out of Apply",
+      sure: ar ? "مؤكد" : "Sure",
+      guess: ar ? "تخمين، يُرجى التحقق" : "A guess, please check",
+      notFound: ar ? "غير موجود" : "Not found",
+      confidence: (kind: "sure" | "guess" | "none"): string =>
+        kind === "sure"
+          ? ar
+            ? "مؤكد"
+            : "Sure"
+          : kind === "guess"
+            ? ar
+              ? "تخمين"
+              : "Guess"
+            : ar
+              ? "غير موجود"
+              : "Not found",
+      truncated: ar ? "قائمة الفروع مقتطعة عند ٥٠٠." : "The branch list was cut at 500.",
+      heuristic: ar
+        ? "كُتبت المسوّدة دون ذكاء اصطناعي، بقواعد بسيطة. راجع كل خلية."
+        : "Drafted without AI, by simple rules. Check every cell.",
+      suggestions: ar ? "اقتراحات (غير مفعّلة حتى تحدّدها)" : "Suggestions (off until you tick them)",
+      // One row of the suggestion list is built from these: kind, the repo and environment it
+      // changes, then `from` arrow `to`. The window isolates the data parts, so the sentence
+      // follows the dialog's direction and the arrow points at the new value in both.
+      suggestionKind: (kind: "branch" | "environment-name" | "profile"): string =>
+        kind === "branch"
+          ? ar
+            ? "فرع"
+            : "Branch"
+          : kind === "environment-name"
+            ? ar
+              ? "إعادة تسمية البيئة"
+              : "Rename environment"
+            : ar
+              ? "حساب"
+              : "Account",
+      arrow: ar ? "←" : "→",
+      // A log line the main process described with a code (AiFillEvent); undefined = unknown code.
+      eventLine: (
+        code: string,
+        params: Record<string, string | number> = {},
+      ): string | undefined => {
+        const text = (key: string): string => String(params[key] ?? "");
+        const num = (key: string): number => Number(params[key] ?? 0);
+        const iso = (value: string): string => (ar ? isolateName(value) : value);
+        const branches = (count: number, more: string): string =>
+          ar
+            ? more === ""
+              ? arabicCounted(count, "فرع واحد", "فرعان", "فروع", "فرعًا")
+              : `${arabicDigits(count)}+ فرعًا`
+            : `${count}${more} branch${count === 1 && more === "" ? "" : "es"}`;
+        const where = `${iso(text("project"))}: ${iso(text("key"))}`;
+        switch (code) {
+          case "reading":
+            return ar
+              ? `قراءة ${arabicCounted(num("count"), "مشروع واحد", "مشروعين", "مشاريع", "مشروعًا")}`
+              : `Reading ${num("count")} project${num("count") === 1 ? "" : "s"}`;
+          case "repo-read":
+            return ar
+              ? `${where} · ${branches(num("count"), text("more"))} · الحساب ${iso(text("login"))}`
+              : `${where} · ${branches(num("count"), text("more"))} · profile ${text("login")}`;
+          case "repo-no-access":
+            return `${where} · ${branches(num("count"), text("more"))} · ${ar ? "لا وصول" : "No access"}`;
+          case "repo-unreadable":
+            return ar
+              ? `${where} · لا وصول (تعذّرت قراءة المستودع)`
+              : `${where} · No access (could not read the repository)`;
+          case "same-repo":
+            return ar
+              ? `${iso(text("project"))}: المستودع نفسه كما في ${iso(text("first"))}`
+              : `${text("project")}: same repo as ${text("first")}`;
+          case "asking":
+            return ar
+              ? "يُطلب من الذكاء الاصطناعي تحسين المسوّدات"
+              : "Asking the AI to refine the drafts";
+          case "no-ai":
+            return ar ? "كُتبت المسوّدة دون ذكاء اصطناعي" : "Drafted without AI";
+          case "asking-revise":
+            return ar
+              ? "يُطلب من الذكاء الاصطناعي مراجعة المسوّدات"
+              : "Asking the AI to revise the drafts";
+          case "revise-failed":
+            return ar
+              ? "تعذّرت المراجعة بالذكاء الاصطناعي؛ المسوّدات كما هي"
+              : "Could not revise with AI; drafts unchanged";
+          default:
+            return undefined;
+        }
+      },
+      // The reason of a cell or suggestion that the code (not the model) wrote; undefined = unknown.
+      reason: (code: string, params: Record<string, string> = {}): string | undefined => {
+        const env = params["env"] ?? "";
+        const branch = params["branch"] ?? "";
+        switch (code) {
+          case "no-like-branch":
+            return ar ? `لا فرع يشبه ${env}` : `No ${env}-like branch found`;
+          case "branch-named":
+            return ar ? `فرع باسم ${isolateName(branch)}` : `Branch named ${branch}`;
+          case "default-branch":
+            return ar ? "الفرع الافتراضي على GitHub" : "Default branch on GitHub";
+          case "usual-branch":
+            return ar
+              ? `${isolateName(branch)} اسم معتاد لفرع ${env}`
+              : `${branch} is a usual ${env} branch`;
+          case "no-access":
+            return ar ? "لا وصول إلى هذا المستودع" : "No access to this repo";
+          case "not-found":
+            return ar ? "غير موجود في المستودع" : "Not found in the repo";
+          case "not-set":
+            return ar ? "غير مضبوط" : "Not set";
+          default:
+            return undefined;
+        }
+      },
+      // What a refused request threw (`fill:<code>[:<project>]`); anything else is shown as it is.
+      fillError: (message: string): string => {
+        const hit = /^fill:([a-z-]+)(?::([\s\S]*))?$/.exec(message);
+        if (hit === null) return message;
+        const name = hit[2] ?? "";
+        switch (hit[1]) {
+          case "unknown-project":
+            return ar ? `مشروع غير معروف: ${isolateName(name)}` : `Unknown project: ${name}`;
+          case "no-origin":
+            return ar
+              ? `${isolateName(name)} بلا مصدر على GitHub يمكن قراءته`
+              : `${name} has no GitHub origin to read`;
+          case "no-projects":
+            return ar ? "لم يُختر أي مشروع" : "No projects picked";
+          case "busy":
+            return ar ? "هذه المسوّدة قيد العمل بالفعل" : "A fill with this id is already running";
+          case "expired":
+            return ar
+              ? "انتهت جلسة المسوّدة؛ اكتبها من جديد"
+              : "The draft session expired; draft again";
+          default:
+            return message;
+        }
+      },
+      askPlaceholder: ar
+        ? "اطلب من الذكاء الاصطناعي تغييرًا، مثل «uat في mobile هو release/2.4»"
+        : "Ask the AI to change something, e.g. “mobile's uat is release/2.4”",
+      ask: ar ? "✨ اسأل" : "✨ Ask",
+      thinking: ar ? "يفكّر…" : "Thinking…",
+      changed: (what: string): string => (ar ? `✅ تغيّر: ${what}` : `✅ Changed: ${what}`),
+      nothingChanged: ar ? "🤔 لم يتغيّر شيء." : "🤔 Nothing changed.",
+      askFailed: (message: string): string =>
+        ar ? `تعذّر الطلب: ${message}` : `Couldn't ask: ${message}`,
+      cellsToCheck: (count: number): string =>
+        ar
+          ? count === 1
+            ? "خلية واحدة للمراجعة"
+            : count === 2
+              ? "خليتان للمراجعة"
+              : count <= 10
+                ? `${n(count)} خلايا للمراجعة`
+                : `${n(count)} خلية للمراجعة`
+          : `${count} cell${count === 1 ? "" : "s"} to check`,
+      allMapped: ar ? "كل شيء مربوط" : "All mapped",
+      reposNeedAccount: (count: number): string =>
+        ar
+          ? count === 1
+            ? "مستودع واحد يحتاج إلى حساب"
+            : count === 2
+              ? "مستودعان يحتاجان إلى حساب"
+              : count <= 10
+                ? `${n(count)} مستودعات تحتاج إلى حساب`
+                : `${n(count)} مستودعًا تحتاج إلى حساب`
+          : `${count} repo${count === 1 ? " needs" : "s need"} an account`,
+      addGithubAccount: ar ? "أضف حساب GitHub" : "Add a GitHub account",
+      needAccountHint: ar
+        ? "أضف حساب GitHub ليتمكّن الذكاء الاصطناعي من قراءة هذا المستودع."
+        : "Add a GitHub account so the AI can read this repo.",
+      applyNofM: (count: number, total: number): string =>
+        ar ? `طبّق ${n(count)} من ${n(total)}` : `Apply ${count} of ${total} trackers`,
+      discard: ar ? "تجاهل" : "Discard",
+      applyN: (count: number): string =>
+        ar
+          ? count === 1
+            ? "طبّق المتتبّع"
+            : count === 2
+              ? "طبّق المتتبّعين"
+              : count <= 10
+                ? `طبّق ${n(count)} متتبّعات`
+                : `طبّق ${n(count)} متتبّعًا`
+          : count === 1
+            ? "Apply tracker"
+            : `Apply ${count} trackers`,
+      applying: ar ? "يُطبَّق…" : "Applying…",
+      applyFailed: (message: string): string =>
+        ar ? `تعذّر التطبيق: ${message}` : `Couldn't apply: ${message}`,
+      draftError: (message: string): string =>
+        ar ? `لم يُحفظ هذا المتتبّع: ${message}` : `This tracker wasn't saved: ${message}`,
+      savedToast: (count: number, withRepos = true): string =>
+        ar
+          ? count === 1
+            ? `✅ حُفظ متتبّع واحد${withRepos ? " · بدأت أول مزامنة" : ""}`
+            : `✅ حُفظ ${n(count)} متتبّعات${withRepos ? " · بدأت أول مزامنة" : ""}`
+          : `✅ ${count} tracker${count === 1 ? "" : "s"} saved${withRepos ? " · first sync started" : ""}`,
+      partialToast: (saved: number, failed: number): string =>
+        ar
+          ? `حُفظ ${n(saved)}، و${n(failed)} تحتاج انتباهًا`
+          : `${saved} saved, ${failed} need attention`,
+      repoCount: (count: number): string =>
+        ar
+          ? count === 1
+            ? "مستودع واحد"
+            : count === 2
+              ? "مستودعان"
+              : count <= 10
+                ? `${n(count)} مستودعات`
+                : `${n(count)} مستودعًا`
+          : `${count} repo${count === 1 ? "" : "s"}`,
     };
   },
   // The Tracker route (renderer/tracker-view.ts; PR Tracker port Task 11). English is PR Tracker's
@@ -5494,6 +5878,12 @@ export const MESSAGES = {
       chatCardSub: ar
         ? "الإشعارات وصور GIF في محادثات الأشخاص"
         : "Notifications and GIFs in people chat",
+      imagesTitle: ar
+        ? "قبول الصور من جهات الاتصال تلقائيًا"
+        : "Accept images from contacts automatically",
+      imagesDesc: ar
+        ? "الصور الجديدة من جهات الاتصال: PNG أو JPEG أو GIF أو WebP حتى 8 ميغابايت. الملفات الأخرى تطلب موافقتك."
+        : "New images from contacts: PNG, JPEG, GIF or WebP up to 8 MiB. Other files still ask.",
       soundsTitle: ar ? "أصوات الإشعارات" : "Notification sounds",
       soundsDesc: ar
         ? "صوت قصير لكل رسالة جديدة. المكالمات ترن دائمًا، إلا في وضع عدم الإزعاج."
@@ -7673,6 +8063,8 @@ export const MESSAGES = {
         ? "مرفوض: هذا التعديل يمس .git ولا يُطبَّق أبدًا."
         : "Refused: this change touches .git and is never applied.",
       loadingDiff: ar ? "جارٍ تحميل التعديل…" : "Loading the change…",
+      diffFailed: ar ? "تعذّر تحميل التعديل." : "Couldn't load the change.",
+      retry: ar ? "أعد المحاولة" : "Retry",
       openEditHint: ar
         ? "افتح «تعديل الـ diff» لمراجعة التغيير كاملًا."
         : "Open Edit diff to review the whole change.",
@@ -8540,6 +8932,8 @@ export const MESSAGES = {
     // `owner/name` only when notify.ts passed it (includeProjectNames).
     // Never the comment's own text: this builder is never handed it.
     pr?: { number: number; repo?: string },
+    // review-digest: how many updates it stands for.
+    count?: number,
   ): string => {
     const prLabel =
       pr === undefined
@@ -8605,6 +8999,40 @@ export const MESSAGES = {
         return language === "ar"
           ? `طُلبت مراجعتك على ${prLabel}.`
           : `Your review was requested on ${prLabel}.`;
+      case "review-ci-failed":
+        return language === "ar" ? `فشل فحص CI على ${prLabel}.` : `CI failed on ${prLabel}.`;
+      case "review-approved":
+        return language === "ar" ? `تمت الموافقة على ${prLabel}.` : `${prLabel} was approved.`;
+      case "review-conflict":
+        return language === "ar"
+          ? `${prLabel} فيه تعارضات تمنع الدمج.`
+          : `${prLabel} has merge conflicts.`;
+      case "review-stale":
+        if (pr === undefined && count !== undefined && count > 1) {
+          return language === "ar"
+            ? `${count} طلبات مراجعة تنتظر منذ أكثر من يومين.`
+            : `${count} review requests are waiting over 2 days.`;
+        }
+        return language === "ar"
+          ? `طلب مراجعة على ${prLabel} ينتظر منذ مدة.`
+          : `A review request on ${prLabel} has been waiting a while.`;
+      case "review-digest": {
+        const n = count ?? 0;
+        const updates =
+          language === "ar"
+            ? n === 1
+              ? "تحديث مراجعة واحد"
+              : n === 2
+                ? "تحديثان للمراجعة"
+                : n >= 3 && n <= 10
+                  ? `${n} تحديثات مراجعة`
+                  : `${n} تحديثًا للمراجعة`
+            : n === 1
+              ? "1 review update"
+              : `${n} review updates`;
+        if (pr === undefined) return `${updates}.`;
+        return language === "ar" ? `${updates} على ${prLabel}.` : `${updates} on ${prLabel}.`;
+      }
       case "device-joined":
         return language === "ar"
           ? "انضم جهاز جديد إلى جارفيس بكلمة مرور المالك."
@@ -8620,19 +9048,146 @@ export const MESSAGES = {
   reviewsAllRepos: (language: "ar" | "en"): string =>
     language === "ar" ? "كل المستودعات" : "All repos",
   reviewsRoleLabel: (language: "ar" | "en"): string => (language === "ar" ? "الدور" : "Role"),
-  reviewsRoleAll: (language: "ar" | "en"): string =>
-    language === "ar" ? "طلباتي وطلبات المراجعة" : "My PRs + review requests",
-  reviewsRoleMine: (language: "ar" | "en"): string => (language === "ar" ? "طلباتي" : "My PRs"),
-  reviewsRoleRequested: (language: "ar" | "en"): string =>
-    language === "ar" ? "طلبات المراجعة" : "Review requests",
-  reviewsListening: (login: string, time: string, language: "ar" | "en"): string =>
+  reviewsGroup: (
+    group: "needs-review" | "changes-requested" | "approved" | "waiting" | "reviewed" | "drafts",
+    language: "ar" | "en",
+  ): string => {
+    switch (group) {
+      case "needs-review":
+        return language === "ar" ? "تحتاج مراجعتك" : "Needs your review";
+      case "changes-requested":
+        return language === "ar" ? "طُلبت تعديلات" : "Changes requested";
+      case "approved":
+        return language === "ar" ? "تمت الموافقة" : "Approved";
+      case "waiting":
+        return language === "ar" ? "بانتظار المراجعين" : "Waiting on reviewers";
+      case "reviewed":
+        return language === "ar" ? "راجعتها" : "Reviewed by you";
+      case "drafts":
+        return language === "ar" ? "مسودات" : "Drafts";
+    }
+  },
+  reviewsNeedsYou: (n: number, language: "ar" | "en"): string =>
+    language === "ar" ? `${n} تحتاج إليك` : `${n} need you`,
+  reviewsTabAll: (n: number, language: "ar" | "en"): string =>
+    language === "ar" ? `الكل · ${n}` : `All · ${n}`,
+  reviewsTabMine: (n: number, language: "ar" | "en"): string =>
+    language === "ar" ? `طلباتي · ${n}` : `Mine · ${n}`,
+  reviewsTabRequests: (n: number, language: "ar" | "en"): string =>
+    language === "ar" ? `الطلبات · ${n}` : `Requests · ${n}`,
+  reviewsTabReviewed: (n: number, language: "ar" | "en"): string =>
+    language === "ar" ? `راجعتها · ${n}` : `Reviewed · ${n}`,
+  reviewsDraft: (language: "ar" | "en"): string => (language === "ar" ? "مسودة" : "Draft"),
+  /** CI is always a word beside the glyph, never colour alone. */
+  reviewsCi: (state: "success" | "failure" | "pending", language: "ar" | "en"): string => {
+    switch (state) {
+      case "success":
+        return language === "ar" ? "الفحوصات ناجحة" : "CI passing";
+      case "failure":
+        return language === "ar" ? "الفحوصات فاشلة" : "CI failing";
+      case "pending":
+        return language === "ar" ? "الفحوصات قيد التشغيل" : "CI running";
+    }
+  },
+  reviewsConflicts: (language: "ar" | "en"): string =>
+    language === "ar" ? "تعارضات" : "Conflicts",
+  /** Digits stay Latin in both languages, like format.ts. */
+  reviewsSize: (add: number, del: number, files: number, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `+${add} −${del} · ${files} ${files === 1 ? "ملف" : "ملفات"}`
+      : `+${add} −${del} · ${files} ${files === 1 ? "file" : "files"}`,
+  reviewsOpened: (ago: string, language: "ar" | "en"): string =>
+    language === "ar" ? `فُتح ${ago}` : `opened ${ago}`,
+  reviewsUpdated: (ago: string, language: "ar" | "en"): string =>
+    language === "ar" ? `حُدّث ${ago}` : `updated ${ago}`,
+  reviewsStaleRequest: (language: "ar" | "en"): string =>
+    language === "ar" ? "طلب مراجعة قديم" : "Review request is stale",
+  /** `status` tells done (merged/closed) from an open thread nobody is waiting on. */
+  reviewsPrThread: (
+    turn: "me" | "them" | "none",
+    language: "ar" | "en",
+    status?: string,
+  ): string => {
+    const done = status === undefined || status === "merged" || status === "closed";
+    if (language === "ar") {
+      return turn === "me"
+        ? "سلسلة PR · دورك"
+        : turn === "them"
+          ? "سلسلة PR · دورهم"
+          : done
+            ? "سلسلة PR · منتهية"
+            : "سلسلة PR";
+    }
+    return turn === "me"
+      ? "PR thread · your turn"
+      : turn === "them"
+        ? "PR thread · their turn"
+        : done
+          ? "PR thread · done"
+          : "PR thread";
+  },
+  reviewsOpenPrThread: (language: "ar" | "en"): string =>
+    language === "ar" ? "فتح سلسلة PR" : "Open PR thread",
+  reviewsFixRoom: (state: string, language: "ar" | "en"): string => {
+    const closed = state === "closed";
+    if (language === "ar") return closed ? "غرفة إصلاح · مغلقة" : "غرفة إصلاح";
+    return closed ? "Fix room · closed" : "Fix room";
+  },
+  reviewsOpenFixRoom: (language: "ar" | "en"): string =>
+    language === "ar" ? "فتح غرفة الإصلاح" : "Open fix room",
+  reviewsSendFindings: (count: number, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `إرسال هذه الملاحظات إلى غرفة الإصلاح (${count})`
+      : `Send these findings to the fix room (${count})`,
+  reviewsFindingsSent: (language: "ar" | "en"): string =>
+    language === "ar" ? "أُرسلت الملاحظات إلى غرفة الإصلاح" : "Findings sent to the fix room",
+  reviewsIncludeFinding: (language: "ar" | "en"): string =>
+    language === "ar" ? "تضمين في الملاحظات" : "Include in findings",
+  reviewsStartFixRoom: (language: "ar" | "en"): string =>
+    language === "ar" ? "بدء غرفة إصلاح" : "Start fix room",
+  reviewsListeningAt: (login: string, time: string, language: "ar" | "en"): string =>
     language === "ar"
       ? `يستمع · gh ${login} · آخر فحص ${time}`
       : `listening · gh ${login} · checked ${time}`,
+  reviewsNotChecked: (language: "ar" | "en"): string =>
+    language === "ar" ? "لم يُفحص بعد" : "not checked yet",
+  reviewsStale: (time: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `لا فحص جديد منذ ${time}، قد تكون البيانات قديمة`
+      : `no new check since ${time}, data may be out of date`,
+  reviewsRefreshFailed: (time: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `تعذّر التحديث، البيانات من ${time}`
+      : `Couldn't refresh, showing data from ${time}`,
+  reviewsShowMoreRows: (n: number, language: "ar" | "en"): string =>
+    language === "ar" ? `عرض ${n} صفوف أخرى` : `Show ${n} more`,
+  reviewsRetry: (language: "ar" | "en"): string => (language === "ar" ? "أعد المحاولة" : "Retry"),
+  reviewsThreadFailed: (language: "ar" | "en"): string =>
+    language === "ar" ? "تعذّر تحميل التعليقات." : "Couldn't load the comments.",
+  reviewsThreadGone: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لم يعد طلب الدمج هذا في القائمة، ربما دُمج أو أُغلق."
+      : "This pull request is no longer listed. It may have been merged or closed.",
+  reviewsOpenGithubFailed: (language: "ar" | "en"): string =>
+    language === "ar" ? "تعذّر فتح GitHub." : "Couldn't open GitHub.",
+  reviewsDockDeliverFailed: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "تعذّر إرسال التعليقات إلى الجلسة."
+      : "Couldn't send the comments to the session.",
   reviewsOff: (language: "ar" | "en"): string =>
     language === "ar" ? "المراجعات متوقفة من الإعدادات" : "Reviews are off in Settings",
   reviewsCheckNow: (language: "ar" | "en"): string =>
     language === "ar" ? "افحص الآن" : "Check now",
+  reviewsCheckCooldown: (seconds: number, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `فُحص للتو. حاول بعد ${seconds} ث`
+      : `Just checked. Try again in ${seconds}s`,
+  reviewsChecking: (language: "ar" | "en"): string =>
+    language === "ar" ? "جارٍ الفحص…" : "Checking…",
+  reviewsTruncated: (repo: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `${repo}: يوجد أكثر من 100 طلب دمج، وتُعرض أول 100 فقط`
+      : `${repo}: more than 100 pull requests, showing the first 100`,
   reviewsColPr: (language: "ar" | "en"): string =>
     language === "ar" ? "طلب الدمج" : "PULL REQUEST",
   reviewsColState: (language: "ar" | "en"): string => (language === "ar" ? "الحالة" : "STATE"),
@@ -8641,6 +9196,25 @@ export const MESSAGES = {
     language === "ar" ? "لا توجد طلبات دمج مفتوحة." : "No open pull requests.",
   reviewsNoMatch: (language: "ar" | "en"): string =>
     language === "ar" ? "لا شيء يطابق هذه التصفية." : "Nothing matches this filter.",
+  reviewsConversation: (language: "ar" | "en"): string =>
+    language === "ar" ? "المحادثة" : "Conversation",
+  reviewsResolved: (language: "ar" | "en"): string => (language === "ar" ? "محلول" : "Resolved"),
+  reviewsOutdated: (language: "ar" | "en"): string => (language === "ar" ? "قديم" : "Outdated"),
+  reviewsShowResolved: (count: number, language: "ar" | "en"): string =>
+    language === "ar" ? `عرض المحلولة (${count})` : `Show resolved (${count})`,
+  reviewsAuthorLine: (author: string, language: "ar" | "en"): string =>
+    language === "ar" ? `بواسطة @${author}` : `by @${author}`,
+  reviewsBaseHead: (base: string, head: string, language: "ar" | "en"): string =>
+    language === "ar" ? `${head} إلى ${base}` : `${base} ← ${head}`,
+  reviewsLastPushed: (ago: string, language: "ar" | "en"): string =>
+    language === "ar" ? `آخر دفع ${ago}` : `last pushed ${ago}`,
+  reviewsDescription: (language: "ar" | "en"): string =>
+    language === "ar" ? "الوصف" : "Description",
+  reviewsLabels: (language: "ar" | "en"): string => (language === "ar" ? "الوسوم" : "Labels"),
+  reviewsAssignees: (language: "ar" | "en"): string =>
+    language === "ar" ? "المكلّفون" : "Assignees",
+  reviewsDockPickPr: (language: "ar" | "en"): string =>
+    language === "ar" ? "اختر طلب الدمج" : "Choose a pull request",
   reviewsPickPr: (language: "ar" | "en"): string =>
     language === "ar" ? "اختر طلب دمج لعرض تعليقاته." : "Pick a pull request to see its comments.",
   reviewsStateQueued: (count: number, language: "ar" | "en"): string =>
@@ -8702,12 +9276,88 @@ export const MESSAGES = {
   reviewsReplyingTo: (author: string, language: "ar" | "en"): string =>
     language === "ar" ? `رد على @${author}` : `Replying to @${author}`,
   reviewsCancel: (language: "ar" | "en"): string => (language === "ar" ? "إلغاء" : "Cancel"),
+  reviewsApprove: (language: "ar" | "en"): string => (language === "ar" ? "اعتمد" : "Approve"),
+  reviewsRequestChanges: (language: "ar" | "en"): string =>
+    language === "ar" ? "اطلب تعديلات" : "Request changes",
+  reviewsConfirmApprove: (n: number, login: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `ستعتمد طلب الدمج #${n} على GitHub${login === "" ? "" : ` باسم @${login}`}.`
+      : `This approves #${n} on GitHub${login === "" ? "" : ` as @${login}`}.`,
+  reviewsConfirmRequestChanges: (n: number, login: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `ستطلب تعديلات على طلب الدمج #${n} على GitHub${login === "" ? "" : ` باسم @${login}`}.`
+      : `This requests changes on #${n} on GitHub${login === "" ? "" : ` as @${login}`}.`,
+  reviewsSubmitOnGithub: (kind: "approve" | "request-changes", language: "ar" | "en"): string =>
+    kind === "approve"
+      ? language === "ar"
+        ? "اعتمد على GitHub"
+        : "Approve on GitHub"
+      : language === "ar"
+        ? "اطلب تعديلات على GitHub"
+        : "Request changes on GitHub",
+  reviewsReviewBody: (language: "ar" | "en"): string =>
+    language === "ar" ? "نص المراجعة" : "Review body",
+  reviewsResolve: (language: "ar" | "en"): string => (language === "ar" ? "حُلّ" : "Resolve"),
+  reviewsUnresolve: (language: "ar" | "en"): string =>
+    language === "ar" ? "أعد الفتح" : "Unresolve",
+  reviewsCheckout: (branch: string, language: "ar" | "en"): string =>
+    language === "ar" ? `افتح طرفية على ${branch}` : `Open terminal on ${branch}`,
+  reviewsConfirmCheckout: (project: string, branch: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `سيُبدَّل فرع المشروع ${project} إلى ${branch}.`
+      : `This switches the ${project} checkout to ${branch}.`,
+  reviewsCopyLink: (language: "ar" | "en"): string =>
+    language === "ar" ? "انسخ الرابط" : "Copy link",
+  reviewsCopied: (language: "ar" | "en"): string => (language === "ar" ? "تم النسخ" : "Copied"),
+  reviewsNoProject: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لا يوجد مشروع مُعدّ لهذا المستودع."
+      : "No configured project matches this repository.",
+  reviewsReviewSubmitted: (language: "ar" | "en"): string =>
+    language === "ar" ? "أُرسلت المراجعة إلى GitHub." : "Review sent to GitHub.",
   reviewsReplyFailed: (language: "ar" | "en"): string =>
     language === "ar" ? "لم يُنشر الرد." : "The reply was not posted.",
   reviewsReplyTooLong: (max: number, language: "ar" | "en"): string =>
     language === "ar"
       ? `الرد أطول من الحد المسموح (${max} حرفًا). اختصره ثم أعد الإرسال.`
       : `The reply is longer than GitHub allows (${max} characters). Shorten it and send again.`,
+  /** The words for a service refusal we know ("Unknown thread", "the fix room is not open", …);
+   *  undefined for anything else (gh's own stderr), which shows the generic message instead. */
+  reviewsKnownError: (raw: string, language: "ar" | "en"): string | undefined => {
+    const text = raw.trim().toLowerCase();
+    const pick = (en: string, ar: string): string => (language === "ar" ? ar : en);
+    if (text === "unknown pr" || text.startsWith("unknown pull request")) {
+      return pick("That pull request is no longer listed.", "لم يعد طلب السحب هذا في القائمة.");
+    }
+    if (text === "no fix room") {
+      return pick("This pull request has no fix room.", "لا توجد غرفة إصلاح لطلب السحب هذا.");
+    }
+    if (text === "the fix room is not open") {
+      return pick("The fix room is not open.", "غرفة الإصلاح غير مفتوحة.");
+    }
+    if (text === "nothing to send") {
+      return pick("There is nothing to send.", "لا يوجد ما يُرسل.");
+    }
+    if (text === "findings too long to send") {
+      return pick(
+        "The findings are too long to send. Tick fewer comments.",
+        "الملاحظات أطول من أن تُرسل. حدّد تعليقات أقل.",
+      );
+    }
+    if (text === "cannot review your own pull request") {
+      return pick(
+        "You cannot review your own pull request.",
+        "لا يمكنك مراجعة طلب السحب الخاص بك.",
+      );
+    }
+    if (text === "unknown thread") {
+      return pick(
+        "That thread is no longer on the pull request.",
+        "لم تعد هذه المحادثة ضمن طلب السحب.",
+      );
+    }
+    return undefined;
+  },
   reviewsActionFailed: (language: "ar" | "en"): string =>
     language === "ar" ? "لم ينجح ذلك. حاول مجددًا." : "That did not work. Try again.",
   reviewsSent: (language: "ar" | "en"): string =>
@@ -8719,6 +9369,21 @@ export const MESSAGES = {
     language === "ar"
       ? "في الانتظار — سيُرسل عندما يتوقف الوكيل"
       : "Queued — will send when the agent is idle",
+  /** A kept "Ask agent to review" waiting for the agent (time = when it was asked). */
+  reviewsPendingReview: (time: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `في انتظار اللصق: اطلب المراجعة من الجلسة · ${time}`
+      : `Waiting to paste: Ask agent to review · ${time}`,
+  reviewsPendingSummary: (time: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `في انتظار اللصق: انشر ملخص الجلسة · ${time}`
+      : `Waiting to paste: Post session summary · ${time}`,
+  reviewsCancelPending: (language: "ar" | "en"): string =>
+    language === "ar" ? "إلغاء الطلب" : "Cancel",
+  reviewsAlreadyWaiting: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "هذا الطلب في الانتظار بالفعل — سيُلصق عندما يتوقف الوكيل"
+      : "Already waiting — it will be pasted when the agent is idle",
   reviewsRequeued: (language: "ar" | "en"): string =>
     language === "ar" ? "أُضيف إلى انتظار الجلسة." : "Queued for the session.",
   reviewsCommentQueued: (time: string, language: "ar" | "en"): string =>
@@ -8727,11 +9392,32 @@ export const MESSAGES = {
     language === "ar" ? `✓ سُلّم ${time}` : `✓ delivered ${time}`,
   reviewsCommentReplied: (language: "ar" | "en"): string =>
     language === "ar" ? "تم الرد" : "replied",
+  reviewsHeld: (language: "ar" | "en"): string => (language === "ar" ? "محجوز" : "held"),
+  reviewsHeldHint: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "من خارج فريق المستودع — لم يُرسل إلى الوكيل"
+      : "From outside the repository's team — not sent to the agent",
+  reviewsTrustLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "لصق التعليقات من" : "Paste comments from",
+  reviewsTrustCollaborators: (language: "ar" | "en"): string =>
+    language === "ar" ? "المتعاونين فقط (موصى به)" : "Collaborators only (recommended)",
+  reviewsTrustAnyone: (language: "ar" | "en"): string => (language === "ar" ? "أي شخص" : "Anyone"),
   reviewsCommentHistory: (language: "ar" | "en"): string =>
     language === "ar" ? "سابق · لم يُرسل" : "earlier · not sent",
   reviewsCommentSkippedMarker: (language: "ar" | "en"): string =>
     language === "ar" ? "تم التخطي · علامة Jarvis" : "skipped · Jarvis marker",
   reviewsYou: (language: "ar" | "en"): string => (language === "ar" ? "أنت" : "you"),
+  reviewsListLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "طلبات السحب" : "Pull requests",
+  reviewsShowMore: (language: "ar" | "en"): string =>
+    language === "ar" ? "عرض المزيد" : "Show more",
+  reviewsShowLess: (language: "ar" | "en"): string => (language === "ar" ? "عرض أقل" : "Show less"),
+  reviewsHideBots: (language: "ar" | "en"): string =>
+    language === "ar" ? "إخفاء تعليقات البوتات" : "Hide bots",
+  reviewsBotCollapsed: (author: string, language: "ar" | "en"): string =>
+    language === "ar" ? `تعليق من البوت @${author}` : `Bot comment from @${author}`,
+  reviewsSuggestedChange: (language: "ar" | "en"): string =>
+    language === "ar" ? "تغيير مقترح" : "Suggested change",
   reviewsKindIssue: (language: "ar" | "en"): string =>
     language === "ar" ? "تعليق على الطلب" : "PR comment",
   reviewsKindReview: (language: "ar" | "en"): string => (language === "ar" ? "مراجعة" : "review"),
@@ -8745,6 +9431,36 @@ export const MESSAGES = {
     language === "ar" ? "شغّل gh auth login في الطرفية." : "Run gh auth login in a terminal.",
   reviewsSetupChecking: (language: "ar" | "en"): string =>
     language === "ar" ? "جارٍ فحص gh…" : "Checking gh…",
+  reviewsSetupUnreachable: (
+    reason: "network" | "rate-limited" | "api",
+    language: "ar" | "en",
+  ): string => {
+    const ar = language === "ar";
+    switch (reason) {
+      case "network":
+        return ar ? "تعذّر الوصول إلى GitHub" : "Can't reach GitHub";
+      case "rate-limited":
+        return ar ? "حدّ GitHub من الطلبات مؤقتًا" : "GitHub is rate-limiting requests";
+      case "api":
+        return ar ? "ردّ GitHub بشيء غير متوقع" : "GitHub gave an unexpected answer";
+    }
+  },
+  reviewsSetupUnreachableHint: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "gh مثبّت وربما مسجّل الدخول. سيعيد جارفيس المحاولة تلقائيًا."
+      : "gh is installed and may well be signed in. Jarvis will keep trying.",
+  reviewsOffTitle: (language: "ar" | "en"): string =>
+    language === "ar" ? "المراجعات متوقفة" : "Reviews are off",
+  reviewsOffHint: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "فعّل المراجعات من الإعدادات ليبدأ جارفيس بمتابعة طلبات الدمج."
+      : "Turn Reviews on in Settings and Jarvis starts watching your pull requests.",
+  reviewsOpenSettings: (language: "ar" | "en"): string =>
+    language === "ar" ? "افتح الإعدادات" : "Open Settings",
+  reviewsRateLimited: (time: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `حدّ GitHub من الطلبات، وسنعيد المحاولة الساعة ${time}`
+      : `GitHub rate limit, retrying at ${time}`,
   reviewsSetupNote: (language: "ar" | "en"): string =>
     language === "ar"
       ? "تستخدم المراجعات تسجيل دخول gh. لا يخزّن جارفيس أي رمز."

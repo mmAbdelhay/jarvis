@@ -25,6 +25,9 @@ import {
   FILE_CHUNK_BYTES,
   FILE_INBOUND_MAX,
   FILE_MAX_BYTES,
+  AUTO_IMAGE_BYTES_PER_HOUR,
+  AUTO_IMAGE_MAX_PER_HOUR,
+  AUTO_IMAGE_MIN_FREE,
   CLIP_KEEP_MS,
   CLIP_MAX_BYTES,
   MEDIA_RANGE_MAX,
@@ -49,6 +52,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 type Opts = {
   clipsDir?: () => string;
   freeSpace?: (dir: string) => Promise<number>;
+  autoAcceptImages?: () => boolean;
   inactivityMs?: number;
   minDeadlineMs?: number;
 };
@@ -833,7 +837,11 @@ describe("collab-files: recorded clips (beta 2)", () => {
 
   it("a phone's image is shown (header checked), a mislabelled one or a file is not", async () => {
     const { a, conv } = await pair();
-    const gif = Buffer.concat([Buffer.from("GIF89a"), randomBytes(500)]);
+    const gif = Buffer.concat([
+      Buffer.from("GIF89a"),
+      Buffer.from([10, 0, 10, 0]),
+      randomBytes(500),
+    ]);
     const img = await a.files.offerBytes({ conv, name: "cat.gif", bytes: gif });
     expect(img.xfers).toHaveLength(1);
     expect((await a.files.media({ xfer: img.xfers[0] as string }))?.mime).toBe("image/gif");
@@ -881,7 +889,11 @@ describe("collab-files: recorded clips (beta 2)", () => {
     befriend(a, b);
     connect(a, b);
     const conv = directConvId("alice", "bob");
-    const gif = Buffer.concat([Buffer.from("GIF89a"), randomBytes(1_200_000)]);
+    const gif = Buffer.concat([
+      Buffer.from("GIF89a"),
+      Buffer.from([10, 0, 10, 0]),
+      randomBytes(1_199_996),
+    ]);
     const { xfers } = await a.files.offerBytes({ conv, name: "big.gif", bytes: gif });
     const first = await a.files.media({ xfer: xfers[0] as string, offset: 0, length: 10_000_000 });
     expect(first?.size).toBe(gif.byteLength);
@@ -910,5 +922,166 @@ describe("collab-files: recorded clips (beta 2)", () => {
     await utimes(join(clips, "new"), now, now);
     expect(await a.files.pruneClips()).toBe(1);
     expect((await readdir(clips)).sort()).toEqual(["new", "stray.txt"]);
+  });
+});
+
+describe("collab-files: images from contacts arrive without Accept", () => {
+  const png = (): Buffer =>
+    Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.alloc(1016, 1),
+    ]);
+
+  it("accepts a small image from a contact when the toggle is on", async () => {
+    const { a, b, conv } = await pair({ autoAcceptImages: () => true });
+    const bytes = png();
+    await a.files.offer({ conv, path: await fileOf(bytes, "a.png") });
+    await until(() => b.files.list()[0]?.state === "done");
+    expect(sha(await readFile(b.files.list()[0]?.path as string))).toBe(sha(bytes));
+  });
+
+  it("leaves it offered when the toggle is off or absent", async () => {
+    for (const opts of [{ autoAcceptImages: () => false }, {}]) {
+      const { a, b, conv } = await pair(opts);
+      await a.files.offer({ conv, path: await fileOf(png(), "a.png") });
+      await settle();
+      expect(b.files.list()[0]?.state).toBe("offered");
+    }
+  });
+
+  it("leaves other files, SVG and big images offered", async () => {
+    for (const [name, bytes] of [
+      ["a.pdf", Buffer.from("%PDF-1.4 x")],
+      ["a.svg", Buffer.from("<svg/>")],
+      ["big.png", Buffer.alloc(9 * 1024 * 1024, 1)],
+    ] as const) {
+      const { a, b, conv } = await pair({ autoAcceptImages: () => true });
+      await a.files.offer({ conv, path: await fileOf(bytes, name) });
+      await until(() => b.files.list().length === 1);
+      await settle();
+      expect(b.files.list()[0]?.state).toBe("offered");
+    }
+  });
+
+  it("an accept that throws leaves the offer for a manual Accept", async () => {
+    const free = vi.fn(async () => 0);
+    const { a, b, conv } = await pair({ autoAcceptImages: () => true, freeSpace: free });
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      await a.files.offer({ conv, path: await fileOf(png(), "a.png") });
+      await until(() => free.mock.calls.length > 0);
+      await settle();
+      expect(b.files.list()[0]?.state).toBe("offered");
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
+
+  const pngHeader = (w: number, h: number): Buffer => {
+    const b = Buffer.alloc(1024, 1);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(b);
+    b.write("IHDR", 12, "latin1");
+    b.writeUInt32BE(w, 16);
+    b.writeUInt32BE(h, 20);
+    return b;
+  };
+
+  it("budget: the 21st image within an hour stays offered, and an hour later it is accepted", async () => {
+    const { a, b, conv } = await pair({ autoAcceptImages: () => true });
+    const t0 = clock.t;
+    try {
+      for (let i = 0; i < AUTO_IMAGE_MAX_PER_HOUR; i++) {
+        await a.files.offer({
+          conv,
+          path: await fileOf(Buffer.concat([png(), Buffer.from([i])]), `i${i}.png`),
+        });
+        await until(() => b.files.list().filter((t) => t.state === "done").length === i + 1);
+      }
+      await a.files.offer({
+        conv,
+        path: await fileOf(Buffer.concat([png(), Buffer.from("x")]), "late.png"),
+      });
+      await until(() => b.files.list().length === AUTO_IMAGE_MAX_PER_HOUR + 1);
+      await settle();
+      expect(b.files.list().find((t) => t.name === "late.png")?.state).toBe("offered");
+      clock.t = t0 + 3_600_001;
+      await a.files.offer({
+        conv,
+        path: await fileOf(Buffer.concat([png(), Buffer.from("yy")]), "later.png"),
+      });
+      await until(() => b.files.list().find((t) => t.name === "later.png")?.state === "done");
+    } finally {
+      clock.t = t0;
+    }
+  }, 30_000);
+
+  it("budget: more than 64 MiB of images in an hour stays offered", async () => {
+    expect(AUTO_IMAGE_BYTES_PER_HOUR).toBe(64 * 1024 * 1024);
+    const { a, b, conv } = await pair({ autoAcceptImages: () => true });
+    // 8 images of 8 MiB fill the budget; the ninth stays offered.
+    const big = (i: number): Buffer => {
+      const x = Buffer.alloc(8 * 1024 * 1024, i);
+      png().copy(x);
+      return x;
+    };
+    for (let i = 0; i < 8; i++) {
+      await a.files.offer({ conv, path: await fileOf(big(i), `b${i}.png`) });
+      await until(() => b.files.list().filter((t) => t.state === "done").length === i + 1, 20_000);
+    }
+    await a.files.offer({ conv, path: await fileOf(big(9), "b9.png") });
+    await until(() => b.files.list().length === 9, 20_000);
+    await settle();
+    expect(b.files.list().find((t) => t.name === "b9.png")?.state).toBe("offered");
+  }, 60_000);
+
+  it("low disk: free space after the file under 1 GiB stays offered", async () => {
+    expect(AUTO_IMAGE_MIN_FREE).toBe(1024 * 1024 * 1024);
+    const { a, b, conv } = await pair({
+      autoAcceptImages: () => true,
+      freeSpace: async () => AUTO_IMAGE_MIN_FREE + 100,
+    });
+    await a.files.offer({ conv, path: await fileOf(png(), "a.png") });
+    await until(() => b.files.list().length === 1);
+    await settle();
+    expect(b.files.list()[0]?.state).toBe("offered");
+  });
+
+  it("an auto-accepted file that is not an image is deleted and marked failed", async () => {
+    const { a, b, conv } = await pair({ autoAcceptImages: () => true });
+    await a.files.offer({ conv, path: await fileOf(Buffer.alloc(1024, 7), "fake.png") });
+    await until(() => b.files.list()[0]?.state === "failed");
+    expect(b.files.list()[0]?.error).toBe("not an image");
+    expect(await readdir(join(b.downloads, "alice"))).toEqual([]);
+  });
+
+  it("a manual Accept on an auto-accepted image resolves quietly", async () => {
+    const { a, b, conv } = await pair({ autoAcceptImages: () => true });
+    await a.files.offer({ conv, path: await fileOf(png(), "a.png") });
+    await until(() => b.files.list().length === 1);
+    const xfer = b.files.list()[0]?.xfer as string;
+    await expect(b.files.accept({ xfer })).resolves.toBeUndefined();
+    await until(() => b.files.list()[0]?.state === "done");
+    await expect(b.files.accept({ xfer })).resolves.toBeUndefined();
+  });
+
+  it("media: an image with huge or unknown dimensions is not shown", async () => {
+    for (const [name, bytes, shown] of [
+      ["huge.png", pngHeader(30000, 30000), false],
+      ["wide.png", pngHeader(20000, 10), false],
+      ["u.png", png(), false],
+      ["ok.png", pngHeader(800, 600), true],
+    ] as const) {
+      const clips = await tmp("clips-");
+      const a = await person("alice", { clipsDir: () => clips });
+      const b = await person("bob");
+      befriend(a, b);
+      connect(a, b);
+      const conv = directConvId("alice", "bob");
+      const sent = await a.files.offerBytes({ conv, name, bytes });
+      const got = await a.files.media({ xfer: sent.xfers[0] as string });
+      expect(got?.mime).toBe(shown ? "image/png" : undefined);
+    }
   });
 });

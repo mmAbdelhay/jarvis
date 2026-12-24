@@ -36,6 +36,11 @@ const REVIEW_KINDS: ReadonlySet<unknown> = new Set([
   "review-comment",
   "review-queued",
   "review-requested",
+  "review-ci-failed",
+  "review-approved",
+  "review-conflict",
+  "review-stale",
+  "review-digest",
 ]);
 
 /** A `review-*` push goes to its PR's thread, the route built from the

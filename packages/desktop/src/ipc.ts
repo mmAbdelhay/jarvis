@@ -39,6 +39,8 @@ import type { PointDetail, ShareTargets, TodoSnapshot } from "./todo-service.js"
 import type { UnusedSettingsKey as UnusedTrackerSettingsKey } from "./tracker-ipc.js";
 import type * as Tracker from "@jarvis/core/tracker";
 import type { TrackerActionChange, TrackerAlert } from "./tracker-action-events.js";
+import type { AiFillDraftResult, AiFillEvent, AiFillProject } from "./tracker-ai-fill.js";
+import type { Grouping } from "@jarvis/core/tracker";
 import type { NewPoint, PointPatch } from "@jarvis/platform";
 import type { AgentChatView } from "./agent-chat-doc.js";
 import type { AgentCommandResult, AgentModeResult, AgentStopResult } from "./agent-controls.js";
@@ -206,8 +208,12 @@ import type { IpLocateResult } from "./ip-locate.js";
 import type { ProjectScan } from "./projects-scan.js";
 import type { OpenResult } from "./popout.js";
 import type { PopoutTerminalState } from "./popout-state.js";
+import type { ReviewsPaneOption } from "./review-panes.js";
 import type {
   DeliveryOutcome,
+  InstructionOutcome,
+  PollOutcome,
+  ReviewActionOutcome,
   ReviewListItem,
   ReviewStatus,
   ReviewThread,
@@ -229,6 +235,8 @@ import {
 export type ChatPrefs = {
   previews: boolean;
   sounds: boolean;
+  /** Accept images from contacts automatically. */
+  images: boolean;
   /** The message sound's volume, 0..100. */
   volume: number;
   timeFormat: "auto" | "12h" | "24h";
@@ -1596,6 +1604,7 @@ export type RendererApi = {
   chatSetPrefs(input: {
     previews?: boolean;
     sounds?: boolean;
+    images?: boolean;
     volume?: number;
     timeFormat?: ChatPrefs["timeFormat"];
   }): Promise<{ ok: boolean } & ChatPrefs>;
@@ -1831,14 +1840,42 @@ export type RendererApi = {
    *  past the agent-idle gate; `wait` says why nothing was sent. */
   reviewsDeliverNow(prKey: string): Promise<DeliveryOutcome>;
   /** Asks the agent in `paneKey` to review the PR. */
-  reviewsSendReview(prKey: string, paneKey: string): Promise<DeliveryOutcome>;
+  reviewsSendReview(prKey: string, paneKey: string): Promise<InstructionOutcome>;
   /** Asks the linked agent to post a summary of its session on the PR. */
-  reviewsPostSummary(prKey: string): Promise<DeliveryOutcome>;
-  reviewsPollNow(): Promise<void>;
+  reviewsPostSummary(prKey: string): Promise<InstructionOutcome>;
+  /** Check now: `{ ran: false, retryAt }` when a check ran moments ago. */
+  reviewsPollNow(): Promise<PollOutcome>;
+  /** The live Terminal panes, labelled "project — tab", for the link picker. */
+  reviewsPanes(): Promise<ReviewsPaneOption[]>;
   /** Turns a first-run `history` comment back into a queued one. */
   reviewsRequeue(prKey: string, commentId: string): Promise<boolean>;
+  /** Drops a waiting "Ask agent to review" / "Post summary"; false when it is
+   *  not waiting any more. */
+  reviewsCancelInstruction(prKey: string, id: string): Promise<boolean>;
+  /** Approves or requests changes on GitHub as the user (the page confirms first). */
+  reviewsSubmitReview(
+    prKey: string,
+    kind: "approve" | "request-changes",
+    body: string,
+  ): Promise<ReviewActionOutcome>;
+  /** Resolves or reopens one review thread on GitHub. */
+  reviewsResolveThread(
+    prKey: string,
+    threadId: string,
+    resolved: boolean,
+  ): Promise<ReviewActionOutcome>;
+  /** Opens a Terminal tab on the PR's project and types `gh pr checkout N`. */
+  reviewsCheckout(
+    prKey: string,
+  ): Promise<{ ok: true; paneKey: string } | { ok: false; reason: "no-project" | "failed" }>;
   /** Desktop-only: the PR in the laptop's own browser. */
   reviewsOpenOnGithub(prKey: string): Promise<void>;
+  /** Desktop-only: posts the chosen comments of a PR to its fix room, framed as untrusted. */
+  reviewsSendFindings(
+    prKey: string,
+    team: string,
+    commentIds: string[],
+  ): Promise<ReviewActionOutcome>;
   /** A PR's review state changed (`null`: possibly any PR's). Re-read with
    *  reviewsList/reviewsThread on receipt. */
   onReviewsChanged(cb: (prKey: string | null) => void): void;
@@ -1941,6 +1978,9 @@ export type RendererApi = {
   trackerListRepositoryBranches(
     id: string,
   ): Promise<Tracker.TrackerResult<Tracker.RepositoryBranch[]>>;
+  trackerInspectGitHubRepository(
+    input: Tracker.GitHubRepositoryInspectInput,
+  ): Promise<Tracker.TrackerResult<Tracker.GitHubRepositoryFacts>>;
   trackerGetSyncStatus(id: string): Promise<Tracker.TrackerResult<Tracker.RepositorySyncOverview>>;
   /** Every repo of every workspace, for the top bar. */
   trackerGetAllSyncStatus(): Promise<Tracker.TrackerResult<Tracker.RepositorySyncOverview[]>>;
@@ -1966,6 +2006,25 @@ export type RendererApi = {
   trackerSetUpProjectTracker(
     input: Tracker.ProjectTrackerSetUpInput,
   ): Promise<Tracker.TrackerResult<Tracker.ProjectTrackerSetUp>>;
+  trackerApplyTrackerDrafts(
+    drafts: Tracker.ApplyDraftInput[],
+  ): Promise<Tracker.TrackerResult<Tracker.ApplyDraftResult[]>>;
+  trackerAiFillProjects(): Promise<Tracker.TrackerResult<AiFillProject[]>>;
+  trackerAiFillDraft(input: {
+    /** Chosen here (crypto.randomUUID) so Stop and close can cancel before any event. */
+    flowId: string;
+    projects: string[];
+    grouping: Grouping;
+    note: string;
+  }): Promise<Tracker.TrackerResult<AiFillDraftResult>>;
+  trackerAiFillRevise(input: {
+    flowId: string;
+    drafts: Tracker.TrackerDraft[];
+    request: string;
+  }): Promise<Tracker.TrackerResult<AiFillDraftResult>>;
+  trackerAiFillCancel(flowId: string): Promise<Tracker.TrackerResult<void>>;
+  /** Whether the gh CLI is installed, and where. */
+  trackerGhStatus(): Promise<Tracker.TrackerResult<{ installed: boolean; path?: string }>>;
   trackerResolveWorkspace(
     scope?: Tracker.WorkspaceReadScope,
   ): Promise<Tracker.TrackerResult<Tracker.Workspace>>;
@@ -2130,6 +2189,9 @@ export type RendererApi = {
   onTrackerActionChanged(cb: (change: TrackerActionChange) => void): void;
   /** P4: an action event that needs the user; main shows it natively, the window needs nothing. */
   onTrackerAlert(cb: (alert: TrackerAlert) => void): void;
+  /** Fill with AI: a log line of the Reading step; its flowId lets the window cancel it. */
+  /** Returns the unsubscribe (the preload does for every push channel). */
+  onTrackerAiFillEvent(cb: (event: AiFillEvent) => void): () => void;
   /** P4: a Tracker notification was clicked: open Approvals on that action (take it first). */
   onTrackerOpenApproval(cb: (actionId: string) => void): void;
   /** Keep awake (Task 18): whether Jarvis holds the screen and machine

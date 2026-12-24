@@ -117,7 +117,17 @@ const fullDraft: JarvisConfig = {
     ignoreBots: false,
     autoLink: true,
     batchSeconds: 10,
-    notify: { comment: true, queued: false, requested: true },
+    trust: "anyone",
+    notify: {
+      comment: true,
+      queued: false,
+      requested: true,
+      ciFailed: true,
+      approved: false,
+      conflicts: true,
+      stale: true,
+    },
+    quietHours: { from: "22:00", to: "08:00" },
   },
   awake: { mode: "agents", simulateInput: true, idleSeconds: 300 },
 };
@@ -229,6 +239,16 @@ describe("toRawConfig covers every section", () => {
   it("omits reviews from the file at its defaults", () => {
     const raw = toRawConfig({ ...draft, reviews: { ...DEFAULT_REVIEWS_CONFIG } });
     expect(raw).not.toHaveProperty("reviews");
+  });
+
+  it("writes trust only when it differs from the default", () => {
+    const raw = toRawConfig({ ...draft, reviews: { ...DEFAULT_REVIEWS_CONFIG } });
+    expect(raw).not.toHaveProperty("reviews");
+    const anyone = toRawConfig({
+      ...draft,
+      reviews: { ...DEFAULT_REVIEWS_CONFIG, trust: "anyone" },
+    }) as { reviews: { trust: string } };
+    expect(anyone.reviews.trust).toBe("anyone");
   });
 
   it("round-trips prayer.notify, and omits it from the file when unset (defaults apply)", () => {

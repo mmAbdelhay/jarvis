@@ -168,3 +168,11 @@ describe("device-test polish (part 2)", () => {
     expect(read("app", "(tabs)", "dashboard.tsx")).toMatch(/home\.terminalConfirm/);
   });
 });
+
+describe("review thread replies", () => {
+  it("render through the markdown path, never as raw text", () => {
+    const source = read("app", "reviews", "[pr].tsx");
+    expect(source).not.toContain("{reply.comment.body}");
+    expect(source).toMatch(/collapsedBody\(reply\.comment\.body/);
+  });
+});

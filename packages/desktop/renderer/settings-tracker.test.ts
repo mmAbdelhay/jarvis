@@ -312,6 +312,32 @@ function fakeTracker(seed: Seed = {}) {
     onTrackerChanged: vi.fn((cb: () => void) => {
       pushed = cb;
     }),
+    trackerGhStatus: vi.fn(async () =>
+      ok<{ installed: boolean; path?: string }>({ installed: true, path: "/opt/homebrew/bin/gh" }),
+    ),
+    trackerAiFillProjects: vi.fn(async () =>
+      ok([
+        {
+          name: "portal",
+          key: "github.com/acme/portal",
+          owner: "acme",
+          repo: "portal",
+          inTracker: null,
+        },
+        {
+          name: "backend",
+          key: "github.com/acme/backend",
+          owner: "acme",
+          repo: "backend",
+          inTracker: null,
+        },
+      ]),
+    ),
+    trackerAiFillDraft: vi.fn(),
+    trackerAiFillRevise: vi.fn(),
+    trackerAiFillCancel: vi.fn(async () => ok(undefined)),
+    trackerApplyTrackerDrafts: vi.fn(),
+    onTrackerAiFillEvent: vi.fn(() => () => undefined),
     collabProjects: vi.fn(async () => [
       { name: "portal", key: "github.com/acme/portal" },
       { name: "backend", key: "github.com/acme/backend" },
@@ -1760,16 +1786,18 @@ describe("Project picker", () => {
     expect(cells).toEqual(["develop", "—", "main"]);
   });
 
-  it("draws the tracker parts above a Global settings divider", async () => {
+  it("draws the header part, then one part per tab panel", async () => {
     await mount();
     expect(
       [...root.querySelectorAll("[data-tracker-part]")].map((p) =>
         p.getAttribute("data-tracker-part"),
       ),
     ).toEqual(["workspaces", "environments", "repositories", "profiles", "app"]);
-    const divider = root.querySelector(".settings-tracker-divider");
-    expect(text(divider)).toBe("Global settings");
-    expect(divider?.nextElementSibling).toBe(part("profiles"));
+    expect(part("workspaces").closest('[role="tabpanel"]')).toBeNull();
+    expect(part("profiles").closest('[role="tabpanel"]')?.getAttribute("data-panel")).toBe(
+      "accounts",
+    );
+    expect(part("app").closest('[role="tabpanel"]')?.getAttribute("data-panel")).toBe("rules");
   });
 
   it("titles the first part 'Project'", async () => {
@@ -2247,5 +2275,252 @@ describe("Fix round", () => {
       expect(row("uat")?.querySelector(".settings-tracker-swatch")).toBeNull();
       supports.mockRestore();
     });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The tabbed page (Task 10)
+// ---------------------------------------------------------------------------------------------
+
+describe("Tabbed page", () => {
+  // The AI dialog listens on the document while open; close any left by a test.
+  afterEach(() => {
+    for (let i = 0; i < 3; i += 1) {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    }
+  });
+  const tab = (name: string): HTMLElement => {
+    const found = [...root.querySelectorAll<HTMLElement>('[role="tab"]')].find((t) =>
+      text(t).startsWith(name),
+    );
+    if (found === undefined) throw new Error(`no tab ${name}`);
+    return found;
+  };
+  const panelOf = (t: HTMLElement): HTMLElement => {
+    const found = document.getElementById(t.getAttribute("aria-controls") ?? "");
+    if (found === null) throw new Error("no panel");
+    return found;
+  };
+  const SHOP: Seed = {
+    workspaces: [
+      { id: "ws-1", name: "Default" },
+      { id: "ws-2", name: "Shop", projectKey: "github.com/acme/portal" },
+    ],
+    environments: { "ws-1": [], "ws-2": [] },
+    repositories: [BACKEND],
+  };
+
+  it("shows tabs and Overview by default", async () => {
+    await mount({ repositories: [BACKEND], profiles: [WORK] });
+    const names = [...root.querySelectorAll('[role="tab"]')].map((t) => text(t));
+    expect(names.map((n) => n.replace(/\s*\d+$/, ""))).toEqual([
+      "Overview",
+      "Environments",
+      "Repositories",
+      "Accounts",
+      "Rules",
+    ]);
+    expect(root.querySelectorAll('[role="tablist"]')).toHaveLength(1);
+    expect(tab("Overview").getAttribute("aria-selected")).toBe("true");
+    expect(tab("Rules").getAttribute("aria-selected")).toBe("false");
+    expect(panelOf(tab("Overview")).hidden).toBe(false);
+    expect(panelOf(tab("Rules")).hidden).toBe(true);
+    expect(panelOf(tab("Overview")).getAttribute("role")).toBe("tabpanel");
+    expect(text(tab("Repositories"))).toContain("1");
+    expect(text(panelOf(tab("Overview")))).toContain("develop");
+  });
+
+  it("moves between tabs with the arrow keys, Home and End", async () => {
+    await mount({ repositories: [BACKEND] });
+    const key = (target: HTMLElement, k: string): void => {
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+    };
+    key(tab("Overview"), "ArrowRight");
+    expect(tab("Environments").getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("Environments"));
+    key(tab("Environments"), "End");
+    expect(tab("Rules").getAttribute("aria-selected")).toBe("true");
+    key(tab("Rules"), "ArrowRight");
+    expect(tab("Overview").getAttribute("aria-selected")).toBe("true");
+    key(tab("Overview"), "ArrowLeft");
+    expect(tab("Rules").getAttribute("aria-selected")).toBe("true");
+    key(tab("Rules"), "Home");
+    expect(tab("Overview").getAttribute("aria-selected")).toBe("true");
+    expect(tab("Overview").tabIndex).toBe(0);
+    expect(tab("Rules").tabIndex).toBe(-1);
+  });
+
+  it("the store always has a Default tracker: a fresh store shows the tabs, never a separate empty page", async () => {
+    await mount({ repositories: [] });
+    expect(root.querySelector('[data-testid="tracker-empty"]')).toBeNull();
+    expect(root.querySelector<HTMLElement>('[role="tablist"]')?.hidden).toBe(false);
+  });
+
+  it("a tracker without repositories keeps its tabs, and Overview offers all three ways in", async () => {
+    await mount({ repositories: [] });
+    const overview = panelOf(tab("Overview"));
+    expect(overview.hidden).toBe(false);
+    expect(text(overview)).toContain("No repositories in this tracker yet");
+    expect(hasButton(overview, "✨ Fill with AI")).toBe(true);
+    expect(hasButton(overview, "Set up by hand")).toBe(true);
+    expect(hasButton(overview, "Add a GitHub account")).toBe(true);
+    tab("Accounts").click();
+    expect(panelOf(tab("Accounts")).hidden).toBe(false);
+  });
+
+  it("Add a GitHub account in Overview opens the Accounts tab", async () => {
+    await mount({ repositories: [], profiles: [] });
+    button(panelOf(tab("Overview")), "Add a GitHub account").click();
+    await flush();
+    expect(tab("Accounts").getAttribute("aria-selected")).toBe("true");
+    expect(panelOf(tab("Accounts")).hidden).toBe(false);
+  });
+
+  it("Overview's Set up by hand opens the Repositories tab", async () => {
+    await mount({ repositories: [] });
+    button(panelOf(tab("Overview")), "Set up by hand").click();
+    await flush();
+    expect(tab("Repositories").getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("the header's Set up by hand shows the create form and the tabs", async () => {
+    await mount({ repositories: [] });
+    button(root.querySelector(".tkr-header-actions") as HTMLElement, "Set up by hand").click();
+    await flush();
+    expect(root.querySelector<HTMLElement>('[role="tablist"]')?.hidden).toBe(false);
+    const box = control(part("workspaces"), "New tracker");
+    expect(box.closest("[hidden]")).toBeNull();
+  });
+
+  it("M11: Overview doesn't flash its empty block while repositories load, or after a failed load", async () => {
+    const loading = fakeTracker({ repositories: [BACKEND] });
+    loading.api.trackerListRepositories.mockReturnValue(new Promise(() => undefined));
+    renderTrackerSettings(root, loading.api, { language: "en" });
+    await flush();
+    expect(text(panelOf(tab("Overview")))).not.toContain("No repositories in this tracker yet");
+    root.replaceChildren();
+    const failed = fakeTracker({ repositories: [BACKEND] });
+    failed.api.trackerListRepositories.mockResolvedValue(fail({ kind: "other", message: "x" }));
+    renderTrackerSettings(root, failed.api, { language: "en" });
+    await flush();
+    expect(text(panelOf(tab("Overview")))).not.toContain("No repositories in this tracker yet");
+  });
+
+  it("Fill with AI opens the dialog", async () => {
+    await mount({ repositories: [BACKEND] });
+    expect(document.querySelector(".tai-dialog")).toBeNull();
+    button(root, "✨ Fill with AI").click();
+    await flush();
+    const open = document.querySelector<HTMLElement>(".tai-dialog");
+    expect(open).not.toBeNull();
+    expect(open?.closest("[hidden]")).toBeNull();
+  });
+
+  it("Re-check with AI opens the dialog with the linked project ticked", async () => {
+    await mount({ ...SHOP, settings: { openWorkspaceId: "ws-2" } });
+    button(panelOf(tab("Overview")), "✨ Re-check with AI").click();
+    await flush();
+    const box = document.querySelector<HTMLInputElement>('.tai-dialog [data-project="portal"]');
+    expect(box?.checked).toBe(true);
+    expect(
+      document.querySelector<HTMLInputElement>('.tai-dialog [data-project="backend"]')?.checked,
+    ).toBe(false);
+  });
+
+  it("Re-check with AI opens with nothing ticked when the tracker has no link", async () => {
+    await mount({ repositories: [BACKEND] });
+    button(panelOf(tab("Overview")), "✨ Re-check with AI").click();
+    await flush();
+    expect(document.querySelectorAll<HTMLInputElement>(".tai-dialog [data-project]").length).toBe(
+      2,
+    );
+    expect(document.querySelectorAll(".tai-dialog [data-project]:checked")).toHaveLength(0);
+  });
+
+  it('Accounts shows "gh at /opt/homebrew/bin/gh"', async () => {
+    await mount({ profiles: [WORK], repositories: [BACKEND] });
+    tab("Accounts").click();
+    const panel = panelOf(tab("Accounts"));
+    expect(panel.hidden).toBe(false);
+    expect(text(panel)).toContain("gh at /opt/homebrew/bin/gh");
+  });
+
+  it("Accounts says so when gh is not installed", async () => {
+    const fake = fakeTracker({ profiles: [WORK], repositories: [BACKEND] });
+    fake.api.trackerGhStatus.mockResolvedValue(ok({ installed: false }));
+    renderTrackerSettings(root, fake.api, { language: "en" });
+    await flush();
+    tab("Accounts").click();
+    expect(text(panelOf(tab("Accounts")))).toContain("GitHub CLI (gh) isn't installed");
+  });
+
+  it("workspace rename lives in the header menu", async () => {
+    await mount({ repositories: [BACKEND] });
+    const menuNow = (): HTMLElement =>
+      part("workspaces").querySelector<HTMLElement>('[role="menu"]') as HTMLElement;
+    expect(menuNow()).not.toBeNull();
+    expect(menuNow().hidden).toBe(true);
+    expect(menuNow().closest('[role="tabpanel"]')).toBeNull();
+    expect(button(part("workspaces"), "Tracker actions").getAttribute("aria-expanded")).toBe(
+      "false",
+    );
+    button(part("workspaces"), "Tracker actions").click();
+    await flush();
+    expect(menuNow().hidden).toBe(false);
+    expect(button(part("workspaces"), "Tracker actions").getAttribute("aria-expanded")).toBe(
+      "true",
+    );
+    expect(hasButton(menuNow(), "Rename Default")).toBe(true);
+    button(menuNow(), "Rename Default").click();
+    await flush();
+    expect(part("workspaces").querySelector<HTMLElement>('[role="menu"]')?.hidden).toBe(true);
+    expect(part("workspaces").querySelector('[data-k="ws:rename-box"]')).not.toBeNull();
+  });
+
+  it("Escape closes the header menu and gives focus back to its button", async () => {
+    await mount({ repositories: [BACKEND] });
+    button(part("workspaces"), "Tracker actions").click();
+    await flush();
+    const menu = (): HTMLElement =>
+      part("workspaces").querySelector<HTMLElement>('[role="menu"]') as HTMLElement;
+    expect(menu().hidden).toBe(false);
+    menu().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await flush();
+    expect(menu().hidden).toBe(true);
+    expect(document.activeElement).toBe(button(part("workspaces"), "Tracker actions"));
+  });
+
+  it("open({workspaceId}) selects that tracker and Overview", async () => {
+    const { view } = await mount({ ...SHOP, profiles: [WORK] });
+    tab("Accounts").click();
+    expect(tab("Accounts").getAttribute("aria-selected")).toBe("true");
+    await view.open({ workspaceId: "ws-2" });
+    await flush();
+    expect(tab("Overview").getAttribute("aria-selected")).toBe("true");
+    const picker = part("workspaces").querySelector<HTMLSelectElement>('[data-k="ws:pick"]');
+    expect(picker?.value).toBe("ws-2");
+  });
+
+  it("Rules shows the four cards", async () => {
+    await mount({ repositories: [BACKEND] });
+    tab("Rules").click();
+    const panel = panelOf(tab("Rules"));
+    const cards = [...panel.querySelectorAll<HTMLElement>('[data-testid="rules-card"]')];
+    expect(cards.map((c) => text(c.querySelector("h4")))).toEqual([
+      "Sync",
+      "Lifecycle",
+      "Branches",
+      "Agent writes",
+    ]);
+    expect(panel.querySelector('[data-testid="settings-sync"]')).not.toBeNull();
+  });
+
+  it("names the tabs in Arabic", async () => {
+    const fake = fakeTracker({ repositories: [BACKEND] });
+    renderTrackerSettings(root, fake.api, { language: "ar" });
+    await flush();
+    const names = [...root.querySelectorAll('[role="tab"]')].map((t) => text(t));
+    expect(names[0]).toContain("نظرة عامة");
+    expect(names).toHaveLength(5);
   });
 });

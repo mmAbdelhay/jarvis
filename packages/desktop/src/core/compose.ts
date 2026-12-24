@@ -155,6 +155,7 @@ import {
 import { createReviewService } from "../review-service.js";
 import { openTodoService } from "../todo-service.js";
 import { openTrackerService } from "../tracker-service.js";
+import { createTrackerAiFill } from "../tracker-ai-fill.js";
 import { createTrackerActionEvents } from "../tracker-action-events.js";
 import {
   createKeepAwake,
@@ -660,6 +661,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // Set once the fix-room services exist (further down); unset, no session gets fix args.
   let fixSessionsRef: FixSessions | undefined;
   let fixRoomsRef: FixRoomsService | undefined;
+  let fixRoomApiRef: FixRoomApi | undefined;
   let fixPushRef: FixPush | undefined;
   const sessions = new SessionManager(
     createPtySpawner(() => agentEnv, {
@@ -1536,9 +1538,48 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // Reviews poller, it runs in whichever core is live: only one is, bar the
   // seconds of a hand-over to jarvisd, where WAL and the busy timeout cover
   // the two stores and the leaving core's shutdown stops its scheduler.
-  const tracker = await openTrackerService({ platform, home: homedir() });
-  const reviewStore = createReviewStore(join(homedir(), ".config/jarvis/reviews.json"));
+  const tracker = await openTrackerService({
+    platform,
+    home: homedir(),
+    // The login-shell PATH, final here: agentEnvReady was awaited above. Without it a
+    // Dock-launched app cannot find Homebrew's gh.
+    baseEnvironment: agentEnv,
+  });
+  // Fill with AI (Settings → Tracker): one brain per flow, same account attribution as the
+  // orchestrator's brain above. Reached through the dispatch deps (`trackerAiFill`).
+  const trackerAiFill = createTrackerAiFill({
+    projects: () => config.projects,
+    originOf: (path) => gitOriginUrl(path),
+    tracker: tracker.service,
+    brainFactory: (systemPrompt) =>
+      createBrain({
+        ...config.brain,
+        systemPrompt,
+        onUsage: (agentId, reading) => providers.recordPiggyback(agentId, reading),
+      }),
+  });
+  const reviewStore = createReviewStore(
+    join(homedir(), ".config/jarvis/reviews.json"),
+    Date.now,
+    undefined,
+    platform,
+  );
   const reviews = createReviewService({
+    postToFixRoom: async (team, text) => {
+      if (fixRoomApiRef === undefined) throw new Error("PR fix rooms are not available");
+      await fixRoomApiRef.post({ team, text });
+    },
+    prThreads: () =>
+      (peoplePrs?.list("all") ?? []).map(({ conv, root, view }) => ({
+        conv,
+        root,
+        repo: view.repo,
+        number: view.number,
+        status: view.status ?? "none",
+        turn: view.turn,
+        fixRoom: view.fixRoom && { team: view.fixRoom.team, state: view.fixRoom.state },
+        ...(view.canOpenFixRoom === false ? { canOpenFixRoom: false as const } : {}),
+      })),
     shells,
     screenText: (paneKey) => paneScreens.screenText(paneKey),
     terminal,
@@ -1564,6 +1605,11 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     agents: () => registry.list(),
     config: () => config.reviews ?? DEFAULT_REVIEWS_CONFIG,
     projectDirs: () => Object.values(config.projects),
+    projects: () => config.projects,
+    openTerminal: (project) => {
+      const opened = terminal.open(project);
+      return opened.ok ? { ok: true, value: opened.value } : { ok: false };
+    },
     createPoller: (options) => createReviewPoller({ ...options, gate: ghGate }),
     now: () => Date.now(),
     schedule: (fn, ms) => {
@@ -1580,6 +1626,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     shells,
     tabs: workspace,
     reviews,
+    paneRepo: (paneKey) => reviews.repoOfPane(paneKey),
     prInfo: async (repo, number) => {
       const out = await runGh(
         ["pr", "view", String(number), "--repo", repo, "--json", "title,state,createdAt,url"],
@@ -2121,6 +2168,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   reviews.onChanged((prKey) => broadcast.send("reviews:changed", prKey));
   todos.onChanged(() => broadcast.send("todos:changed", null));
   tracker.onChanged(() => broadcast.send("tracker:changed", null));
+  trackerAiFill.onEvent((event) => broadcast.send("tracker:aiFillEvent", event));
   // Tracker P4 (D13): each action's stored change reaches the window (tracker:actionChanged), and
   // each event that needs the user (an approval request, a run finished, failed or stopped on a
   // conflict) is a desktop notification: local to the attached app, which shows it natively
@@ -3878,6 +3926,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     push: fixPush,
     api: fixRoomsApi,
   });
+  fixRoomApiRef = fixRoomApi;
   // Rooms restore their member-side proxies once the sweep and the rooms host warm are done.
   void fixStartup.then(() =>
     fixRooms.restore().catch((error: unknown) => {
@@ -3911,6 +3960,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     log: (line) => console.error(`[collab] ${line}`),
     // Recorded voice and video clips wait here (0700) until they are offered.
     clipsDir: () => join(homedir(), ".config/jarvis/chat-clips"),
+    // Settings → Collaboration → Chat: pictures from contacts arrive unasked (on by default).
+    autoAcceptImages: () => config.collab?.autoAcceptImages !== false,
   });
   peopleChat.setFiles(peopleFiles);
   const chatRef = peopleChat;
@@ -4381,11 +4432,13 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   const chatPrefs = {
     previews: (): boolean => config.collab?.messagePreviews !== false,
     sounds: (): boolean => config.collab?.notificationSounds !== false,
+    images: (): boolean => config.collab?.autoAcceptImages !== false,
     volume: (): number => config.collab?.soundVolume ?? DEFAULT_SOUND_VOLUME,
     timeFormat: (): "auto" | "12h" | "24h" => config.collab?.timeFormat ?? "auto",
     async set(input: {
       previews?: boolean;
       sounds?: boolean;
+      images?: boolean;
       volume?: number;
       timeFormat?: "auto" | "12h" | "24h";
     }): Promise<boolean> {
@@ -4395,6 +4448,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         for (const [k, on] of [
           ["messagePreviews", input.previews],
           ["notificationSounds", input.sounds],
+          ["autoAcceptImages", input.images],
         ] as const) {
           if (on === true) delete next[k];
           else if (on === false) next[k] = false;
@@ -4588,6 +4642,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     reviews,
     todos,
     tracker,
+    trackerAiFill,
     awake,
     tailnetPeers,
     claudeView,

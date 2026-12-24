@@ -41,6 +41,8 @@ import type {
   CleanupItem,
   ConflictMessages,
   DeletedBranch,
+  ApplyDraftInput,
+  ApplyDraftResult,
   Environment,
   EnvironmentComparison,
   EnvironmentComparisonFilter,
@@ -71,6 +73,8 @@ import type {
   PullRequestFilter,
   RepoEnvironmentBranch,
   Repository,
+  GitHubRepositoryFacts,
+  GitHubRepositoryInspectInput,
   RepositoryAccessCheck,
   RepositoryBranch,
   RepositoryInput,
@@ -122,9 +126,11 @@ import {
   DELETE_BRANCHES_KIND,
   describeRefusal,
   entityIdSchema,
+  gitHubRepositoryInspectSchema,
   environmentComparisonFilterSchema,
   environmentListSchema,
   environmentNameSchema,
+  LABEL_MAX_LENGTH,
   environmentPairSchema,
   evaluateForcePush,
   featureEditSchema,
@@ -224,6 +230,7 @@ import { gitSupportsReftable } from "./git/installation.js";
 import { GitError, runGit } from "./git/run.js";
 import { parseGitVersion } from "./git/version.js";
 import { createGitHubClient } from "./github/client.js";
+import { GitHubApiError } from "./github/errors.js";
 import type { GitHubClient, GitHubPullRequest } from "./github/client.js";
 import {
   activeRateLimitReset,
@@ -483,6 +490,9 @@ const GROUPING_STORE_REFUSED =
 const GROUPING_STORE_REFUSED_AGAIN =
   "The store refused what grouping was about to store twice in a row, so features are not being grouped.";
 
+/** `inspectGitHubRepository` reads at most this many branches: 5 pages of 100. */
+const INSPECT_BRANCH_PAGE_SIZE = 100;
+const INSPECT_BRANCH_PAGES = 5;
 const FEATURE_ID_PATTERN = /^F-(\d+)$/iu;
 const PULL_REQUEST_URL_PATTERN =
   /^https?:\/\/(?:www\.)?github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)(?:[/?#]\S*)?$/iu;
@@ -767,11 +777,37 @@ const repositoryTaken = "A repository with this owner/name or label already exis
 
 const projectTrackerTaken = "That project already has a tracker.";
 
+/** What a draft's failure says: our own checks' messages, never a raw error that could carry more. */
+const draftErrorMessage = (error: unknown): string =>
+  error instanceof ConflictError ||
+  error instanceof SettingsValidationError ||
+  error instanceof NotFoundError ||
+  error instanceof ProjectTrackerExistsError
+    ? error.message
+    : "Couldn't apply this tracker";
+
 const workspaceNameTaken = (name: string): string => `A workspace named "${name}" already exists.`;
 
 /** "1 repository", "3 repositories"; undefined for none. */
 const countOf = (count: number, one: string, many: string): string | undefined =>
   count === 0 ? undefined : `${count} ${count === 1 ? one : many}`;
+
+/** Reasons a profile can't read a repo that another profile might: no token, no network, 401/403/404. */
+const cannotReadRepository = (error: unknown): boolean => {
+  if (error instanceof TokenUnavailableError || error instanceof CommandError) {
+    return true;
+  }
+  if (error instanceof GhError) {
+    return true;
+  }
+  return (
+    error instanceof GitHubApiError &&
+    (error.kind === "network" ||
+      error.kind === "bad-credentials" ||
+      error.kind === "not-found" ||
+      error.kind === "forbidden")
+  );
+};
 
 const sameText = (left: string, right: string): boolean =>
   left.toLowerCase() === right.toLowerCase();
@@ -1223,6 +1259,87 @@ export class TrackerService {
         return recorded;
       }),
     );
+  }
+
+  /**
+   * A GitHub repo's default branch and branch names (at most 500), read with the first account
+   * profile whose token can see it: the owner's own profile first, then gh ones, then keychain
+   * ones, or only `profileIds` in their order. No profile able to read it is an answer, not an error.
+   * Nothing is stored, and no token leaves the service.
+   */
+  async inspectGitHubRepository(
+    input: GitHubRepositoryInspectInput,
+  ): Promise<GitHubRepositoryFacts> {
+    const { owner, name, profileIds } = await this.#run(() =>
+      parseInput(gitHubRepositoryInspectSchema, input, "input"),
+    );
+    const candidates = await this.#run(() => {
+      const all = accountProfiles.listAccountProfiles(this.#database);
+      if (profileIds !== undefined) {
+        return profileIds.flatMap((id) => all.filter((profile) => profile.id === id));
+      }
+      const rank = (profile: AccountProfile): number =>
+        sameText(profile.githubLogin, owner) ? 0 : profile.tokenSource === "gh" ? 1 : 2;
+      return all
+        .map((profile, index) => ({ profile, index }))
+        .sort((a, b) => rank(a.profile) - rank(b.profile) || a.index - b.index)
+        .map(({ profile }) => profile);
+    });
+    for (const profile of candidates) {
+      // eslint-disable-next-line no-await-in-loop
+      const facts = await this.#readRepositoryFacts(profile, owner, name);
+      if (facts !== undefined) {
+        return facts;
+      }
+    }
+    return { profileId: null, defaultBranch: null, branches: [], truncated: false };
+  }
+
+  /**
+   * Undefined when this profile can't see the repo (no token, network error, 401/403/404): the
+   * next one may. Any other failure rejects. Once the repo is read, a later branch page failing
+   * keeps what was read and marks the list truncated.
+   */
+  async #readRepositoryFacts(
+    profile: AccountProfile,
+    owner: string,
+    name: string,
+  ): Promise<GitHubRepositoryFacts | undefined> {
+    let github: GitHubClient;
+    let repository: Awaited<ReturnType<GitHubClient["getRepository"]>>;
+    try {
+      github = await this.#githubClientForProfile(profile);
+      repository = await github.getRepository(owner, name);
+    } catch (error) {
+      if (cannotReadRepository(error)) {
+        return undefined;
+      }
+      throw error;
+    }
+    const branches: string[] = [];
+    let truncated = false;
+    for (let page = 1; page <= INSPECT_BRANCH_PAGES; page += 1) {
+      let names: string[];
+      try {
+        // Pages are read one after another: a short one ends the list.
+        // eslint-disable-next-line no-await-in-loop
+        names = await github.listBranchNames(owner, name, page);
+      } catch {
+        truncated = true;
+        break;
+      }
+      branches.push(...names);
+      if (names.length < INSPECT_BRANCH_PAGE_SIZE) {
+        break;
+      }
+      truncated = page === INSPECT_BRANCH_PAGES;
+    }
+    return {
+      profileId: profile.id,
+      defaultBranch: repository.defaultBranch,
+      branches,
+      truncated,
+    };
   }
 
   /** The repo's last stored account check, if it has had one. */
@@ -2027,6 +2144,192 @@ export class TrackerService {
         ),
       );
     });
+  }
+
+  /**
+   * Applies reviewed AI fill drafts, each in its own transaction: a draft that fails stores
+   * nothing and leaves the others alone. A new tracker gets exactly the draft's environments; an
+   * existing one only gains (renames, new environments, new repos, empty mapping cells) and
+   * nothing is removed or overwritten. After a draft commits, each repo it added gets its
+   * account check (which enables it on a pass); the first sync is the caller's to queue, as the
+   * background scheduler lives with the desktop's tracker handle.
+   */
+  async applyTrackerDrafts(drafts: ApplyDraftInput[]): Promise<ApplyDraftResult[]> {
+    const results: ApplyDraftResult[] = [];
+    for (const draft of drafts) {
+      let applied: { workspaceId: string; repositoryIds: string[] };
+      try {
+        applied = await this.#run(() =>
+          inTransaction(this.#database, () => this.#applyDraft(draft)),
+        );
+      } catch (error) {
+        if (error instanceof ServiceClosedError) {
+          throw error;
+        }
+        results.push({ ok: false, error: draftErrorMessage(error) });
+        continue;
+      }
+      for (const id of applied.repositoryIds) {
+        try {
+          await this.checkRepositoryAccess(id);
+        } catch {
+          // The repo stays stored and disabled; its check can be run again from the settings.
+        }
+      }
+      results.push({ ok: true, ...applied });
+    }
+    return results;
+  }
+
+  #applyDraft(draft: ApplyDraftInput): { workspaceId: string; repositoryIds: string[] } {
+    const name = parseInput(workspaceNameSchema, draft.name, "name");
+    let linkKey = parseInput(projectKeySchema.nullable(), draft.linkProjectKey, "projectKey");
+    let workspaceId: string;
+    if (draft.workspaceId === null) {
+      const list = parseInput(
+        environmentListSchema,
+        draft.environments.map((environment) => ({ name: environment })),
+        "environments",
+      );
+      this.#assertWorkspaceNameFree(name);
+      workspaceId = withConflicts({ exists: workspaceNameTaken(name) }, () =>
+        workspaces.insertWorkspace(this.#database, name),
+      ).id;
+      environments.replaceEnvironments(this.#database, list, workspaceId);
+    } else {
+      const existing = this.#requireWorkspace(draft.workspaceId);
+      workspaceId = existing.id;
+      this.#applyDraftEnvironments(workspaceId, draft);
+      // An existing tracker's link is never replaced; only a missing one is filled.
+      if (existing.projectKey !== undefined) {
+        linkKey = null;
+      }
+    }
+    if (linkKey !== null) {
+      const holder = workspaceProjects.findWorkspaceByProject(this.#database, linkKey);
+      if (holder !== undefined && holder.id !== workspaceId) {
+        throw new ProjectTrackerExistsError(linkKey, holder.id, holder.name);
+      }
+      withConflicts({ exists: projectTrackerTaken }, () =>
+        workspaceProjects.setWorkspaceProject(this.#database, workspaceId, linkKey),
+      );
+    }
+
+    const repositoryIds: string[] = [];
+    for (const entry of draft.repos) {
+      const mapping = parseInput(repositoryEnvironmentListSchema, entry.mapping, "mapping");
+      this.#assertEnvironmentsExist(mapping, workspaceId);
+      if (entry.existing) {
+        const current = repositories.findRepositoryByOwnerAndName(
+          this.#database,
+          entry.owner,
+          entry.name,
+        );
+        if (current === undefined || current.workspaceId !== workspaceId) {
+          throw new ConflictError(`Repository ${entry.owner}/${entry.name} isn't in this tracker.`);
+        }
+        // Gaps are filled; a cell that already names a branch changes only through an accepted
+        // suggestion (`overrides`), never through `mapping`.
+        const overrides = parseInput(repositoryEnvironmentListSchema, entry.overrides, "overrides");
+        this.#assertEnvironmentsExist(overrides, workspaceId);
+        const filled = new Set(
+          current.environments
+            .filter(({ branch }) => branch !== "")
+            .map(({ environment }) => environment),
+        );
+        const overridden = new Set(overrides.map(({ environment }) => environment));
+        const gaps = mapping.filter(
+          ({ environment }) => !filled.has(environment) && !overridden.has(environment),
+        );
+        const changes = [...gaps, ...overrides];
+        if (changes.length > 0) {
+          const kept = current.environments.filter(
+            ({ environment }) => !changes.some((change) => change.environment === environment),
+          );
+          repositories.replaceRepositoryEnvironments(this.#database, current.id, [
+            ...kept,
+            ...changes,
+          ]);
+        }
+        if (entry.profileOverride && entry.profileId !== current.accountProfileId) {
+          this.#requireProfile(entry.profileId);
+          repositories.updateRepository(this.#database, current.id, {
+            accountProfileId: entry.profileId,
+          });
+          // A new account must pass its check again, which also enables the repo.
+          repositoryIds.push(current.id);
+        }
+        continue;
+      }
+      const repository = parseInput(repositoryInputSchema, {
+        owner: entry.owner,
+        name: entry.name,
+        label: this.#draftLabel(entry.owner, entry.name, entry.label),
+        accountProfileId: entry.profileId,
+        workspaceId,
+        environments: mapping,
+      });
+      this.#requireProfile(repository.accountProfileId);
+      this.#assertRepositoryFree(repository.owner, repository.name, repository.label);
+      const inserted = withConflicts({ exists: repositoryTaken }, () =>
+        repositories.insertRepository(this.#database, repository),
+      );
+      repositoryIds.push(inserted.id);
+    }
+    return { workspaceId, repositoryIds };
+  }
+
+  /**
+   * The label a drafted repository is stored under: the one asked for (the repo name), cut to the
+   * label limit. Labels are unique across all trackers, so one that is taken (by a tracked repo or
+   * an earlier repo of this draft, which is already inserted) becomes `owner/name`.
+   */
+  #draftLabel(owner: string, name: string, label: string): string {
+    const cut = (text: string): string => text.trim().slice(0, LABEL_MAX_LENGTH).trim();
+    const wanted = cut(label) === "" ? cut(name) : cut(label);
+    return repositories.findRepositoryByLabel(this.#database, wanted) === undefined
+      ? wanted
+      : cut(`${owner}/${name}`);
+  }
+
+  /** An existing tracker keeps its environments in order; renames and new ones are all it gains. */
+  #applyDraftEnvironments(workspaceId: string, draft: ApplyDraftInput): void {
+    const current = environments.listEnvironments(this.#database, workspaceId);
+    for (const { from, to } of draft.renames) {
+      const newName = parseInput(environmentNameSchema, to, "renames");
+      if (!current.some(({ name }) => name === from)) {
+        throw new ConflictError(`Environment "${from}" no longer exists`);
+      }
+      const clash = current.find(({ name }) => name !== from && sameText(name, newName));
+      if (clash !== undefined) {
+        throw new ConflictError(`An environment named "${clash.name}" already exists.`);
+      }
+      withConflicts({ exists: `An environment named "${newName}" already exists.` }, () =>
+        environments.renameEnvironment(this.#database, from, newName, workspaceId),
+      );
+    }
+    const renamed = environments.listEnvironments(this.#database, workspaceId);
+    const renamedTo = new Map(draft.renames.map(({ from, to }) => [from, to.trim()]));
+    // The list may name a renamed environment by its old or its new name.
+    const wanted = draft.environments.map((name) => renamedTo.get(name) ?? name);
+    const kept = renamed.every(({ name }, i) => wanted[i] === name);
+    if (!kept) {
+      throw new ConflictError("Can't remove environments");
+    }
+    const added = wanted.slice(renamed.length);
+    if (added.length > 0) {
+      // The whole list, so an added name differing only in case from another is refused too.
+      parseInput(
+        environmentListSchema,
+        wanted.map((name) => ({ name })),
+        "environments",
+      );
+      environments.replaceEnvironments(
+        this.#database,
+        [...renamed, ...added.map((name) => ({ name }))],
+        workspaceId,
+      );
+    }
   }
 
   /** What a workspace holds, for the delete dialog; merged-away features aren't counted. */
@@ -4194,6 +4497,11 @@ export class TrackerService {
     const profile = await this.#run(() =>
       this.#requireProfile(this.#requireRepository(repositoryId).accountProfileId),
     );
+    return this.#githubClientForProfile(profile);
+  }
+
+  /** A client on one profile's token, never whichever `gh` account is active. */
+  async #githubClientForProfile(profile: AccountProfile): Promise<GitHubClient> {
     const { secretStore, commandRunner, baseEnvironment, fetch, githubBaseUrl, platform } =
       this.#dependencies;
     try {

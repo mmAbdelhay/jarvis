@@ -13,6 +13,9 @@
 // message carries the store's reason, which the owner needs.
 import {
   accountProfileInputSchema,
+  aiFillDraftInputSchema,
+  aiFillFlowIdSchema,
+  aiFillReviseInputSchema,
   accountProfileUpdateSchema,
   type ActionRequester,
   type ActionTarget,
@@ -25,9 +28,11 @@ import {
   approvalOverridesUpdateSchema,
   ChangeSetUnavailableError,
   cleanupFilterSchema,
+  applyDraftsSchema,
   ConflictError,
   EnvironmentBranchUnreadableError,
   entityIdSchema,
+  gitHubRepositoryInspectSchema,
   environmentComparisonFilterSchema,
   environmentListSchema,
   environmentNameSchema,
@@ -70,7 +75,9 @@ import {
   workspaceReadScopeSchema,
   workspaceScopeSchema,
 } from "@jarvis/core/tracker";
+import type { AiFillDraftResult, AiFillProject, TrackerAiFill } from "./tracker-ai-fill.js";
 import {
+  type GhStatus,
   TRACKER_METHODS,
   type TrackerApi,
   type TrackerCycle,
@@ -79,7 +86,7 @@ import {
 } from "./tracker-service.js";
 
 /** What the handlers need of the handle: the service and the scheduler's refresh. */
-export type TrackerIpcDeps = Pick<TrackerHandle, "service" | "refresh">;
+export type TrackerIpcDeps = Pick<TrackerHandle, "service" | "refresh" | "ghStatus">;
 
 /**
  * The handle's direct sync calls, kept off IPC: PT exposed only refresh, so every sync from the
@@ -156,7 +163,16 @@ type IpcValue<Method extends TrackerIpcMethod> = Method extends "getSyncStatus"
   ? RepositorySyncOverview
   : Awaited<ReturnType<TrackerApi[Method]>>;
 
-export type TrackerHandlers = TrackerIpcSignatures;
+/** Fill with AI and the gh status: not service methods, so each has its own signature. */
+export interface AiFillHandlers {
+  aiFillProjects(): Promise<TrackerResult<AiFillProject[]>>;
+  aiFillDraft(input: unknown): Promise<TrackerResult<AiFillDraftResult>>;
+  aiFillRevise(input: unknown): Promise<TrackerResult<AiFillDraftResult>>;
+  aiFillCancel(flowId: unknown): Promise<TrackerResult<void>>;
+  ghStatus(): Promise<TrackerResult<GhStatus>>;
+}
+
+export type TrackerHandlers = TrackerIpcSignatures & AiFillHandlers;
 
 interface InputIssue {
   code: string;
@@ -323,8 +339,16 @@ const refreshResult = (cycle: TrackerCycle): TrackerResult<RefreshResult> => {
   return { ok: true, value: { outcome: "synced", runs: cycle.results } };
 };
 
+const fill = (aiFill: TrackerAiFill | undefined): TrackerAiFill => {
+  if (aiFill === undefined) throw new Error("Fill with AI isn't available.");
+  return aiFill;
+};
+
 // Each handler is one validated call to the same-named service method (PT AGENTS.md: no logic in IPC).
-export const createTrackerHandlers = (tracker: TrackerIpcDeps): TrackerHandlers => {
+export const createTrackerHandlers = (
+  tracker: TrackerIpcDeps,
+  aiFill?: TrackerAiFill,
+): TrackerHandlers => {
   const { service } = tracker;
   return {
     getSettings: () => answer(() => service.getSettings()),
@@ -390,6 +414,10 @@ export const createTrackerHandlers = (tracker: TrackerIpcDeps): TrackerHandlers 
     getMirrorStatus: (id) => answer(() => service.getMirrorStatus(parse(entityIdSchema, id, "id"))),
     listRepositoryBranches: (id) =>
       answer(() => service.listRepositoryBranches(parse(entityIdSchema, id, "id"))),
+    inspectGitHubRepository: (input) =>
+      answer(() =>
+        service.inspectGitHubRepository(parse(gitHubRepositoryInspectSchema, input, "input")),
+      ),
     getSyncStatus: (id) => answer(() => service.getSyncStatus(parse(entityIdSchema, id, "id"))),
     // The top bar covers every workspace (spec 025 scenario 5).
     getAllSyncStatus: () => answer(() => service.getAllSyncStatus()),
@@ -421,6 +449,8 @@ export const createTrackerHandlers = (tracker: TrackerIpcDeps): TrackerHandlers 
           parse(projectKeySchema.nullable(), projectKey, "projectKey"),
         ),
       ),
+    applyTrackerDrafts: (drafts) =>
+      answer(() => service.applyTrackerDrafts(parse(applyDraftsSchema, drafts, "drafts"))),
     setUpProjectTracker: (input) =>
       answer(() => service.setUpProjectTracker(parse(projectTrackerSetUpSchema, input, ""))),
     resolveWorkspace: (scope) =>
@@ -618,6 +648,14 @@ export const createTrackerHandlers = (tracker: TrackerIpcDeps): TrackerHandlers 
       answer(() =>
         service.listDeletedBranches(optional(repositoryReferenceSchema, repository, "repository")),
       ),
+    aiFillProjects: () => answer(() => fill(aiFill).listProjects()),
+    aiFillDraft: (input) =>
+      answer(() => fill(aiFill).draft(parse(aiFillDraftInputSchema, input, "input"))),
+    aiFillRevise: (input) =>
+      answer(() => fill(aiFill).revise(parse(aiFillReviseInputSchema, input, "input"))),
+    aiFillCancel: (flowId) =>
+      answer(async () => fill(aiFill).cancel(parse(aiFillFlowIdSchema, flowId, "flowId"))),
+    ghStatus: () => answer(() => tracker.ghStatus()),
     // The scheduler's refresh joins a running cycle (requestRefresh). It shouldn't reject; if it
     // does, the failure is still an answer.
     refresh: async () => {

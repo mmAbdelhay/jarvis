@@ -1857,6 +1857,126 @@ describe("people chat: clip players are bounded (beta 2)", () => {
   });
 });
 
+describe("people chat: received images show inline", () => {
+  const png = (state: string, over: Record<string, unknown> = {}) => ({
+    xfer: "i".repeat(22),
+    conv: "d1",
+    peer: "bob",
+    direction: "in",
+    name: "x.png",
+    size: 1000,
+    sha256: "d".repeat(64),
+    state,
+    received: 1000,
+    path: "/Users/me/Downloads/x.png",
+    createdAt: NOW,
+    updatedAt: NOW,
+    ...over,
+  });
+  const open = async (t: Record<string, unknown>, media: unknown) => {
+    const built = build({
+      filesList: vi.fn(async () => [t]),
+      filesMedia: vi.fn(async () => media),
+    });
+    await flush();
+    rowFor(built.root, "Bob Test").click();
+    await flush();
+    await new Promise((r) => setTimeout(r, 20));
+    return built;
+  };
+
+  it("renders a done image as an <img> with a data URL and its name", async () => {
+    const { root } = await open(png("done"), {
+      mime: "image/png",
+      data: "iVBORw0KGgo=",
+    });
+    const img = root.querySelector(".chat-image img") as HTMLImageElement;
+    expect(img.getAttribute("src")).toMatch(/^data:image\/png;base64,iVBOR/);
+    expect(img.alt).toBe("x.png");
+    expect(root.querySelector(".people-file")).toBeNull();
+  });
+
+  it("shows our own image too", async () => {
+    const { root } = await open(png("done", { direction: "out", xfer: "o".repeat(22) }), {
+      mime: "image/png",
+      data: "iVBORw0KGgo=",
+    });
+    expect(root.querySelector(".chat-image img")).not.toBeNull();
+  });
+
+  it("falls back to the file card when the core has no picture", async () => {
+    const { root } = await open(png("done", { xfer: "u".repeat(22) }), undefined);
+    expect(root.querySelector(".chat-image img")).toBeNull();
+    expect(root.querySelector(".people-file")).not.toBeNull();
+  });
+
+  it("never draws an SVG", async () => {
+    const { root } = await open(png("done", { xfer: "s".repeat(22) }), {
+      mime: "image/svg+xml",
+      data: "PHN2Zy8+",
+    });
+    expect(root.querySelector(".chat-image img")).toBeNull();
+    expect(root.querySelector(".people-file")).not.toBeNull();
+  });
+
+  it("keeps the cache within a byte budget: the oldest picture is fetched again", async () => {
+    const big = "A".repeat(10_000_000);
+    const ts = Array.from({ length: 7 }, (_, n) =>
+      png("done", { xfer: `big${n}`.padEnd(22, "z"), name: `big${n}.png` }),
+    );
+    const filesMedia = vi.fn(async () => ({ mime: "image/png", data: big }));
+    // jsdom would parse each 10 MB data URL; only the cache's accounting matters here.
+    const srcDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+    Object.defineProperty(HTMLImageElement.prototype, "src", {
+      configurable: true,
+      get: () => "",
+      set: () => undefined,
+    });
+    const { root, handlers } = build({
+      filesList: vi.fn(async () => ts),
+      filesMedia,
+    });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    await new Promise((r) => setTimeout(r, 50));
+    const first = filesMedia.mock.calls.filter(
+      (c) => (c as unknown as [{ xfer: string }])[0].xfer === ts[0]?.xfer,
+    ).length;
+    handlers.chat?.({ conv: "d1" });
+    await new Promise((r) => setTimeout(r, 50));
+    const again = filesMedia.mock.calls.filter(
+      (c) => (c as unknown as [{ xfer: string }])[0].xfer === ts[0]?.xfer,
+    ).length;
+    if (srcDesc) Object.defineProperty(HTMLImageElement.prototype, "src", srcDesc);
+    expect(again).toBeGreaterThan(first);
+  });
+
+  it("the loading placeholder is named and busy", async () => {
+    const { root } = build({
+      filesList: vi.fn(async () => [png("done", { xfer: "p".repeat(22), name: "slow.png" })]),
+      filesMedia: vi.fn(() => new Promise(() => undefined)),
+    });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    const box = root.querySelector(".chat-image--loading") as HTMLElement;
+    expect(box.getAttribute("role")).toBe("img");
+    expect(box.getAttribute("aria-label")).toBe("slow.png");
+    expect(box.getAttribute("aria-busy")).toBe("true");
+  });
+
+  it("an offered image keeps the file card with Accept", async () => {
+    const { root } = await open(png("offered", { xfer: "f".repeat(22) }), {
+      mime: "image/png",
+      data: "iVBORw0KGgo=",
+    });
+    expect(root.querySelector(".chat-image")).toBeNull();
+    expect(root.querySelector(".people-file")).not.toBeNull();
+    expect(root.textContent).toContain("Accept");
+  });
+});
+
 describe("people chat: bubbles (beta 5)", () => {
   const SHA = "c".repeat(64);
   const open = async (over: Record<string, unknown> = {}) => {
@@ -3128,6 +3248,37 @@ describe("people view: PR review threads", () => {
       expect(head(root).textContent).toContain("Room · 3/7 confirmed");
     });
 
+    it("openFixRoom opens the PR thread and shows its room pane", async () => {
+      const fx = fixApi();
+      const extra = {
+        ...fx,
+        roomsMessages: vi.fn(async () => ({
+          messages: [],
+          people: [],
+          stale: false,
+          status: "ready",
+        })),
+        roomsTasks: vi.fn(async () => ({ tasks: [], people: [], stale: false, status: "ready" })),
+      };
+      const built = await open(
+        [
+          msg("m1", {
+            text: link,
+            pr: tracked({ fixRoom: room() }),
+            replies: 1,
+            lastReplyAt: NOW,
+            repliers: ["bob"],
+          }),
+          reply("r1"),
+        ],
+        extra,
+      );
+      expect(built.root.querySelector(".fixroom-pane")).toBeNull();
+      built.view.openFixRoom("d1", "m1");
+      await flush();
+      expect(built.root.querySelector(".fixroom-pane")).not.toBeNull();
+    });
+
     it("quiet room lines have no unread dot", async () => {
       const { root } = await withThread(tracked({ fixRoom: room() }), [
         reply("r1", {
@@ -3546,5 +3697,17 @@ describe("people view: shared tasks", () => {
     expect(row.classList.contains("is-flash")).toBe(true);
     expect(scroll).toHaveBeenCalled();
     expect(built.root.querySelector('[data-id="m1"]')?.classList.contains("is-flash")).toBe(false);
+  });
+
+  it("openThread loads conversations first when the conversation is not loaded yet", async () => {
+    const chatList = vi.fn(async () => [] as ReturnType<typeof conv>[]);
+    const built = build({ chatList, chatMessages: vi.fn(async () => [msg("m1")]) });
+    await flush();
+    chatList.mockImplementation(async () => [conv("d1", ["me", "bob"])]);
+    const calls = chatList.mock.calls.length;
+    built.view.openThread("d1", "m1");
+    await flush();
+    expect(chatList.mock.calls.length).toBeGreaterThan(calls);
+    expect(built.root.querySelector('[data-id="m1"]')).not.toBeNull();
   });
 });

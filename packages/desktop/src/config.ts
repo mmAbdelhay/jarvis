@@ -345,6 +345,8 @@ export type JarvisConfig = {
     giphyKey?: string;
     /** "Show message previews in notifications" (beta 5). Absent: on; only `false` is stored. */
     messagePreviews?: false;
+    /** "Accept images from contacts automatically" (0.5.1). Absent: on; only `false` is stored. */
+    autoAcceptImages?: false;
     /** "Notification sounds" (beta 5): the message sound. Absent: on; only `false` is stored. */
     notificationSounds?: false;
     /** "Notification volume", 0..100, of the message sound. Absent: 80 (only other values are stored). */
@@ -614,6 +616,8 @@ function parseCollab(raw: unknown): {
     tailscalePort?: number;
     giphyKey?: string;
     messagePreviews?: false;
+    /** "Accept images from contacts automatically" (0.5.1). Absent: on; only `false` is stored. */
+    autoAcceptImages?: false;
     notificationSounds?: false;
     soundVolume?: number;
     timeFormat?: ChatTimeFormat;
@@ -643,6 +647,7 @@ function parseCollab(raw: unknown): {
     tailscalePort !== undefined;
   const noPreviews = section["messagePreviews"] === false;
   const noSounds = section["notificationSounds"] === false;
+  const noAutoImages = section["autoAcceptImages"] === false;
   const rawVolume = section["soundVolume"];
   const soundVolume =
     typeof rawVolume === "number" &&
@@ -664,6 +669,7 @@ function parseCollab(raw: unknown): {
     giphyKey === undefined &&
     !noPreviews &&
     !noSounds &&
+    !noAutoImages &&
     soundVolume === undefined &&
     timeFormat === undefined
   ) {
@@ -680,6 +686,7 @@ function parseCollab(raw: unknown): {
       ...(giphyKey === undefined ? {} : { giphyKey }),
       ...(noPreviews ? { messagePreviews: false as const } : {}),
       ...(noSounds ? { notificationSounds: false as const } : {}),
+      ...(noAutoImages ? { autoAcceptImages: false as const } : {}),
       ...(soundVolume === undefined ? {} : { soundVolume }),
       ...(timeFormat === undefined ? {} : { timeFormat }),
       ...(network === undefined ? {} : { network }),
@@ -1203,6 +1210,19 @@ function reviewsWhole(
   return value;
 }
 
+const QUIET_HOURS_ERROR =
+  'Config `reviews.quietHours` must be { from: "HH:MM", to: "HH:MM" } with different times';
+
+function parseQuietHours(raw: unknown): { from: string; to: string } | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new Error(QUIET_HOURS_ERROR);
+  const { from, to } = raw as Record<string, unknown>;
+  const ok = (v: unknown): v is string =>
+    typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+  if (!ok(from) || !ok(to) || from === to) throw new Error(QUIET_HOURS_ERROR);
+  return { from, to };
+}
+
 /**
  * The `reviews:` section. Absent or null is every default
  * (DEFAULT_REVIEWS_CONFIG, @jarvis/core); each key is optional and keeps
@@ -1216,6 +1236,7 @@ export function parseReviews(raw: unknown): ReviewsConfig {
     repos: { ...defaults.repos },
     authors: [...defaults.authors],
     notify: { ...defaults.notify },
+    quietHours: null,
   };
   if (raw === undefined || raw === null) return fresh;
   if (typeof raw !== "object" || Array.isArray(raw)) {
@@ -1265,7 +1286,16 @@ export function parseReviews(raw: unknown): ReviewsConfig {
       comment: reviewsBoolean(n["comment"], "notify.comment", defaults.notify.comment),
       queued: reviewsBoolean(n["queued"], "notify.queued", defaults.notify.queued),
       requested: reviewsBoolean(n["requested"], "notify.requested", defaults.notify.requested),
+      ciFailed: reviewsBoolean(n["ciFailed"], "notify.ciFailed", defaults.notify.ciFailed),
+      approved: reviewsBoolean(n["approved"], "notify.approved", defaults.notify.approved),
+      conflicts: reviewsBoolean(n["conflicts"], "notify.conflicts", defaults.notify.conflicts),
+      stale: reviewsBoolean(n["stale"], "notify.stale", defaults.notify.stale),
     };
+  }
+
+  const rawTrust = section["trust"];
+  if (rawTrust !== undefined && rawTrust !== "collaborators" && rawTrust !== "anyone") {
+    throw new Error('Config `reviews.trust` must be "collaborators" or "anyone"');
   }
 
   return {
@@ -1289,7 +1319,9 @@ export function parseReviews(raw: unknown): ReviewsConfig {
       3_600,
       defaults.batchSeconds,
     ),
+    trust: rawTrust ?? defaults.trust,
     notify,
+    quietHours: parseQuietHours(section["quietHours"]),
   };
 }
 

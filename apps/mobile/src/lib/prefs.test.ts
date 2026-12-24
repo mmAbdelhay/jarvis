@@ -4,6 +4,8 @@ import {
   type Prefs,
   type PrefsStore,
   loadPrefs,
+  loadReviewsPrefs,
+  setReviewsPrefs,
   savePrefs,
   setDiffMode,
   setKeepSignedIn,
@@ -682,6 +684,36 @@ describe("loadPrefs", () => {
         );
         expect(prefs.refreshTokenStored).toBe(expected);
       }
+    });
+  });
+});
+
+describe("reviews prefs", () => {
+  const load = (reviews: unknown) =>
+    loadPrefs(new FakeStore(JSON.stringify({ reviews })), "en").then((p) => p.reviews);
+  it("round-trips and drops bad tabs", async () => {
+    await expect(load({ tab: "reviewed", query: "x", repo: "" })).resolves.toEqual({
+      tab: "reviewed",
+      query: "x",
+      repo: "",
+    });
+    await expect(load({ tab: "nope", query: "x", repo: "" })).resolves.toBeUndefined();
+    await expect(
+      load({ tab: "mine", query: "q".repeat(500), repo: "" }).then((r) => r?.query.length),
+    ).resolves.toBe(200);
+    await expect(load({ tab: "mine", query: 5, repo: "r".repeat(300) })).resolves.toEqual({
+      tab: "mine",
+      query: "",
+      repo: "r".repeat(200),
+    });
+  });
+  it("saves and loads through setReviewsPrefs", async () => {
+    const store = new FakeStore();
+    await setReviewsPrefs(store, "en", { tab: "mine", query: "a", repo: "" });
+    await expect(loadReviewsPrefs(store, "en")).resolves.toEqual({
+      tab: "mine",
+      query: "a",
+      repo: "",
     });
   });
 });
