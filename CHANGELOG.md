@@ -12,6 +12,9 @@ version and the downloads. This file is the index.
   laptop builds the phone's Linux from the makers' own downloads, and sends it over the charging
   cable. No Docker, no developer settings, no files to pick. See
   [This phone](docs/guide/this-phone.md#set-it-up).
+- Fixed: `/rename` in a Claude session did not rename a Terminal tab that was named after a pull request.
+  The name you give with `/rename` now wins over the PR's, and a PR opened later leaves it alone. The PR
+  is still linked in Reviews. By Mohamed Gaber.
 
 ## [0.6.0-beta.1] — 2026-12-27
 

@@ -149,7 +149,12 @@ export function claudeSessionPaths(
 /** What Claude Code's `<configDir>/sessions/<pid>.json` says about the
  *  process: the session it is in and, once it has one, that session's
  *  current name (Claude's own topic name or one set with `/rename`). */
-export type ClaudePidRecord = { sessionId: string; name?: string };
+export type ClaudePidRecord = {
+  sessionId: string;
+  name?: string;
+  /** Set when the user gave the name (`/rename`), not Claude. */
+  nameByUser?: true;
+};
 
 /**
  * Parses a pid file. Null when the text is not (yet) whole JSON — Claude
@@ -164,11 +169,14 @@ export function parseClaudePidRecord(text: string, pid: number): ClaudePidRecord
     return null;
   }
   if (typeof record !== "object" || record === null) return null;
-  const { pid: recordPid, sessionId, name } = record as Record<string, unknown>;
+  const { pid: recordPid, sessionId, name, nameSource } = record as Record<string, unknown>;
   if (recordPid !== pid || typeof sessionId !== "string") return null;
-  return typeof name === "string" && name.trim() !== ""
-    ? { sessionId, name: name.trim() }
-    : { sessionId };
+  if (typeof name !== "string" || name.trim() === "") return { sessionId };
+  return {
+    sessionId,
+    name: name.trim(),
+    ...(nameSource === "user" ? { nameByUser: true as const } : {}),
+  };
 }
 
 /**
