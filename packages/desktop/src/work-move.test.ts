@@ -225,7 +225,15 @@ beforeEach(() => {
     join(tmp, "gitconfig"),
     "[user]\n\tname = T\n\temail = t@example.com\n[init]\n\tdefaultBranch = main\n",
   );
-  env = { ...process.env, GIT_CONFIG_GLOBAL: join(tmp, "gitconfig"), GIT_CONFIG_NOSYSTEM: "1" };
+  // Never the real `gh`.
+  mkdirSync(join(tmp, "bin"));
+  writeFileSync(join(tmp, "bin/gh"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  env = {
+    ...process.env,
+    PATH: `${join(tmp, "bin")}:${process.env["PATH"]}`,
+    GIT_CONFIG_GLOBAL: join(tmp, "gitconfig"),
+    GIT_CONFIG_NOSYSTEM: "1",
+  };
   laptop = world("laptop");
   phone = world("phone");
   const dir = join(laptop.home, "work/shop");

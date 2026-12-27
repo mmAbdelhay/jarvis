@@ -41,6 +41,7 @@ import {
   SAFE_DIFF,
   type SafeGit,
   setRepoGithubUser,
+  usedGithubUser,
   shareableOrigin,
   unbundle,
   workingChanges,
@@ -58,7 +59,7 @@ import {
   type CopyBranchResult,
   type CopyChunk,
   type CopyFile,
-  type CopyGithubAccount,
+  type CopyAccounts,
   type CopyIdentity,
   type CopyInfo,
   type CopyOffer,
@@ -139,6 +140,7 @@ type Incoming = {
   origin: string | null;
   identity: CopyIdentity;
   agent: CopyAgent | null;
+  githubUser: string | null;
   work: CopyWork | null;
 };
 
@@ -210,6 +212,22 @@ async function setIdentity(git: SafeGit, identity: CopyIdentity): Promise<void> 
     if ((await git.run(["config", "--local", "--get", key])).code === 0) continue;
     await git.out(["config", "--local", key, value]);
   }
+}
+
+/** Set once somebody chose the account on the phone, "no account" included. */
+const ACCOUNT_CHOSEN = "jarvis.githubUserChosen";
+
+/** The laptop's account for this project, unless the copy has one or its owner chose. Recorded
+ *  even while it is not signed in here: a push then fails and names it, instead of going out as
+ *  another account. */
+async function setAccountOnce(
+  git: SafeGit,
+  login: string | null,
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  if (login === null || (await repoGithubUser(git.root, env)) !== null) return;
+  if ((await git.run(["config", "--local", "--get", ACCOUNT_CHOSEN])).code === 0) return;
+  await setRepoGithubUser(git.root, login, env);
 }
 
 /** Only id, name and kind are read, whatever else was sent. */
@@ -594,6 +612,7 @@ export function createProjectCopy(deps: ProjectCopyDeps) {
       const branches = await apply(git, meta, bundle);
       await git.out(["reset", "--quiet", "--hard"]);
       await setIdentity(git, meta.identity);
+      await setAccountOnce(git, meta.githubUser, deps.env());
       if (meta.origin !== null) {
         await git.out(["remote", "add", "origin", phoneOrigin(meta.origin)]);
         await git.out(["config", "--local", "jarvis.originalOrigin", meta.origin]);
@@ -637,6 +656,17 @@ export function createProjectCopy(deps: ProjectCopyDeps) {
 
   const target = (project: string) => join(root, safeName(project, "project"));
 
+  const ACCOUNT_MS = 10 * 60_000;
+  const accountsFound = new Map<string, { login: string; at: number }>();
+  /** Finding it can ask GitHub, and one move makes several offers. */
+  async function accountFor(path: string): Promise<string | null> {
+    const held = accountsFound.get(path);
+    if (held !== undefined && Date.now() - held.at < ACCOUNT_MS) return held.login;
+    const login = await usedGithubUser(path, deps.env());
+    if (login !== null) accountsFound.set(path, { login, at: Date.now() });
+    return login;
+  }
+
   async function makeOffer(
     origin: Origin,
     project: string,
@@ -667,6 +697,7 @@ export function createProjectCopy(deps: ProjectCopyDeps) {
       chunkSize: COPY_CHUNK_BYTES,
       identity: await identityOf(git),
       agent: projectAgent(deps.config().registry, project),
+      githubUser: deps.isPhone ? null : await accountFor(git.root),
       ...(work === undefined ? {} : { work }),
     };
     try {
@@ -802,6 +833,8 @@ export function createProjectCopy(deps: ProjectCopyDeps) {
             return { name: identityValue(sent["name"]), email: identityValue(sent["email"]) };
           })(),
           agent: agentArg(input["agent"]),
+          githubUser:
+            typeof input["githubUser"] === "string" ? text(input["githubUser"], 39) : null,
           work: workArg(input["work"]),
         };
         const first = projectPath(deps, project) === undefined;
@@ -863,7 +896,10 @@ export function createProjectCopy(deps: ProjectCopyDeps) {
               const git = await openProject(meta.project);
               const branches = await apply(git, meta, size === 0 ? undefined : file);
               // The laptop's own identity is never written by a phone.
-              if (deps.isPhone) await setIdentity(git, meta.identity);
+              if (deps.isPhone) {
+                await setIdentity(git, meta.identity);
+                await setAccountOnce(git, meta.githubUser, deps.env());
+              }
               return {
                 project: meta.project,
                 path: git.root,
@@ -1104,14 +1140,26 @@ export function createProjectCopy(deps: ProjectCopyDeps) {
         return { agents: phoneAgents(deps.config().registry, deps.home) };
       }),
 
-    accounts: (origin: Origin): Promise<CopyResult<{ accounts: CopyGithubAccount[] }>> =>
+    accounts: (origin: Origin): Promise<CopyResult<CopyAccounts>> =>
       answer(deps.language, async () => {
         phoneOnly(origin);
         const home = await stat(root).then(
           () => root,
           () => process.cwd(),
         );
-        return { accounts: (await githubAccounts(deps.env(), home)) ?? refuse("no-gh") };
+        const accounts = (await githubAccounts(deps.env(), home)) ?? refuse("no-gh");
+        const used = await Promise.all(
+          Object.keys(deps.config().projects).map(async (project) => {
+            const path = projectPath(deps, project);
+            return path === undefined || !(await exists(path))
+              ? null
+              : repoGithubUser(path, deps.env());
+          }),
+        );
+        const needed = [...new Set(used)].filter(
+          (login) => login !== null && !accounts.some((account) => account.login === login),
+        ) as string[];
+        return { accounts, needed: needed.sort() };
       }),
 
     setAccount: (
@@ -1129,6 +1177,7 @@ export function createProjectCopy(deps: ProjectCopyDeps) {
           if (!accounts?.some((account) => account.login === user)) refuse("no-gh");
         }
         if (!(await setRepoGithubUser(git.root, user, deps.env()))) refuse("failed");
+        await git.out(["config", "--local", ACCOUNT_CHOSEN, "true"]);
         return { githubUser: user };
       }),
   };

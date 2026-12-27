@@ -143,7 +143,7 @@ import type {
   PaneAttention,
   CopyArrived,
   CopyChunk,
-  CopyGithubAccount,
+  CopyAccounts,
   CopyInfo,
   CopyOffer,
   CopyOfferOptions,
@@ -2380,7 +2380,7 @@ export type RendererApi = {
   ): Promise<CopyResult<{ confirmed: number; unsent: number }>>;
   copyRemove(project: string, confirm?: string): Promise<CopyResult<{ removed: true }>>;
   copyAgents(): Promise<CopyResult<{ agents: CopyPhoneAgent[] }>>;
-  copyAccounts(): Promise<CopyResult<{ accounts: CopyGithubAccount[] }>>;
+  copyAccounts(): Promise<CopyResult<CopyAccounts>>;
   copySetAccount(
     project: string,
     login: string | null,

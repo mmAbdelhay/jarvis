@@ -4,6 +4,7 @@
 // account's token when it needs one, and Jarvis's own `gh` calls get GH_TOKEN.
 // No token is ever written to a file.
 import { spawn } from "node:child_process";
+import { phoneOrigin } from "./project-copy.js";
 
 export const GITHUB_ACCOUNT_KEY = "jarvis.githubUser";
 const HELPER_KEY = "credential.https://github.com.helper";
@@ -59,6 +60,62 @@ export async function repoGithubUser(cwd: string, env: NodeJS.ProcessEnv): Promi
   } catch {
     return null;
   }
+}
+
+/**
+ * The account the laptop works on this repository with, for its copy on a phone. Null when that is
+ * not certain: the phone then asks, rather than push as the wrong person.
+ *
+ * With several accounts signed in, what the repository says counts first, then who owns it, then
+ * which of them GitHub lets push to it.
+ */
+export async function usedGithubUser(cwd: string, env: NodeJS.ProcessEnv): Promise<string | null> {
+  const chosen = await repoGithubUser(cwd, env);
+  if (chosen !== null) return chosen;
+  const config = async (...args: string[]) => {
+    const found = await run("git", ["config", ...args], cwd, env).catch(() => undefined);
+    return found?.code === 0 ? found.stdout.trim() : "";
+  };
+  const address = phoneOrigin(await config("--get", "remote.origin.url"));
+  const match =
+    /^https:\/\/(?:([^@/:]*)[^@/]*@)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(
+      address,
+    );
+  if (match === null) return null;
+  const [, user = "", owner = "", name = ""] = match;
+
+  // A token in the environment would hide which accounts there are.
+  const { GH_TOKEN: _gh, GITHUB_TOKEN: _github, ...clean } = env;
+  const accounts = (await githubAccounts(clean, cwd)) ?? [];
+  if (accounts.length <= 1) return accounts[0]?.login ?? null;
+  const known = (login: string) =>
+    accounts.find((entry) => entry.login.toLowerCase() === login.toLowerCase())?.login;
+  const said =
+    known(user) ??
+    known(await config("--get-urlmatch", "credential.username", `https://github.com/${owner}`)) ??
+    known(owner);
+  if (said !== undefined) return said;
+
+  const canPush = await Promise.all(
+    accounts.map(async ({ login }) => {
+      const token = await run(
+        "gh",
+        ["auth", "token", "--hostname", "github.com", "--user", login],
+        cwd,
+        clean,
+      );
+      if (token.code !== 0 || token.stdout.trim() === "") return false;
+      const asked = await run(
+        "gh",
+        ["api", "--hostname", "github.com", `repos/${owner}/${name}`, "--jq", ".permissions.push"],
+        cwd,
+        { ...clean, GH_TOKEN: token.stdout.trim() },
+      );
+      return asked.code === 0 && asked.stdout.trim() === "true";
+    }),
+  ).catch(() => []);
+  const able = accounts.filter((_, i) => canPush[i] === true);
+  return (able.length === 1 ? able[0] : able.find((entry) => entry.active))?.login ?? null;
 }
 
 /** Records the account in the repository, or with null forgets it. */

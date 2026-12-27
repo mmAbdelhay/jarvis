@@ -18,7 +18,9 @@ version and the downloads. This file is the index.
 - **Move work:** one press takes a project from the laptop to the phone or back: branch, commits,
   unfinished files and Claude chats. A move that is cut goes on by itself.
 - **Accounts on the phone:** skills, settings, tools, memories and shell shortcuts come along, and
-  chosen secrets too. Sign-ins are never copied. Each project starts as Live only.
+  chosen secrets too, with the GitHub accounts you tick. Each project keeps the GitHub account it has
+  on the laptop. Claude, Codex and Copilot are signed in on the phone once: **Sign in to all** goes
+  through them one after another. Each project starts as Live only.
 - **People on phone:** chats, shared todos and calls move to the phone when the laptop goes off, and
   back when it returns. Your own todos sync both ways.
 - The phone app has a Tracker tab, a reworked terminal and Claude chat, and a new bottom bar.

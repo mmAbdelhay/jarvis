@@ -202,8 +202,8 @@ export async function runTransfer(job: TransferJob, deps: TransferDeps): Promise
           readOffer,
         );
         offerId = offer.offerId;
-        const { size, sha256, branches, tags, currentBranch, origin, identity, agent, work } =
-          offer;
+        const { size, sha256, branches, tags, currentBranch, origin } = offer;
+        const { identity, agent, githubUser, work } = offer;
         const start = await ask(
           receiver,
           "copy:receiveBegin",
@@ -219,6 +219,7 @@ export async function runTransfer(job: TransferJob, deps: TransferDeps): Promise
               from: job.deviceName,
               ...(identity === undefined ? {} : { identity }),
               ...(agent === undefined ? {} : { agent }),
+              ...(typeof githubUser === "string" ? { githubUser } : {}),
               ...(work === undefined ? {} : { work }),
             },
           ],

@@ -105,6 +105,7 @@ export type ProjectOffer = Offered & {
   /** Passed on as sent: the receiving core checks them itself. */
   identity: unknown;
   agent: unknown;
+  githubUser: unknown;
   work: unknown;
 };
 
@@ -120,6 +121,7 @@ export const readOffer = reader<ProjectOffer>((raw) => {
         origin: orNull(raw.origin),
         identity: raw.identity,
         agent: raw.agent,
+        githubUser: raw.githubUser,
         work: raw.work,
       };
 });
@@ -168,7 +170,20 @@ export const readConfirm = reader<{ unsent: number }>((raw) => ({ unsent: count(
 
 export const readDone = reader<object>(() => ({}));
 
-export const readAccounts = reader<{ accounts: { login: string; active: boolean }[] }>((raw) => ({
+export type GithubAccounts = {
+  accounts: { login: string; active: boolean }[];
+  /** Accounts the phone's projects belong to that are not signed in. */
+  needed: string[];
+};
+
+export const readAccounts = reader<GithubAccounts>((raw) => ({
+  // Part of a command later, so only what GitHub allows as a name.
+  needed: Array.isArray(raw.needed)
+    ? raw.needed.filter(
+        (login): login is string =>
+          typeof login === "string" && /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(login),
+      )
+    : [],
   accounts: list(raw.accounts).flatMap(({ login, active }) =>
     typeof login === "string" ? [{ login, active: active === true }] : [],
   ),

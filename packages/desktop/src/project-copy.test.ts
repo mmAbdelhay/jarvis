@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { delimiter, join, relative } from "node:path";
 import type { AgentConfig } from "@jarvis/core";
 import { phoneOrigin, shareableOrigin } from "@jarvis/platform";
 import type { CopyOffer, CopyReceived, CopyResult, PhoneAccessLevel } from "@jarvis/wire";
@@ -43,10 +43,28 @@ beforeEach(() => {
     join(tmp, "gitconfig"),
     "[user]\n\tname = T\n\temail = t@example.com\n[init]\n\tdefaultBranch = main\n",
   );
-  env = { ...process.env, GIT_CONFIG_GLOBAL: join(tmp, "gitconfig"), GIT_CONFIG_NOSYSTEM: "1" };
+  signedIn([]);
+  env = {
+    ...process.env,
+    // Never the real `gh`.
+    PATH: `${join(tmp, "bin")}${delimiter}${process.env["PATH"]}`,
+    GIT_CONFIG_GLOBAL: join(tmp, "gitconfig"),
+    GIT_CONFIG_NOSYSTEM: "1",
+  };
 });
 
 afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+
+/** A `gh` signed in to these accounts, the first of them active. */
+function signedIn(logins: string[]) {
+  const accounts = logins.map((login, i) => ({ login, active: i === 0 }));
+  mkdirSync(join(tmp, "bin"), { recursive: true });
+  writeFileSync(
+    join(tmp, "bin/gh"),
+    `#!/bin/sh\n[ "$2" = status ] || exit 1\necho '${JSON.stringify({ hosts: { "github.com": accounts } })}'\n`,
+  );
+  chmodSync(join(tmp, "bin/gh"), 0o755);
+}
 
 const git = (dir: string, ...args: string[]) =>
   execFileSync("git", args, { cwd: dir, env, encoding: "utf8" }).trim();
@@ -970,6 +988,45 @@ describe("copy:* and the committer's identity", () => {
     expect(local(t.copy, "user.name")).toBe("T");
     await t.toLaptop();
     expect(local(t.source, "user.name")).toBeUndefined();
+  });
+});
+
+describe("copy:* and the project's GitHub account", () => {
+  const withOrigin = () => {
+    const t = pair();
+    git(t.source, "remote", "add", "origin", "https://sam-work@github.com/initech/app.git");
+    return t;
+  };
+
+  it("keeps the laptop's account, and says when it is not signed in on the phone", async () => {
+    const t = withOrigin();
+    signedIn(["sam", "sam-work"]);
+    await t.toPhone();
+    expect(ok(await t.phone.copy.info(APP, "app")).githubUser).toBe("sam-work");
+    expect(ok(await t.phone.copy.accounts(APP)).needed).toEqual([]);
+    signedIn(["sam"]);
+    expect(ok(await t.phone.copy.accounts(APP))).toMatchObject({
+      accounts: [{ login: "sam", active: true }],
+      needed: ["sam-work"],
+    });
+    expect(ok(await t.phone.copy.offer(APP, "app")).githubUser).toBeNull();
+  });
+
+  it("leaves alone what was chosen on the phone, no account included", async () => {
+    const t = withOrigin();
+    signedIn(["sam", "sam-work"]);
+    await t.toPhone();
+    for (const choice of ["sam", null]) {
+      ok(await t.phone.copy.setAccount(APP, "app", choice));
+      await t.toPhone();
+      expect(ok(await t.phone.copy.info(APP, "app")).githubUser).toBe(choice);
+    }
+  });
+
+  it("takes a copy from an older laptop, which names no account", async () => {
+    const t = withOrigin();
+    await t.toPhone();
+    expect(ok(await t.phone.copy.info(APP, "app")).githubUser).toBeNull();
   });
 });
 

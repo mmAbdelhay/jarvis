@@ -6,17 +6,20 @@ import { Text, TextInput, View } from "react-native";
 import {
   type PhoneAgent,
   type SessionRow,
+  type GithubAccounts,
   readAccounts,
   readDone,
   readPhoneAgents,
   readSessions,
 } from "@/lib/copy-replies";
+import { ltr } from "@/lib/bidi";
 import { dialogs } from "@/lib/dialog";
 import { t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { noticeText, resumeSession } from "@/lib/laptop-actions";
 import type { MachineId } from "@/lib/machine-index";
 import { useMachineSessions } from "@/lib/machine-context";
+import { githubSignIn } from "@/lib/phone-accounts";
 import { type ProjectRow, type Removal, removeCopy } from "@/lib/phone-projects";
 import { useMachineId, useRpcClient } from "@/lib/rpc-context";
 import { typeInTerminal } from "@/lib/phone-terminal";
@@ -165,7 +168,8 @@ function Github({ transfers, laptop, row, reload }: Props) {
   const router = useRouter();
   const machines = useMachineSessions();
   const machineId: MachineId | null = useMachineId();
-  const [accounts, setAccounts] = useState<string[]>([]);
+  const [github, setGithub] = useState<GithubAccounts | undefined>(undefined);
+  const accounts = github?.accounts.map((account) => account.login) ?? [];
   const [agents, setAgents] = useState<PhoneAgent[]>([]);
   const [error, setError] = useState<string | undefined>(undefined);
 
@@ -174,7 +178,7 @@ function Github({ transfers, laptop, row, reload }: Props) {
     const quietly = <T,>(work: Promise<T>) => work.catch(() => undefined);
     const found = await quietly(askCore(deps, "phone", "copy:accounts", [], readAccounts));
     const claude = await quietly(askCore(deps, "phone", "copy:agents", [], readPhoneAgents));
-    setAccounts(found?.accounts.map((account) => account.login) ?? []);
+    setGithub(found);
     setAgents(claude?.agents ?? []);
   }, [transfers, laptop.id]);
 
@@ -237,9 +241,14 @@ function Github({ transfers, laptop, row, reload }: Props) {
           />
         ))}
       </View>
+      {github !== undefined && row.githubUser !== null && !accounts.includes(row.githubUser) && (
+        <Text style={styles.error}>
+          {ltr(row.githubUser)}: {t(language, "accounts.out")}
+        </Text>
+      )}
       <Button
         label={t(language, "copies.signInGithub")}
-        onPress={() => void terminal("gh auth login")}
+        onPress={() => void terminal(githubSignIn(github))}
       />
       {agents.map((agent) =>
         agent.signedIn ? (

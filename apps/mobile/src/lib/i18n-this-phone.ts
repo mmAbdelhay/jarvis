@@ -267,8 +267,8 @@ export const THIS_PHONE_STRINGS = {
   },
   "cable.done": { en: "This phone is set up", ar: "تم إعداد هذا الهاتف" },
   "cable.doneNote": {
-    en: "Sign in to your accounts here once. Sign-ins are never copied.",
-    ar: "سجّل الدخول إلى حساباتك هنا مرة واحدة. لا تُنسخ بيانات الدخول أبدًا.",
+    en: "Sign in to Claude, Codex and Copilot here once. GitHub accounts can come from the laptop.",
+    ar: "سجّل الدخول إلى Claude و Codex و Copilot هنا مرة واحدة. حسابات GitHub يمكن أن تأتي من الحاسوب.",
   },
   "cable.failed": { en: "The setup stopped", ar: "توقف الإعداد" },
   "cable.failedNote": {
@@ -597,6 +597,7 @@ export const THIS_PHONE_STRINGS = {
   "thisPhone.maintenance": { en: "Maintenance", ar: "الصيانة" },
   "phone.workspace.kindSubtitle.terminal": { en: "Tap to open", ar: "اضغط للفتح" },
   "start.title": { en: "Get started", ar: "ابدأ من هنا" },
+  "start.accounts": { en: "Sign in to your accounts", ar: "سجّل الدخول إلى حساباتك" },
   "start.github": { en: "Sign in to GitHub", ar: "تسجيل الدخول إلى GitHub" },
   "start.claude": { en: "Sign in to Claude", ar: "تسجيل الدخول إلى Claude" },
   "start.project": { en: "Add a project", ar: "أضف مشروعًا" },

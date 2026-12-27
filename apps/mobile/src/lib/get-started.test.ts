@@ -10,6 +10,19 @@ describe("openSteps", () => {
     ).toEqual(["github", "claude", "project"]);
   });
 
+  it("points at Accounts when several of one kind are missing", () => {
+    const agents = [...claude(false), { command: "claude-account-work", signedIn: false }];
+    const projects = [{ name: "app" }];
+    expect(openSteps({ accounts: [{}], agents, projects })).toEqual(["accounts"]);
+    const needed = ["sam", "sam-work"];
+    expect(openSteps({ accounts: [], needed, agents: claude(true), projects })).toEqual([
+      "accounts",
+    ]);
+    expect(openSteps({ accounts: [{}], needed: ["sam"], agents: claude(true), projects })).toEqual([
+      "github",
+    ]);
+  });
+
   it("is empty once everything is done", () => {
     expect(
       openSteps({

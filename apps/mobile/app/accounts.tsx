@@ -10,14 +10,18 @@ import { ThisPhoneParts } from "@/components/ThisPhoneParts";
 import { WidePanel } from "@/components/WidePanel";
 import { WideShell } from "@/components/WideShell";
 import { ltr } from "@/lib/bidi";
+import { type GithubAccounts, readAccounts } from "@/lib/copy-replies";
 import { t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { useMachineSessions } from "@/lib/machine-context";
 import {
   type PhoneAccount,
   accountState,
+  githubSignIn,
   pluginsLine,
   readPhoneAccounts,
+  signInAll,
+  stepsToSignIn,
 } from "@/lib/phone-accounts";
 import { typeInTerminal } from "@/lib/phone-terminal";
 import { useMachineId } from "@/lib/rpc-context";
@@ -67,6 +71,7 @@ function Body({ transfers }: { transfers: AppTransfers }) {
   const machines = useMachineSessions();
   const machineId = useMachineId();
   const [accounts, setAccounts] = useState<PhoneAccount[] | undefined>(undefined);
+  const [github, setGithub] = useState<GithubAccounts | undefined>(undefined);
   const [failed, setFailed] = useState(false);
   const linux = useThisPhone();
   const linuxState = useThisPhoneState();
@@ -84,8 +89,13 @@ function Body({ transfers }: { transfers: AppTransfers }) {
     reading.current = true;
     setFailed(false);
     try {
-      const found = await askCore(phone(), "phone", "secrets:accounts", [], readPhoneAccounts);
+      const [found, onGithub] = await Promise.all([
+        askCore(phone(), "phone", "secrets:accounts", [], readPhoneAccounts),
+        // Its own failure leaves the other accounts on screen.
+        askCore(phone(), "phone", "copy:accounts", [], readAccounts).catch(() => undefined),
+      ]);
       setAccounts(found.accounts);
+      setGithub(onGithub);
     } catch {
       setFailed(true);
     } finally {
@@ -145,6 +155,8 @@ function Body({ transfers }: { transfers: AppTransfers }) {
     }
   }
 
+  const steps = accounts === undefined ? [] : stepsToSignIn(accounts, github);
+
   return (
     <ScrollView contentContainerStyle={styles.content}>
       {laptop !== undefined && (
@@ -156,6 +168,43 @@ function Body({ transfers }: { transfers: AppTransfers }) {
       <Text style={styles.meta}>{t(language, "accounts.explain")}</Text>
       {accounts === undefined && !failed && <ActivityIndicator color={theme.colors.accentText} />}
       {failed && <Text style={styles.error}>{t(language, "accounts.failed")}</Text>}
+      {steps.length > 1 && (
+        <View style={styles.card}>
+          <Button
+            tone="primary"
+            label={t(language, "accounts.signInAll", { count: String(steps.length) })}
+            onPress={() => void run(signInAll(steps))}
+          />
+          <Text style={styles.meta}>{t(language, "accounts.signInAllNote")}</Text>
+        </View>
+      )}
+      {github !== undefined && (
+        <View style={styles.card}>
+          <Text style={[styles.section, local.start]}>GitHub</Text>
+          {github.accounts.map(({ login, active }) => (
+            <View key={login}>
+              <Text style={[styles.line, local.start]}>{ltr(login)}</Text>
+              <Text style={styles.meta}>
+                {t(language, active ? "accounts.githubDefault" : "accounts.in")}
+              </Text>
+            </View>
+          ))}
+          {github.needed.map((login) => (
+            <View key={login}>
+              <Text style={[styles.line, local.start]}>{ltr(login)}</Text>
+              <Text style={styles.error}>{t(language, "accounts.githubNeeded")}</Text>
+            </View>
+          ))}
+          <Button
+            tone={github.accounts.length === 0 || github.needed.length > 0 ? "primary" : undefined}
+            label={t(
+              language,
+              github.accounts.length === 0 ? "accounts.signIn" : "accounts.githubAdd",
+            )}
+            onPress={() => void run(githubSignIn(github))}
+          />
+        </View>
+      )}
       {accounts?.map((entry) => (
         <View key={`${entry.cli}/${entry.id}`} style={styles.card}>
           {/* A Latin name aligns left by itself: a box its own width puts it on the start side. */}

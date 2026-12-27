@@ -8680,8 +8680,8 @@ export const MESSAGES = {
         : "Nothing is lost. Plug it back in and it goes on where it stopped.",
       readyTitle: ar ? "هاتفك جاهز" : "Your phone is ready",
       readyNote: ar
-        ? "سجّل الدخول إلى حساباتك على الهاتف مرة واحدة، فلا تُنسخ بيانات الدخول أبدًا. ثم اقرنه من الأعلى ليأخذ مهاراتك وإعداداتك وذاكرتك."
-        : "Sign in to your accounts on the phone once: sign-ins are never copied. Then pair it above, and it takes your skills, settings and memories.",
+        ? "سجّل الدخول إلى Claude و Codex و Copilot على الهاتف مرة واحدة. ثم اقرنه من الأعلى ليأخذ مهاراتك وإعداداتك وذاكرتك، وحسابات GitHub التي تحددها."
+        : "Sign in to Claude, Codex and Copilot on the phone once. Then pair it above: it takes your skills, settings and memories, and the GitHub accounts you tick.",
       change: ar ? "غيّر شيئًا" : "Change something",
       another: ar ? "جهّز هاتفًا آخر" : "Set up another phone",
       changeNote: ar ? "لا يُرسل إلا الفرق." : "Only the difference is sent.",
@@ -8824,8 +8824,8 @@ export const MESSAGES = {
     return {
       title: ar ? "إعداد الطرفية" : "Terminal setup",
       intro: ar
-        ? "يأخذ الهاتف ما تحدده هنا: الحسابات، واختصارات الصدفة، وإعدادات Claude و Codex و Copilot، وgit. تسجيلات الدخول لا تُنسخ: سجّل الدخول على الهاتف مرة لكل حساب. الطرفيات الجديدة على الهاتف تلتقط التغييرات."
-        : "The phone takes what you tick here: accounts, shell shortcuts, Claude, Codex and Copilot settings, and git. Sign-ins are not copied: sign in on the phone once per account. New terminals on the phone pick up changes.",
+        ? "يأخذ الهاتف ما تحدده هنا: الحسابات، واختصارات الصدفة، وإعدادات Claude و Codex و Copilot، وgit. سجّل الدخول إلى Claude و Codex و Copilot على الهاتف مرة لكل حساب، وحسابات GitHub تحت «تسجيلات الدخول على الهاتف». الطرفيات الجديدة على الهاتف تلتقط التغييرات."
+        : "The phone takes what you tick here: accounts, shell shortcuts, Claude, Codex and Copilot settings, and git. Sign in to Claude, Codex and Copilot on the phone once per account; GitHub accounts are under Sign-ins on phone. New terminals on the phone pick up changes.",
       send: ar ? "أرسل إعداد الطرفية" : "Send my terminal setup",
       agents: ar ? "الحسابات" : "Accounts",
       noAgents: ar ? "لا توجد حسابات في jarvis.yaml." : "No accounts in jarvis.yaml.",

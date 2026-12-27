@@ -40,8 +40,8 @@ export const SECRETS_STRINGS = {
   "setup.file": { en: "{name}", ar: "\u200f{name}" },
   "accounts.title": { en: "Accounts", ar: "الحسابات" },
   "accounts.explain": {
-    en: "Sign in once per account on this phone. Sign-ins are never copied from the laptop.",
-    ar: "سجّل الدخول مرة لكل حساب على هذا الهاتف. تسجيلات الدخول لا تُنسخ من الحاسوب.",
+    en: "Claude, Codex and Copilot: sign in here once per account. GitHub accounts can come from the laptop: tick them there under Settings → Phone access.",
+    ar: "Claude و Codex و Copilot: سجّل الدخول هنا مرة لكل حساب. حسابات GitHub يمكن أن تأتي من الحاسوب: حدّدها هناك في الإعدادات ← وصول الهاتف.",
   },
   "accounts.in": { en: "Signed in", ar: "مسجَّل الدخول" },
   "accounts.out": { en: "Needs sign-in", ar: "يحتاج تسجيل الدخول" },
@@ -54,6 +54,20 @@ export const SECRETS_STRINGS = {
     ar: "غير مثبّتة. أضف حزمتها من «الحزم».",
   },
   "accounts.signIn": { en: "Sign in", ar: "تسجيل الدخول" },
+  "accounts.signInAll": { en: "Sign in to all ({count})", ar: "تسجيل الدخول إلى الكل ({count})" },
+  "accounts.signInAllNote": {
+    en: "One after another in a terminal. Before each, switch the browser to that account.",
+    ar: "واحدًا بعد الآخر في طرفية. قبل كل واحد، بدّل المتصفح إلى ذلك الحساب.",
+  },
+  "accounts.githubAdd": { en: "Add another account", ar: "أضف حسابًا آخر" },
+  "accounts.githubDefault": {
+    en: "Signed in. Used by projects with no account of their own.",
+    ar: "مسجَّل الدخول. تستخدمه المشاريع التي ليس لها حساب خاص.",
+  },
+  "accounts.githubNeeded": {
+    en: "Needs sign-in: a project here uses it",
+    ar: "يحتاج تسجيل الدخول: مشروع هنا يستخدمه",
+  },
   "accounts.plugins": { en: "Install plugins", ar: "تثبيت الإضافات" },
   "accounts.pluginsWaiting": { en: "Plugins: waiting to install", ar: "الإضافات: بانتظار التثبيت" },
   "accounts.pluginsInstalling": { en: "Plugins: installing…", ar: "الإضافات: جارٍ التثبيت…" },

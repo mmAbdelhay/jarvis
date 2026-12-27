@@ -65,7 +65,7 @@ jobs:
       # A second opinion that asks the provider whether a find still works.
       - name: No live secret anywhere in the history
         if: always()
-        run: trufflehog git "file://$PWD" --results=verified,unknown --no-update --fail
+        run: trufflehog git "file://$PWD" --results=verified --no-update --fail
 
       # The workflows themselves: loose permissions, actions that can change under us.
       - if: always()

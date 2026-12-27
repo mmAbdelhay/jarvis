@@ -9,6 +9,7 @@ import {
   githubTokenEnv,
   repoGithubUser,
   setRepoGithubUser,
+  usedGithubUser,
 } from "./github-account.js";
 
 let dir: string;
@@ -72,5 +73,58 @@ describe("per-repository GitHub account", () => {
     expect(await setRepoGithubUser(repo, "gone", env)).toBe(true);
     await expect(githubTokenEnv(repo, env)).rejects.toThrow("not logged in to github.com as gone");
     expect(await setRepoGithubUser(repo, "me; rm -rf /", env)).toBe(false);
+  });
+});
+
+describe("the account a repository is worked on with", () => {
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: join(dir, "repo"), env });
+  /** `push`: the accounts GitHub lets push to initech/app. */
+  const gh = (logins: string[], push: string[] = []) => {
+    const accounts = logins.map((login, i) => ({ login, active: i === 0 }));
+    writeFileSync(
+      join(dir, "gh"),
+      `#!/bin/sh
+case "$*" in
+  "auth status --json hosts") echo '${JSON.stringify({ hosts: { "github.com": accounts } })}' ;;
+  "auth token --hostname github.com --user "*) echo "of-$6" ;;
+  "api --hostname github.com repos/initech/app --jq .permissions.push")
+    case " ${push.map((login) => `of-${login}`).join(" ")} " in *" $GH_TOKEN "*) echo true ;; *) echo false ;; esac ;;
+  *) exit 1 ;;
+esac
+`,
+    );
+  };
+  const used = (address: string) => {
+    git("config", "remote.origin.url", address);
+    return usedGithubUser(join(dir, "repo"), env);
+  };
+  const APP = "git@github.com-work:initech/app.git";
+
+  it("is the only one, the one the address names, or the owner", async () => {
+    gh(["sam"]);
+    expect(await used(APP)).toBe("sam");
+    gh(["sam", "sam-work"]);
+    expect(await used("https://sam-work@github.com/initech/app.git")).toBe("sam-work");
+    expect(await used("https://github.com/Sam-Work/app")).toBe("sam-work");
+    git("config", "credential.https://github.com.username", "sam-work");
+    expect(await used("https://github.com/initech/app")).toBe("sam-work");
+  });
+
+  it("is the one that may push, the active one of several, and nobody when unsure", async () => {
+    gh(["sam", "sam-work"], ["sam-work"]);
+    expect(await used(APP)).toBe("sam-work");
+    gh(["sam", "sam-work"], ["sam", "sam-work"]);
+    expect(await used(APP)).toBe("sam");
+    gh(["sam", "a", "b"], ["a", "b"]);
+    expect(await used(APP)).toBeNull();
+    gh(["sam", "a"]);
+    expect(await used(APP)).toBeNull();
+  });
+
+  it("is nobody off github.com, and never a token in the address", async () => {
+    gh(["sam"]);
+    expect(await used("https://git.example.com/initech/app")).toBeNull();
+    gh(["sam", "a"]);
+    expect(await used("https://not-an-account:x@github.com/initech/app")).toBeNull();
   });
 });

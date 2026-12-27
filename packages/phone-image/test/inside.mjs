@@ -166,6 +166,45 @@ await step("add a project while running", () => {
   must(added.through === "daemon", JSON.stringify(added));
 });
 
+// The real `gh`, with accounts whose tokens are made up.
+await step("two GitHub accounts, and a project that needs a third", async () => {
+  mkdirSync("/root/.config/gh", { recursive: true });
+  writeFileSync(
+    "/root/.config/gh/hosts.yml",
+    `github.com:
+    git_protocol: https
+    users:
+        sam:
+            oauth_token: made-up-sam
+        sam-work:
+            oauth_token: made-up-work
+    user: sam
+    oauth_token: made-up-sam
+`,
+    { mode: 0o600 },
+  );
+  const demo = ["-C", "/root/projects/demo"];
+  execFileSync("git", [...demo, "config", "jarvis.githubUser", "sam-gone"]);
+  const before = await call("copy:accounts");
+  must(
+    before.accounts.map((a) => `${a.login} ${a.active}`).join() === "sam true,sam-work false" &&
+      before.needed.join() === "sam-gone",
+    JSON.stringify(before),
+  );
+  const set = await call("copy:setAccount", "demo", "sam-work");
+  must(set.ok, JSON.stringify(set));
+  const filled = execFileSync("git", [...demo, "credential", "fill"], {
+    input: "protocol=https\nhost=github.com\n\n",
+    encoding: "utf8",
+  });
+  must(/^username=sam-work\npassword=made-up-work$/m.test(filled), "not as sam-work");
+  const after = await call("copy:accounts");
+  must(after.needed.length === 0, JSON.stringify(after));
+  rmSync("/root/.config/gh", { recursive: true });
+  execFileSync("git", [...demo, "config", "--unset-all", "jarvis.githubUser"]);
+  execFileSync("git", [...demo, "config", "--remove-section", "credential.https://github.com"]);
+});
+
 let pane;
 const screen = async () => (await call("terminal:snapshot", pane)).text;
 async function waitFor(pattern, limitMs = 15_000) {

@@ -431,6 +431,18 @@ describe("on the phone", () => {
     expect((await held(w)).every((e) => e.state === "same" && e.conflict === undefined)).toBe(true);
   });
 
+  it("leaves the phone's default GitHub account the default", async () => {
+    const other = world();
+    const status = { hosts: { "github.com": [{ login: "bob", active: true }] } };
+    put(join(other.phone.dir, "gh-status.json"), JSON.stringify(status));
+    await chooseAll(other);
+    await sendAll(other);
+    expect(readFileSync(join(other.phone.dir, "gh-args"), "utf8")).toContain(
+      "auth switch --hostname github.com --user bob",
+    );
+    expect(readFileSync(join(w.phone.dir, "gh-args"), "utf8")).not.toContain("switch");
+  });
+
   it("keeps no value in either record", () => {
     for (const path of [
       join(w.phone.dir, ".config/jarvis/phone-secrets.json"),

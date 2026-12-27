@@ -16,7 +16,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { isWithin, openSafeGit, type SafeGit } from "@jarvis/platform";
+import { githubAccounts, isWithin, openSafeGit, type SafeGit } from "@jarvis/platform";
 import {
   MAX_SECRET_BYTES,
   type SecretPutResult,
@@ -345,12 +345,19 @@ export function createSecretsStore(deps: SecretsStoreDeps) {
         return;
       }
       case "github": {
+        // `gh` makes the newest sign-in the default, which projects with no account push as.
+        const before = (await githubAccounts(ghEnv(deps.env()), deps.home))?.find((a) => a.active);
         const result = await run(
           "gh",
           ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--with-token"],
           { env: ghEnv(deps.env()), input: `${content.toString("utf8")}\n` },
         );
         if (result.code !== 0) refused("gh-failed");
+        if (before !== undefined && before.login !== entry.target) {
+          await run("gh", ["auth", "switch", "--hostname", "github.com", "--user", before.login], {
+            env: ghEnv(deps.env()),
+          });
+        }
         return;
       }
       case "npm": {

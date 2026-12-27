@@ -105,6 +105,8 @@ export type CopyOffer = CopyState & {
   /** What git would commit as here. */
   identity: CopyIdentity;
   agent: CopyAgent | null;
+  /** The GitHub account the laptop works on it with. Null when that is not certain. */
+  githubUser?: string | null;
   work?: CopyWork;
   /** Null when `size` is 0: the receiver has every commit already. */
   offerId: string | null;
@@ -121,7 +123,7 @@ export type CopyReceiveInput = Pick<
   CopyOffer,
   "size" | "sha256" | "branches" | "tags" | "currentBranch" | "origin"
 > &
-  Partial<Pick<CopyOffer, "identity" | "agent" | "work">> & {
+  Partial<Pick<CopyOffer, "identity" | "agent" | "githubUser" | "work">> & {
     project: string;
     /** The other device's name, for refs/jarvis/<from>/. The laptop ignores it
      *  and uses the signed-in phone's. */
@@ -199,6 +201,12 @@ export type CopyTaken = {
 };
 
 export type CopyGithubAccount = { login: string; active: boolean };
+
+export type CopyAccounts = {
+  accounts: CopyGithubAccount[];
+  /** Accounts the projects here belong to that are not signed in. */
+  needed: string[];
+};
 
 /** One of the phone's Claude agents. `command` is the phone's own, to open a
  *  terminal that signs it in. */

@@ -3,7 +3,7 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { readAccounts, readPhoneAgents } from "@/lib/copy-replies";
+import { type GithubAccounts, readAccounts, readPhoneAgents } from "@/lib/copy-replies";
 import { openSteps, type StartStep } from "@/lib/get-started";
 import { t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
@@ -38,7 +38,7 @@ export function useStartSteps(
   projects: readonly { name: string }[] | undefined,
 ): StartStep[] {
   const client = useRpcClient();
-  const [accounts, setAccounts] = useState<readonly unknown[]>();
+  const [github, setGithub] = useState<GithubAccounts>();
   const [agents, setAgents] = useState<readonly { command: string; signedIn: boolean }[]>();
   useFocusEffect(
     useCallback(() => {
@@ -46,7 +46,7 @@ export function useStartSteps(
       let live = true;
       void client.call("copy:accounts", [], { whenNotOpen: "reject" }).then((result) => {
         const found = result.ok ? readAccounts(result.value) : undefined;
-        if (live && found?.ok === true) setAccounts(found.accounts);
+        if (live && found?.ok === true) setGithub(found);
       });
       void client.call("copy:agents", [], { whenNotOpen: "reject" }).then((result) => {
         const found = result.ok ? readPhoneAgents(result.value) : undefined;
@@ -57,7 +57,7 @@ export function useStartSteps(
       };
     }, [client, onPhone]),
   );
-  return onPhone ? openSteps({ accounts, agents, projects }) : [];
+  return onPhone ? openSteps({ ...github, accounts: github?.accounts, agents, projects }) : [];
 }
 
 export function GetStarted({ steps }: { steps: readonly StartStep[] }) {
@@ -69,6 +69,13 @@ export function GetStarted({ steps }: { steps: readonly StartStep[] }) {
   return (
     <View style={styles.card}>
       <Text style={styles.title}>{t(language, "start.title")}</Text>
+      {steps.includes("accounts") && (
+        <Button
+          tone="primary"
+          label={t(language, "start.accounts")}
+          onPress={() => router.push("/accounts")}
+        />
+      )}
       {steps.includes("github") && (
         <Button tone="primary" label={t(language, "start.github")} onPress={github.open} />
       )}

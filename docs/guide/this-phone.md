@@ -54,7 +54,12 @@ An update of the image removes the packs. The phone then offers to add them agai
 
 **Get everything from the laptop** brings, for the ticked accounts: skills, settings, instructions, tools, plugins, shell shortcuts, git settings and memories. Memories go both ways. Nothing you delete on the phone is deleted on the laptop.
 
-Sign-ins are never copied. Sign in once per account under **Accounts**.
+**Accounts** on the phone lists every account and what still needs a sign-in:
+
+- **Claude, Codex and Copilot** are signed in on the phone itself, once per account. Their sign-ins renew themselves, so a copy could sign the laptop out. **Sign in to all** opens a terminal and goes through them one after another. Before each one, switch the browser to that account.
+- **GitHub** accounts can come from the laptop: tick them there under **Settings → Phone access → Sign-ins on phone**. An account whose sign-in cannot be copied says so. **Add another account** signs one in on the phone. The account that was the default stays it.
+
+A project moved to the phone keeps the GitHub account it has on the laptop. If the laptop cannot tell which one that is, choose it in the project's card. While that account is not signed in on the phone, a push stops and names it, and never goes out as another account.
 
 When a file was changed on both sides, the phone asks which one to keep.
 
