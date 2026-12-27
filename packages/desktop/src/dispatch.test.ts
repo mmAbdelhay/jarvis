@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createMemoriesHandlers } from "./phone-memories.js";
 import { createOwnTodosHandlers } from "./phone-todos.js";
 import { createWorkHandlers } from "./work-move.js";
+import { createPhoneSetup } from "./phone-setup-service.js";
 import { createPartsHandlers } from "./phone-parts-channels.js";
 import { createSecretsHandlers } from "./phone-secrets-channels.js";
 import { INVOKE_CHANNELS } from "./channels.js";
@@ -412,6 +413,13 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
       "people:read": vi.fn(),
       "people:write": vi.fn(),
     } as unknown as DispatchDeps["people"],
+    phoneSetup: createPhoneSetup({
+      isPhone: false,
+      builder: {} as never,
+      usb: async () => ({}) as never,
+      laptop: "Laptop",
+      log: () => {},
+    }).handlers,
     parts: createPartsHandlers({
       isPhone: false,
       choices: {} as never,

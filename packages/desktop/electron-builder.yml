@@ -132,6 +132,14 @@ extraResources:
     to: rendezvous-worker
     filter:
       - relay-worker.mjs
+  # The recipes a phone's Linux is built from on the laptop (phone-image/build.ts), written before a
+  # release by packages/phone-image/recipe.mjs into packages/phone-image/recipes. Without that
+  # folder the app still builds; it only cannot make an image.
+  - from: ../phone-image/recipes
+    to: phone-image
+    filter:
+      - "*.recipe.json.gz"
+      - "*.carry.tar.gz"
   # The `jarvisd` launchers (bin/jarvisd for macOS and Linux, bin/jarvisd.cmd
   # for Windows), at Contents/Resources/bin (resources/bin elsewhere). Each
   # finds the app binary it ships beside and runs the CLI script inside
@@ -180,6 +188,8 @@ extraResources:
 # both Node and Electron. Rebuilding it would be a no-op at best.
 asarUnpack:
   - "**/node_modules/node-pty/**"
+  # The USB library (phone-cable/usb.ts) is a native binding too, one package per platform.
+  - "**/node_modules/@node-usb/**"
 
 # ...and because that is true, the rebuild is turned off rather than merely
 # described as unnecessary.

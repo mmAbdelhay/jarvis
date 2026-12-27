@@ -11272,6 +11272,25 @@ button.todos-tw:hover { color: var(--text); }
 .phone-builder-line { display: flex; flex-direction: column; gap: 4px; padding-top: 10px; }
 .phone-builder-line textarea { box-sizing: border-box; width: 100%; padding: 8px 10px; font: inherit; font-size: 13px; line-height: 1.5; color: var(--text); background: transparent; border: 1px solid var(--hairline-soft); border-radius: var(--r-control); resize: vertical; }
 .phone-builder .phone-level[hidden], .phone-builder .phone-secret-row[hidden] { display: none; }
+/* "Set up a phone" (phone-assistant.ts). */
+.phone-assistant { container-type: inline-size; }
+.phone-assistant-steps { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding: 0; list-style: none; font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.phone-assistant-steps [aria-current] { color: var(--text); text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 6px; }
+.phone-assistant-steps .done { color: var(--good); }
+.phone-assistant-body { display: flex; flex-direction: column; gap: 10px; }
+.phone-assistant-columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+@container (min-width: 620px) { .phone-assistant-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.phone-assistant-talk, .phone-assistant-image { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.phone-assistant-log { display: flex; flex-direction: column; gap: 8px; max-height: 420px; overflow-y: auto; }
+.phone-said { align-self: flex-start; max-width: 90%; padding: 8px 12px; border-radius: var(--r-control); background: var(--surface-raised); color: var(--text); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line; }
+.phone-said--me { align-self: flex-end; background: var(--selected); }
+.phone-assistant-say { display: flex; gap: 8px; }
+.phone-assistant-say input { flex: 1; min-width: 0; box-sizing: border-box; padding: 8px 10px; font: inherit; font-size: 13px; color: var(--text); background: transparent; border: 1px solid var(--hairline-soft); border-radius: var(--r-control); }
+.phone-assistant-part { display: flex; align-items: center; gap: 10px; padding-block: 6px; border-block-end: 1px solid var(--hairline-soft); }
+.phone-assistant-app canvas { display: block; margin-block: 10px; border-radius: 6px; }
+.phone-assistant .phone-level { border: 1px solid var(--border); }
+.phone-assistant .phone-level--primary { border-color: var(--accent); color: var(--text); background: var(--selected); }
+.phone-assistant .phone-level:disabled { opacity: 0.5; cursor: default; }
 .phone-setup-left summary { cursor: pointer; font-size: 13px; color: var(--text); }
 .phone-secrets .phone-level { border: 1px solid var(--border); }
 .phone-secrets .phone-level.primary { align-self: flex-start; color: var(--ground); background: var(--accent); border-color: var(--accent); }

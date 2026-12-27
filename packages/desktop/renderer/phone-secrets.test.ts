@@ -52,6 +52,11 @@ beforeEach(async () => {
   document.body.replaceChildren(host);
   (window as unknown as { jarvis: object }).jarvis = {
     partsView: async () => ({ accounts: [], projects: [], saved: null }),
+    phoneSetupView: vi.fn(async () => ({
+      catalog: [],
+      phones: [],
+      build: { running: false, parts: [] },
+    })),
     secretsView: async () => view,
     secretsSetProject,
   };
@@ -133,6 +138,11 @@ describe("send everything", () => {
     }));
     Object.assign(window.jarvis, {
       partsView: async () => ({ accounts: [], projects: [], saved: null }),
+      phoneSetupView: vi.fn(async () => ({
+        catalog: [],
+        phones: [],
+        build: { running: false, parts: [] },
+      })),
       secretsView: async () => ({ ...view, setup }),
       secretsSetTerminal,
     });

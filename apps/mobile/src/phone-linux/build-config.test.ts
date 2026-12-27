@@ -1,7 +1,10 @@
 import { afterEach, expect, test, vi } from "vitest";
+import { CABLE_IDENTITY } from "@jarvis/wire";
 import {
+  accessoryFilterXml,
   networkSecurityXml,
   setLegacyPackaging,
+  useAccessoryFilter,
   useNetworkSecurityConfig,
 } from "../../plugins/android-phone-linux.cjs";
 
@@ -49,5 +52,27 @@ test("plain http is allowed to loopback only", () => {
   const manifest = useNetworkSecurityConfig({ manifest: { application: [{ $: {} }] } });
   expect(manifest.manifest.application[0]?.$).toEqual({
     "android:networkSecurityConfig": "@xml/network_security_config",
+  });
+});
+
+test("a laptop on the USB cable opens the app, by the name the laptop gives itself", () => {
+  const { manufacturer, model } = CABLE_IDENTITY;
+  expect(accessoryFilterXml("Jarvis Phone Setup")).toContain(
+    `manufacturer="${manufacturer}" model="${model}"`,
+  );
+  const launcher = { action: [{ $: { "android:name": "android.intent.action.MAIN" } }] };
+  const manifest = {
+    manifest: {
+      application: [
+        { activity: [{ $: { "android:name": ".MainActivity" }, "intent-filter": [launcher] }] },
+      ],
+    },
+  };
+  // Prebuild may run over its own output.
+  useAccessoryFilter(useAccessoryFilter(manifest));
+  const main = manifest.manifest.application[0]?.activity[0];
+  expect(main?.["intent-filter"]).toHaveLength(2);
+  expect(main).toMatchObject({
+    "meta-data": [{ $: { "android:resource": "@xml/accessory_filter" } }],
   });
 });

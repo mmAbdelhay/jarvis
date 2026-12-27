@@ -6,6 +6,13 @@ Each released version has its own page on the
 [releases](https://github.com/mmAbdelhay/jarvis/releases), with the long
 version and the downloads. This file is the index.
 
+## [0.6.0-beta.2] — unreleased
+
+- **Set up a phone** (Settings → Phone access): an assistant asks what you use the phone for, your
+  laptop builds the phone's Linux from the makers' own downloads, and sends it over the charging
+  cable. No Docker, no developer settings, no files to pick. See
+  [This phone](docs/guide/this-phone.md#set-it-up).
+
 ## [0.6.0-beta.1] — 2026-12-27
 
 A beta. It is offered only to people who turned on **Get beta versions**, and from 0.5.1 or older it

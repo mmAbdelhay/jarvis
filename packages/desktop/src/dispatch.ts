@@ -123,6 +123,7 @@ import type { PeopleChannel } from "./phone-people.js";
 import type { MemoriesChannel } from "./phone-memories.js";
 import type { OwnTodosChannel } from "./phone-todos.js";
 import type { PartsChannel } from "./phone-parts-channels.js";
+import type { PhoneSetupChannel } from "./phone-setup-service.js";
 import type { SecretsChannel } from "./phone-secrets-channels.js";
 import { projectAccess } from "./project-access.js";
 import type { ProjectCopy } from "./project-copy.js";
@@ -734,6 +735,8 @@ export type DispatchDeps = {
   move: Record<WorkChannel, Handler>;
   /** The `parts:*` channels (phone-parts-channels.ts). */
   parts: Record<PartsChannel, Handler>;
+  /** The `phoneSetup:*` channels (phone-setup-service.ts). */
+  phoneSetup: Record<PhoneSetupChannel, Handler>;
   // The live `access:` section: a saved change shows on the next access:list.
   accessConfig: () => JarvisConfig["access"];
   /** Copying Tracker workspace definitions to the phone's own core. Absent: refused. */
@@ -3896,6 +3899,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     ...deps.ownTodos,
     ...deps.move,
     ...deps.parts,
+    ...deps.phoneSetup,
     "access:list": () => accessList(),
     // Desktop-only (remote-policy.ts), refused here again, belt and braces.
     "access:set": async ([projectArg, valuesArg], origin) => {

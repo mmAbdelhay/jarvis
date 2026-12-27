@@ -34,6 +34,7 @@ export type AskModel = (o: {
   model: string;
   configDir: string | null;
   signal: AbortSignal;
+  quick?: boolean;
 }) => Promise<string | undefined>;
 
 const SYSTEM = `You list what a small Linux phone needs installed to run this person's work.
@@ -109,7 +110,7 @@ const isReason = (value: unknown): value is string =>
   value.length <= MAX_REASON &&
   !/[\p{Cc}\p{Zl}\p{Zp}`]|:\/\/|www\./u.test(value);
 
-function asSuggestion(
+export function asSuggestion(
   item: unknown,
   account: string,
   skills: readonly string[],

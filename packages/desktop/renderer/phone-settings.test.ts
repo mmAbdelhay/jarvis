@@ -22,6 +22,11 @@ beforeEach(() => {
   todosSyncReport.mockResolvedValue([]);
   (window as unknown as { jarvis: object }).jarvis = {
     partsView: async () => ({ accounts: [], projects: [], saved: null }),
+    phoneSetupView: vi.fn(async () => ({
+      catalog: [],
+      phones: [],
+      build: { running: false, parts: [] },
+    })),
     listProjectAccess,
     setProjectAccess,
     todosSyncReport,

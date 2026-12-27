@@ -81,6 +81,12 @@ export type PartsAskState = "ok" | "empty" | "failed" | "timeout" | "cancelled" 
 /** What the ticked accounts' own AI added, and how each of them did. */
 export type PartsAsked = { parts: PhonePart[]; accounts: { id: string; state: PartsAskState }[] };
 
+/** One line of the talk with the assistant that puts an image together. */
+export type PhoneTalkLine = { me: boolean; text: string };
+export type PhoneTalkAnswer = { say: string; chips: string[]; add: PhonePart[]; remove: string[] };
+/** `secret`: something typed looks like a password, so it was not passed on. */
+export type PhoneTalked = PhoneTalkAnswer | { failed: "account" | "secret" | "no-answer" };
+
 export type OwnPartState = "waiting" | "installing" | "installed" | "failed";
 export type PartsState = {
   list: PartsList;

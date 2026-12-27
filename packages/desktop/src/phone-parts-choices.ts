@@ -13,11 +13,13 @@ import {
   PHONE_PACKS,
   type PhoneGuide,
   type PhonePart,
+  type PhoneTalked,
 } from "@jarvis/wire";
 import type { Origin } from "./dispatch.js";
 import { draftGuide, guideText, mergeGuide } from "./phone-guide.js";
 import { type AskModel, askAccounts } from "./phone-parts-ask.js";
 import { findParts } from "./phone-parts.js";
+import { talkToAccount } from "./phone-parts-talk.js";
 import { readWork } from "./phone-parts-source.js";
 import { looksSecret } from "./phone-setup-screen.js";
 import { accountFolders, type SetupDeps } from "./phone-setup-source.js";
@@ -109,6 +111,8 @@ export function createPartsChoices(deps: {
   projects(): string[];
   /** Asks a Claude account one question; without it nothing can be asked. */
   ask?: AskModel;
+  /** The one the assistant writes in. */
+  language?: string;
 }) {
   let asking: AbortController | undefined;
   const own = (origin: Origin) => {
@@ -184,6 +188,23 @@ export function createPartsChoices(deps: {
       return askAccounts(
         { setup: deps.setup(), ask: deps.ask },
         { accounts: texts(asked["accounts"]), projects: texts(asked["projects"]) },
+        asking.signal,
+      );
+    },
+
+    /** One turn of the assistant, through one account; spends its quota like `ask`. */
+    async talk(origin: Origin, input: unknown): Promise<PhoneTalked> {
+      own(origin);
+      if (deps.ask === undefined) throw new Error("parts: not allowed");
+      const asked = isObject(input) ? input : {};
+      const list = (Array.isArray(asked["list"]) ? asked["list"] : [])
+        .map(asPart)
+        .filter((part) => part !== undefined);
+      asking?.abort();
+      asking = new AbortController();
+      return talkToAccount(
+        { setup: deps.setup(), ask: deps.ask, language: deps.language ?? "English" },
+        { account: String(asked["account"]), list, talk: asked["talk"] },
         asking.signal,
       );
     },

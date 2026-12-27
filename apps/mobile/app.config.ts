@@ -23,6 +23,7 @@ const PRERELEASE_VERSION_CODES: Readonly<Record<string, number>> = {
   "0.3.0-beta.1": 201,
   // After 0.5.1 (501); 0.6.0 itself will be 600.
   "0.6.0-beta.1": 502,
+  "0.6.0-beta.2": 503,
 };
 
 /** Build-time only: the desktop package is the release version's source of truth. */
@@ -233,8 +234,12 @@ const config: ExpoConfig = {
     "./plugins/android-call-pip.cjs",
     // Phone push: drop expo-notifications' own FCM service; JarvisMessagingService replaces it.
     "./plugins/android-push.cjs",
-    // modules/phone-linux: proot must be a real file on disk.
-    "./plugins/android-phone-linux.cjs",
+    // modules/phone-linux: proot must be a real file on disk, and the laptop's USB cable. The test
+    // build answers to another name, so a laptop never opens the wrong one of the two.
+    [
+      "./plugins/android-phone-linux.cjs",
+      { cableModel: AO_TEST ? "Jarvis Phone Setup Test" : "Jarvis Phone Setup" },
+    ],
   ],
   extra: {
     // Turns on the install link a device test drives (src/lib/this-phone-dev.ts).

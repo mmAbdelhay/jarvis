@@ -32,6 +32,21 @@ export function coeditExtensionPath(options: {
 }
 
 /**
+ * The recipes a phone's image is built from (phone-image/build.ts): packages/phone-image/recipe.mjs
+ * writes them at release time, and electron-builder ships them at <resources>/phone-image. A build
+ * from source usually has none, and then offers no image.
+ */
+export function phoneRecipesPath(options: {
+  packaged: boolean;
+  resourcesPath: string;
+  devRoot: string;
+}): string {
+  return options.packaged
+    ? join(options.resourcesPath, "phone-image")
+    : join(options.devRoot, "packages", "phone-image", "recipes");
+}
+
+/**
  * The Cloudflare relay Worker module: `pnpm build` writes
  * packages/rendezvous/dist/relay-worker.mjs (scripts/bundle.mjs), and electron-builder ships
  * it at <resources>/rendezvous-worker. Read as text and uploaded by setupCloudflareRelay.

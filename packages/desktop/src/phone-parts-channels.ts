@@ -9,6 +9,7 @@ export type PartsChannel =
   | "parts:find"
   | "parts:save"
   | "parts:ask"
+  | "parts:talk"
   | "parts:cancel"
   | "parts:state"
   | "parts:accept";
@@ -26,6 +27,7 @@ export function createPartsHandlers(deps: {
     "parts:find": ([input], origin) => deps.choices.find(origin, input),
     "parts:save": ([choices], origin) => deps.choices.save(origin, choices),
     "parts:ask": ([input], origin) => deps.choices.ask(origin, input),
+    "parts:talk": ([input], origin) => deps.choices.talk(origin, input),
     "parts:cancel": (_args, origin) => deps.choices.cancel(origin),
     "parts:state": (_args, origin) => {
       onPhone(origin);

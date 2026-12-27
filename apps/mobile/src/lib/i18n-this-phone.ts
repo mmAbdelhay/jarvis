@@ -231,6 +231,50 @@ export const THIS_PHONE_STRINGS = {
     en: "OpenAI Codex in this phone's terminal. You sign in on the phone.",
     ar: "‏OpenAI Codex في طرفية هذا الهاتف. تسجّل الدخول على الهاتف.",
   },
+  "cable.title": { en: "Set up from your laptop", ar: "الإعداد من حاسوبك المحمول" },
+  "cable.hint": {
+    en: "On your laptop, open Settings, Phone access. It prepares this phone for your work and installs it over the charging cable.",
+    ar: "على حاسوبك المحمول، افتح الإعدادات ثم الوصول من الهاتف. يجهّز هذا الهاتف لعملك ويثبّته عبر كابل الشحن.",
+  },
+  "cable.byHand": { en: "Install from a file or address", ar: "التثبيت من ملف أو عنوان" },
+  "cable.connected": { en: "Connected to {laptop}", ar: "متصل بـ \u2068{laptop}\u2069" },
+  "cable.connectedNote": {
+    en: "Go on at the laptop. Keep the cable in.",
+    ar: "تابع على الحاسوب. أبقِ الكابل موصولًا.",
+  },
+  "cable.ask": { en: "Set up this phone?", ar: "إعداد هذا الهاتف؟" },
+  "cable.askNote": { en: "From {laptop}, {size}", ar: "من \u2068{laptop}\u2069، {size}" },
+  "cable.base": {
+    en: "Linux, Claude Code, git, Node, Python",
+    ar: "‏Linux وClaude Code وgit وNode وPython",
+  },
+  "cable.removes": {
+    en: "Not in this image, so it is removed: {parts}. Your work and sign-ins stay.",
+    ar: "ليست في هذه الصورة، لذا ستُزال: {parts}. يبقى عملك وتسجيلات دخولك.",
+  },
+  "cable.install": { en: "Install", ar: "تثبيت" },
+  "cable.notNow": { en: "Not now", ar: "ليس الآن" },
+  "cable.copying": { en: "Copying from the laptop", ar: "جارٍ النسخ من الحاسوب" },
+  "cable.installing": { en: "Installing {part}", ar: "جارٍ تثبيت \u2068{part}\u2069" },
+  "cable.leaveIn": {
+    en: "Leave the cable in and Jarvis open.",
+    ar: "أبقِ الكابل موصولًا وJarvis مفتوحًا.",
+  },
+  "cable.waiting": { en: "The cable came out", ar: "انفصل الكابل" },
+  "cable.waitingNote": {
+    en: "Plug it back in. It goes on where it stopped.",
+    ar: "أعد توصيله. سيتابع من حيث توقف.",
+  },
+  "cable.done": { en: "This phone is set up", ar: "تم إعداد هذا الهاتف" },
+  "cable.doneNote": {
+    en: "Sign in to your accounts here once. Sign-ins are never copied.",
+    ar: "سجّل الدخول إلى حساباتك هنا مرة واحدة. لا تُنسخ بيانات الدخول أبدًا.",
+  },
+  "cable.failed": { en: "The setup stopped", ar: "توقف الإعداد" },
+  "cable.failedNote": {
+    en: "Try again from the laptop. What was copied is kept.",
+    ar: "أعد المحاولة من الحاسوب. ما نُسخ محفوظ.",
+  },
   "thisPhone.packState.installed": { en: "Installed", ar: "مثبّتة" },
   "thisPhone.packState.broken": {
     en: "Not complete. Add it again.",

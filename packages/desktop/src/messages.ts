@@ -8569,6 +8569,150 @@ export const MESSAGES = {
     };
   },
   /** Settings, Phone access: "Build your phone". */
+  assistantUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      title: ar ? "جهّز هاتفًا" : "Set up a phone",
+      steps: ar
+        ? ["تحدّث", "البناء", "التوصيل", "التثبيت", "جاهز"]
+        : ["Talk", "Build", "Plug in", "Install", "Ready"],
+      intro: ar
+        ? "ينظر Jarvis في عملك، ويسألك المساعد بضعة أسئلة، ثم يُبنى لينكس الهاتف هنا وينتقل عبر كابل الشحن."
+        : "Jarvis looks at your work, the assistant asks a few questions, then your phone's Linux is built here and goes over the charging cable.",
+      begin: ar ? "انظر في عملي" : "Look at my work",
+      through: ar ? "المساعد يعمل عبر" : "The assistant uses",
+      throughNote: ar
+        ? "يستهلك القليل من حصة هذا الحساب، ولا يعرف شيئًا عن حساباتك الأخرى أو أسماء مشاريعك."
+        : "It spends a little of this account's quota, and is told nothing about your other accounts or your projects' names.",
+      without: ar ? "بدون مساعد" : "No assistant",
+      read: (accounts: number, projects: number): string =>
+        ar
+          ? `قرأت الحسابات: ${accounts}، والمشاريع: ${projects}. هذه صورة أولى لك.`
+          : `I read ${accounts} ${accounts === 1 ? "account" : "accounts"} and ${projects} ${projects === 1 ? "project" : "projects"}. Here is a first image for you.`,
+      cannot: (names: string): string =>
+        ar ? `يبقى على اللابتوب: ${names}.` : `This stays on the laptop: ${names}.`,
+      byHand: ar
+        ? "غيّر القائمة كما تريد، ثم ابنِ الصورة."
+        : "Change the list as you like, then build it.",
+      thinking: ar ? "يفكر…" : "Thinking…",
+      noAnswer: ar
+        ? "لم أستطع الإجابة الآن. يمكنك تغيير القائمة بنفسك أو المحاولة مرة أخرى."
+        : "I could not answer just now. You can change the list yourself, or try again.",
+      secretSaid: ar
+        ? "يبدو أن هذا يحتوي على كلمة سر، فلم أرسله. قلها بدونها."
+        : "That looks like it holds a password, so I did not pass it on. Say it without.",
+      again: ar ? "حاول مرة أخرى" : "Try again",
+      placeholder: ar
+        ? "قل ما تحتاجه، مثل: أضف محررًا"
+        : "Tell me what you need, such as: add an editor",
+      sayLabel: ar ? "تحدّث مع المساعد" : "Tell the assistant",
+      say: ar ? "أرسل" : "Send",
+      image: ar ? "صورتك" : "Your image",
+      base: ar ? "Linux وClaude Code وgit وNode وPython" : "Linux, Claude Code, git, Node, Python",
+      baseWhy: ar ? "يحتاجها كل هاتف" : "Every phone needs it",
+      asked: ar ? "طلبته أنت" : "You asked for it",
+      remove: ar ? "إزالة" : "Remove",
+      removeName: (name: string): string => (ar ? `إزالة ${name}` : `Remove ${name}`),
+      add: ar ? "إضافة" : "Add",
+      addName: (name: string): string => (ar ? `إضافة ${name}` : `Add ${name}`),
+      more: ar ? "أجزاء أخرى" : "Other parts",
+      mb: (n: number): string => (ar ? `${n} ميجابايت` : `${n} MB`),
+      total: (mb: number, download: number): string =>
+        ar
+          ? `${mb} ميجابايت إلى الهاتف، ينزّل اللابتوب منها ${download} ميجابايت الآن`
+          : `${mb} MB for the phone. The laptop downloads ${download} MB for it now`,
+      later: ar ? "يثبّته الهاتف بعد اقترانه" : "The phone installs it once it is paired",
+      build: ar ? "ابنِ صورتي" : "Build my image",
+      buildingTitle: ar ? "جارٍ بناء صورتك" : "Building your image",
+      buildingNote: ar
+        ? "كل جزء يأتي من موقع صانعه ويُفحص قبل استخدامه. لا حاجة إلى Docker، ويمكنك متابعة عملك."
+        : "Each part comes from its maker's own site and is checked before use. Docker is not needed. You can keep working.",
+      waiting: ar ? "ينتظر" : "Waiting",
+      downloading: (percent: number): string =>
+        ar ? `جارٍ التنزيل ${percent}%` : `Downloading ${percent}%`,
+      putting: (percent: number): string =>
+        ar ? `جارٍ التجميع ${percent}%` : `Building ${percent}%`,
+      checked: ar ? "تم الفحص" : "Checked",
+      failedPart: ar ? "توقف" : "Stopped",
+      offline: ar
+        ? "لا يوجد اتصال بالإنترنت. ما نُزّل محفوظ."
+        : "There is no internet connection. What was downloaded is kept.",
+      gone: (file: string): string =>
+        ar
+          ? `لم يستجب أي عنوان رسمي للملف ${file}. ما نُزّل محفوظ.`
+          : `No official address answered for ${file}. What was downloaded is kept.`,
+      partFailed: ar ? "لم يكتمل أحد الأجزاء." : "One part could not be finished.",
+      leave: ar ? "تابع بدونه" : "Leave it out",
+      noSpace: (gb: string): string =>
+        ar
+          ? `يحتاج اللابتوب إلى نحو ${gb} جيجابايت فارغة للبناء.`
+          : `The laptop needs about ${gb} GB free to build this.`,
+      stop: ar ? "إيقاف" : "Stop",
+      back: ar ? "رجوع" : "Back",
+      plugTitle: ar ? "صِل هاتفك" : "Plug in your phone",
+      plugNote: ar
+        ? "استخدم كابل الشحن، وافتح قفل الهاتف. لا حاجة إلى أي إعدادات للمطورين."
+        : "Use the charging cable and unlock the phone. No developer settings are needed.",
+      needsApp: ar
+        ? "يجب أن يكون Jarvis مثبّتًا على الهاتف أولًا. امسح الرمز بالهاتف ونزّل ملف APK وثبّته."
+        : "The phone needs the Jarvis app first. Scan the code with it, download the APK and install it.",
+      noApp: ar ? "Jarvis ليس على الهاتف بعد؟" : "Jarvis is not on the phone yet?",
+      phoneOf: (maker: string): string => (ar ? `هاتف ${maker}` : `${maker} phone`),
+      found: ar ? "وجدت هاتفك" : "Found your phone",
+      send: ar ? "أرسل إلى هذا الهاتف" : "Send to this phone",
+      connecting: ar ? "جارٍ الاتصال بالهاتف" : "Connecting to the phone",
+      openApp: ar ? "انظر إلى الهاتف" : "Look at the phone",
+      openAppNote: ar
+        ? "افتح قفله. إذا سألك أندرويد عن فتح Jarvis فاضغط موافق."
+        : "Unlock it. When Android asks to open Jarvis, press OK.",
+      asking: (model: string): string => (ar ? `وافق على ${model}` : `Accept on ${model}`),
+      askingNote: ar ? "اضغط تثبيت على الهاتف." : "Press Install on the phone.",
+      installing: ar ? "جارٍ الإرسال والتثبيت" : "Sending and installing",
+      copying: (percent: number): string => (ar ? `جارٍ النسخ ${percent}%` : `Copying ${percent}%`),
+      settingUp: ar ? "جارٍ التثبيت" : "Installing",
+      works: ar ? "مثبّت" : "Installed",
+      unplugged: ar ? "انفصل الكابل" : "The cable came out",
+      unpluggedNote: ar
+        ? "لم يُفقد شيء. أعد توصيله ليتابع من حيث توقف."
+        : "Nothing is lost. Plug it back in and it goes on where it stopped.",
+      readyTitle: ar ? "هاتفك جاهز" : "Your phone is ready",
+      readyNote: ar
+        ? "سجّل الدخول إلى حساباتك على الهاتف مرة واحدة، فلا تُنسخ بيانات الدخول أبدًا. ثم اقرنه من الأعلى ليأخذ مهاراتك وإعداداتك وذاكرتك."
+        : "Sign in to your accounts on the phone once: sign-ins are never copied. Then pair it above, and it takes your skills, settings and memories.",
+      change: ar ? "غيّر شيئًا" : "Change something",
+      another: ar ? "جهّز هاتفًا آخر" : "Set up another phone",
+      changeNote: ar ? "لا يُرسل إلا الفرق." : "Only the difference is sent.",
+      problems: {
+        refused: ar
+          ? "اخترت «ليس الآن» على الهاتف. الصورة محفوظة هنا."
+          : "You said not now on the phone. The image stays here.",
+        cancelled: ar ? "أُوقف. الصورة محفوظة هنا." : "Stopped. The image stays here.",
+        "no-answer": ar
+          ? "لم يجب Jarvis على الهاتف. تأكد أنه مثبّت ومحدّث، ثم افتحه وحاول مرة أخرى."
+          : "Jarvis on the phone did not answer. Check that it is installed and up to date, open it, and try again.",
+        "app-too-old": ar
+          ? "إصدارا Jarvis على الهاتف واللابتوب لا يتوافقان. حدّث كليهما."
+          : "The Jarvis versions on the phone and here do not fit. Update both.",
+        "no-linux": ar
+          ? "هذا الهاتف لا يستطيع تشغيل لينكس داخل Jarvis."
+          : "This phone cannot run Linux inside Jarvis.",
+        space: ar
+          ? "لا توجد مساحة كافية على الهاتف. أفرغ مساحة أو أزل جزءًا."
+          : "The phone has not enough free space. Free some, or remove a part.",
+        failed: ar ? "توقف التثبيت على الهاتف." : "The phone could not finish the installation.",
+        gone: ar ? "لم يعد الهاتف موصولًا." : "The phone is not plugged in any more.",
+        busy: ar
+          ? "برنامج آخر يستخدم الهاتف عبر USB، أو لا يُسمح لـJarvis بفتحه. أغلق برامج نقل الملفات وحاول مرة أخرى."
+          : "Another program holds the phone's USB, or Jarvis may not open it. Close file transfer programs and try again.",
+        unsupported: ar
+          ? "هذا الهاتف لا يدعم الإعداد عبر الكابل."
+          : "This phone does not support setup over the cable.",
+        switch: ar
+          ? "لم ينتقل الهاتف إلى وضع الكابل. افتح قفله، وافصل الكابل وأعد توصيله، ثم حاول مرة أخرى."
+          : "The phone did not switch to the cable. Unlock it, unplug the cable, plug it in and try again.",
+      },
+    };
+  },
   builderUi: (language: "ar" | "en") => {
     const ar = language === "ar";
     return {

@@ -51,7 +51,9 @@ import { expoSecureStore } from "@/lib/secure-store";
 import { useThisPhoneOffer } from "@/components/ThisPhoneOffer";
 import { isThisPhone } from "@/lib/this-phone";
 import { setOnThisPhone } from "@/lib/on-this-phone";
-import { createAppThisPhone } from "@/lib/this-phone-app";
+import { createAppCableSetup, createAppThisPhone } from "@/lib/this-phone-app";
+import type { CableSetup } from "@/lib/cable-setup";
+import { CableSetupContext, useCableSetup } from "@/lib/cable-setup-context";
 import { WorkTransferEffects, useWorkOffer } from "@/components/WorkTransfers";
 import { type AppTransfers, createAppTransfers } from "@/lib/transfers-app";
 import { TransfersContext } from "@/lib/transfers-context";
@@ -151,6 +153,7 @@ type AppParts = {
   sessions: MachineSessions;
   thisPhone: ThisPhoneController | undefined;
   transfers: AppTransfers | undefined;
+  cable: CableSetup | undefined;
   /** `start` has connected a machine once already. */
   started: boolean;
 };
@@ -256,6 +259,7 @@ function buildAppParts(firstRouter: ReturnType<typeof useRouter>): AppParts {
   const thisPhone = createAppThisPhone(sessions, () =>
     t(language.current ?? "en", "auth.biometricPrompt"),
   );
+  const cable = thisPhone === undefined ? undefined : createAppCableSetup(thisPhone);
   wipeThisPhone = async (source) => (await thisPhone?.wipeSecrets(source)) ?? false;
   // Above the trees too: a copy goes on across a machine switch.
   const transfers = thisPhone === undefined ? undefined : createAppTransfers(sessions, thisPhone);
@@ -277,6 +281,7 @@ function buildAppParts(firstRouter: ReturnType<typeof useRouter>): AppParts {
     sessions,
     thisPhone,
     transfers,
+    cable,
     started: false,
   };
 }
@@ -292,7 +297,7 @@ export default function RootLayout() {
   if (language !== null) parts.language.current = language;
   parts.router.current = router;
   parts.navigation.current = useNavigationContainerRef();
-  const { sessions, thisPhone, transfers, gate, switching: switchingRef } = parts;
+  const { sessions, thisPhone, transfers, cable, gate, switching: switchingRef } = parts;
 
   const [scope, setScope] = useState<MachineScope>(sessions.current());
   // Lives as long as the tree its publish brought: /pair may be routed to twice
@@ -439,19 +444,21 @@ export default function RootLayout() {
             <NavigatorGateContext.Provider value={gate}>
               <ThisPhoneContext.Provider value={thisPhone}>
                 <TransfersContext.Provider value={transfers}>
-                  <PhoneUpdateProvider store={phoneUpdateStore}>
-                    <NotificationTapHost adapter={notifications} />
-                    <Fragment key={scope.generation}>
-                      <ScopedTree
-                        scope={scope}
-                        sessions={sessions}
-                        language={language}
-                        switchingRef={switchingRef}
-                        gate={gate}
-                        revoked={revoked}
-                      />
-                    </Fragment>
-                  </PhoneUpdateProvider>
+                  <CableSetupContext.Provider value={cable}>
+                    <PhoneUpdateProvider store={phoneUpdateStore}>
+                      <NotificationTapHost adapter={notifications} />
+                      <Fragment key={scope.generation}>
+                        <ScopedTree
+                          scope={scope}
+                          sessions={sessions}
+                          language={language}
+                          switchingRef={switchingRef}
+                          gate={gate}
+                          revoked={revoked}
+                        />
+                      </Fragment>
+                    </PhoneUpdateProvider>
+                  </CableSetupContext.Provider>
                 </TransfersContext.Provider>
               </ThisPhoneContext.Provider>
             </NavigatorGateContext.Provider>
@@ -487,6 +494,13 @@ function ScopedTree(props: {
   setOnThisPhone(onThisPhone);
   const offer = useThisPhoneOffer({ store: connectionStore, machineId: scope.id, sessions });
   const workOffer = useWorkOffer(client, scope.id);
+
+  // A laptop on the cable wants something: its screen is the one to be on.
+  const { state: cabled } = useCableSetup();
+  const laptopWaits = cabled.step === "asking";
+  useEffect(() => {
+    if (laptopWaits && pathnameRef.current !== "/this-phone") router.push("/this-phone");
+  }, [laptopWaits, router]);
 
   // M11 rule 5: the banner's "Pair again" button, confirmed there, ends up
   // here. Unlike the automatic path (whose socket the server has already

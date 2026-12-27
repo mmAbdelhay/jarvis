@@ -10,6 +10,8 @@ export type OneShot = {
   signal?: AbortSignal;
   /** The account to ask: its CLAUDE_CONFIG_DIR, null for the usual one. */
   configDir?: string | null;
+  /** Somebody waits for the answer: it is given without thinking first. */
+  quick?: boolean;
   /** Injected for tests. */
   query?: SdkQueryFn;
 };
@@ -41,6 +43,7 @@ export async function claudeOneShot(o: OneShot): Promise<string | undefined> {
     systemPrompt: o.system,
     model: o.model,
     maxTurns: 1,
+    ...(o.quick === true ? { thinking: { type: "disabled" as const } } : {}),
     settingSources: [],
     tools: [],
     strictMcpConfig: true,

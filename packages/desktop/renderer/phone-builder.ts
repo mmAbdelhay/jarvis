@@ -5,11 +5,11 @@ import type {
   PartsChoices,
   PartsFound,
   PartsView,
-  PhoneGuide,
   PhonePack,
   PhonePart,
 } from "@jarvis/wire";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { type GuideDraft, guideCards } from "./phone-guide-cards.js";
 import { button, check, el, note, toggled, warning } from "./phone-parts-ui.js";
 
 const ui = () => MESSAGES.builderUi(PRIMARY_LANGUAGE);
@@ -24,19 +24,17 @@ const PACK_MB: Record<PhonePack, number> = {
   codex: 154,
 };
 
-type Draft = {
-  accounts: string[];
+type Draft = GuideDraft & {
   projects: string[];
-  found?: PartsFound;
   ticked: string[];
-  guides: Record<string, PhoneGuide>;
   /** What the accounts' AI named in this window. */
   asked?: PhonePart[];
 };
 
-const suggestedByAi = (part: PhonePart) => part.uses.every((use) => use.reason !== undefined);
-const goes = (part: PhonePart) => part.kind === "ready" || part.kind === "own";
-const nameOf = (part: PhonePart): string =>
+export const suggestedByAi = (part: PhonePart) =>
+  part.uses.every((use) => use.reason !== undefined);
+export const goes = (part: PhonePart) => part.kind === "ready" || part.kind === "own";
+export const nameOf = (part: PhonePart): string =>
   part.kind === "ready" ? ui().packs[part.pack] : part.kind === "own" ? part.package.name : part.id;
 
 const unique = (names: string[]) => [...new Set(names)];
@@ -48,7 +46,7 @@ const whose = (use: PartUse): string =>
       : use.account;
 
 /** "shop-api, release-notes and 3 more": enough to recognise why. */
-function reasons(part: PhonePart): string {
+export function reasons(part: PhonePart): string {
   const names = unique(part.uses.map(whose));
   return names.length <= 3
     ? names.join(", ")
@@ -343,48 +341,6 @@ export function renderPhoneBuilder(
     }
     offer();
     return { node, stop };
-  }
-
-  function guideCards(draft: Draft): HTMLElement[] {
-    return draft.accounts.map((id) => {
-      const box = el("details", "phone-setup-left");
-      box.append(el("summary", "", id));
-      const written = draft.found?.guides[id]?.guide.lines ?? [];
-      let heading: string | undefined;
-      for (const line of draft.guides[id]?.lines ?? []) {
-        const field = el("label", "phone-builder-line");
-        const title = line.skill ?? text.general;
-        const head = el("span", "settings-note", title);
-        head.classList.toggle("sr-only", title === heading);
-        heading = title;
-        const area = document.createElement("textarea");
-        area.value = line.text;
-        area.rows = Math.min(6, Math.ceil(line.text.length / 90) + 1);
-        area.maxLength = 2_000;
-        const mine = el("span", "phone-tag", text.edited);
-        const undo = button(text.undo, () => {
-          const first = written.find((entry) => entry.id === line.id && entry.edited !== true);
-          if (first) line.text = area.value = first.text;
-          delete line.edited;
-          show();
-        });
-        const foot = row(mine, undo);
-        const show = () => {
-          foot.hidden = line.edited !== true;
-          undo.hidden =
-            line.edited !== true || !written.some((e) => e.id === line.id && e.edited !== true);
-        };
-        area.addEventListener("input", () => {
-          line.text = area.value;
-          line.edited = true;
-          show();
-        });
-        show();
-        field.append(head, area);
-        box.append(field, foot);
-      }
-      return box;
-    });
   }
 
   function done(news?: string): void {

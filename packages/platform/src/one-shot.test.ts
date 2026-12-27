@@ -30,6 +30,17 @@ describe("claudeOneShot", () => {
     expect(env["ANTHROPIC_API_KEY"]).toBeUndefined();
   });
 
+  it("skips the thinking when somebody waits for the answer", async () => {
+    const seen: unknown[] = [];
+    const query = ((p: { options: { thinking?: unknown } }) => {
+      seen.push(p.options.thinking);
+      return (async function* () {})();
+    }) as never;
+    await claudeOneShot({ system: "s", prompt: "p", model: "haiku", query });
+    await claudeOneShot({ system: "s", prompt: "p", model: "haiku", query, quick: true });
+    expect(seen).toEqual([undefined, { type: "disabled" }]);
+  });
+
   it("answers undefined when there is no text or the query throws", async () => {
     expect(
       await claudeOneShot({ system: "s", prompt: "p", model: "haiku", query: reply() }),

@@ -14,6 +14,7 @@ import {
 } from "react-native";
 import { ActionSheet } from "@/components/ActionSheet";
 import { AppSwitch } from "@/components/AppSwitch";
+import { CableSetupCard } from "@/components/CableSetupCard";
 import { DatabaseLogin } from "@/components/DatabaseLogin";
 import { ScreenHeader } from "@/components/ScreenHeader";
 import { afterSheet } from "@/components/Sheet";
@@ -22,6 +23,7 @@ import { ThisPhonePacks } from "@/components/ThisPhonePacks";
 import { PhoneProjectsLink } from "@/components/WorkTransfers";
 import { WidePanel } from "@/components/WidePanel";
 import { WideShell } from "@/components/WideShell";
+import { useCableSetup } from "@/lib/cable-setup-context";
 import { dialogs } from "@/lib/dialog";
 import { type MessageKey, t } from "@/lib/i18n";
 import type { ImageSpec, PhoneService, PhoneUsage } from "@/lib/jarvis-phone";
@@ -129,6 +131,8 @@ function Body({ controller, state }: { controller: ThisPhoneController; state: T
     linux.status !== "not-installed" && (linux.status !== "installing" || addingPack);
   const [updating, setUpdating] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const { setup: cable, state: cabled } = useCableSetup();
+  const [byHand, setByHand] = useState(false);
 
   // What is paired and saved can change while another screen is up.
   useFocusEffect(
@@ -199,7 +203,13 @@ function Body({ controller, state }: { controller: ThisPhoneController; state: T
         <Progress controller={controller} state={linux} />
       )}
 
-      {action === "install" && (
+      {cable !== undefined && (
+        <CableSetupCard setup={cable} state={cabled} fresh={action === "install"} />
+      )}
+      {action === "install" && cable !== undefined && !byHand && cabled.step === "none" && (
+        <Button label={t(language, "cable.byHand")} onPress={() => setByHand(true)} />
+      )}
+      {action === "install" && (cable === undefined || byHand) && (
         <ImagePicker
           label={t(language, "thisPhone.install")}
           saved={state.image}

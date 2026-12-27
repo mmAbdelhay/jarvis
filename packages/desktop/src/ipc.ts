@@ -185,7 +185,11 @@ import type {
   PartsChoices,
   PartsFound,
   PartsView,
+  PhonePack,
   PhonePart,
+  PhoneSetupView,
+  PhoneTalked,
+  PhoneTalkLine,
   PhoneAccount,
   SetupChoices,
   SecretsPutInput,
@@ -2423,6 +2427,11 @@ export type RendererApi = {
   secretsKeep(source: string, id: string): Promise<unknown>;
   secretsNote(source: string, signInOnPhone: string[]): Promise<unknown>;
   secretsSshKey(): Promise<unknown>;
+  /** "Set up a phone": builds an image here and sends it over the cable. This window only. */
+  phoneSetupView(): Promise<PhoneSetupView>;
+  phoneSetupBuild(packs: PhonePack[]): Promise<void>;
+  phoneSetupSend(phone: string): Promise<void>;
+  phoneSetupCancel(): Promise<void>;
   /** "Build your phone": all but `partsState`/`partsAccept` answer only this computer's window. */
   partsView(): Promise<PartsView>;
   partsFind(input: {
@@ -2434,6 +2443,12 @@ export type RendererApi = {
   partsSave(choices: PartsChoices): Promise<{ ok: true } | { ok: false; reason: string }>;
   /** The ticked accounts' own AI, on a person's press. */
   partsAsk(input: { accounts: string[]; projects: string[] }): Promise<PartsAsked>;
+  /** One turn of the assistant, through `account`. */
+  partsTalk(input: {
+    account: string;
+    list: PhonePart[];
+    talk: PhoneTalkLine[];
+  }): Promise<PhoneTalked>;
   partsCancel(): Promise<void>;
   partsState(): Promise<unknown>;
   partsAccept(key: string): Promise<unknown>;

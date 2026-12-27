@@ -9,6 +9,7 @@ import type {
   SetupPart,
 } from "@jarvis/wire";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { renderPhoneAssistant } from "./phone-assistant.js";
 import { renderPhoneBuilder } from "./phone-builder.js";
 import { button, check, el, note, toggled, warning } from "./phone-parts-ui.js";
 
@@ -406,9 +407,18 @@ export async function renderPhoneSecrets(host: HTMLElement): Promise<void> {
   const choices = el("div", "phone-secrets");
   host.replaceChildren(builder, choices);
   const failed = () => choices.replaceChildren(warning(ui().loadFailed));
-  void renderPhoneBuilder(builder, (accounts) => {
+  const chosen = (accounts: readonly string[]) => {
     void withSetup(accounts).then((view) => show(choices, view), failed);
-  });
+  };
+  // A Jarvis built from source has no recipes: it can still choose what a paired phone installs.
+  void window.jarvis
+    .phoneSetupView()
+    .then((view) =>
+      view.catalog.length === 0
+        ? renderPhoneBuilder(builder, chosen)
+        : renderPhoneAssistant(builder, view, chosen),
+    )
+    .catch(() => renderPhoneBuilder(builder, chosen));
   try {
     show(choices, await window.jarvis.secretsView());
   } catch {

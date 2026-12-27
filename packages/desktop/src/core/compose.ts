@@ -55,6 +55,9 @@ import { createMemoriesHandlers } from "../phone-memories.js";
 import { projectAccess } from "../project-access.js";
 import { createOwnTodosHandlers, wipeSyncedTodos } from "../phone-todos.js";
 import { createPluginInstaller } from "../phone-setup-plugins.js";
+import { createCableUsb, type CableUsb } from "../phone-cable/usb.js";
+import { createImageBuilder } from "../phone-image/build.js";
+import { createPhoneSetup } from "../phone-setup-service.js";
 import { createPartsHandlers } from "../phone-parts-channels.js";
 import { createPartsChoices } from "../phone-parts-choices.js";
 import { createPartsInstaller } from "../phone-parts-install.js";
@@ -526,6 +529,8 @@ export type CoreDeps = {
   coeditExtension?(): string;
   /** The bundled Cloudflare relay Worker (relayWorkerPath). Absent: relay setup is off. */
   relayWorker?(): string;
+  /** The folder with the phone image's recipes (phoneRecipesPath). Absent: none can be built. */
+  phoneRecipes?(): string;
 };
 
 /** What createCore builds. The Electron host never holds this directly: it
@@ -4683,6 +4688,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     setup: () => secretsSource.setupDeps(),
     projects: () => Object.keys(config.projects),
     ask: (o) => claudeOneShot(o),
+    language: (PRIMARY_LANGUAGE as string) === "ar" ? "Arabic" : "English",
   });
   const secretsSource = createSecretsSource({
     parts: () => partsChoices.outcome(),
@@ -4694,12 +4700,26 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     home: homedir(),
     ledgerPath: join(homedir(), ".config/jarvis/secrets-sent.json"),
   });
+  let cableUsb: CableUsb | undefined;
+  // A test app answers to another name than the released one (apps/mobile/app.config.ts).
+  const cableModel = process.env["JARVIS_CABLE_MODEL"];
   const partsInstaller = createPartsInstaller({
     home: homedir(),
     recordPath: "/var/lib/jarvis-phone/own-parts.json",
     env: () => agentEnv,
     run: runQuietly,
     finished: (failed) => phoneAlerts.installed(failed),
+  });
+  const phoneSetup = createPhoneSetup({
+    isPhone,
+    builder: createImageBuilder({
+      recipes: deps.phoneRecipes?.() ?? join(homedir(), ".cache/jarvis/no-recipes"),
+      work: join(homedir(), ".cache/jarvis/phone-image"),
+      fetch: (url, init) => fetch(url, init),
+    }),
+    usb: async () => (cableUsb ??= createCableUsb(cableModel ? { model: cableModel } : {})),
+    laptop: hostname().replace(/\.local$/, ""),
+    log: (line) => console.error(line),
   });
   // A new image has none of them yet.
   if (isPhone) void partsInstaller.start();
@@ -4947,6 +4967,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     },
     people: phonePeople.handlers,
     alerts: phoneAlerts,
+    phoneSetup: phoneSetup.handlers,
     parts: createPartsHandlers({ isPhone, choices: partsChoices, installer: partsInstaller }),
     ownTodos: createOwnTodosHandlers({
       isPhone,
@@ -5575,6 +5596,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       await coeditSocket.then((socket) => socket.close()).catch(() => undefined);
       // Live calls hang up (best effort) while their links are still open.
       calls.close();
+      phoneSetup.stop();
       status.stop();
       // In-flight collab work finishes (bounded) before its database closes.
       await peopleFiles?.close();

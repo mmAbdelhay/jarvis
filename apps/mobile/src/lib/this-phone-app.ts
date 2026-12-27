@@ -6,6 +6,8 @@ import Constants from "expo-constants";
 import { DownloadTask, File, Paths } from "expo-file-system";
 import { AppState, Platform } from "react-native";
 import { phoneLinux } from "@/phone-linux";
+import { nativeCable } from "@/phone-linux/cable";
+import { type CableSetup, createCableSetup } from "./cable-setup";
 import { clientPlatformFor, clientStringFor } from "./client-platform";
 import { realClock } from "./clock";
 import { endpointOf } from "./connect-stored";
@@ -35,6 +37,7 @@ import { passwordLogin } from "./this-phone-login";
 
 const CLIENT_STRING = clientStringFor(Platform.OS, Constants.expoConfig?.version ?? "0.0.0");
 const PLATFORM = clientPlatformFor(Platform.OS);
+const LOOK_EVERY_MS = 3_000;
 const log = (line: string): void => console.log(line);
 
 async function* chunksOf(file: File): AsyncIterable<Uint8Array> {
@@ -141,6 +144,25 @@ export function createAppThisPhone(
       }
     },
   });
+}
+
+/** Listens for a laptop on the USB cable from the start: Android may open the app for one. */
+export function createAppCableSetup(phone: ThisPhoneController): CableSetup | undefined {
+  if (nativeCable === null) return undefined;
+  const setup = createCableSetup({
+    native: nativeCable,
+    phone,
+    app: Constants.expoConfig?.version ?? "0.0.0",
+    free: () => Paths.availableDiskSpace,
+    log,
+  });
+  const look = () => {
+    if (AppState.currentState === "active") void setup.look();
+  };
+  look();
+  // Android says a cable came in only to the app it opens for it, not to one already open.
+  setInterval(look, LOOK_EVERY_MS);
+  return setup;
 }
 
 export type PickedManifest = NonNullable<ReturnType<typeof parseManifest>>;

@@ -9,11 +9,28 @@ An Android phone can be a Jarvis machine of its own: a Linux inside the app, wit
 
 ## Set it up
 
-1. In the app, open the machine list and choose **This phone**, then install the Linux image.
-2. On the laptop, open **Settings → Phone access**. Every project starts as *Live only*, which means it cannot be copied. Raise the ones you want on the phone.
-3. On the phone, open **Projects on this phone** and copy a project, or [move your work](#move-work) there.
+1. Install the Jarvis app on the phone.
+2. On the laptop, open **Settings → Phone access → Set up a phone** and press **Look at my work**. The assistant asks a few questions and puts your image together. Press **Build my image**.
+3. Plug the phone in with its charging cable and press **Send to this phone**. Android asks once whether Jarvis may open; then press **Install** on the phone. No developer settings are needed.
+4. Pair the phone with the laptop, if it is not paired yet.
+5. In **Settings → Phone access**, every project starts as *Live only*, which means it cannot be copied. Raise the ones you want on the phone.
+6. On the phone, open **Projects on this phone** and copy a project, or [move your work](#move-work) there.
+
+### The assistant
+
+It is one of your own Claude accounts, which you choose, and it uses a little of that account's quota. It has no tools and only changes the list. It is told that account's skills and the parts on the list, never your other accounts' skills or the names of your projects. A line that looks like it holds a password is not passed on. Without a Claude account you change the list by hand.
+
+### The build
+
+The laptop downloads each program from its maker's own site, checks it against the tested image, and puts it together. Docker is not needed. Linux itself takes about 530 MB of downloads and 3 minutes on a normal connection; PHP with MySQL takes about 1.1 GB more. Finished parts are kept, so a second phone or a changed list needs only what is new.
+
+- A download that does not answer is tried at another official address. If none answers, press **Try again** or **Leave it out**.
+- When the cable comes out, plug it in again. It goes on where it stopped.
+- On Linux, your user may need permission for USB devices before Jarvis sees the phone.
 
 ## Build your phone
+
+A Jarvis built from source shows this instead of **Set up a phone**, for a phone that already has its Linux.
 
 **Settings → Phone access → Build your phone** on the laptop finds what your work needs.
 
