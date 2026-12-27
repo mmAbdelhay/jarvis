@@ -195,7 +195,8 @@ await step("two GitHub accounts, and a project that needs a third", async () => 
   const before = await call("copy:accounts");
   must(
     before.accounts.map((a) => `${a.login} ${a.active}`).join() === "sam true,sam-work false" &&
-      before.needed.join() === "sam-gone",
+      // The clones above belong to accounts that are gone too.
+      before.needed.join() === "alice,bob,sam-gone",
     JSON.stringify(before),
   );
   const set = await call("copy:setAccount", "demo", "sam-work");
@@ -206,7 +207,7 @@ await step("two GitHub accounts, and a project that needs a third", async () => 
   });
   must(/^username=sam-work\npassword=made-up-work$/m.test(filled), "not as sam-work");
   const after = await call("copy:accounts");
-  must(after.needed.length === 0, JSON.stringify(after));
+  must(after.needed.join() === "alice,bob", JSON.stringify(after));
   rmSync("/root/.config/gh", { recursive: true });
   execFileSync("git", [...demo, "config", "--unset-all", "jarvis.githubUser"]);
   execFileSync("git", [...demo, "config", "--remove-section", "credential.https://github.com"]);
