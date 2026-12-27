@@ -443,9 +443,26 @@ describe("review fixes", () => {
     h.advance(121_000);
   });
 
-  it("a manual Merged marker does not end polling; GitHub still open wins", async () => {
+  it("a manual Merged marker stands across polls while the PR is open on GitHub", async () => {
+    h.gh.result = {
+      kind: "ok",
+      snapshot: snap({ reviews: [{ author: "x", state: "APPROVED", at: 1000 }] }),
+    };
+    await h.svc.tick();
+    expect(h.svc.viewOf(CONV, ROOT, "")?.status).toBe("approved");
     await h.svc.setState({ conv: CONV, root: ROOT, state: "merged" });
-    expect(h.svc.viewOf(CONV, ROOT, "")?.status).toBe("merged");
+    h.gh.calls.length = 0;
+    for (let i = 0; i < 3; i++) {
+      h.advance(601_000);
+      await h.svc.tick();
+      expect(h.svc.viewOf(CONV, ROOT, "")?.status).toBe("merged");
+    }
+    // It does not end polling: only GitHub's own word does.
+    expect(h.gh.calls).toHaveLength(3);
+  });
+
+  it("a review on GitHub after a manual Merged marker shows again", async () => {
+    await h.svc.setState({ conv: CONV, root: ROOT, state: "merged" });
     h.gh.result = {
       kind: "ok",
       snapshot: snap({ reviews: [{ author: "x", state: "APPROVED", at: 5_000_000 }] }),
@@ -454,6 +471,26 @@ describe("review fixes", () => {
     await h.svc.tick();
     expect(h.gh.calls).toHaveLength(1);
     expect(h.svc.viewOf(CONV, ROOT, "")?.status).toBe("approved");
+  });
+
+  it("offers Reopen for a manual mark only, and it takes the mark back", async () => {
+    await h.svc.setState({ conv: CONV, root: ROOT, state: "approved" });
+    expect(h.svc.viewOf(CONV, ROOT, "")).not.toHaveProperty("canReopen");
+    await h.svc.setState({ conv: CONV, root: ROOT, state: "merged" });
+    expect(h.svc.viewOf(CONV, ROOT, "")).toMatchObject({ status: "merged", canReopen: true });
+    await h.svc.setState({ conv: CONV, root: ROOT, state: "reopened" });
+    expect(h.sent.at(-1)?.text).toBe(prStateLine("reopened"));
+    expect(h.svc.viewOf(CONV, ROOT, "")?.status).toBe("approved");
+    expect(h.svc.viewOf(CONV, ROOT, "")).not.toHaveProperty("canReopen");
+  });
+
+  it("does not offer Reopen once GitHub itself says merged", async () => {
+    await h.svc.setState({ conv: CONV, root: ROOT, state: "merged" });
+    h.gh.result = { kind: "ok", snapshot: snap({ state: "MERGED", mergedAt: 9 }) };
+    h.advance(601_000);
+    await h.svc.tick();
+    expect(h.svc.viewOf(CONV, ROOT, "")?.status).toBe("merged");
+    expect(h.svc.viewOf(CONV, ROOT, "")).not.toHaveProperty("canReopen");
   });
 
   it("a manual Merged marker stands when GitHub is unavailable", async () => {

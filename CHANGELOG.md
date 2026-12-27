@@ -6,6 +6,10 @@ Each released version has its own page on the
 [releases](https://github.com/mmAbdelhay/jarvis/releases), with the long
 version and the downloads. This file is the index.
 
+## [Unreleased]
+
+- Fixed: a PR thread marked merged or closed by hand went back to approved at the next GitHub check while the PR was still open there. The mark now stays until there is a new commit or review, and **Reopen** in the thread's ⋯ menu undoes it.
+
 ## [0.5.1] — 2026-12-24
 
 - **Images in chat:** a received image shows in the conversation, and images from your contacts arrive without Accept (Settings → Collaboration → Chat to turn it off).

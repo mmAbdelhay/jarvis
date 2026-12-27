@@ -14,13 +14,21 @@
 // the state and talks to `gh`.
 import { firstPrRef, type PrRef } from "../reviews/pr-url.js";
 
-export type PrManualState = "changes-requested" | "approved" | "fixed" | "merged" | "closed";
+export type PrManualState =
+  | "changes-requested"
+  | "approved"
+  | "fixed"
+  | "merged"
+  | "closed"
+  /** Undoes a manual "merged" or "closed": the thread shows its state from before the mark. */
+  | "reopened";
 export const PR_MANUAL_STATES: readonly PrManualState[] = [
   "changes-requested",
   "approved",
   "fixed",
   "merged",
   "closed",
+  "reopened",
 ];
 
 export type PrStatus =
@@ -67,6 +75,7 @@ const READABLE: Record<PrManualState, string> = {
   fixed: "● Fixed · ready for re-review",
   merged: "● Merged",
   closed: "● Closed",
+  reopened: "● Reopened",
 };
 
 /** The announcement that a thread tracks a PR (a normal thread reply). */
@@ -158,8 +167,6 @@ export type PrGhSnapshot = {
   commits: { at: number }[];
   mergedAt?: number;
   closedAt?: number;
-  /** When it was fetched (set by the service when it stores the snapshot). */
-  fetchedAt?: number;
 };
 
 export type PrEventKind =
@@ -169,7 +176,8 @@ export type PrEventKind =
   | "fixed"
   | "pushed"
   | "merged"
-  | "closed";
+  | "closed"
+  | "reopened";
 
 export type PrEvent = { at: number; kind: PrEventKind; by?: string; comments?: number };
 
@@ -187,13 +195,42 @@ export type PrDerived = {
 const EVENTS_MAX = 40;
 const SAME_EVENT_MS = 10 * 60_000;
 
-const MANUAL_STATUS: Record<PrManualState, PrStatus> = {
+const MANUAL_STATUS: Record<Exclude<PrManualState, "reopened">, PrStatus> = {
   "changes-requested": "changes-requested",
   approved: "approved",
   fixed: "re-review",
   merged: "merged",
   closed: "closed",
 };
+
+type StandingMarker = PrMarkerEvent & { state: Exclude<PrManualState, "reopened"> };
+const isDoneMark = (m: StandingMarker | undefined): boolean =>
+  m?.state === "merged" || m?.state === "closed";
+
+/** The markers (oldest first) that still count for the status. A manual "merged" or "closed"
+ *  stands while GitHub says the PR is open: its dev and uat copies may be merged while the one
+ *  tracked here, to master, waits. "Reopened" undoes it, and so does newer work on the PR: a
+ *  commit, an approval or a change request (a comment does not, bots post those). */
+function standingMarkers(
+  markers: readonly PrMarkerEvent[],
+  gh: PrGhSnapshot | undefined,
+): StandingMarker[] {
+  let standing: StandingMarker[] = [];
+  for (const { state, ...m } of markers) {
+    if (state === "reopened") standing = standing.filter((s) => !isDoneMark(s));
+    else standing.push({ ...m, state });
+  }
+  const last = standing.at(-1);
+  if (last === undefined || !isDoneMark(last) || gh === undefined) return standing;
+  const newest = Math.max(
+    0,
+    ...gh.commits.map((c) => c.at),
+    ...gh.reviews
+      .filter((r) => r.state === "APPROVED" || r.state === "CHANGES_REQUESTED")
+      .map((r) => r.at),
+  );
+  return newest > last.at ? standing.filter((s) => !isDoneMark(s)) : standing;
+}
 
 function ghStatus(gh: PrGhSnapshot): { status: PrStatus; at: number } {
   if (gh.state === "MERGED") return { status: "merged", at: gh.mergedAt ?? 0 };
@@ -306,7 +343,8 @@ function cycles(markers: readonly PrMarkerEvent[], gh: PrGhSnapshot | undefined)
 }
 
 /** The status, round, whose turn and timeline of one PR thread, for `self`. Each person derives
- *  their own turn. GitHub wins over the manual markers when it knows something newer. */
+ *  their own turn. GitHub wins over the manual markers when it knows something newer, and always
+ *  when it says the PR is merged or closed. */
 export function derivePr(input: {
   self: string;
   rootFrom: string;
@@ -318,7 +356,7 @@ export function derivePr(input: {
 }): PrDerived {
   const { gh } = input;
   const markers = [...input.markers].sort((a, b) => a.at - b.at);
-  const lastMarker = markers.at(-1);
+  const lastMarker = standingMarkers(markers, gh).at(-1);
   let status: PrStatus =
     lastMarker === undefined ? "waiting-review" : MANUAL_STATUS[lastMarker.state];
   if (gh !== undefined) {
@@ -326,20 +364,11 @@ export function derivePr(input: {
     const terminal = g.status === "merged" || g.status === "closed";
     if (
       terminal ||
-      g.status === "draft" ||
+      (g.status === "draft" && !isDoneMark(lastMarker)) ||
       (lastMarker === undefined ? g.at > 0 : g.at > lastMarker.at)
     ) {
       status = g.status;
     }
-  }
-  // A manual "merged" or "closed" never outlives GitHub saying the PR is open.
-  if (
-    gh?.state === "OPEN" &&
-    (status === "merged" || status === "closed") &&
-    // A manual "merged"/"closed" stands until a fetch made after it says open.
-    (gh.fetchedAt ?? Number.POSITIVE_INFINITY) > (lastMarker?.at ?? 0)
-  ) {
-    status = ghStatus(gh).status;
   }
   const round = 1 + cycles(markers, gh);
   const author = gh?.author || input.rootFrom;

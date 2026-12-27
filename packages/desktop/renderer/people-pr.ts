@@ -137,6 +137,7 @@ const DOT: Record<string, string> = {
   pushed: "accent",
   merged: "ooo",
   closed: "muted",
+  reopened: "warn",
 };
 
 /** The card at the top of a PR thread's panel: status, title, turn, buttons and the timeline. */
@@ -222,6 +223,8 @@ export function prHeader(
   if (!isDone(pr)) {
     item(T().prMarkMerged, () => o.actions.setState("merged", false));
     item(T().prMarkClosed, () => o.actions.setState("closed", false));
+  } else if (pr.canReopen === true) {
+    item(T().prReopen, () => o.actions.setState("reopened", false));
   }
   item(T().prStop, () => o.actions.track(false));
   acts.append(more);

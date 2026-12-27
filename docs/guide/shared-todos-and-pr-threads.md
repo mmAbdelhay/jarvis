@@ -128,6 +128,12 @@ close on GitHub always wins. Without `gh` or access, the header says "GitHub
 status unavailable" and the markers alone drive it. The phone never calls
 GitHub: it shows what the laptop worked out.
 
+**Marked by hand.** Mark merged and Mark closed stay even while the PR is still
+open on GitHub, for example when its dev and uat copies are merged and the one
+to master waits. A new commit, approval or change request on GitHub brings the
+thread back. So does **⋯** then **Reopen**, which shows the status from before
+the mark. When GitHub itself says merged or closed there is no Reopen.
+
 **Someone else's announcement.** It only offers: the thread shows "@x tracks
 this PR review" with **Track** and **Not now**. Your laptop does not poll a
 repository because a contact mentioned it. The one exception is a single

@@ -341,6 +341,7 @@ export const PHONE2_STRINGS = {
   "pr.more": { en: "More", ar: "المزيد" },
   "pr.markMerged": { en: "Mark merged", ar: "تعليم كمدموج" },
   "pr.markClosed": { en: "Mark closed", ar: "تعليم كمغلق" },
+  "pr.reopen": { en: "Reopen", ar: "إعادة فتح" },
   "pr.stop": { en: "Stop tracking", ar: "إيقاف التتبع" },
   "pr.ghUnavailable": {
     en: "GitHub status unavailable (markers only)",
@@ -353,6 +354,7 @@ export const PHONE2_STRINGS = {
   "pr.marker.fixed": { en: "Fixed · ready for re-review", ar: "تم التعديل · جاهز لإعادة المراجعة" },
   "pr.marker.merged": { en: "Merged", ar: "تم الدمج" },
   "pr.marker.closed": { en: "Closed", ar: "أُغلق" },
+  "pr.marker.reopened": { en: "Reopened", ar: "أُعيد فتحه" },
   "pr.ev.asked": { en: "{who} asked for review", ar: "{who} طلب مراجعة" },
   "pr.ev.changes-requested": { en: "{who} requested changes", ar: "{who} طلب تعديلات" },
   "pr.ev.approved": { en: "{who} approved", ar: "{who} وافق" },
@@ -360,6 +362,7 @@ export const PHONE2_STRINGS = {
   "pr.ev.pushed": { en: "{who} pushed fixes · re-review", ar: "{who} دفع تعديلات · إعادة مراجعة" },
   "pr.ev.merged": { en: "Merged", ar: "تم الدمج" },
   "pr.ev.closed": { en: "Closed", ar: "أُغلق" },
+  "pr.ev.reopened": { en: "{who} reopened it", ar: "{who} أعاد فتحه" },
   // PR fix rooms on the phone (wording mirrors the desktop's fixRoomUi in messages.ts).
   "fix.room.progress": { en: "Room · {n}/{m} confirmed", ar: "الغرفة · {n}/{m} مؤكدة" },
   "fix.room.notHost": {

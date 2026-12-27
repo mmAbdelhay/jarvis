@@ -3023,6 +3023,54 @@ describe("people view: PR review threads", () => {
     });
   });
 
+  it("offers Reopen in place of the mark items on a thread marked merged by hand", async () => {
+    const openThread = async (over: Record<string, unknown>) => {
+      const { root, api } = await open([
+        msg("m1", {
+          text: link,
+          pr: tracked({ status: "merged", turn: "none", ...over }),
+          replies: 1,
+          lastReplyAt: NOW,
+          repliers: ["bob"],
+        }),
+        msg("r1", { thread: "m1", at: NOW + 1, text: "ok" }),
+      ]);
+      root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+      await flush();
+      const head = root.querySelector(".chat-side .pr-head") as HTMLElement;
+      const items = [...head.querySelectorAll(".pr-menu-item")].map((b) => b.textContent);
+      return { head, api, items };
+    };
+    const marked = await openThread({ canReopen: true });
+    expect(marked.items).toEqual(["Reopen", "Stop tracking"]);
+    byLabel(marked.head, "Reopen").click();
+    await flush();
+    expect(marked.api.chatPrSetState).toHaveBeenLastCalledWith({
+      conv: "d1",
+      root: "m1",
+      state: "reopened",
+    });
+    // Merged on GitHub itself: there is nothing to undo here.
+    expect((await openThread({})).items).toEqual(["Stop tracking"]);
+  });
+
+  it("names a reopened marker and its timeline line", async () => {
+    const { root } = await open([
+      msg("m1", {
+        text: link,
+        pr: tracked({ events: [{ at: NOW, kind: "reopened", by: "bob" }] }),
+        replies: 1,
+        lastReplyAt: NOW,
+        repliers: ["bob"],
+      }),
+      msg("r1", { thread: "m1", at: NOW + 1, text: "● Reopened", prMarker: { kind: "reopened" } }),
+    ]);
+    root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+    await flush();
+    expect(root.querySelector(".chat-side .pr-marker")?.textContent).toBe("● Reopened");
+    expect(root.querySelector(".chat-side .pr-ev-text")?.textContent).toBe("@bob reopened it");
+  });
+
   it("offers all three buttons to anyone, the likely one bright", async () => {
     const { root, api } = await open([
       msg("m1", {
