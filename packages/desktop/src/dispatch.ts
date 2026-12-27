@@ -2950,9 +2950,13 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
           language: deps.language,
         };
       }
+      const { problem } = deps.remote.status();
       return {
         ok: false,
-        text: MESSAGES.remotePairingUnavailable(deps.language),
+        text:
+          problem === undefined
+            ? MESSAGES.remotePairingUnavailable(deps.language)
+            : MESSAGES.remoteProblem(problem, deps.language),
         language: deps.language,
       };
     },

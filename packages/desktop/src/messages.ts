@@ -9066,8 +9066,8 @@ export const MESSAGES = {
         en: "The configured listening address is not a valid IP literal.",
       },
       "listen-failed": {
-        ar: "تعذّر فتح منفذ الاستماع.",
-        en: "Could not open the listening port.",
+        ar: "تعذّر فتح منفذ الاستماع. قد يكون برنامج آخر يستخدمه.",
+        en: "Could not open the listening port. Another program may be using it.",
       },
       "certificate-failed": {
         ar: "تعذّر تجهيز شهادة TLS.",

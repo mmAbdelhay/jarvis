@@ -3014,6 +3014,22 @@ describe("dispatch table: remote controls", () => {
     }
   });
 
+  it("remote:pair says why the bridge is not up when that is known", async () => {
+    const { remote } = fakeDeps();
+    const deps = fakeDeps({
+      remote: {
+        ...remote,
+        openPairing: vi.fn(async () => "unavailable" as const),
+        status: vi.fn(() => ({ ...remote.status(), problem: "listen-failed" as const })),
+      },
+    });
+    expect(await call(createDispatchTable(deps), "remote:pair")).toEqual({
+      ok: false,
+      text: "Could not open the listening port. Another program may be using it.",
+      language: "en",
+    });
+  });
+
   it("remote:cancelPair forwards to the controls", async () => {
     const deps = fakeDeps();
     await call(createDispatchTable(deps), "remote:cancelPair");

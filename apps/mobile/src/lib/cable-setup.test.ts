@@ -63,7 +63,7 @@ function world(over: Partial<ThisPhoneState> = {}) {
       become({
         linux: { status: "installing", phase: "unpack", done: 5, total: 10, version: "1" },
       });
-      become({ linux: { status: "running", version: "1" } });
+      become({ linux: { status: "running", version: "1" }, paired: true });
       return true;
     }),
     addPacks: vi.fn(async (packs: readonly { name: PackName }[]) => {
@@ -219,7 +219,7 @@ describe("setting this phone up over the cable", () => {
   });
 
   it("skips what is already installed and what was copied before", async () => {
-    const w = world({ linux: { status: "running", version: "1" } });
+    const w = world({ linux: { status: "running", version: "1" }, paired: true });
     w.here.set(PHP.sha256, PHP.bytes);
     w.hello();
     w.offer(BASE, PHP);
@@ -228,6 +228,24 @@ describe("setting this phone up over the cable", () => {
     expect(w.kinds()).not.toContain("want");
     expect(w.phone.setUp).not.toHaveBeenCalled();
     expect(w.phone.addPacks).toHaveBeenCalledWith(expect.anything(), { unattended: false });
+  });
+
+  it("finishes what an earlier try left before it says the phone is set up", async () => {
+    const w = world({ linux: { status: "running", version: "1" }, paired: false });
+    w.here.set(PHP.sha256, PHP.bytes);
+    w.hello();
+    w.offer(BASE, PHP);
+    w.setup.accept();
+    await until(() => expect(w.said.at(-1)).toEqual({ t: "ready" }));
+    // The packs asked for the screen lock already.
+    expect(w.phone.setUp).toHaveBeenCalledWith(undefined, { unattended: true });
+
+    w.become({ paired: false });
+    w.phone.setUp.mockResolvedValue(false);
+    w.offer(BASE);
+    w.setup.accept();
+    await until(() => expect(w.setup.get().step).toBe("failed"));
+    expect(w.said.at(-1)).toMatchObject({ t: "failed" });
   });
 
   it("says which packs a new system would come without", () => {

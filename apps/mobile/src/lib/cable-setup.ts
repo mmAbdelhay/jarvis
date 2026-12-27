@@ -159,6 +159,12 @@ export function createCableSetup(deps: {
         const how = { unattended: base !== undefined };
         if (!(await phone.addPacks(named, how))) throw new Error(why());
       }
+      // An earlier try may have put the system in and failed after it: here is not yet set up.
+      const now = phone.get();
+      if (!now.paired || now.linux.status !== "running") {
+        const how = { unattended: ready.length > 0 };
+        if (!(await phone.setUp(undefined, how))) throw new Error(why());
+      }
       for (const part of parts) await say({ t: "installed", part: part.name });
       await native.clear().catch(() => undefined);
       accepted = undefined;
