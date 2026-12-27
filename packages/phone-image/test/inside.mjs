@@ -489,6 +489,8 @@ await step("the editor opens a file and saves it, through the bridge and proxy",
     await inBrowser(
       "editor",
       `await page.waitForSelector(".monaco-workbench", { timeout: 90000 });
+       // Asked the first time any folder is opened, a moment after the page is up.
+       await page.getByRole("button", { name: /Yes, I trust the authors/ }).click({ timeout: 60000 });
        await page.getByRole("treeitem", { name: "a.txt" }).dblclick({ timeout: 60000 });
        await page.locator(".monaco-editor .view-lines").first().click({ timeout: 60000 });
        await page.keyboard.press("Control+End");
