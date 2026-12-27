@@ -6,35 +6,27 @@ Each released version has its own page on the
 [releases](https://github.com/mmAbdelhay/jarvis/releases), with the long
 version and the downloads. This file is the index.
 
-## [0.6.0-beta.2] — unreleased
+## [0.6.0] — 2026-12-28
 
+- **This phone:** an Android phone can be a Jarvis machine of its own, with the laptop off. A Linux
+  inside the app runs terminals, Claude Code, git, databases, an editor and a browser. See
+  [This phone](docs/guide/this-phone.md).
 - **Set up a phone** (Settings → Phone access): an assistant asks what you use the phone for, your
   laptop builds the phone's Linux from the makers' own downloads, and sends it over the charging
   cable. No Docker, no developer settings, no files to pick. See
   [This phone](docs/guide/this-phone.md#set-it-up).
-- Fixed: `/rename` in a Claude session did not rename a Terminal tab that was named after a pull request.
-  The name you give with `/rename` now wins over the PR's, and a PR opened later leaves it alone. The PR
-  is still linked in Reviews. By Mohamed Gaber.
-
-## [0.6.0-beta.1] — 2026-12-27
-
-A beta. It is offered only to people who turned on **Get beta versions**, and from 0.5.1 or older it
-has to be installed by hand.
-
-- **This phone:** an Android phone can be a Jarvis machine of its own, with the laptop off. A Linux
-  inside the app runs terminals, Claude Code, git, databases, an editor and a browser. See
-  [This phone](docs/guide/this-phone.md). The Linux image is not a download yet: build it with
-  `node packages/phone-image/build.mjs --out <folder>`.
 - **Move work:** one press takes a project from the laptop to the phone or back: branch, commits,
   unfinished files and Claude chats. A move that is cut goes on by itself.
-- **Build your phone** (Settings → Phone access): Jarvis finds which programs your accounts and
-  projects need, and the phone installs the ones you tick.
 - **Accounts on the phone:** skills, settings, tools, memories and shell shortcuts come along, and
   chosen secrets too. Sign-ins are never copied. Each project starts as Live only.
 - **People on phone:** chats, shared todos and calls move to the phone when the laptop goes off, and
   back when it returns. Your own todos sync both ways.
 - The phone app has a Tracker tab, a reworked terminal and Claude chat, and a new bottom bar.
 - **Get beta versions:** a switch under Updates, on the laptop and on the phone, off by default.
+- Fixed: `/rename` in a Claude session did not rename a Terminal tab that was named after a pull request.
+  The name you give with `/rename` now wins over the PR's, and a PR opened later leaves it alone. The PR
+  is still linked in Reviews. By Mohamed Gaber.
+- Fixed: a PR thread marked merged or closed by hand went back to approved at the next GitHub check while the PR was still open there. The mark now stays until there is a new commit or review, and **Reopen** in the thread's ⋯ menu undoes it.
 - Fixed: words typed in a co-edited file could be lost when an editor froze for a long time.
 
 ## [0.5.1] — 2026-12-24

@@ -38,6 +38,7 @@ const MARKER_TONE: Record<PrManualState | "track", PrTone> = {
   fixed: "accent",
   merged: "violet",
   closed: "muted",
+  reopened: "warn",
   track: "accent",
 };
 
@@ -217,6 +218,15 @@ export function PrHeader(props: {
                 }}
               />
             </>
+          )}
+          {actions.reopen && (
+            <Btn
+              label={t(language, "pr.reopen")}
+              onPress={() => {
+                setMore(false);
+                props.onSetState("reopened");
+              }}
+            />
           )}
           <Btn
             label={t(language, "pr.stop")}

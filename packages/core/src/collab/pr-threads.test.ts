@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   derivePr,
   type PrGhSnapshot,
+  type PrManualState,
   parsePrMarker,
   prLinkOf,
   prPollDelay,
@@ -24,7 +25,14 @@ describe("PR marker lines", () => {
   });
 
   it("round-trips every manual state", () => {
-    for (const state of ["changes-requested", "approved", "fixed", "merged", "closed"] as const) {
+    for (const state of [
+      "changes-requested",
+      "approved",
+      "fixed",
+      "merged",
+      "closed",
+      "reopened",
+    ] as const) {
       expect(parsePrMarker(prStateLine(state))).toEqual({ kind: "state", state });
     }
   });
@@ -247,21 +255,59 @@ describe("prPollDelay", () => {
 });
 
 describe("derivePr (review fixes)", () => {
-  const m = (state: "merged" | "fixed" | "changes-requested", at: number) => ({
-    from: "bob",
-    at,
-    state,
+  const m = (state: PrManualState, at: number) => ({ from: "bob", at, state });
+  const approvedAt = (at: number) => ({ author: "bob", state: "APPROVED" as const, at });
+  const status = (markers: ReturnType<typeof m>[], g?: PrGhSnapshot) =>
+    derivePr({ ...base, self: "me", markers, ...(g === undefined ? {} : { gh: g }) }).status;
+
+  // The tracked PR targets master; its dev and uat copies were merged and the thread marked.
+  it("a manual merged or closed mark stands while GitHub still says the PR is open", () => {
+    const open = gh({ reviews: [approvedAt(1500)] });
+    expect(status([m("merged", 2000)], open)).toBe("merged");
+    expect(status([m("closed", 2000)], open)).toBe("closed");
+    expect(status([m("merged", 2000)], gh())).toBe("merged");
   });
 
-  it("a manual merged marker stands until a later fetch says the PR is open", () => {
-    const stale = gh({ fetchedAt: 1500 });
-    expect(derivePr({ ...base, self: "me", markers: [m("merged", 2000)], gh: stale }).status).toBe(
-      "merged",
-    );
-    const fresh = gh({ fetchedAt: 3000 });
-    expect(derivePr({ ...base, self: "me", markers: [m("merged", 2000)], gh: fresh }).status).toBe(
-      "waiting-review",
-    );
+  it("a manual merged mark stands on a draft PR", () => {
+    expect(status([m("merged", 2000)], gh({ isDraft: true }))).toBe("merged");
+    expect(status([m("approved", 2000)], gh({ isDraft: true }))).toBe("draft");
+  });
+
+  it("a commit or a review newer than the mark takes the thread back to its real state", () => {
+    const marks = [m("merged", 2000)];
+    expect(
+      status(marks, gh({ reviews: [approvedAt(1500)], commits: [{ at: 100 }, { at: 3000 }] })),
+    ).toBe("approved");
+    expect(
+      status(marks, gh({ reviews: [{ author: "bob", state: "CHANGES_REQUESTED", at: 3000 }] })),
+    ).toBe("changes-requested");
+    // What was posted here before the mark counts again.
+    expect(status([m("fixed", 1500), ...marks], gh({ commits: [{ at: 3000 }] }))).toBe("re-review");
+  });
+
+  it("a comment after the mark does not undo it", () => {
+    const g = gh({ reviews: [approvedAt(1500), { author: "bot", state: "COMMENTED", at: 3000 }] });
+    expect(status([m("merged", 2000)], g)).toBe("merged");
+  });
+
+  it("reopened undoes a merged or closed mark and shows the state from before it", () => {
+    expect(status([m("approved", 1500), m("merged", 2000), m("reopened", 3000)])).toBe("approved");
+    expect(status([m("closed", 2000), m("reopened", 3000)])).toBe("waiting-review");
+    expect(
+      status([m("merged", 2000), m("reopened", 3000)], gh({ reviews: [approvedAt(1500)] })),
+    ).toBe("approved");
+    // Marked again after that: merged again.
+    expect(status([m("merged", 2000), m("reopened", 3000), m("merged", 4000)])).toBe("merged");
+  });
+
+  it("reopened changes nothing on a PR GitHub says is merged, or on an open thread", () => {
+    expect(status([m("reopened", 9000)], gh({ state: "MERGED", mergedAt: 5000 }))).toBe("merged");
+    expect(status([m("changes-requested", 2000), m("reopened", 3000)])).toBe("changes-requested");
+  });
+
+  it("lists who reopened it", () => {
+    const d = derivePr({ ...base, self: "me", markers: [m("merged", 2000), m("reopened", 3000)] });
+    expect(d.events.at(-1)).toEqual({ at: 3000, kind: "reopened", by: "bob" });
   });
 
   it("a member who was not asked has no turn; a requested one has", () => {

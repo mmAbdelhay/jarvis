@@ -85,6 +85,8 @@ export function prHeaderActions(
   changes: boolean;
   fixed: boolean;
   mark: boolean;
+  /** Undo a manual "merged" or "closed" mark. */
+  reopen: boolean;
   primary: "approve" | "fixed";
 } {
   const open = isTrackedPr(pr) && !isDonePr(pr);
@@ -94,6 +96,7 @@ export function prHeaderActions(
     changes: open,
     fixed: open,
     mark: open,
+    reopen: isTrackedPr(pr) && isDonePr(pr) && pr.canReopen === true,
     primary: author ? "fixed" : "approve",
   };
 }
