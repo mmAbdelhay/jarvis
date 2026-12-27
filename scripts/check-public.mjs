@@ -115,18 +115,59 @@ export function checkFiles(root, files, words, allow = new Set()) {
   return findings;
 }
 
+export function readAllowed(root) {
+  try {
+    return new Set(readFileSync(join(root, ALLOW_FILE), "utf8").split("\n"));
+  } catch {
+    return new Set();
+  }
+}
+
+/** The added lines and the messages of commits: both stay public after a later commit removes them.
+ *  `git` runs git and returns its output; `range` is what `git log` takes. */
+export function checkCommits(git, range, words, allow = new Set()) {
+  const findings = [];
+  const log = (...args) => git("log", "--no-color", ...args, ...range);
+  const messages = log("--format=%x01%h%n%B").split("\x01").filter(Boolean);
+  for (const text of messages) {
+    const [commit, ...lines] = text.split("\n");
+    for (const hit of scan(lines.join("\n"), words)) {
+      findings.push({ ...hit, file: `message of ${commit}` });
+    }
+  }
+  let commit = "";
+  let file = "";
+  let added = [];
+  const flush = () => {
+    for (const hit of scan(added.join("\n"), words)) {
+      if (hit.kind === "home-path" && file.includes("/vendor/")) continue;
+      if (!hit.kind.startsWith("private-word") && allow.has(`${hit.hash} ${file}`)) continue;
+      findings.push({ ...hit, file: `${commit} ${file}` });
+    }
+    added = [];
+  };
+  // -m: what a merge itself changes is published as well.
+  const patch = log("-p", "-U0", "-m", "--first-parent", "--no-textconv", "--format=%x01%h");
+  for (const line of patch.split("\n")) {
+    if (line.startsWith("\x01")) {
+      flush();
+      commit = line.slice(1);
+    } else if (line.startsWith("+++ ")) {
+      flush();
+      file = line.slice(4).replace(/^b\//, "");
+    } else if (line.startsWith("+")) added.push(line.slice(1));
+  }
+  flush();
+  return findings;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const args = process.argv.slice(2);
   const printAllow = args.includes("--print-allow");
   const root = resolve(args.find((a) => !a.startsWith("--")) ?? ".");
   const words = readWords(process.env.JARVIS_PRIVATE_WORDS);
-  let allow = [];
-  try {
-    allow = readFileSync(join(root, ALLOW_FILE), "utf8").split("\n");
-  } catch {
-    // No list.
-  }
-  const findings = checkFiles(root, repoFiles(root), words, new Set(printAllow ? [] : allow));
+  const allow = printAllow ? new Set() : readAllowed(root);
+  const findings = checkFiles(root, repoFiles(root), words, allow);
   if (printAllow) {
     const lines = findings.filter((f) => !f.kind.startsWith("private-word"));
     console.log([...new Set(lines.map((f) => `${f.hash} ${f.file}`))].sort().join("\n"));

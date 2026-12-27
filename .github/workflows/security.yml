@@ -1,0 +1,72 @@
+# Nothing private, no secret and no known serious hole in this public repository.
+#
+# `pnpm scan` is the same check on your own machine, and `pnpm hooks` runs it before every push.
+# Here it cannot be skipped. Once a week it runs on its own: a hole can become known in a
+# library nobody touched.
+name: Security
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # Programs, not actions: each is one file whose checksum is written here.
+  GITLEAKS: 8.30.1
+  GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+  TRIVY: 0.77.0
+  TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+  TRUFFLEHOG: 3.101.0
+  TRUFFLEHOG_SHA256: 6e23e5a51c4be627243c31300c3b00f0aa8582d8de691c6be1d0a0b4e4108b67
+  ZIZMOR: 1.33.1
+  ZIZMOR_SHA256: 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # A secret in an old commit is as public as one in a new file.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+
+      - name: Get the scanners
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          get() {
+            curl -fsSL --retry 5 -o "$RUNNER_TEMP/$1.tgz" "https://github.com/$2"
+            echo "$3  $RUNNER_TEMP/$1.tgz" | sha256sum -c -
+            tar -xzf "$RUNNER_TEMP/$1.tgz" -C "$RUNNER_TEMP/bin" "${4:-$1}"
+          }
+          get gitleaks "gitleaks/gitleaks/releases/download/v${GITLEAKS}/gitleaks_${GITLEAKS}_linux_x64.tar.gz" "$GITLEAKS_SHA256"
+          get trivy "aquasecurity/trivy/releases/download/v${TRIVY}/trivy_${TRIVY}_Linux-64bit.tar.gz" "$TRIVY_SHA256"
+          get trufflehog "trufflesecurity/trufflehog/releases/download/v${TRUFFLEHOG}/trufflehog_${TRUFFLEHOG}_linux_amd64.tar.gz" "$TRUFFLEHOG_SHA256"
+          get zizmor "zizmorcore/zizmor/releases/download/v${ZIZMOR}/zizmor-x86_64-unknown-linux-gnu.tar.gz" "$ZIZMOR_SHA256"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      # Files, whole history, libraries and configuration.
+      - run: node scripts/scan.mjs --history
+
+      # A second opinion that asks the provider whether a find still works.
+      - name: No live secret anywhere in the history
+        if: always()
+        run: trufflehog git "file://$PWD" --results=verified,unknown --no-update --fail
+
+      # The workflows themselves: loose permissions, actions that can change under us.
+      - if: always()
+        run: zizmor --offline .github/workflows

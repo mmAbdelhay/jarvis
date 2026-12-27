@@ -28,6 +28,25 @@ Two things a fresh clone needs before `pnpm test` will pass:
   binding has to exist. macOS and Windows get a prebuilt one; on Linux it is
   compiled, which wants `build-essential` and `python3`.
 
+### Nothing private, no secrets
+
+This repository is public, and so is every commit in it. Run this once in a new clone:
+
+```
+pnpm hooks       # every push is scanned first, and refused if something is found
+```
+
+`pnpm scan` runs the same checks by hand: private data, secrets
+([gitleaks](https://github.com/gitleaks/gitleaks)), and known holes in libraries
+([trivy](https://trivy.dev)). Install both programs first. To have your own names, clients and
+addresses found as well, list them in a file outside the repository and name it with
+`git config jarvis.privateWords <file>`. CI runs all of it again, over the whole history.
+
+If a real secret was committed, revoke it first. Removing it from the files is not enough.
+
+A fake one in a test is marked with `check-public:allow` or `gitleaks:allow` on its line. A hole that
+cannot reach Jarvis goes in `.trivyignore.yaml` with the reason and an end date.
+
 ## Getting it running
 
 **[SETUP.md](SETUP.md)** is the whole path on a new machine. The short version:

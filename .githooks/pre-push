@@ -1,0 +1,6 @@
+#!/bin/sh
+# Nothing private, no secret and no known serious hole is pushed. `pnpm hooks` turns this on.
+root=$(git rev-parse --show-toplevel) || exit 1
+# A branch from before the scan existed has nothing to run.
+[ -f "$root/scripts/scan.mjs" ] || exit 0
+exec node "$root/scripts/scan.mjs" --pre-push

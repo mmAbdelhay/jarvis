@@ -21,3 +21,21 @@ onlyBuiltDependencies:
 
 patchedDependencies:
   werift@0.27.0: patches/werift@0.27.0.patch
+
+# Libraries other libraries bring in, held at the first version without a known serious hole.
+# `pnpm scan` says when one is needed. Remove a line once everything asks for that version itself.
+overrides:
+  "@modelcontextprotocol/sdk": ^1.32.0
+  body-parser@2: ^2.4.0
+  brace-expansion@5: ^5.0.11
+  cross-spawn@7: ^7.1.1
+  fast-uri@3: ^3.1.7
+  markdown-it@15: ^15.0.3
+  node-forge@1: ^1.4.1
+  proxy-addr@2: ^2.0.8
+  shell-quote@1: ^1.11.0
+  source-map-js@1: ^1.2.2
+  systeminformation@5: ^5.33.16
+  undici@8: ^8.12.2
+  ws@7: ^7.5.14
+  ws@8: ^8.23.0
