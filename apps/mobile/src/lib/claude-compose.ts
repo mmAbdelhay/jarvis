@@ -2,6 +2,7 @@
 // of native pickers and transport. Removal cancels local work at await boundaries.
 import type { AttachUploadResult } from "@jarvis/wire";
 import type { SendResult, SessionInput } from "./session-input";
+import { sendLine, type UnsentLine } from "./terminal-keys";
 
 export type TrayItem = {
   id: string;
@@ -125,19 +126,18 @@ export function composeSubmission(
   };
 }
 
+/** The composed line, then Enter; `left` and `hold` as in `sendLine`. */
 export async function submit(
   input: SessionInput,
   tray: Pick<AttachTray, "busy" | "paths" | "clear">,
   text: string,
+  left?: UnsentLine,
+  hold?: () => Promise<SendResult | undefined>,
 ): Promise<"sent" | "blocked" | SendResult> {
   if (tray.busy()) return "blocked";
-  const submission = composeSubmission(text, tray.paths());
-  if (submission.text !== "") {
-    const result = await input.sendText(submission.text);
-    if (result.kind !== "sent") return result;
-  }
-  const entered = await input.sendKey("enter");
-  if (entered.kind !== "sent") return entered;
+  const line = composeSubmission(text, tray.paths()).text;
+  const result = await sendLine<SendResult>(input, line, left, hold);
+  if (result.kind !== "sent") return result;
   tray.clear();
   return "sent";
 }

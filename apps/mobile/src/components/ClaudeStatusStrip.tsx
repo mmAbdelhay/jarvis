@@ -17,20 +17,24 @@ export function ClaudeStatusStrip(props: {
   sessionUsed: number | undefined;
   weekUsed: number | undefined;
   disabled: boolean;
+  /** Claude shows a question: switching mode would send a key to its menu. */
+  asking: boolean;
   onMode(): void;
 }) {
   const auto = props.mode === "auto";
   const mode = t(props.language, modeKey(props.mode));
+  const off = props.disabled || props.asking;
   return (
     <View style={styles.strip}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={t(props.language, "claude.modeHint", { mode })}
-        accessibilityState={{ disabled: props.disabled }}
-        disabled={props.disabled}
+        accessibilityState={{ disabled: off }}
+        {...(props.asking ? { accessibilityHint: t(props.language, "claude.answerFirst") } : {})}
+        disabled={off}
         onPress={props.onMode}
         hitSlop={8}
-        style={[styles.mode, auto && styles.modeAuto, props.disabled && styles.disabled]}
+        style={[styles.mode, auto && styles.modeAuto, off && styles.disabled]}
       >
         {auto && <Icon name="bolt" size={12} color={theme.colors.claudeWorking} />}
         <Text style={[styles.modeText, auto && styles.modeTextAuto]} numberOfLines={1}>

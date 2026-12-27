@@ -30,13 +30,16 @@
 // or malformed system path can therefore never reach Expo Router's params
 // for any route.
 import { stashPairingLink } from "./pairing-link-holder";
+import { stashDevInstall } from "./this-phone-dev";
 
 const PAIRING_LINK_PREFIX = "jarvis://pair?";
 
-export function redirectSystemPath(path: string): string {
+/** `devInstall`: the test build only, where one more link is recognised (this-phone-dev.ts). */
+export function redirectSystemPath(path: string, devInstall = false): string {
   if (path.startsWith(PAIRING_LINK_PREFIX)) {
     stashPairingLink(path);
     return "/pair";
   }
+  if (devInstall && stashDevInstall(path)) return "/this-phone";
   return "/";
 }

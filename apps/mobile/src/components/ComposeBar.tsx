@@ -2,6 +2,15 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { IconButton } from "@/components/IconButton";
 import { clientPlatformFor } from "@/lib/client-platform";
+import {
+  type Draft,
+  edit,
+  EMPTY_DRAFT,
+  type Insert,
+  insertInto,
+  putBack,
+  sentDraft,
+} from "@/lib/compose-draft";
 import { isRtl, t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import type { SendResult } from "@/lib/session-input";
@@ -12,6 +21,9 @@ export function ComposeBar(props: {
   disabled: boolean;
   onSend(text: string): Promise<SendResult>;
   onSent(): void;
+  /** Holding the button: the other way to send (a shell's "type, do not run"). */
+  onLongSend?(text: string): Promise<SendResult>;
+  longSendHint?: string;
   /** The hint in the empty field; defaults to the generic one. */
   placeholder?: string;
   /** Type the field in the monospace face (a terminal command line). */
@@ -28,10 +40,15 @@ export function ComposeBar(props: {
   submitDisabled?: boolean;
   /** The button's accessibility name; defaults to "Send text". */
   submitLabel?: string;
+  /** Text put into the field from outside (a chip, a saved prompt); a new
+   *  object puts it again. What was typed stays (compose-draft.ts). */
+  insert?: Insert;
 }) {
   const inline = props.variant === "inline";
   const language = useLanguage();
-  const [value, setValue] = useState("");
+  const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
+  const value = draft.value;
+  const kept = draft.kept.at(-1);
   const [notice, setNotice] = useState("");
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
@@ -45,17 +62,26 @@ export function ComposeBar(props: {
     };
   }, []);
 
-  async function send() {
+  const insert = props.insert;
+  const inserted = useRef<Insert | undefined>(undefined);
+  useEffect(() => {
+    // Once each: an effect run again must not add the text twice.
+    if (insert === undefined || inserted.current === insert) return;
+    inserted.current = insert;
+    setDraft((current) => insertInto(current, insert));
+  }, [insert]);
+
+  async function send(deliver: (text: string) => Promise<SendResult> = props.onSend) {
     if (props.disabled || props.submitDisabled === true || sendingRef.current) return;
     sendingRef.current = true;
     setSending(true);
     const sentValue = value;
     try {
-      const result = await props.onSend(sentValue);
+      const result = await deliver(sentValue);
       if (!mounted.current) return;
       props.onSent();
       if (result.kind === "sent") {
-        setValue((current) => (current === sentValue ? "" : current));
+        setDraft((current) => sentDraft(current, sentValue));
         setNotice("");
       } else {
         setNotice(sendResultText(result, language, clientPlatformFor(Platform.OS)));
@@ -76,11 +102,24 @@ export function ComposeBar(props: {
           {notice}
         </Text>
       )}
+      {kept !== undefined && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ disabled: sending }}
+          disabled={sending}
+          onPress={() => setDraft(putBack)}
+          style={styles.kept}
+        >
+          <Text style={styles.keptText} numberOfLines={1}>
+            {t(language, "session.draftKept", { text: kept })}
+          </Text>
+        </Pressable>
+      )}
       <View style={styles.row}>
         {props.leading}
         <TextInput
           value={value}
-          onChangeText={setValue}
+          onChangeText={(text) => setDraft((current) => edit(current, text))}
           editable={!props.disabled && !sending}
           multiline={false}
           autoCorrect={false}
@@ -135,6 +174,14 @@ export function ComposeBar(props: {
             onPress={() => {
               void send();
             }}
+            {...(props.onLongSend === undefined
+              ? {}
+              : {
+                  onLongPress: () => {
+                    void send(props.onLongSend);
+                  },
+                  hint: props.longSendHint,
+                })}
           />
         )}
       </View>
@@ -147,6 +194,8 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: theme.spacing.sm },
   input: {
     flex: 1,
+    // Two buttons before the field must not push Send off a narrow phone.
+    minWidth: 0,
     color: theme.colors.text,
     minHeight: 46,
     paddingHorizontal: 14,
@@ -168,5 +217,7 @@ const styles = StyleSheet.create({
   sendDisabled: { opacity: 0.5 },
   sendText: { color: theme.colors.primaryText, fontFamily: theme.font.bold, fontSize: 14 },
   mono: { fontFamily: theme.font.mono, fontSize: 13 },
+  kept: { minHeight: 44, justifyContent: "center" },
+  keptText: { ...theme.type.meta, color: theme.colors.textMuted },
   notice: { color: theme.colors.warning, fontSize: theme.font.size.sm },
 });

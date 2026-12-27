@@ -1002,7 +1002,7 @@ describe("createBridge: tailnet gate", () => {
     overrides: Partial<Parameters<Bridge["apply"]>[0]> = {},
   ): Parameters<Bridge["apply"]>[0] => ({
     ...ON_127(),
-    bindAddress: "100.79.83.16",
+    bindAddress: "100.101.102.103",
     tls: { certPath: "/tls/cert.pem", keyPath: "/tls/key.pem" },
     web: { enabled: true, port: 7718 },
     tailnet: { enabled: true, relay: false },
@@ -1049,7 +1049,7 @@ describe("createBridge: tailnet gate", () => {
       const { h, bridge } = await start();
 
       expect(h.listenCalls).toHaveLength(1);
-      expect(h.listenCalls[0]?.host).toBe("100.79.83.16");
+      expect(h.listenCalls[0]?.host).toBe("100.101.102.103");
       expect(bridge.status().tailnet).toEqual({ kind: "on" });
       expect(h.onStatus.mock.calls.at(-1)?.[0].tailnet).toEqual({ kind: "on" });
     });
@@ -1145,7 +1145,7 @@ describe("createBridge: tailnet gate", () => {
       ["a Tailscale bind, relay off", { tailnet: { enabled: true, relay: false } }],
       [
         "a Tailscale bind, relay on",
-        { bindAddress: "100.79.83.16", tailnet: { enabled: true, relay: true } },
+        { bindAddress: "100.101.102.103", tailnet: { enabled: true, relay: true } },
       ],
       ["loopback, relay off", { bindAddress: "127.0.0.1" }],
       [
@@ -2173,7 +2173,7 @@ describe("createBridge: revoke", () => {
     const handlers2 = h.listenCalls[0]?.onSocket("rpc", socket2, "10.0.0.6:1");
     handlers2?.onText(helloFrame(device?.deviceId ?? "", device?.token ?? ""));
 
-    expect(socket2.closed).toEqual({ code: CLOSE.unauthorized, reason: "" });
+    expect(socket2.closed).toEqual({ code: CLOSE.revoked, reason: "" });
   });
 
   it("revoke(id) of a connected device calls onDeviceDisconnected(id) once", async () => {
@@ -3654,6 +3654,20 @@ describe("createBridge: owner login (Phase 0)", () => {
     expect(a.socket.closed).toBeUndefined();
   });
 
+  it("fires onSignedOut for a sign out, locked or not, and for sign out everywhere", async () => {
+    const onSignedOut = vi.fn();
+    const onDeviceLocked = vi.fn();
+    const { h, bridge, a } = await twoDevices();
+    h.deps.onSignedOut = onSignedOut;
+    h.deps.onDeviceLocked = onDeviceLocked;
+    a.handlers?.onText(reqFrame(1, "auth:logout"));
+    for (let i = 0; i < 5; i++) await flush();
+    expect(onSignedOut).toHaveBeenCalledWith(a.id);
+    expect(onDeviceLocked).not.toHaveBeenCalled();
+    await bridge.signOutEverywhere();
+    expect(onSignedOut).toHaveBeenLastCalledWith();
+  });
+
   it("publishSidecar refuses locked for a device with no logged-in connection", async () => {
     const { bridge, a } = await twoDevices();
     expect(bridge.publishSidecar(a.id, TARGET)).toEqual({ unavailable: "locked" });
@@ -4338,5 +4352,30 @@ describe("createBridge: fcm registration", () => {
     const lines = (await auditLines(h.fs)).filter((l) => l.includes('reason="removed"'));
     expect(lines).toHaveLength(2);
     expect(await bridge.clearAllFcm("removed")).toBe(0);
+  });
+});
+
+describe("createBridge: removed phones", () => {
+  it("answers a removed device with 'revoked', also after a restart", async () => {
+    const h = makeHarness({});
+    const [phone] = await seedDevices(h.fs, h.random, h.clock.now, ["Phone", "Tablet"]);
+    const id = phone?.deviceId ?? "";
+    const token = phone?.token ?? "";
+    const bridge = await createBridge(h.deps);
+    await bridge.apply(ON_127());
+    await bridge.revoke(id);
+    await bridge.stop();
+
+    const again = makeHarness({ fs: h.fs });
+    const restarted = await createBridge(again.deps);
+    await restarted.apply(ON_127());
+    const hello = (deviceId: string, secret: string, source: string) => {
+      const socket = new FakeSocket();
+      again.listenCalls[0]?.onSocket("rpc", socket, source)?.onText(helloFrame(deviceId, secret));
+      return socket.closed?.code;
+    };
+    expect(hello(id, token, "10.0.0.7:1")).toBe(CLOSE.revoked);
+    expect(hello(id, "A".repeat(token.length), "10.0.0.8:1")).toBe(CLOSE.unauthorized);
+    expect(hello("0".repeat(32), token, "10.0.0.9:1")).toBe(CLOSE.unauthorized);
   });
 });

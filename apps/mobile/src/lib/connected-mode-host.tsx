@@ -25,7 +25,16 @@ import {
 } from "./connected-mode-gate";
 import { effectiveKeepConnected } from "./connected-prefs";
 import { pushNative } from "./push-native";
+import { useMachineSessions } from "./machine-context";
 import { useMachineId, useRpcClient } from "./rpc-context";
+import { isThisPhone } from "./this-phone";
+import { useThisPhone } from "./this-phone-context";
+import {
+  ThisPhoneAlerts,
+  alertsCovering,
+  answerOnThisPhone,
+  takeAnswerOnThisPhone,
+} from "./this-phone-alerts-host";
 import { useStatus } from "./use-status";
 
 /** Busy keeps messages silent, Do not disturb shows none (the laptop's own rule). */
@@ -33,7 +42,7 @@ export function volumeFor(chosen: string | undefined): NoteVolume {
   return chosen === "dnd" ? "none" : chosen === "busy" ? "silent" : "normal";
 }
 
-export function ConnectedModeHost(props: { registration: PushRegistration }): null {
+export function ConnectedModeHost(props: { registration: PushRegistration }) {
   const { registration } = props;
   const client = useRpcClient();
   const machineId = useMachineId();
@@ -73,15 +82,20 @@ export function ConnectedModeHost(props: { registration: PushRegistration }): nu
   };
   const names = useRef(new Map<string, string>());
   const notifierRef = useRef<Notifier | undefined>(undefined);
+  const sessions = useMachineSessions();
+  const phone = useThisPhone();
 
   // Only with a paired machine: the welcome can turn notifications on before pairing, and an
   // unpaired phone must not show "Jarvis is connected". The foreground service: only where the
   // native module exists, only in connected mode, only while "Stay connected in the background"
   // is on.
-  const pushActive = view.via === "firebase";
+  // This phone's own Jarvis is on this device: its messages and calls are handed to Android here,
+  // from its live feed, never through a push server.
+  const local = machineId !== null && isThisPhone(machineId);
+  const pushActive = !local && view.via === "firebase";
   const { on, service, notify } = connectedModeGate({
     phase: view.phase,
-    connected: view.connected,
+    connected: local || view.connected,
     push: pushActive,
     machineId,
     keepConnected: effectiveKeepConnected(prefs.keepConnected, pushActive),
@@ -94,10 +108,18 @@ export function ConnectedModeHost(props: { registration: PushRegistration }): nu
     if (!on) return;
     const local = createNativeLocalSink(() => latest.current.language);
     // With push carrying notifications, the local notifier only speaks while the app is open.
-    const sink =
+    const spoken =
       notify === "foreground"
         ? foregroundSink(local, () => AppState.currentState === "active")
         : local;
+    // This phone's alerts keep arriving through its lock, so no "nothing can arrive" note.
+    const sink = {
+      ...spoken,
+      show: async (note: Parameters<typeof spoken.show>[0]) => {
+        if (note.id === "locked" && isThisPhone(machineId ?? "") && alertsCovering()) return;
+        await spoken.show(note);
+      },
+    };
     const notifier = createConnectedNotifier({
       client,
       sink,
@@ -134,7 +156,7 @@ export function ConnectedModeHost(props: { registration: PushRegistration }): nu
       notifier.stop();
       notifierRef.current = undefined;
     };
-  }, [on, client, notify]);
+  }, [on, client, notify, machineId]);
 
   // The native push service reads these to avoid posting what is already on screen: only the
   // owner laptop's live feed counts, so a push for laptop A still posts while B is on screen.
@@ -188,6 +210,10 @@ export function ConnectedModeHost(props: { registration: PushRegistration }): nu
   useEffect(() => {
     if (!on) return;
     const act = (event: CallAction) => {
+      // A call This phone's alerts rang: Decline works locked; Answer needs the unlock first.
+      if (answerOnThisPhone(event, sessions, local)) return;
+      const auth = sessions.current().authSession;
+      if (local && event.action !== "decline" && auth.get().lockedLocally) void phone?.signIn(auth);
       // Accept and Decline act once per call; opening the notification can be done again.
       const key = `${event.action}:${event.call}`;
       if (event.action !== "open") {
@@ -208,7 +234,26 @@ export function ConnectedModeHost(props: { registration: PushRegistration }): nu
     const pending = connectedService.takePending();
     if (pending !== undefined) act(pending);
     return off;
-  }, [on, client, router, handled]);
+  }, [on, client, router, handled, local, sessions, phone]);
 
-  return null;
+  // Just switched to This phone to answer there.
+  useEffect(() => {
+    if (!local) return;
+    const waiting = takeAnswerOnThisPhone();
+    if (waiting === undefined) return;
+    const auth = sessions.current().authSession;
+    if (auth.get().lockedLocally) void phone?.signIn(auth);
+    router.push(waiting.action === "accept" ? acceptRoute(waiting.call) : "/call");
+  }, [local, router, sessions, phone]);
+
+  // This phone's own calls, messages and "Claude is asking", through its app lock too.
+  if (Platform.OS !== "android") return null;
+  return (
+    <ThisPhoneAlerts
+      enabled={view.phase === "on"}
+      off={view.phase === "off"}
+      needsService={!service && prefs.keepConnected !== false}
+      onScreen={local}
+    />
+  );
 }

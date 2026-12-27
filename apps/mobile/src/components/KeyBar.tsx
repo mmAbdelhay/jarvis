@@ -20,6 +20,8 @@ export function KeyBar<K extends BarKey>(props: {
   disabled: boolean;
   armed: Latches;
   variant?: "footer";
+  /** The caps share the width instead of scrolling, 44 high (the phone). */
+  fit?: boolean;
   /** A "⋯" cap that the screen owns (a mode switch) rather than the extra row. */
   modeToggle?: { open: boolean; onPress(): void };
   /** The "⋯" row closed, so its caps (and any latch armed there) are gone. */
@@ -49,7 +51,12 @@ export function KeyBar<K extends BarKey>(props: {
         }
         accessibilityState={{ disabled: props.disabled, selected: armed }}
         onPress={() => props.onKey(key)}
-        style={[styles.cap, armed && styles.armed, props.disabled && styles.disabled]}
+        style={[
+          styles.cap,
+          props.fit === true && styles.fitCap,
+          armed && styles.armed,
+          props.disabled && styles.disabled,
+        ]}
       >
         <Text
           style={[
@@ -69,8 +76,12 @@ export function KeyBar<K extends BarKey>(props: {
     <View style={!footer && styles.frame}>
       <ScrollView
         horizontal
+        scrollEnabled={props.fit !== true}
         style={styles.row}
-        contentContainerStyle={footer ? styles.footerContent : styles.content}
+        contentContainerStyle={[
+          footer ? styles.footerContent : styles.content,
+          props.fit === true && styles.fitContent,
+        ]}
       >
         {props.actions?.map((action) => (
           <TouchableOpacity
@@ -97,6 +108,7 @@ export function KeyBar<K extends BarKey>(props: {
             onPress={props.modeToggle.onPress}
             style={[
               styles.cap,
+              props.fit === true && styles.fitCap,
               props.modeToggle.open && styles.open,
               latched && !props.modeToggle.open && styles.armed,
             ]}
@@ -150,6 +162,8 @@ const styles = StyleSheet.create({
   row: { flexGrow: 0, direction: "ltr" },
   content: { gap: 6, paddingVertical: 8, paddingHorizontal: 12 },
   footerContent: { gap: 6 },
+  fitContent: { width: "100%", gap: 4 },
+  fitCap: { flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: 0 },
   moreRow: { direction: "ltr", flexDirection: "row", flexWrap: "wrap", gap: 6 },
   moreInset: { paddingBottom: 8, paddingHorizontal: 12 },
   footerMore: { paddingTop: 6 },

@@ -6,6 +6,7 @@
 // (rule 6/global constraint — a deep link never reaches terminal bytes or
 // an unvalidated pane). Never creates, splits or closes a pane — only ever
 // attaches to one the laptop already has.
+import { takePaneDraft } from "@/lib/pane-draft";
 import { useFocusEffect, useRouter } from "expo-router";
 import * as ScreenOrientation from "expo-screen-orientation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -18,8 +19,16 @@ import {
   Text,
   TouchableOpacity,
   View,
+  ScrollView,
 } from "react-native";
+import * as Clipboard from "expo-clipboard";
 import { ComposeBar } from "@/components/ComposeBar";
+import { ActionSheet } from "@/components/ActionSheet";
+import { ClaudeControlsLine } from "@/components/ClaudeControlsLine";
+import { AttentionCards } from "@/components/AttentionCards";
+import { ClaudeProblemCard, type ProblemKind } from "@/components/ClaudeProblemCard";
+import { ClaudeStatusBar } from "@/components/ClaudeStatusBar";
+import { KeyPanel } from "@/components/KeyPanel";
 import { ArrowPad } from "@/components/ArrowPad";
 import { AttachSheet, type AttachSource } from "@/components/AttachSheet";
 import { AttachTray } from "@/components/AttachTray";
@@ -49,6 +58,7 @@ import { createClaudeViewStore } from "@/lib/claude-view-store";
 import { nativeFilePicker } from "@/lib/file-picker";
 import { capacityFor } from "@/lib/home-capacity";
 import { pickImages } from "@/lib/image-pick";
+import type { Insert } from "@/lib/compose-draft";
 import { nativeRecordingFiles } from "@/lib/native-recording-files";
 import { topBarStoreFor } from "@/lib/top-bar-store";
 import { realClock } from "@/lib/clock";
@@ -73,8 +83,23 @@ import {
   isTextKey,
   NAV_KEYS,
   TEXT_KEY_VALUE,
-  terminalFooterKeys,
+  sendEnters,
+  keysBetween,
+  sendLine,
+  type UnsentLine,
+  PHONE_KEYS,
+  TERMINAL_KEYS,
 } from "@/lib/terminal-keys";
+import {
+  answerInstead,
+  lastAsked,
+  type PaneRead,
+  paneRead,
+  switchMode,
+} from "@/lib/claude-controls";
+import { claudeStatus } from "@/lib/claude-status";
+import { claudeLine, lastCommand, quickCommands, runsAtOnce } from "@/lib/quick-commands";
+import { isOnThisPhone } from "@/lib/on-this-phone";
 import { paneChips, terminalTitle } from "@/lib/terminal-header";
 import { sgrWheelSequence } from "@/lib/terminal-keys";
 import type { TerminalKeyInput } from "@/lib/terminal-keyboard";
@@ -89,7 +114,7 @@ import { parseTerminalPanes, parseWorkspaceSnapshot, resolvePane } from "@/lib/w
 import { PlanDock, PlanSheet } from "@/plan/PlanSheet";
 import { currentStep, planProgressOf } from "@/plan/plan-progress";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { MobileWorkspaceTab, TerminalPaneInfo } from "@jarvis/wire";
+import type { ClaudeMode, MobileWorkspaceTab, TerminalPaneInfo } from "@jarvis/wire";
 
 type ValidationPhase = "checking" | "notFound" | "ok";
 
@@ -492,6 +517,43 @@ function TerminalPaneBody({
     if (fit.enable(ptySize)) setFitOn(true);
   }
   const disabled = exited || phase !== "ok" || connection !== "open";
+  const [fullScreen, setFullScreen] = useState(false);
+  const runsOnSend = sendEnters({ onPhone: isOnThisPhone(), fullScreen });
+  // The phone's own terminal controls; the wide layout keeps the desktop's.
+  const [panel, setPanel] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [commandsOpen, setCommandsOpen] = useState(false);
+  const [linkMenu, setLinkMenu] = useState<string | undefined>(undefined);
+  const [insert, setInsert] = useState<Insert | undefined>(undefined);
+  // A message another screen left for this pane ("Fix with Claude"): shown, never sent.
+  useEffect(() => {
+    const draft = takePaneDraft(paneKey);
+    if (draft !== undefined) setInsert({ text: draft });
+  }, [paneKey]);
+  const [history, setHistory] = useState<unknown>([]);
+  const historyShown = !embedded && phase === "ok" && claudeView === undefined;
+  // Read again after each command (a prompt mark or its result moves the view).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `view` is that signal.
+  useEffect(() => {
+    if (!historyShown) return;
+    let cancelled = false;
+    void client.call("terminal:history", [paneKey, 30]).then((result) => {
+      if (!cancelled && result.ok) setHistory(result.value);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [client, paneKey, historyShown, view]);
+  // Chat shows the question, so the chips that would type into its menu are off.
+  const cardShown = chatShown && claudeView?.prompt !== undefined;
+  const asking = cardShown || (chatShown && claudeView?.asking === true);
+  const sending = useRef(false);
+  // Text typed here whose Enter did not go (sendLine).
+  const unsent = useRef<UnsentLine["current"]>(undefined);
+  const typeOnly = (text: string): Promise<SendResult> => {
+    keysBetween(unsent);
+    return inputRef.current?.sendText(text) ?? Promise.resolve({ kind: "offline" });
+  };
 
   function flashNotice(text: string): void {
     setKeyNotice(text);
@@ -504,14 +566,155 @@ function TerminalPaneBody({
     flashNotice(sendResultText(result, language, clientPlatformFor(Platform.OS)));
   }
 
+  // The pane read afresh, and what stands in the way of typing into it: the
+  // view on screen can be out of date, and Enter would accept a question.
+  async function look(expected?: "claude" | "shell"): Promise<PaneRead> {
+    const read = await claudeStore.refresh();
+    if (read === "missing") return paneRead(read, expected);
+    return paneRead(read === "read" ? claudeStore.get().view : undefined, expected);
+  }
+
+  const refusal = (held: Exclude<PaneRead, "clear">): SendResult => ({
+    kind: "failed",
+    text: t(language, held === "asking" ? "claude.answerFirst" : "claude.notChecked"),
+  });
+
+  async function hold(expected?: "claude" | "shell"): Promise<SendResult | undefined> {
+    const held = await look(expected);
+    return held === "clear" ? undefined : refusal(held);
+  }
+
+  // One line at a time: two at once would mix their text and Enters.
+  async function alone(send: () => Promise<SendResult>): Promise<SendResult> {
+    if (sending.current) return { kind: "failed", text: t(language, "claude.stillSending") };
+    sending.current = true;
+    try {
+      return await send();
+    } finally {
+      sending.current = false;
+    }
+  }
+
   // Chat's Enter: the attached paths, then the text, then Enter.
+  // With a question up, another answer closes it first (claude-controls.ts).
   async function sendToClaude(text: string): Promise<SendResult> {
     const input = inputRef.current;
     if (input === undefined) return { kind: "offline" };
-    const result = await submit(input, tray, text);
+    return alone(() =>
+      answerInstead<SendResult>({
+        seen: cardShown,
+        look: () => look("claude"),
+        refuse: refusal,
+        escape: () => input.sendKey("esc"),
+        sent: (result) => result.kind === "sent",
+        wait: () => pause(400),
+        submit: () => sendMessage(input, text),
+      }),
+    );
+  }
+
+  async function sendMessage(input: SessionInput, text: string): Promise<SendResult> {
+    const result = await submit(input, tray, text, unsent, () => hold("claude"));
     if (result === "sent") return { kind: "sent" };
     if (result === "blocked") return { kind: "failed", text: t(language, "claude.uploadWait") };
     return result;
+  }
+
+  function typeLine(
+    input: SessionInput,
+    line: string,
+    expected?: "claude" | "shell",
+  ): Promise<SendResult> {
+    return alone(() => sendLine<SendResult>(input, line, unsent, () => hold(expected)));
+  }
+
+  // Term's Enter on this phone. A question on the terminal is answered with
+  // the person's own keys: the text is typed as it is, without Enter.
+  async function runTyped(text: string): Promise<SendResult> {
+    const input = inputRef.current;
+    if (input === undefined) return { kind: "offline" };
+    if ((await look()) === "asking") return typeOnly(text);
+    return typeLine(input, text);
+  }
+
+  // A line typed and entered, for chips, slash commands and cards.
+  async function run(line: string, expected: "claude" | "shell"): Promise<boolean> {
+    const input = inputRef.current;
+    if (input === undefined || disabled) return false;
+    const result = await typeLine(input, line, expected);
+    showResult(input, result);
+    return result.kind === "sent";
+  }
+
+  // A path from the Files tree. Claude's menu would read it as keys.
+  async function insertPath(text: string): Promise<void> {
+    const input = inputRef.current;
+    if (input === undefined || disabled) return;
+    showResult(input, await alone(async () => (await hold()) ?? typeOnly(text)));
+  }
+
+  async function chooseMode(target: ClaudeMode): Promise<void> {
+    const input = inputRef.current;
+    if (input === undefined || disabled) return;
+    const result = await alone(async () => {
+      let pressed: SendResult = { kind: "sent" };
+      const end = await switchMode({
+        target,
+        read: async () => {
+          const held = await look("claude");
+          const now = claudeStore.get().view;
+          return { held, mode: now.kind === "claude" ? now.mode : undefined };
+        },
+        press: async () => {
+          pressed = await input.sendKey("shiftTab");
+          return pressed.kind === "sent";
+        },
+        wait: () => pause(600),
+      });
+      return end === "asking" || end === "unknown" ? refusal(end) : pressed;
+    });
+    showResult(input, result);
+  }
+
+  // The wide strip's mode button: one step around.
+  async function nextMode(): Promise<void> {
+    const input = inputRef.current;
+    if (input === undefined || disabled) return;
+    showResult(input, await alone(async () => (await hold("claude")) ?? input.sendKey("shiftTab")));
+  }
+
+  async function paste(text: string, enter: boolean): Promise<void> {
+    const input = inputRef.current;
+    if (input === undefined || disabled) return;
+    // A trailing newline would run the pasted line on its own.
+    const clean = enter ? text.trim() : text.replace(/[\r\n]+$/, "");
+    if (clean === "") {
+      flashNotice(t(language, "term.clipboardEmpty"));
+      return;
+    }
+    showResult(input, await (enter ? typeLine(input, clean) : typeOnly(clean)));
+  }
+
+  function solve(problem: ProblemKind): void {
+    if (problem === "code") {
+      void Clipboard.getStringAsync().then(
+        (text) => paste(text, true),
+        () => paste("", true),
+      );
+      return;
+    }
+    if (claudeView === undefined) {
+      void run(problem === "signin" ? "claude auth login" : "claude", "shell");
+      return;
+    }
+    if (problem === "signin") {
+      // The link and the code are on the terminal.
+      void run("/login", "claude").then((sent) => {
+        if (sent) claudeStore.setTab("term");
+      });
+      return;
+    }
+    void run(lastAsked(claudeView) ?? "continue", "claude");
   }
 
   async function answerClaude(index: number, label: string): Promise<void> {
@@ -554,6 +757,7 @@ function TerminalPaneBody({
       setArmed(toggleLatch(input, key));
       return;
     }
+    keysBetween(unsent, key);
     // The Alt latch is spent the moment the key goes, not when it lands.
     const pending = isTextKey(key) ? input.sendText(TEXT_KEY_VALUE[key]) : input.sendKey(key);
     setArmed(latchesOf(input));
@@ -566,6 +770,7 @@ function TerminalPaneBody({
   async function onHardwareInput(key: TerminalKeyInput) {
     const input = inputRef.current;
     if (input === undefined || disabled) return;
+    keysBetween(unsent, key.kind === "key" ? key.key : undefined);
     const result =
       key.kind === "key" ? await input.sendKey(key.key) : await input.sendText(key.text);
     setArmed(latchesOf(input));
@@ -618,16 +823,6 @@ function TerminalPaneBody({
       }}
     />
   );
-  // The phone only: the wide layout keeps the desktop's size.
-  const fitButton = (
-    <IconButton
-      icon="fitWidth"
-      label={t(language, "terminal.fit")}
-      selected={fitOn}
-      disabled={!fitOn && (ptySize === undefined || disabled)}
-      onPress={toggleFit}
-    />
-  );
   const filesButton = (
     <IconButton
       icon="folder"
@@ -645,16 +840,42 @@ function TerminalPaneBody({
         onChange={(next) => claudeStore.setTab(next)}
       />
     );
-  // With Claude here, the header carries Chat|Term; Chat keeps Files, Term
-  // keeps Fit and find (Files is one tap away on Chat).
+  // Chat|Term sits at the far end in both views, so it never moves. Term's
+  // find and fit share one menu.
   const headerActions = (
     <View style={styles.headerActions}>
+      {filesButton}
+      {!chatShown &&
+        (finding ? (
+          findControl
+        ) : (
+          <IconButton
+            icon="more"
+            label={t(language, "term.menu")}
+            onPress={() => setMenuOpen(true)}
+          />
+        ))}
       {tabToggle}
-      {!chatShown && fitButton}
-      {(claudeView === undefined || chatShown) && filesButton}
-      {!chatShown && findControl}
     </View>
   );
+  const menuActions = [
+    {
+      key: "find",
+      label: t(language, "terminal.find"),
+      onPress: () => {
+        setFinding(true);
+        setFound(undefined);
+      },
+    },
+    ...(fitOn || (ptySize !== undefined && !disabled)
+      ? [{ key: "fit", label: t(language, "terminal.fit"), onPress: toggleFit }]
+      : []),
+  ];
+  // What a card offers: in Chat from Claude's view, in Term from the screen.
+  const problem: ProblemKind | undefined = chatShown ? claudeView?.problem : view.hint;
+  const status = claudeView === undefined ? undefined : claudeStatus(claudeView);
+  const failedCommand = view.failed === true ? lastCommand(history) : undefined;
+  const chipRow = historyShown && !chatShown && !panel && !fullScreen;
   const header =
     claudeView === undefined
       ? { title: terminalTitle(tab, paneKey), subtitle: tab?.project }
@@ -741,22 +962,26 @@ function TerminalPaneBody({
           </Text>
         </TouchableOpacity>
       )}
-      {chatShown && claudeView !== undefined ? (
+      {/* The phone keeps the chat mounted behind Term, so it reopens where it was read. */}
+      {claudeView !== undefined && (chatShown || !embedded) && (
         <ClaudeChatView
           language={language}
           view={claudeView}
           {...capacityFor(capacity, "anthropic")}
+          compact={!embedded}
+          hidden={!chatShown}
           answering={claude.answering}
           disabled={disabled}
           onMode={() => {
-            void onKey("shiftTab");
+            void nextMode();
           }}
           onAnswer={(index, label) => {
             void answerClaude(index, label);
           }}
           onOpenLink={openLink}
         />
-      ) : (
+      )}
+      {!chatShown && (
         <View style={styles.output}>
           <TerminalWebView
             ref={webRef}
@@ -769,7 +994,10 @@ function TerminalPaneBody({
               inputRef.current?.resize(cols, rows);
               fit.pageSize({ cols, rows });
             }}
-            onModes={(modes) => inputRef.current?.setModes(modes)}
+            onModes={(modes) => {
+              inputRef.current?.setModes(modes);
+              setFullScreen(modes.alternate === true);
+            }}
             onNeedsReplay={() => streamRef.current?.restart(sink)}
             fixedSize={fitOn ? undefined : ptySize}
             onWheel={(direction) => {
@@ -777,6 +1005,7 @@ function TerminalPaneBody({
             }}
             onView={setView}
             onFound={setFound}
+            onLink={(url, long) => (long ? setLinkMenu(url) : openTerminalLink(url))}
             onHardwareInput={
               hardwareKeys
                 ? (key) => {
@@ -832,36 +1061,147 @@ function TerminalPaneBody({
         </View>
       )}
       <View style={styles.footer}>
-        <KeyBar
-          variant="footer"
-          keys={navMode ? NAV_KEYS : chatShown ? CLAUDE_CHAT_KEYS : terminalFooterKeys(false)}
-          disabled={disabled}
-          armed={armed}
-          // Previous / next command, when the shell marks its prompts (the
-          // phone's; the wide layout has its own row above).
-          actions={
-            view.commands && !embedded && !chatShown
-              ? (["prevCommand", "nextCommand"] as const).map((to) => ({
-                  id: to,
-                  icon: to === "prevCommand" ? ("chevronUp" as const) : ("chevronDown" as const),
-                  label: t(language, `terminal.${to}`),
-                  onPress: () => webRef.current?.jump(to),
-                }))
-              : undefined
-          }
-          modeToggle={{
-            open: navMode,
-            onPress: () => {
-              // Ctrl/Alt caps sit in the navigation row only.
-              setArmed(clearLatches(inputRef.current));
-              setNavMode((open) => !open);
-            },
-          }}
-          onKey={(key) => {
-            void onKey(key);
-          }}
-        />
-        {navMode ? (
+        {!embedded && problem !== undefined && (
+          <ClaudeProblemCard
+            language={language}
+            problem={problem}
+            disabled={disabled}
+            asking={asking}
+            onPress={() => solve(problem)}
+          />
+        )}
+        {claudeView === undefined && <AttentionCards paneKey={paneKey} />}
+        {chipRow && (
+          <ScrollView
+            horizontal
+            style={styles.quickRow}
+            contentContainerStyle={styles.quickContent}
+            accessibilityLabel={t(language, "term.quick")}
+            keyboardShouldPersistTaps="handled"
+          >
+            {failedCommand !== undefined && (
+              <TouchableOpacity
+                accessibilityRole="button"
+                onPress={() =>
+                  setInsert({
+                    text: claudeLine(t(language, "term.failedPrompt", { command: failedCommand })),
+                    alone: true,
+                  })
+                }
+                style={[styles.quick, styles.quickAsk]}
+              >
+                <Text style={styles.quickText}>{t(language, "term.askFailed")}</Text>
+              </TouchableOpacity>
+            )}
+            {quickCommands(history).map((command) => (
+              <TouchableOpacity
+                key={command}
+                accessibilityRole="button"
+                accessibilityState={{ disabled }}
+                disabled={disabled}
+                // Only a command that just reads runs at once.
+                onPress={() =>
+                  runsAtOnce(command)
+                    ? void run(command, "shell")
+                    : setInsert({ text: command, alone: true })
+                }
+                style={styles.quick}
+              >
+                <Text style={[styles.quickText, styles.quickMono]}>{command}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        )}
+        {!embedded && chatShown && claudeView !== undefined && (
+          <>
+            {status !== undefined && status.kind !== "asking" && (
+              <ClaudeStatusBar
+                language={language}
+                status={status}
+                disabled={disabled}
+                onStop={() => {
+                  void onKey("esc");
+                }}
+              />
+            )}
+            <ClaudeControlsLine
+              language={language}
+              mode={claudeView.mode}
+              model={claudeView.model}
+              contextTokens={claudeView.contextTokens}
+              {...capacityFor(capacity, "anthropic")}
+              disabled={disabled}
+              asking={asking}
+              onMode={(mode) => {
+                void chooseMode(mode);
+              }}
+              onCommand={(command) => {
+                void run(command, "claude");
+              }}
+            />
+          </>
+        )}
+        {embedded ? (
+          <KeyBar
+            variant="footer"
+            keys={navMode ? NAV_KEYS : chatShown ? CLAUDE_CHAT_KEYS : TERMINAL_KEYS}
+            disabled={disabled}
+            armed={armed}
+            modeToggle={{
+              open: navMode,
+              onPress: () => {
+                // Ctrl/Alt caps sit in the navigation row only.
+                setArmed(clearLatches(inputRef.current));
+                setNavMode((open) => !open);
+              },
+            }}
+            onKey={(key) => {
+              void onKey(key);
+            }}
+          />
+        ) : (
+          !chatShown && (
+            <>
+              <KeyBar
+                variant="footer"
+                fit
+                keys={PHONE_KEYS}
+                disabled={disabled}
+                armed={armed}
+                modeToggle={{
+                  open: panel,
+                  onPress: () => {
+                    // Alt's cap sits in the panel only.
+                    if (panel) setArmed(clearLatches(inputRef.current));
+                    setPanel((open) => !open);
+                  },
+                }}
+                onKey={(key) => {
+                  void onKey(key);
+                }}
+              />
+              {panel && (
+                <KeyPanel
+                  language={language}
+                  disabled={disabled}
+                  armed={armed}
+                  onKey={(key) => {
+                    void onKey(key);
+                  }}
+                  onPaste={(text) => {
+                    void paste(text, false);
+                  }}
+                  {...(view.commands
+                    ? {
+                        onJump: (to: "prevCommand" | "nextCommand") => webRef.current?.jump(to),
+                      }
+                    : {})}
+                />
+              )}
+            </>
+          )
+        )}
+        {embedded && navMode ? (
           <ArrowPad
             language={language}
             disabled={disabled}
@@ -883,6 +1223,7 @@ function TerminalPaneBody({
             )}
             {/* One ComposeBar for both tabs, so a draft survives Chat ⇄ Term. */}
             <ComposeBar
+              insert={insert}
               mono={!chatShown}
               disabled={disabled}
               placeholder={t(
@@ -896,24 +1237,48 @@ function TerminalPaneBody({
               {...(chatShown
                 ? {
                     leading: (
-                      <IconButton
-                        icon="plus"
-                        size={46}
-                        label={t(language, "claude.attach")}
-                        disabled={disabled}
-                        onPress={() => setAttachOpen(true)}
-                      />
+                      <>
+                        <IconButton
+                          icon="plus"
+                          size={46}
+                          label={t(language, "claude.attach")}
+                          disabled={disabled}
+                          onPress={() => setAttachOpen(true)}
+                        />
+                        {!embedded && (
+                          <TouchableOpacity
+                            accessibilityRole="button"
+                            accessibilityLabel={t(language, "chat.commands")}
+                            accessibilityState={{ disabled: disabled || asking }}
+                            {...(asking
+                              ? { accessibilityHint: t(language, "claude.answerFirst") }
+                              : {})}
+                            disabled={disabled || asking}
+                            onPress={() => setCommandsOpen(true)}
+                            style={[styles.slash, (disabled || asking) && styles.off]}
+                          >
+                            <Text style={styles.slashText}>/</Text>
+                          </TouchableOpacity>
+                        )}
+                      </>
                     ),
                     submitIcon: "enter" as const,
                     submitDisabled: trayBusy,
                     submitLabel: t(language, trayBusy ? "claude.enterWaiting" : "claude.enter"),
                   }
                 : {})}
-              onSend={(text) =>
-                chatShown
-                  ? sendToClaude(text)
-                  : (inputRef.current?.sendText(text) ?? Promise.resolve({ kind: "offline" }))
-              }
+              {...(!chatShown && runsOnSend
+                ? {
+                    submitIcon: "enter" as const,
+                    submitLabel: t(language, "terminal.sendRun"),
+                    onLongSend: typeOnly,
+                    longSendHint: t(language, "terminal.holdToType"),
+                  }
+                : {})}
+              onSend={(text) => {
+                if (chatShown) return sendToClaude(text);
+                return runsOnSend ? runTyped(text) : typeOnly(text);
+              }}
               onSent={() => setArmed(latchesOf(inputRef.current))}
             />
           </>
@@ -928,14 +1293,48 @@ function TerminalPaneBody({
         }}
         onClose={() => setAttachOpen(false)}
       />
+      <ActionSheet
+        visible={menuOpen && !chatShown}
+        title={t(language, "term.menu")}
+        actions={menuActions}
+        onClose={() => setMenuOpen(false)}
+      />
+      <ActionSheet
+        visible={commandsOpen && chatShown && !asking}
+        title={t(language, "chat.commands")}
+        actions={(["compact", "clear", "model", "review", "test"] as const).map((id) => {
+          const slash = id === "compact" || id === "clear" || id === "model";
+          const label = slash ? `/${id}` : t(language, `chat.${id}`);
+          return { key: id, label, onPress: () => setInsert({ text: label, alone: slash }) };
+        })}
+        onClose={() => setCommandsOpen(false)}
+      />
+      <ActionSheet
+        visible={linkMenu !== undefined}
+        title={t(language, "term.linkTitle")}
+        {...(linkMenu === undefined ? {} : { emptyText: linkMenu })}
+        actions={[
+          {
+            key: "open",
+            label: t(language, "term.openLink"),
+            onPress: () => linkMenu !== undefined && openTerminalLink(linkMenu),
+          },
+          {
+            key: "copy",
+            label: t(language, "term.copyLink"),
+            onPress: () => {
+              if (linkMenu !== undefined) void Clipboard.setStringAsync(linkMenu);
+            },
+          },
+        ]}
+        onClose={() => setLinkMenu(undefined)}
+      />
       <FileBrowserSheet
         visible={filesOpen}
         client={client}
         paneKey={paneKey}
         language={language}
-        onInsert={(text) => {
-          void inputRef.current?.sendText(text);
-        }}
+        onInsert={insertPath}
         onClose={() => setFilesOpen(false)}
       />
       <PlanSheet
@@ -958,9 +1357,7 @@ function TerminalPaneBody({
           client={client}
           paneKey={paneKey}
           language={language}
-          onInsert={(text) => {
-            void inputRef.current?.sendText(text);
-          }}
+          onInsert={insertPath}
         />
       ) : null}
       {terminal}
@@ -970,6 +1367,30 @@ function TerminalPaneBody({
 }
 
 const styles = StyleSheet.create({
+  quickRow: { flexGrow: 0 },
+  quickContent: { gap: 6 },
+  quick: {
+    minHeight: 44,
+    justifyContent: "center",
+    paddingHorizontal: 12,
+    borderRadius: theme.radius.full,
+    borderWidth: 1,
+    borderColor: theme.colors.hairline,
+  },
+  quickAsk: { borderColor: theme.colors.accent },
+  quickText: { fontSize: 12, color: theme.colors.textSecondary, fontFamily: theme.font.semibold },
+  quickMono: { fontFamily: theme.font.mono, writingDirection: "ltr" },
+  slash: {
+    width: 46,
+    height: 46,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  off: { opacity: 0.5 },
+  slashText: { fontFamily: theme.font.monoSemibold, fontSize: 18, color: theme.colors.text },
   container: { flex: 1, backgroundColor: theme.colors.terminalGround },
   output: { flex: 1 },
   status: { color: theme.colors.warning, padding: theme.spacing.sm },
@@ -1043,6 +1464,16 @@ const styles = StyleSheet.create({
 function openLink(url: string): void {
   if (!url.startsWith("https://")) return;
   void Linking.openURL(url).catch(() => {});
+}
+
+// A link the user tapped in the terminal's own output.
+function openTerminalLink(url: string): void {
+  if (!/^https?:\/\//.test(url)) return;
+  void Linking.openURL(url).catch(() => {});
+}
+
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function parseTerminalSize(value: unknown): TerminalSize | undefined {

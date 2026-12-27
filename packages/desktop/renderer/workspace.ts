@@ -135,7 +135,7 @@ function activeTab(): WorkspaceTab | undefined {
   return latest.tabs.find((tab) => tab.id === latest.activeTabId);
 }
 
-function selectedProject(): string {
+export function selectedProject(): string {
   return ($("workspace-project") as HTMLSelectElement).value;
 }
 
@@ -444,6 +444,7 @@ export function applyWorkspaceLayout(next: WorkspaceLayout): void {
   const vertical = next === "vertical";
   if (vertical) {
     borrow($("workspace-project"), (control) => $("workspace-column-head").append(control));
+    borrow($("workspace-move-work"), (control) => $("workspace-column-foot").append(control));
     borrow($("workspace-tool-status"), (control) => $("workspace-column-foot").append(control));
     // After the status line is in it: the shrink button goes to the end.
     column = createWorkspaceColumn(

@@ -340,6 +340,65 @@ describe("parseTranscript", () => {
 
 describe("parseChatTranscript", () => {
   const line = (record: unknown): string => JSON.stringify(record);
+
+  describe("who wrote it", () => {
+    const user = (text: string, extra: object = {}): string =>
+      line({ type: "user", message: { content: text }, ...extra });
+    const queued = (prompt: unknown, attachment: object = {}, extra: object = {}): string =>
+      line({
+        type: "attachment",
+        attachment: { type: "queued_command", prompt, commandMode: "prompt", ...attachment },
+        ...extra,
+      });
+    const words = (...lines: string[]): string[] =>
+      parseChatTranscript(lines.join("\n")).turns.map((turn) => `${turn.role}: ${turn.text}`);
+    const NOTE = "<task-notification><status>completed</status></task-notification>";
+
+    it("keeps a message the person sent while the agent worked, in its place", () => {
+      const human = { origin: { kind: "human" } };
+      expect(
+        words(
+          user("start"),
+          toolTurn("Bash", { command: "sleep 50" }),
+          queued("one more thing", human),
+          queued([{ type: "text", text: "and this" }], human),
+          queued("from an older CLI"),
+        ),
+      ).toEqual([
+        "user: start",
+        "assistant: ",
+        "user: one more thing",
+        "user: and this",
+        "user: from an older CLI",
+      ]);
+    });
+
+    it("leaves out what the CLI or another agent queued", () => {
+      expect(
+        words(
+          queued(NOTE, { commandMode: "task-notification" }),
+          queued(NOTE),
+          queued("a report", { origin: { kind: "peer" } }),
+          queued("inside a subagent", {}, { isSidechain: true }),
+          queued([null, 3, {}]),
+          line({ type: "attachment", attachment: "x" }),
+          line({ type: "attachment" }),
+        ),
+      ).toEqual([]);
+    });
+
+    it("never shows a task notification or another agent's report as the person's words", () => {
+      expect(
+        words(
+          user(NOTE),
+          user("done", { origin: { kind: "task-notification" } }),
+          user("[Request interrupted by user for tool use]"),
+          user("a report", { origin: { kind: "peer" } }),
+          user("typed", { origin: { kind: "human" } }),
+        ),
+      ).toEqual(["user: typed"]);
+    });
+  });
   const toolTurn = (name: string, input: unknown): string =>
     line({ type: "assistant", message: { content: [{ type: "tool_use", name, input }] } });
 
@@ -920,6 +979,28 @@ describe("createSessionImporter", () => {
     expect(store.imported).toHaveLength(1);
   });
 
+  it("reads an account added after it was made", async () => {
+    const setup = world({
+      "/h/.claude-new/projects/-a/a.jsonl": {
+        head: transcript({ id: "a", cwd: "/Users/u/a" }),
+        dir: "/h/.claude-new/projects",
+      },
+    });
+    let agents = setup.deps.agents;
+    const importer = createSessionImporter({
+      ...setup.deps,
+      get agents() {
+        return agents;
+      },
+    });
+    await expect(importer.backfill()).resolves.toBe(0);
+    agents = [
+      ...agents,
+      { id: "new", command: "new", vendor: "anthropic", configDir: "/h/.claude-new" },
+    ];
+    await expect(importer.backfill()).resolves.toBe(1);
+  });
+
   it("imports a transcript the watcher reports after backfill", async () => {
     const files: Record<string, { head: string; mtime?: number }> = {};
     const setup = world(files);
@@ -1401,5 +1482,62 @@ describe("lastAiTitle", () => {
     ].join("\n");
     expect(lastAiTitle(text)).toBe("latest");
     expect(lastAiTitle("")).toBeUndefined();
+  });
+});
+
+describe("parseChatTranscript with details", () => {
+  const line = (value: object) => JSON.stringify(value);
+  const use = (id: string, name: string, input: object) =>
+    line({
+      type: "assistant",
+      message: {
+        content: [{ type: "tool_use", id, name, input }],
+        usage: { input_tokens: 2, cache_read_input_tokens: 44_000 },
+      },
+    });
+  const done = (id: string, content: string, extra?: object) =>
+    line({
+      type: "user",
+      message: { content: [{ type: "tool_result", tool_use_id: id, content }] },
+      ...(extra === undefined ? {} : { toolUseResult: extra }),
+    });
+
+  it("adds the command, its output, the files it changed and what is still running", () => {
+    const text = [
+      use("1", "Bash", { command: "echo hi >> phone.txt\ngit diff" }),
+      done("1", "\u001b[32mhi\u001b[0m\nmore", {
+        bashEditDiff: {
+          files: [{ filePath: "/p/phone.txt", hunks: [{ lines: [" a", "+hi"] }] }],
+        },
+      }),
+      use("2", "Edit", { file_path: "/p/a.ts", old_string: "x", new_string: "y" }),
+    ].join("\n");
+    const chat = parseChatTranscript(text, undefined, true);
+    expect(chat.contextTokens).toBe(44_002);
+    expect(chat.turns.flatMap((turn) => turn.tools)).toMatchObject([
+      {
+        command: "echo hi >> phone.txt\ngit diff",
+        result: "hi\nmore",
+        failed: false,
+        changed: "phone.txt",
+        diff: [{ sign: "+", text: "hi" }],
+        added: 1,
+        removed: 0,
+      },
+      {
+        running: true,
+        diff: [
+          { sign: "-", text: "x" },
+          { sign: "+", text: "y" },
+        ],
+      },
+    ]);
+  });
+
+  it("adds nothing unless asked", () => {
+    const chat = parseChatTranscript(use("1", "Bash", { command: "ls" }));
+    expect(chat).toEqual({
+      turns: [{ role: "assistant", text: "", tools: [{ name: "Bash", target: "ls" }] }],
+    });
   });
 });

@@ -693,6 +693,9 @@
              than one `chat:` entry; empty and hidden otherwise. -->
         <div id="workspace-chat-menu" class="workspace-menu" hidden></div>
       </div>
+      <!-- Words and visibility are set by move-work.ts. -->
+      <button id="workspace-move-work" class="workspace-nav" type="button"
+              style="width: auto; padding: 0 12px;" hidden></button>
       <!-- The title is set from MESSAGES at init (workspace.ts), like
            #workspace-pip's — every user-facing string is bilingual and
            none is hard-coded here. -->
@@ -973,6 +976,9 @@
         <a class="settings-nav-link" href="#settings-section-whisper">Whisper</a>
         <div id="settings-nav-group-devices" class="settings-nav-group"></div>
         <a id="settings-nav-remote" class="settings-nav-link" href="#settings-section-remote">Remote access</a>
+        <a id="settings-nav-access" class="settings-nav-link" href="#settings-section-access">Phone access</a>
+        <a id="settings-nav-phone-work" class="settings-nav-link" href="#settings-section-phone-work">Work from your phone</a>
+        <a id="settings-nav-sync" class="settings-nav-link" href="#settings-section-sync">Sync</a>
         <a id="settings-nav-collab" class="settings-nav-link" href="#settings-section-collab">Collaboration</a>
       </nav>
       <div class="spacer"></div>
@@ -1041,6 +1047,15 @@
             <button id="settings-update-check" class="settings-add" type="button"></button>
           </div>
           <div id="settings-update-status" class="settings-note"></div>
+          <div class="settings-field">
+            <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by update-settings.ts, not baked into markup -->
+            <label id="settings-update-betas-label" for="settings-update-betas"></label>
+            <span class="settings-switch">
+              <input id="settings-update-betas" type="checkbox" aria-describedby="settings-update-betas-note" disabled />
+              <span class="settings-switch-track" aria-hidden="true"></span>
+            </span>
+          </div>
+          <div id="settings-update-betas-note" class="settings-note"></div>
           <div id="settings-update-card" class="settings-update-card" hidden>
             <div id="settings-update-title" class="settings-update-title"></div>
             <div id="settings-update-notes" class="settings-note settings-update-notes"></div>
@@ -1300,6 +1315,24 @@
            settings.ts (renderRemote), because this panel is bilingual and
            markup cannot be. Milestone 3 ships it before the bridge exists:
            nothing here makes this machine listen. -->
+      <!-- What a phone may keep, per project, and what each phone last synced
+           (phone-settings.ts). Written through their own channels, never the draft. -->
+      <section class="settings-section" id="settings-section-access">
+        <div id="settings-access-title" class="lbl"></div>
+        <div id="settings-phone-access" class="settings-rows"></div>
+      </section>
+
+      <section class="settings-section" id="settings-section-phone-work">
+        <div id="settings-work-title" class="lbl"></div>
+        <div id="settings-move-work" class="settings-rows"></div>
+        <div id="settings-phone-work" class="settings-rows"></div>
+      </section>
+
+      <section class="settings-section" id="settings-section-sync">
+        <div id="settings-sync-title" class="lbl"></div>
+        <div id="settings-phone-sync" class="settings-rows"></div>
+      </section>
+
       <section class="settings-section" id="settings-section-remote">
         <div id="settings-remote-title" class="lbl"></div>
         <!-- Phase 0: the owner account block (password, passkeys, sign out

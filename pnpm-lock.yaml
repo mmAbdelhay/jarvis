@@ -46,6 +46,9 @@ importers:
       '@jarvis/wire':
         specifier: workspace:*
         version: link:../../packages/wire
+      '@noble/ciphers':
+        specifier: 2.5.0
+        version: 2.5.0
       '@noble/hashes':
         specifier: 2.4.0
         version: 2.4.0
@@ -1842,6 +1845,10 @@ packages:
     cpu: [x64]
     os: [linux]
     libc: [glibc]
+
+  '@noble/ciphers@2.5.0':
+    resolution: {integrity: sha512-8GB6VZwFrAex77/Mu3UBHhoTKxod8lc0yXxoGyhhyp9uXDLBVE4LoIQCJyOcQInmU7s7GcT0jqa3Vm7aTu7Xww==}
+    engines: {node: '>= 20.19.0'}
 
   '@noble/hashes@1.4.0':
     resolution: {integrity: sha512-V1JJ1WTRUqHHrOSh597hURcMqVKVGL/ea3kv0gSnEdsEZ0/+VyPghM1lMNGc00z7CIQorSvbKpuJkxvuHbvdbg==}
@@ -8036,6 +8043,8 @@ snapshots:
 
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
     optional: true
+
+  '@noble/ciphers@2.5.0': {}
 
   '@noble/hashes@1.4.0': {}
 

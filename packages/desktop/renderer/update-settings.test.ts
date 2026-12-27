@@ -34,6 +34,7 @@ async function setup(opts: { counts?: () => Promise<RunningCounts> } = {}) {
     updateDownload: vi.fn(() => new Promise<UpdateState>(() => {})),
     updateCancel: vi.fn(async () => available),
     updateCounts: vi.fn(opts.counts ?? (async () => ({ terminals: 3, agents: 2 }))),
+    updateSetBetas: vi.fn(async (on: boolean) => (on ? { ...base, betas: true as const } : base)),
     updateInstall: vi.fn(() => new Promise<UpdateState>(() => {})),
     openTab: vi.fn(async () => {}),
     onUpdateState: vi.fn((cb: (state: UpdateState) => void) => {
@@ -92,6 +93,26 @@ describe("Settings → General → Updates", () => {
     expect(api.updateCheck).toHaveBeenCalledTimes(1);
     await settle();
     expect(byId("settings-update-status").textContent).toBe(MESSAGES.updateCurrent("0.1.8", "en"));
+  });
+
+  it("betas: off at first, follows the updater, and goes back when a change is not kept", async () => {
+    const api = await setup();
+    const betas = byId("settings-update-betas") as HTMLInputElement;
+    expect(betas.disabled).toBe(true);
+    api.push(base);
+    expect(betas.checked).toBe(false);
+    expect(betas.disabled).toBe(false);
+    betas.click();
+    expect(api.updateSetBetas).toHaveBeenCalledWith(true);
+    await settle();
+    expect(betas.checked).toBe(true);
+    api.updateSetBetas.mockResolvedValueOnce({ ...base, betas: true });
+    betas.click();
+    await settle();
+    expect(betas.checked).toBe(true);
+    expect(betas.disabled).toBe(false);
+    api.push({ ...available, phase: "downloading", betas: true });
+    expect(betas.disabled).toBe(true);
   });
 
   it("checking: the button waits and says so", async () => {

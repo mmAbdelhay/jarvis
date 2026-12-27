@@ -29,7 +29,13 @@
 //   downloaded again.
 // - start() deletes stale jarvis-mobile-*.apk files (a download killed with
 //   the app), checks once, then every 24 h and on foreground after 24 h.
-import { isReleaseDownloadUrl, parseReleaseList, parseSums, type ReleaseAsset } from "@jarvis/wire";
+import {
+  isBetaVersion,
+  isReleaseDownloadUrl,
+  parseReleaseList,
+  parseSums,
+  type ReleaseAsset,
+} from "@jarvis/wire";
 import {
   CHECK_EVERY_MS,
   cachePath,
@@ -81,6 +87,10 @@ export type PhoneUpdateDeps = {
   clearInterval(handle: unknown): void;
   /** Calls `fn` each time the app comes to the foreground; returns the unsubscribe. */
   onForeground(fn: () => void): () => void;
+  /** The saved beta choice; anything unreadable counts as off. */
+  loadBetas(): Promise<boolean>;
+  /** Rejects when it cannot be kept. */
+  saveBetas(on: boolean): Promise<void>;
   /** Category tokens only — never URLs or paths. */
   log(token: string): void;
 };
@@ -102,12 +112,13 @@ export function createPhoneUpdateStore(deps: PhoneUpdateDeps): PhoneUpdateStore 
   let lastCheckAt: number | undefined;
   /** When a check last succeeded; shown as "Last checked". */
   let lastCheckedAt: number | undefined;
+  let betas: boolean | undefined;
   let started = false;
   let interval: unknown;
   let stopForeground: (() => void) | undefined;
 
   function view(): PhoneUpdateView {
-    return { state, current: deps.current, canInstall, canCheck, lastCheckedAt };
+    return { state, current: deps.current, canInstall, canCheck, lastCheckedAt, betas };
   }
 
   function set(next: UpdateState): void {
@@ -132,6 +143,15 @@ export function createPhoneUpdateStore(deps: PhoneUpdateDeps): PhoneUpdateStore 
     });
   }
 
+  async function readBetas(): Promise<boolean> {
+    if (betas === undefined) {
+      const saved = await deps.loadBetas().catch(() => false);
+      // A choice made while the saved one was being read stands.
+      betas ??= saved;
+    }
+    return betas;
+  }
+
   /** The offer being shown, if any: what a failed check falls back to. */
   function heldOffer(): UpdateState | undefined {
     if (release === undefined) return undefined;
@@ -147,13 +167,14 @@ export function createPhoneUpdateStore(deps: PhoneUpdateDeps): PhoneUpdateStore 
     const offer = heldOffer();
     if (!(background && offer !== undefined)) set({ kind: "checking" });
     try {
+      const takesBetas = await readBetas();
       const raw = await withTimeout(
         deps.fetch(RELEASES_URL, { headers: RELEASES_HEADERS }).then((response) => {
           if (!response.ok) throw new Error("status");
           return response.json();
         }),
       );
-      const result = parseReleaseList(raw, deps.current);
+      const result = parseReleaseList(raw, deps.current, takesBetas);
       if (result.kind === "failed") throw new Error("parse");
       lastCheckedAt = deps.now();
       if (result.kind === "current") {
@@ -173,6 +194,31 @@ export function createPhoneUpdateStore(deps: PhoneUpdateDeps): PhoneUpdateStore 
     } finally {
       busy = false;
     }
+  }
+
+  async function setBetas(on: boolean): Promise<void> {
+    if (!canCheck || busy || on === betas) return;
+    const before = betas;
+    busy = true;
+    betas = on;
+    try {
+      await deps.saveBetas(on);
+    } catch {
+      // A choice that would not survive a restart is not made: the switch goes back.
+      deps.log("betas-not-saved");
+      betas = before;
+      set(state);
+      return;
+    } finally {
+      busy = false;
+    }
+    if (!on && release !== undefined && isBetaVersion(release.version)) {
+      release = undefined;
+      if (verifiedPath !== undefined) deps.deleteFile(verifiedPath);
+      verifiedPath = undefined;
+      set({ kind: "idle" });
+    }
+    await check();
   }
 
   /** The SUMS hash for the APK; undefined when SUMS has no line for it. */
@@ -335,6 +381,7 @@ export function createPhoneUpdateStore(deps: PhoneUpdateDeps): PhoneUpdateStore 
       };
     },
     check: () => check(),
+    setBetas,
     update,
     start,
     stop,

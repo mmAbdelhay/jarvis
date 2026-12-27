@@ -5,6 +5,7 @@
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View, Pressable } from "react-native";
 import { Icon } from "@/components/Icon";
 import { t, type Language, type MessageKey } from "@/lib/i18n";
+import type { IconName } from "@/lib/icon-paths";
 import { theme } from "@/lib/theme";
 import { isLaptopTabId, type WorkspaceStripTab } from "@/lib/workspace-tabs";
 import type { WorkspaceProjectView } from "@/lib/workspace-store";
@@ -50,20 +51,23 @@ export type WorkspaceTool =
   | "database"
   | "cluster"
   | "changes"
-  | "chat";
+  | "chat"
+  // This phone only; the screen leaves it out elsewhere.
+  | "browser";
 
 // The desktop's order.
-export const TOOLS: readonly { tool: WorkspaceTool; label: MessageKey }[] = [
-  { tool: "terminal", label: "workspace.terminal" },
-  { tool: "api", label: "api.title" },
-  { tool: "docker", label: "docker.title" },
-  { tool: "editor", label: "sidecars.editor" },
-  { tool: "database", label: "sidecars.database" },
-  { tool: "cluster", label: "sidecars.cluster" },
-  { tool: "changes", label: "dashboard.changes" },
+export const TOOLS: readonly { tool: WorkspaceTool; label: MessageKey; icon: IconName }[] = [
+  { tool: "terminal", label: "workspace.terminal", icon: "terminal" },
+  { tool: "api", label: "api.title", icon: "bolt" },
+  { tool: "docker", label: "docker.title", icon: "box" },
+  { tool: "editor", label: "sidecars.editor", icon: "code" },
+  { tool: "database", label: "sidecars.database", icon: "database" },
+  { tool: "cluster", label: "sidecars.cluster", icon: "cluster" },
+  { tool: "browser", label: "phoneBrowser.title", icon: "globe" },
+  { tool: "changes", label: "dashboard.changes", icon: "changes" },
   // The phone's Chat action: lists the project's chats, each opening in
   // the browser.
-  { tool: "chat", label: "workspace.chat" },
+  { tool: "chat", label: "workspace.chat", icon: "chat" },
 ];
 
 /** Wide: the tab strip (every project's tabs, "+" at the end), the chat

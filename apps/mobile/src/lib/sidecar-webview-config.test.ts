@@ -117,6 +117,10 @@ describe("sidecarZoomDefault", () => {
     expect(sidecarZoomDefault("database")).toBe(60);
   });
 
+  it("This phone's own database tool fits a phone, so it starts at 100%", () => {
+    expect(sidecarZoomDefault("database", true)).toBe(SIDECAR_ZOOM_DEFAULT);
+  });
+
   it("code-server and Headlamp start at the 100% default; so does an unknown or missing kind", () => {
     expect(sidecarZoomDefault("editor")).toBe(SIDECAR_ZOOM_DEFAULT);
     expect(sidecarZoomDefault("cluster")).toBe(SIDECAR_ZOOM_DEFAULT);

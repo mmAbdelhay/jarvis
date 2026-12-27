@@ -8,6 +8,7 @@ const TOOL_LABELS: Record<ProjectTool, MessageKey> = {
   docker: "docker.title",
   api: "api.title",
   editor: "sidecars.editor",
+  browser: "phoneBrowser.title",
 };
 
 /** One project, its name and a button per tool: in one row on wide Home,

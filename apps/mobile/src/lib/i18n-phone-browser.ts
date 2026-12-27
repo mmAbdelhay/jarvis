@@ -1,0 +1,80 @@
+// The browser on This phone. Spread into STRINGS (i18n.ts). en and ar are both required, and ar
+// must differ from en.
+
+export const PHONE_BROWSER_STRINGS = {
+  "phoneBrowser.title": { en: "Browser", ar: "المتصفح" },
+  "phoneBrowser.address": { en: "Address", ar: "العنوان" },
+  "phoneBrowser.back": { en: "Previous page", ar: "الصفحة السابقة" },
+  "phoneBrowser.forward": { en: "Next page", ar: "الصفحة التالية" },
+  "phoneBrowser.reload": { en: "Reload", ar: "إعادة التحميل" },
+  "phoneBrowser.zoom": { en: "Zoom {value}", ar: "التكبير {value}" },
+  "phoneBrowser.newTab": { en: "New tab", ar: "تبويب جديد" },
+  "phoneBrowser.closeTab": { en: "Close tab", ar: "إغلاق التبويب" },
+  "phoneBrowser.blankTab": { en: "Blank page", ar: "صفحة فارغة" },
+  "phoneBrowser.page": { en: "Page", ar: "الصفحة" },
+  "phoneBrowser.type": { en: "Type into the page", ar: "اكتب في الصفحة" },
+  "phoneBrowser.hideTyping": { en: "Hide typing", ar: "إخفاء الكتابة" },
+  "phoneBrowser.showTyping": { en: "Show typing", ar: "إظهار الكتابة" },
+  "phoneBrowser.paste": { en: "Paste", ar: "لصق" },
+  "phoneBrowser.enter": { en: "Enter", ar: "إدخال" },
+  "phoneBrowser.tab": { en: "Tab", ar: "الحقل التالي" },
+  "phoneBrowser.erase": { en: "Erase", ar: "مسح" },
+  "phoneBrowser.escape": { en: "Esc", ar: "خروج" },
+  "phoneBrowser.more": { en: "More", ar: "المزيد" },
+  "phoneBrowser.keep": { en: "Keep running", ar: "أبقه يعمل" },
+  "phoneBrowser.unkeep": { en: "Stop when not in use", ar: "أوقفه عند عدم الاستخدام" },
+  "phoneBrowser.stop": { en: "Stop browser", ar: "إيقاف المتصفح" },
+  "phoneBrowser.clear": {
+    en: "Clear sign-in for this project",
+    ar: "مسح تسجيل الدخول لهذا المشروع",
+  },
+  "phoneBrowser.clearTitle": { en: "Clear sign-in?", ar: "مسح تسجيل الدخول؟" },
+  "phoneBrowser.clearBody": {
+    en: "Every site this project is signed in to on this phone is signed out. Downloaded files stay.",
+    ar: "سيتم تسجيل الخروج من كل موقع سجّل هذا المشروع دخوله إليه على هذا الهاتف. تبقى الملفات المنزّلة.",
+  },
+  "phoneBrowser.clearConfirm": { en: "Clear", ar: "امسح" },
+  "phoneBrowser.stopped": { en: "The browser is stopped.", ar: "المتصفح متوقف." },
+  "phoneBrowser.start": { en: "Start browser", ar: "تشغيل المتصفح" },
+  "phoneBrowser.starting": { en: "Starting the browser", ar: "جارٍ تشغيل المتصفح" },
+  "phoneBrowser.noPack": {
+    en: "The browser needs the Browser pack on This phone.",
+    ar: "يحتاج المتصفح إلى حزمة المتصفح على «هذا الهاتف».",
+  },
+  "phoneBrowser.openPacks": { en: "Open Packs", ar: "افتح الحزم" },
+  "phoneBrowser.inUse": {
+    en: "A script is using this browser. It comes back when the script ends.",
+    ar: "يستخدم سكربت هذا المتصفح الآن. سيعود عند انتهاء السكربت.",
+  },
+  "phoneBrowser.onlyThisPhone": {
+    en: "The browser runs on This phone only. Switch to This phone to use it.",
+    ar: "يعمل المتصفح على «هذا الهاتف» فقط. انتقل إلى «هذا الهاتف» لاستخدامه.",
+  },
+  "phoneBrowser.failed": { en: "The browser did not answer.", ar: "لم يستجب المتصفح." },
+  "phoneBrowser.certificate": {
+    en: "This site's certificate is not trusted, so the page was not loaded.",
+    ar: "شهادة هذا الموقع غير موثوقة، لذلك لم تُحمَّل الصفحة.",
+  },
+  "phoneBrowser.loadFailed": { en: "The page could not be loaded.", ar: "تعذّر تحميل الصفحة." },
+  "phoneBrowser.blocked": {
+    en: "Only web pages can be opened.",
+    ar: "يمكن فتح صفحات الويب فقط.",
+  },
+  "phoneBrowser.downloaded": {
+    en: "Saved to the project's downloads folder: {name}",
+    ar: "حُفظ في مجلد التنزيلات للمشروع: {name}",
+  },
+  "phoneBrowser.downloadFailed": { en: "Download failed: {name}", ar: "فشل التنزيل: {name}" },
+  "phoneBrowser.badAddress": { en: "That is not a web address.", ar: "هذا ليس عنوان ويب." },
+  "phoneBrowser.dialogOk": { en: "OK", ar: "موافق" },
+  "phoneBrowser.dialogLeave": {
+    en: "Leave this page? Changes may not be saved.",
+    ar: "مغادرة هذه الصفحة؟ قد لا تُحفظ التغييرات.",
+  },
+  "phoneBrowser.chooseFile": {
+    en: "Choose a file from the project",
+    ar: "اختر ملفًا من المشروع",
+  },
+  "phoneBrowser.upload": { en: "Upload", ar: "رفع" },
+  "phoneBrowser.upFolder": { en: "Up one folder", ar: "المجلد الأعلى" },
+} as const;

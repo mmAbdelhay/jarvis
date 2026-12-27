@@ -36,6 +36,8 @@ export type NotifyEvent =
       kind: "session-done" | "session-failed" | "session-waiting";
       sessionId: string;
       project: string | null;
+      /** An agent the user typed into a pane: it has no session to open. */
+      paneKey?: string;
     }
   | { kind: "command-finished"; paneKey: string; seconds: number; ok: boolean }
   | { kind: "reply"; replyTo: string }
@@ -93,7 +95,7 @@ function eventKeyOf(event: NotifyEvent): string {
     case "session-done":
     case "session-failed":
     case "session-waiting":
-      return event.sessionId;
+      return event.paneKey ?? event.sessionId;
     case "command-finished":
       return event.paneKey;
     case "reply":
@@ -152,7 +154,7 @@ function sessionIdOf(event: NotifyEvent): string | undefined {
     case "session-done":
     case "session-failed":
     case "session-waiting":
-      return event.sessionId;
+      return event.paneKey === undefined ? event.sessionId : undefined;
     case "command-finished":
     case "reply":
     case "review-comment":
@@ -175,7 +177,12 @@ export function relevantChannels(event: NotifyEvent): { channel: string; key?: s
     case "session-done":
     case "session-failed":
     case "session-waiting":
-      return [{ channel: "session:output", key: event.sessionId }, { channel: "sessions:update" }];
+      return event.paneKey === undefined
+        ? [{ channel: "session:output", key: event.sessionId }, { channel: "sessions:update" }]
+        : [
+            { channel: "terminal:data", key: event.paneKey },
+            { channel: "terminal:attentionChanged" },
+          ];
     case "command-finished":
       return [{ channel: "terminal:data", key: event.paneKey }];
     case "reply":
@@ -282,6 +289,9 @@ export function buildPushMessage(
 
   const data: Record<string, string> = { kind: event.kind, device: target.deviceId };
   if (sessionId !== undefined) data.sessionId = sessionId;
+  if ("paneKey" in event && event.kind === "session-waiting" && event.paneKey !== undefined) {
+    data.pane = event.paneKey;
+  }
   if (project !== undefined) data.project = project;
   // Gated exactly like `project`: `owner/name` is a repo name, and with
   // project names off it must not reach Expo/APNs/FCM at all. Without it
@@ -308,6 +318,8 @@ export function buildPushMessage(
 }
 
 export type NotifierDeps = {
+  /** An agent session is waiting at a question, whether or not any push goes out. */
+  asking?(project: string | null, account: string | undefined): void;
   sessions: Pick<SessionManager, "onChange" | "onOutput" | "get" | "log" | "list">;
   onTurn(cb: (turn: Turn) => void): () => void;
   context(): NotifyContext;
@@ -322,6 +334,8 @@ export type NotifierDeps = {
 
 export type Notifier = {
   commandFinished(paneKey: string, seconds: number, ok: boolean): void;
+  /** An agent in a pane asks a question; `label` is its project and account. */
+  paneWaiting(paneKey: string, label: string): void;
   /** Reviews: review-service.ts's onNotify, routed here by compose.ts. */
   review(event: ReviewNotifyEvent): void;
   /** A device joined over Tailscale: remote-access.ts's onDeviceJoined. */
@@ -413,6 +427,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       if (!looksLikePrompt(tail)) return;
       if (waitingFlagged.has(id)) return;
       waitingFlagged.add(id);
+      deps.asking?.(session.project, session.agentId);
       emit({ kind: "session-waiting", sessionId: id, project: session.project });
     }, WAITING_QUIET_MS);
     quietTimers.set(id, handle);
@@ -484,6 +499,11 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     emit({ kind: "command-finished", paneKey, seconds, ok });
   }
 
+  function paneWaiting(paneKey: string, label: string): void {
+    if (disposed) return;
+    emit({ kind: "session-waiting", sessionId: "", paneKey, project: label });
+  }
+
   function review(event: ReviewNotifyEvent): void {
     if (disposed) return;
     emit({
@@ -508,5 +528,5 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     waitingFlagged.clear();
   }
 
-  return { commandFinished, review, deviceJoined, dispose };
+  return { commandFinished, paneWaiting, review, deviceJoined, dispose };
 }

@@ -26,6 +26,13 @@ export type TapPlan =
   | { route: undefined; reason: "invalid" | "unknown-session" | "dashboard" };
 
 function sessionPlan(data: PushData, sessionIds: ReadonlySet<string>): TapPlan {
+  // An agent typed into a terminal: the push names its pane, never a session.
+  if (data.pane !== undefined) {
+    const tab = data.pane.split(":")[0] ?? data.pane;
+    return {
+      route: `/terminal/${encodeURIComponent(data.pane)}?tabId=${encodeURIComponent(tab)}`,
+    };
+  }
   if (data.sessionId !== undefined && sessionIds.has(data.sessionId)) {
     return { route: `/session/${data.sessionId}` };
   }

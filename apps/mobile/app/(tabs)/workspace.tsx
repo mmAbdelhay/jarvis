@@ -27,7 +27,13 @@ import {
 } from "react-native";
 import type { MobileWorkspaceTab } from "@jarvis/wire";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ProjectAccessLine } from "@/components/ProjectAccessLine";
+import { PhoneProjectsLink } from "@/components/WorkTransfers";
 import { ActionSheet } from "@/components/ActionSheet";
+import { AttentionCards } from "@/components/AttentionCards";
+import { type GridItem, ToolGrid } from "@/components/ToolGrid";
+import { WorkspaceSessions } from "@/components/WorkspaceSessions";
+import { gridTools } from "@/lib/tool-grid";
 import { FileList } from "@/components/FileList";
 import { Icon } from "@/components/Icon";
 import { SegmentTabs } from "@/components/SegmentTabs";
@@ -46,7 +52,8 @@ import {
   validateTabTitle,
 } from "@/lib/laptop-actions";
 import { useLanguage } from "@/lib/language-context";
-import { useRpcClient } from "@/lib/rpc-context";
+import { useMachineId, useRpcClient } from "@/lib/rpc-context";
+import { isThisPhone } from "@/lib/this-phone";
 import { splitLayout } from "@/lib/session-nav";
 import { sessionRouteId } from "@/lib/session-screen";
 import { openTerminal } from "@/lib/terminal-open";
@@ -104,6 +111,7 @@ import {
 export default function WorkspaceScreen() {
   const language = useLanguage();
   const router = useRouter();
+  const machineId = useMachineId();
   const client = useRpcClient();
   const store = useMemo(() => createWorkspaceStore({ client }), [client]);
   const [view, setView] = useState<WorkspaceView>(store.get());
@@ -195,8 +203,19 @@ export default function WorkspaceScreen() {
     }
   }
 
+  const wantedPane = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const tabId = wantedPane.current;
+    if (tabId === undefined || view.panesTabId !== tabId) return;
+    wantedPane.current = undefined;
+    const [only, ...more] = view.panes;
+    if (only !== undefined && more.length === 0) openPane(tabId, only.paneKey);
+  });
+
   function openTab(project: string, tab: MobileWorkspaceTab): void {
     if (tab.kind === "terminal") {
+      // This phone: a tab with one pane opens it, with no list in between.
+      if (isThisPhone(machineId)) wantedPane.current = tab.id;
       store.readPanes(tab.id);
       return;
     }
@@ -425,6 +444,21 @@ export default function WorkspaceScreen() {
       />
     );
 
+  const offered = (tool: WorkspaceTool) =>
+    tool !== "changes" && (tool !== "browser" || isThisPhone(machineId));
+
+  const toolItems = (target?: string): GridItem[] =>
+    gridTools(
+      TOOLS.filter(({ tool }) => offered(tool)),
+      isThisPhone(machineId),
+    ).map(({ tool, label, icon, unavailable }) => ({
+      key: tool,
+      label: t(language, tool === "terminal" ? "workspace.newTerminal" : label),
+      icon,
+      ...(unavailable ? { reason: t(language, "workspace.notOnPhone") } : {}),
+      onPress: () => pickTool(tool, target),
+    }));
+
   // `target` is the wide "+" sheet's chosen project; the phone's sheet acts
   // on the selected one.
   function pickTool(tool: WorkspaceTool, target?: string): void {
@@ -435,6 +469,10 @@ export default function WorkspaceScreen() {
       void handleNewTerminal(name);
       return;
     }
+    if (tool === "browser") {
+      router.push(`/phone-browser/${encodeURIComponent(name)}`);
+      return;
+    }
     if (tool === "chat") {
       void loadChatNames(name);
       return;
@@ -442,7 +480,7 @@ export default function WorkspaceScreen() {
     if (tool === "editor" || tool === "database" || tool === "cluster") {
       // Sidecars keep their own screen: a new browser tab on web, the
       // sidecar view on native.
-      router.push(`/sidecars/${encodeURIComponent(name)}`);
+      router.push(`/sidecars/${encodeURIComponent(name)}?tool=${tool}`);
       return;
     }
     setOpenTools(withTool(tools, tool, name));
@@ -513,6 +551,7 @@ export default function WorkspaceScreen() {
       )}
 
       {statusLines}
+      <AttentionCards />
 
       {view.projects.length === 0 && !view.loading ? (
         <Text style={styles.empty}>{t(language, "dashboard.noProjects")}</Text>
@@ -543,6 +582,9 @@ export default function WorkspaceScreen() {
           onOpenChat={(name) => void openChat(chatNames?.project ?? selected.name, name)}
         />
       )}
+      {selected !== undefined && <WorkspaceSessions project={selected.name} />}
+      {selected !== undefined && <ProjectAccessLine project={selected.name} />}
+      <PhoneProjectsLink />
     </ScrollView>
   );
 
@@ -554,7 +596,11 @@ export default function WorkspaceScreen() {
           <Text style={[styles.title, styles.titleGap]}>{t(language, "workspace.title")}</Text>
           <SectionSwitch section={section} language={language} onPick={setSection} />
         </View>
-        <ChangesScreen sessionId={changesSession} embedded />
+        <ChangesScreen
+          sessionId={changesSession}
+          embedded
+          project={view.selectedProject ?? undefined}
+        />
       </View>
     );
   }
@@ -657,38 +703,27 @@ export default function WorkspaceScreen() {
             />
           </View>
         )}
-        <ActionSheet
+        <ToolGrid
           visible={tabSheet}
           title={t(language, "workspace.addTabTitle")}
-          actions={TOOLS.filter(({ tool }) => tool !== "changes").map(({ tool, label }) => ({
-            key: tool,
-            label: t(language, tool === "terminal" ? "workspace.newTerminal" : label),
-            onPress: () => pickTool(tool),
-          }))}
+          items={toolItems()}
           onClose={() => setTabSheet(false)}
         />
         <ActionSheet
-          visible={plus !== undefined}
-          title={t(
-            language,
-            plus?.step === "project" ? "workspace.newTabProject" : "workspace.newTab",
-          )}
-          actions={
-            plus === undefined
-              ? []
-              : plus.step === "project"
-                ? view.projects.map((candidate) => ({
-                    key: candidate.name,
-                    // Server-originated text: shown verbatim.
-                    label: candidate.name,
-                    onPress: () => setPlus({ step: "tool", project: candidate.name }),
-                  }))
-                : TOOLS.filter(({ tool }) => tool !== "changes").map(({ tool, label }) => ({
-                    key: tool,
-                    label: t(language, tool === "terminal" ? "workspace.newTerminal" : label),
-                    onPress: () => pickTool(tool, plus.project),
-                  }))
-          }
+          visible={plus?.step === "project"}
+          title={t(language, "workspace.newTabProject")}
+          actions={view.projects.map((candidate) => ({
+            key: candidate.name,
+            // Server-originated text: shown verbatim.
+            label: candidate.name,
+            onPress: () => setPlus({ step: "tool", project: candidate.name }),
+          }))}
+          onClose={() => setPlus((now) => (now?.step === "project" ? undefined : now))}
+        />
+        <ToolGrid
+          visible={plus?.step === "tool"}
+          title={t(language, "workspace.newTab")}
+          items={plus?.step === "tool" ? toolItems(plus.project) : []}
           onClose={() => setPlus(undefined)}
         />
         <ActionSheet
@@ -779,9 +814,9 @@ function InlineTab(props: {
       />
     );
   }
-  if (tab.kind === "docker") return <DockerScreen project={props.project} embedded />;
-  if (tab.kind === "api") return <ApiScreen project={props.project} embedded />;
-  return <ChangesScreen sessionId={undefined} embedded />;
+  if (tab.kind === "docker") return <DockerScreen project={props.project} />;
+  if (tab.kind === "api") return <ApiScreen project={props.project} />;
+  return <ChangesScreen sessionId={undefined} embedded project={props.project} />;
 }
 
 function ProjectSection(props: {

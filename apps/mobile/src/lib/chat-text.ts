@@ -8,7 +8,7 @@ export type ChatInline =
 export type ChatBlock =
   | { kind: "para"; inlines: ChatInline[] }
   | { kind: "list"; ordered: boolean; items: { marker: string; inlines: ChatInline[] }[] }
-  | { kind: "codeBlock"; text: string }
+  | { kind: "codeBlock"; text: string; diff?: boolean }
   /** `# Title` ... `###### Title`: shown as one bold line. */
   | { kind: "heading"; level: number; inlines: ChatInline[] }
   /** `---`, `***` or `___` on a line of its own. */
@@ -59,13 +59,14 @@ export function parseChatText(text: string): ChatBlock[] {
     const line = lines[index] ?? "";
     if (/^```[^`]*$/.test(line)) {
       flushParagraph();
+      const diff = /^```\s*(diff|patch)\s*$/.test(line);
       const inner: string[] = [];
       index++;
       while (index < lines.length && !/^```\s*$/.test(lines[index] ?? "")) {
         inner.push(lines[index] ?? "");
         index++;
       }
-      blocks.push({ kind: "codeBlock", text: inner.join("\n") });
+      blocks.push({ kind: "codeBlock", text: inner.join("\n"), ...(diff && { diff }) });
     } else if (/^\s*$/.test(line)) {
       flushParagraph();
     } else if (/^ {0,3}([-*_])(?: ?\1){2,}\s*$/.test(line)) {

@@ -1,4 +1,5 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { parseSecrets, type SecretsConfig } from "./phone-secrets-config.js";
 import { dirname } from "node:path";
 import { homedir } from "node:os";
 import { isIP } from "node:net";
@@ -11,6 +12,11 @@ import {
   FIREBASE_PROJECT_ID_PATTERN,
   FIREBASE_SENDER_ID_PATTERN,
   type FirebaseClientOptions,
+  PHONE_ACCESS_LEVELS,
+  RUNNER_ACCESS_LEVELS,
+  isPhoneAccessLevel,
+  isRunnerAccessLevel,
+  type ProjectAccess,
 } from "@jarvis/wire";
 import { DEFAULT_GREETING, DEFAULT_REVIEWS_CONFIG } from "@jarvis/core";
 import type {
@@ -286,6 +292,12 @@ export type JarvisConfig = {
    *  always-read directory, which is what every project had before this
    *  existed. */
   workflows: WorkflowsConfig;
+  /** The `access:` section: per project, what a phone may keep a copy of and
+   *  whether its jobs may go to a runner. Read it with projectAccess(). Always
+   *  set by parseConfig; optional for the reason `reviews` is. */
+  access?: AccessConfig;
+  /** The `secrets:` section: what may be kept on the phone, by name (phone-secrets-config.ts). */
+  secrets?: SecretsConfig;
   /** Where `headlamp-server` lives. Not on PATH and never will be: it is
    *  only distributed inside the Headlamp desktop bundle, so this is a
    *  declared path like `voice.piperBinary`, with a per-OS default. */
@@ -458,6 +470,8 @@ export function parseConfig(raw: unknown): JarvisConfig {
   const docker = parseDocker(root["docker"], projects);
   const chat = parseChat(root["chat"], projects);
   const workflows = parseWorkflows(root["workflows"], projects);
+  const access = parseAccess(root["access"], projects);
+  const secrets = parseSecrets(root["secrets"], projects);
   const headlamp = parseHeadlamp(root["headlamp"]);
   const terminal = parseTerminal(root["terminal"]);
   const performance = parsePerformance(root["performance"]);
@@ -506,6 +520,8 @@ export function parseConfig(raw: unknown): JarvisConfig {
     docker,
     chat,
     workflows,
+    access,
+    secrets,
     headlamp,
     terminal,
     performance,
@@ -1924,6 +1940,60 @@ function parseWorkflows(rawWorkflows: unknown, projects: Record<string, string>)
       throw new Error(`Config \`workflows.${project}\` must be a non-empty string`);
     }
     result[project] = expandTilde(rawDir);
+  }
+  return result;
+}
+
+export type AccessConfig = Record<string, Partial<ProjectAccess>>;
+
+/** "a, b or c", for an error that names the allowed values. */
+function oneOf(values: readonly string[]): string {
+  return `${values.slice(0, -1).join(", ")} or ${values.at(-1)}`;
+}
+
+/**
+ * The `access:` section, keyed by project like `editors:`.
+ *
+ *     access:
+ *       acme: { phone: read, runner: jobs }
+ *
+ * An absent section or entry is DEFAULT_PROJECT_ACCESS. Unknown keys inside an
+ * entry are refused: a misspelt `phone:` would otherwise read as `live` with
+ * nothing to say why.
+ */
+export function parseAccess(rawAccess: unknown, projects: Record<string, unknown>): AccessConfig {
+  // Null-prototype, as parseProjects: a project may be named "constructor".
+  const result: AccessConfig = Object.create(null) as AccessConfig;
+  if (rawAccess === undefined || rawAccess === null) return result;
+  if (typeof rawAccess !== "object" || Array.isArray(rawAccess)) {
+    throw new Error("Config `access` must be an object");
+  }
+
+  for (const [project, rawEntry] of Object.entries(rawAccess as Record<string, unknown>)) {
+    if (!Object.hasOwn(projects, project)) {
+      throw new Error(`Config \`access\` names no configured project: "${project}"`);
+    }
+    if (typeof rawEntry !== "object" || rawEntry === null || Array.isArray(rawEntry)) {
+      throw new Error(`Config \`access.${project}\` must be an object`);
+    }
+    const entry: Partial<ProjectAccess> = {};
+    for (const [key, value] of Object.entries(rawEntry as Record<string, unknown>)) {
+      const where = `access.${project}.${key}`;
+      if (key === "phone") {
+        if (!isPhoneAccessLevel(value)) {
+          throw new Error(`Config \`${where}\` must be ${oneOf(PHONE_ACCESS_LEVELS)}`);
+        }
+        entry.phone = value;
+      } else if (key === "runner") {
+        if (!isRunnerAccessLevel(value)) {
+          throw new Error(`Config \`${where}\` must be ${oneOf(RUNNER_ACCESS_LEVELS)}`);
+        }
+        entry.runner = value;
+      } else {
+        throw new Error(`Config \`${where}\` is not a known setting`);
+      }
+    }
+    result[project] = entry;
   }
   return result;
 }

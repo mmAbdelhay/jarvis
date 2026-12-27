@@ -119,8 +119,8 @@ describe("parseSessionList", () => {
       rowPayload({ id: "ext-1", origin: "external", terminalPaneKey: "tab-3" }),
       rowPayload({ id: "ext-2", origin: "external" }),
     ]);
-    expect(rows[0]?.inJarvisTerminal).toBe(true);
-    expect(rows[1]?.inJarvisTerminal).toBeUndefined();
+    expect(rows[0]?.terminalPaneKey).toBe("tab-3");
+    expect(rows[1]?.terminalPaneKey).toBeUndefined();
   });
 
   it("keeps origin when present", () => {

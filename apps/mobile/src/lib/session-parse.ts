@@ -64,5 +64,8 @@ export function parseSession(value: unknown): Session | undefined {
   if (typeof obj.terminalPaneKey === "string" && obj.terminalPaneKey !== "") {
     session.terminalPaneKey = obj.terminalPaneKey;
   }
+  if (obj.transcriptBy === "pid" || obj.transcriptBy === "dir") {
+    session.transcriptBy = obj.transcriptBy;
+  }
   return session;
 }

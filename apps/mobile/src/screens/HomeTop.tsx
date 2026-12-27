@@ -12,6 +12,7 @@ import type { SessionSummary } from "@/lib/dashboard-store";
 import { formatSessionElapsed } from "@/lib/format";
 import { bannerFits, homeSubtitle } from "@/lib/home-wide";
 import type { HomeView } from "@/lib/home-store";
+import { countsUnknown } from "@/lib/home-active";
 import { promptLayout } from "@/lib/session-prompt";
 import { t, type Language } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
@@ -23,13 +24,15 @@ export function homeHeadline(
   language: Language,
   live: number,
   waiting: number,
+  /** Some may be idle at their prompt: say open, not working. */
+  open = false,
 ): { title: string; subtitle: string } {
   const title =
     live === 0
       ? t(language, "home.idle")
       : live === 1
-        ? t(language, "home.workingOne")
-        : t(language, "home.working", { count: live });
+        ? t(language, open ? "home.agentOpen" : "home.workingOne")
+        : t(language, open ? "home.agentsOpen" : "home.working", { count: live });
   const subtitle =
     waiting === 0
       ? t(language, "home.allClear")
@@ -60,6 +63,7 @@ export function HomeTop(props: {
     sessionId: string,
     index: number,
     label: string,
+    digest: string | undefined,
   ): Promise<"answered" | "changed" | "offline">;
   onOpen(sessionId: string): void;
   /** "Update available" text, or undefined when there is no update. */
@@ -69,11 +73,21 @@ export function HomeTop(props: {
 }) {
   const [busy, setBusy] = useState<string | undefined>(undefined);
   const [notes, setNotes] = useState<Record<string, string>>({});
-  const headline = homeHeadline(props.language, props.liveCount, props.home.waiting.length);
+  const headline = homeHeadline(
+    props.language,
+    props.liveCount,
+    props.home.waiting.length,
+    countsUnknown(props.sessions),
+  );
 
-  async function answer(sessionId: string, index: number, label: string): Promise<void> {
+  async function answer(
+    sessionId: string,
+    index: number,
+    label: string,
+    digest: string | undefined,
+  ): Promise<void> {
     setBusy(sessionId);
-    const outcome = await props.onAnswer(sessionId, index, label);
+    const outcome = await props.onAnswer(sessionId, index, label, digest);
     setBusy(undefined);
     setNotes((current) => {
       const next = { ...current };
@@ -140,6 +154,7 @@ export function HomeTop(props: {
       {props.home.waiting.slice(0, MAX_WAITING_CARDS).map((entry) => {
         const session = props.sessions.find((candidate) => candidate.id === entry.sessionId);
         const context = [
+          entry.context,
           session?.agentId,
           session?.project ?? undefined,
           session === undefined ? undefined : formatSessionElapsed(props.now - session.startedAt),
@@ -159,7 +174,9 @@ export function HomeTop(props: {
             }
             heading={t(props.language, "home.needsYou")}
             context={context === "" ? undefined : context}
-            onAnswer={(index, label) => void answer(entry.sessionId, index, label)}
+            onAnswer={(index, label) =>
+              void answer(entry.sessionId, index, label, entry.prompt.digest)
+            }
             open={{
               label: t(props.language, "home.open"),
               onPress: () => props.onOpen(entry.sessionId),

@@ -8,6 +8,7 @@ import { AppState, Platform } from "react-native";
 import { installedVersion } from "./app-version";
 import { HASH_CHUNK_BYTES } from "./phone-update";
 import type { PhoneUpdateDeps } from "./phone-update-store";
+import { expoSecureStore } from "./secure-store";
 
 // Declared locally, as native-recording-files.ts does.
 declare function require(id: string): unknown;
@@ -20,6 +21,7 @@ type IntentLauncher = {
 };
 
 const APK_MIME = "application/vnd.android.package-archive";
+const BETAS_KEY = "jarvis.updates.betas";
 /** Intent.FLAG_GRANT_READ_URI_PERMISSION */
 const GRANT_READ_URI = 1;
 
@@ -98,6 +100,9 @@ export function createPhoneUpdateDeps(): PhoneUpdateDeps {
       });
       return () => subscription.remove();
     },
+    loadBetas: async () => (await expoSecureStore.get(BETAS_KEY)) === "1",
+    saveBetas: (on) =>
+      on ? expoSecureStore.set(BETAS_KEY, "1") : expoSecureStore.delete(BETAS_KEY),
     log: (token) => console.log(`[phone-update] ${token}`),
   };
 }

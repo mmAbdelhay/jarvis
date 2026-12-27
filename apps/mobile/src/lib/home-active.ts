@@ -4,6 +4,7 @@ import type { ChangeCount, ChangeCountsView } from "./change-counts";
 import type { SessionSummary } from "./dashboard-store";
 import { formatSessionElapsed } from "./format";
 import { type Language, t } from "./i18n";
+import { PANE_PREFIX } from "./pane-attention";
 
 export type ActiveRow = {
   id: string;
@@ -11,14 +12,29 @@ export type ActiveRow = {
   project: string | null;
   agentId: string;
   waiting: boolean;
-  /** Found by the process scan: outside Jarvis, so it cannot be opened. */
+  /** Found by the process scan, not started by Jarvis. */
   external: boolean;
+  /** What a tap opens: the session, or the terminal an agent was typed into. Absent for one
+   *  outside Jarvis, which cannot be opened. */
+  openId?: string;
   startedAt: number;
   counts?: ChangeCount;
 };
 
 function isLive(session: SessionSummary): boolean {
   return session.state === "starting" || session.state === "running" || session.state === "waiting";
+}
+
+function openTarget(session: SessionSummary): { openId?: string } {
+  if (session.origin !== "external") return { openId: session.id };
+  return session.terminalPaneKey === undefined
+    ? {}
+    : { openId: `${PANE_PREFIX}${session.terminalPaneKey}` };
+}
+
+/** Whether a counted agent was only found by the scan, which cannot tell working from idle. */
+export function countsUnknown(sessions: readonly SessionSummary[]): boolean {
+  return sessions.some((session) => session.state === "running" && session.origin === "external");
 }
 
 /** Live sessions, waiting first, then the most recently started. */
@@ -37,6 +53,7 @@ export function activeRows(
         agentId: session.agentId,
         waiting: session.state === "waiting",
         external: session.origin === "external",
+        ...openTarget(session),
         startedAt: session.startedAt,
         ...(known === undefined ? {} : { counts: known }),
       };
@@ -63,7 +80,7 @@ export function activeTitle(row: ActiveRow): string {
  *  external row drops the project, which is already its title. */
 export function activeSubtitle(language: Language, row: ActiveRow, now: number): string {
   const status = row.external
-    ? t(language, "sessions.external")
+    ? t(language, row.openId === undefined ? "sessions.external" : "sessions.inJarvisTerminal")
     : row.waiting
       ? t(language, "home.waiting")
       : t(language, "home.running", { time: formatSessionElapsed(now - row.startedAt) });

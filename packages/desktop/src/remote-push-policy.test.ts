@@ -35,10 +35,7 @@ const DESKTOP_ONLY = new Set([
   "popout:handover",
   "popout:focusPane",
   "screenshot:result",
-  // D10: the Tracker is desktop-only, its change notice too.
-  "tracker:changed",
-  // P4: an action's change, its native notice and a clicked notice's open request.
-  "tracker:actionChanged",
+  // The Tracker's native notice, its open request and AI fill stay here.
   "tracker:aiFillEvent",
   "tracker:alert",
   "tracker:openApproval",

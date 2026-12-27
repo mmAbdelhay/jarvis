@@ -60,6 +60,7 @@ function harness(): Recorded[] {
       <span id="workspace-room-badge" hidden></span>
       <div id="workspace-room" hidden></div>
       <button id="workspace-toggle-bookmarks"></button>
+      <button id="workspace-move-work" hidden></button>
       <span id="workspace-tool-status"></span>
       </div>
       <div id="workspace-browser">
@@ -260,6 +261,7 @@ function harness(): Recorded[] {
     // in a test that never opens a terminal tab's plan panel.
     onTabPlans: () => {},
     onPlansChanged: () => {},
+    onPhoneOpenRequest: () => {},
     plansList: () => Promise.resolve({ session: undefined, planMode: [], repo: [] }),
     plansOpenLink: () => Promise.resolve(),
     listBookmarks: () => Promise.resolve({ ok: true, value: [] }),

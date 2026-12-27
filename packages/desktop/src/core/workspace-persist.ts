@@ -291,15 +291,18 @@ function errorText(error: unknown): string {
 /** Where a restored terminal starts, and whether its Claude session comes
  *  back: only when its agent exists, its transcript is there and the
  *  directory Claude itself ran in is — a session is found by that
- *  directory, so it is resumed from there or not at all. */
+ *  directory, so it is resumed from there or not at all. A conversation another
+ *  terminal already resumed is left to it: two agents must not write one. */
 async function terminalPlan(
   deps: WorkspaceRestoreDeps,
   tab: PersistedTab,
   projectDir: string,
+  resumed: ReadonlySet<string>,
 ): Promise<{ cwd: string; resume?: { session: PersistedSession; command: string } }> {
   const session = tab.terminal?.session;
   if (
     session?.cwd !== undefined &&
+    !resumed.has(session.sessionId) &&
     (session.transcriptPath === undefined || deps.fileExists(session.transcriptPath)) &&
     (await deps.directoryExists(session.cwd))
   ) {
@@ -327,6 +330,7 @@ export async function restoreWorkspace(deps: WorkspaceRestoreDeps): Promise<numb
     return 0;
   }
 
+  const resumed = new Set<string>();
   let restored = 0;
   let activeId: string | undefined;
   let firstId: string | undefined;
@@ -335,7 +339,7 @@ export async function restoreWorkspace(deps: WorkspaceRestoreDeps): Promise<numb
       const projectDir = deps.projects[tab.project];
       // A project removed from config takes its tabs with it.
       if (projectDir === undefined) continue;
-      const id = await restoreTab(deps, tab, projectDir);
+      const id = await restoreTab(deps, tab, projectDir, resumed);
       if (id === undefined) continue;
       restored++;
       firstId ??= id;
@@ -356,6 +360,7 @@ async function restoreTab(
   deps: WorkspaceRestoreDeps,
   tab: PersistedTab,
   projectDir: string,
+  resumed: Set<string>,
 ): Promise<string | undefined> {
   const { tabs } = deps;
   switch (tab.kind) {
@@ -387,7 +392,7 @@ async function restoreTab(
       return id;
     }
     case "terminal": {
-      const plan = await terminalPlan(deps, tab, projectDir);
+      const plan = await terminalPlan(deps, tab, projectDir, resumed);
       // Read before the tab exists, so a missing file costs nothing.
       const file = tab.terminal?.scrollback;
       const scrollback = file === undefined ? undefined : deps.fs.readFile(join(deps.dir, file));
@@ -412,6 +417,7 @@ async function restoreTab(
         ...(tab.terminal?.planOpen === undefined ? {} : { planOpen: tab.terminal.planOpen }),
       });
       if (plan.resume !== undefined) {
+        resumed.add(plan.resume.session.sessionId);
         deps.sendInput(id, `${plan.resume.command}\r`);
         deps.onResumed?.(id, plan.resume.session);
       }

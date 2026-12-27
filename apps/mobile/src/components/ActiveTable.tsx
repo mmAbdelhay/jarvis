@@ -33,10 +33,10 @@ export function ActiveTable(props: {
           rows.map((row, index) => (
             <Pressable
               key={row.id}
-              onPress={row.external ? undefined : () => props.onOpen(row.id)}
-              disabled={row.external}
-              accessibilityRole={row.external ? undefined : "button"}
-              accessibilityLabel={row.external ? undefined : row.title}
+              onPress={() => row.openId !== undefined && props.onOpen(row.openId)}
+              disabled={row.openId === undefined}
+              accessibilityRole={row.openId === undefined ? undefined : "button"}
+              accessibilityLabel={row.openId === undefined ? undefined : row.title}
               style={[styles.row, index > 0 && styles.rowDivider, row.waiting && styles.rowWaiting]}
             >
               <View

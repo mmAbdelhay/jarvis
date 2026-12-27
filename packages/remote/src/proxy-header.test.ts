@@ -6,9 +6,9 @@ const SIGNATURE = "0d0a0d0a000d0a515549540a";
 /**
  * Real bytes, sent by Tailscale 1.102.4 through
  * `tailscale serve --bg --tcp=17717 --proxy-protocol=2`: source
- * 100.79.83.16:54154, destination 100.79.83.16:17717.
+ * 100.101.102.103:54154, destination 100.101.102.103:17717.
  */
-const CAPTURED_V4 = Buffer.from(`${SIGNATURE}2111000c644f5310644f5310d38a4535`, "hex");
+const CAPTURED_V4 = Buffer.from(`${SIGNATURE}2111000c6465666764656667d38a4535`, "hex");
 
 /** Source fd7a:115c:a1e0::1, destination ::1, the same ports. */
 const V6_ADDRESSES = "fd7a115ca1e00000000000000000000100000000000000000000000000000001c8224535";
@@ -29,7 +29,7 @@ describe("parseProxyV2", () => {
   it("accepts a captured IPv4 header", () => {
     expect(parseProxyV2(CAPTURED_V4)).toEqual({
       kind: "ok",
-      source: "100.79.83.16",
+      source: "100.101.102.103",
       headerLength: 28,
     });
   });
@@ -43,14 +43,14 @@ describe("parseProxyV2", () => {
   });
 
   it("reports an IPv4-mapped IPv6 source as plain IPv4", () => {
-    const mapped = v6("00000000000000000000ffff644f5310");
-    expect(parseProxyV2(mapped)).toMatchObject({ kind: "ok", source: "100.79.83.16" });
+    const mapped = v6("00000000000000000000ffff64656667");
+    expect(parseProxyV2(mapped)).toMatchObject({ kind: "ok", source: "100.101.102.103" });
   });
 
   it("does not count the bytes after the header, and skips TLVs inside it", () => {
     const withTlv = header(0x21, 0x11, Buffer.concat([CAPTURED_V4.subarray(16), Buffer.alloc(7)]));
     const parsed = parseProxyV2(Buffer.concat([withTlv, Buffer.from("client hello")]));
-    expect(parsed).toEqual({ kind: "ok", source: "100.79.83.16", headerLength: 35 });
+    expect(parsed).toEqual({ kind: "ok", source: "100.101.102.103", headerLength: 35 });
   });
 
   it("reports need-more at every length of a partial header", () => {

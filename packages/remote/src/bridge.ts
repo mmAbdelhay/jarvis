@@ -322,6 +322,9 @@ export type BridgeDeps = {
   /** B2: one of the device's connections just locked (logout, expiry, sign-out
    *  everywhere) — its socket may stay open. Optional; defaults to a no-op. */
   onDeviceLocked?(deviceId: string): void;
+  /** A device signed out, or (no id) every login ended: password change, passkey removed,
+   *  "Sign out everywhere". */
+  onSignedOut?(deviceId?: string): void;
   /**
    * Controller ruling (M12 Task 1): optional so the desktop build stays
    * green until Task 2 wires the real handler in. Called once, after the
@@ -1281,6 +1284,7 @@ export async function createBridge(deps: BridgeDeps): Promise<Bridge> {
       const found = devices.authenticate(id, token);
       return found === undefined ? undefined : { id: found.id, name: found.name };
     },
+    wasRemoved: (id, token) => devices.wasRemoved(id, token),
     handle: deps.handle,
     policies: deps.policies,
     authorizeKey: deps.authorizeKey,
@@ -1290,6 +1294,9 @@ export async function createBridge(deps: BridgeDeps): Promise<Bridge> {
     audit: auditLog,
     auditPolicy: deps.auditPolicy,
     ownerAuth,
+    onLogout(deviceId) {
+      deps.onSignedOut?.(deviceId);
+    },
     onLock(deviceId) {
       teardownDeviceSidecars(deviceId);
       deps.onDeviceLocked?.(deviceId);
@@ -1812,6 +1819,7 @@ export async function createBridge(deps: BridgeDeps): Promise<Bridge> {
     reason: "password-changed" | "passkey-deleted" | "signed-out-everywhere",
   ): void {
     ownerAuth.invalidate();
+    deps.onSignedOut?.();
     auditLog.record({ kind: "signed-out-all", reason });
     sessions.revokeAll().catch((error: unknown) => {
       deps.log(`bridge: sessions.revokeAll failed: ${describeError(error)}`);

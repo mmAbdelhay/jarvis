@@ -8,8 +8,8 @@ import { theme } from "@/lib/theme";
 /**
  * Phone Home's "Active" section: the live sessions, waiting ones first, each
  * with the agent, how long it has run and (once the laptop has pushed them)
- * its +/- line counts. A session found outside Jarvis is shown but cannot be
- * opened.
+ * its +/- line counts. One typed into a Jarvis terminal opens that
+ * terminal; one outside Jarvis is shown but cannot be opened.
  */
 export function ActiveList(props: {
   language: Language;
@@ -36,12 +36,17 @@ export function ActiveList(props: {
             key={row.id}
             row={row}
             subtitle={activeSubtitle(props.language, row, props.now)}
-            onPress={row.external ? undefined : () => props.onOpen(row.id)}
+            onPress={openRow(row, props.onOpen)}
           />
         ))
       )}
     </View>
   );
+}
+
+function openRow(row: ActiveRow, onOpen: (id: string) => void): (() => void) | undefined {
+  const { openId } = row;
+  return openId === undefined ? undefined : () => onOpen(openId);
 }
 
 function Row(props: { row: ActiveRow; subtitle: string; onPress: (() => void) | undefined }) {

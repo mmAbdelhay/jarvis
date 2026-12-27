@@ -62,7 +62,9 @@ describe("terminal-html.generated.ts drift", () => {
     () => {
       expect(TERMINAL_HTML).toContain("textarea.readOnly=true;");
       expect(TERMINAL_HTML).toContain('textarea.setAttribute("inputmode","none");');
-      expect(TERMINAL_HTML).toContain("linkHandler:{activate:function(){}}");
+      expect(TERMINAL_HTML).toContain(
+        "linkHandler:{activate:function(e,uri){controller.openLink(uri);}}",
+      );
       expect(TERMINAL_HTML).toContain("var fontSize=12;");
       expect(TERMINAL_HTML).toContain("var scrollback=5000;");
     },

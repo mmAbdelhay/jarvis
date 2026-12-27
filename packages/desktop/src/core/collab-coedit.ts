@@ -49,7 +49,9 @@ import {
   chunkUpdate,
   clientsOf,
   createReassembler,
+  fits,
   fromB64,
+  insertedText,
   minimalReplace,
   needsCompaction,
   type SizeTracker,
@@ -90,6 +92,9 @@ const MAX_INVITATIONS_PER_CONTACT = 2;
 const RESYNC_INTERVAL_MS = 5_000;
 /** A doc is compacted at most this often. */
 const COMPACT_EVERY_MS = 30_000;
+/** Replaced copies of a doc kept to read late edits back from: an editor that froze, or a machine
+ *  that was busy, may be several rebuilds behind when its last keys arrive. */
+const KEEP_REPLACED = 8;
 /** After a Yjs error a doc is rebuilt at most this often; failing again sooner ends the session. */
 const RECOVER_EVERY_MS = 10_000;
 /** Most updates of one editor to one doc waiting on the owner; past it the editor is told to
@@ -353,9 +358,9 @@ type OwnedDoc = {
   rev: number;
   /** When a Yjs error last forced a rebuild. */
   recoveredAt?: number;
-  /** The doc the last rebuild replaced: a late edit of the owner's editor made against it is
-   *  read back as text there, so its stale answer carries it. */
-  prev?: Y.Doc;
+  /** The docs the last rebuilds replaced, newest first: a late edit of the owner's editor made
+   *  against one is read back as text there, so its stale answer carries it. */
+  replaced?: Y.Doc[];
 };
 
 type Person = {
@@ -413,8 +418,8 @@ type JoinedDoc = {
   rev: number;
   /** What the owner has: its updates plus ours it took. The base of a dropped edit's text. */
   confirmed: Y.Doc;
-  /** The doc this one replaced (after a reset): late edits made against it are read there. */
-  prev?: Y.Doc;
+  /** The docs before this one (after resets), newest first: late edits are read there. */
+  replaced: Y.Doc[];
   /** Replaced, and the owner's state for it has not arrived yet: editors' `sv` wait here (they
    *  would bind to an empty doc and blank their buffer) and their updates are stale. */
   gate?: Gate;
@@ -955,8 +960,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     }
     doc ??= newOwnedDoc(o, od, (d) => d.transact(() => textOf(d).insert(0, text), LOAD));
     od.doc = doc;
-    od.prev?.destroy();
-    od.prev = old;
+    od.replaced = keepReplaced(old, od.replaced);
     for (const id of clientsOf(doc)) od.retired.delete(id);
     od.size = sizeTracker(doc);
     od.good = Y.encodeStateAsUpdate(doc);
@@ -1332,7 +1336,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       closeGate(d);
       d.doc.destroy();
       d.confirmed.destroy();
-      d.prev?.destroy();
+      for (const old of d.replaced) old.destroy();
     }
     j.reasm.clear();
     for (const conn of editors) {
@@ -1628,7 +1632,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     j: Joined,
     rel: string,
     retired = new Set<number>(),
-    prev?: Y.Doc,
+    replaced: Y.Doc[] = [],
   ): JoinedDoc {
     const doc = new Y.Doc();
     const jd: JoinedDoc = {
@@ -1637,7 +1641,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       retired,
       rev: 0,
       confirmed: new Y.Doc(),
-      ...(prev === undefined ? {} : { prev }),
+      replaced,
     };
     doc.on("update", (u: Uint8Array, origin: unknown) => {
       // A replaced doc still takes late edits (to read them back as text): never forwarded.
@@ -1668,13 +1672,11 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     noteIntents(j, rel, openAcks(j, rel));
     old.confirmed.destroy();
     // A doc that never got the owner's state is not what late edits were made against: the
-    // one before it stays the place to read them.
-    let prev = old.doc;
-    if (old.gate !== undefined && old.prev !== undefined) {
-      prev = old.prev;
-      old.doc.destroy();
-    } else old.prev?.destroy();
-    const jd = newJoinedDoc(j, rel, retired, prev);
+    // ones before it stay the place to read them.
+    let replaced = old.replaced;
+    if (old.gate !== undefined && replaced.length > 0) old.doc.destroy();
+    else replaced = keepReplaced(old.doc, replaced);
+    const jd = newJoinedDoc(j, rel, retired, replaced);
     j.docs.set(rel, jd);
     j.reasm.clear(rel);
     // Until the owner's state is in, editors binding again wait (an empty doc would blank them).
@@ -1748,15 +1750,26 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     for (const fr of upFrames(j.sid, rel, diff)) sendEditor(conn, fr);
   }
 
-  /** A late edit against the doc a reset replaced, as text there (the replaced doc keeps it, so
-   *  a following late edit reads on top of it). */
-  function lateText(prev: Y.Doc | undefined, update: Uint8Array): LostText | undefined {
-    if (prev === undefined) return undefined;
-    const text = textOf(prev);
-    const before = text.toString();
-    if (!applyChecked(prev, update, LOAD).ok) return undefined;
-    const after = text.toString();
-    return after === before ? undefined : { before, after };
+  /** `old` before the docs replaced earlier; the oldest past the limit goes. */
+  function keepReplaced(old: Y.Doc, earlier: Y.Doc[] = []): Y.Doc[] {
+    for (const gone of earlier.slice(KEEP_REPLACED - 1)) gone.destroy();
+    return [old, ...earlier.slice(0, KEEP_REPLACED - 1)];
+  }
+
+  /** A late edit made against one of the docs resets `replaced`, as text there (that doc keeps
+   *  it, so a following late edit reads on top of it). One older than all of them still comes
+   *  back as the text typed, on its own. */
+  function lateText(replaced: Y.Doc[] = [], update: Uint8Array): LostText | undefined {
+    for (const doc of replaced) {
+      if (!fits(doc, update)) continue;
+      const text = textOf(doc);
+      const before = text.toString();
+      if (!applyChecked(doc, update, LOAD).ok) continue;
+      const after = text.toString();
+      return after === before ? undefined : { before, after };
+    }
+    const typed = insertedText(update);
+    return typed === "" ? undefined : { before: "", after: typed };
   }
 
   /** Starts binding generation `g` of `k` on this editor: each bind uses a larger one (0 only
@@ -1838,7 +1851,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       if (jd.gate !== undefined || [...check.clients].some((id) => jd.retired.has(id))) {
         // Made against a doc since replaced (or before the owner's state for the new one is
         // in): read back as text in the old doc, in case its binding is gone by the answer.
-        pending.lost = lateText(jd.prev, bytes as Uint8Array);
+        pending.lost = lateText(jd.replaced, bytes as Uint8Array);
         ack(false);
         return;
       }
@@ -1858,7 +1871,10 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         conn.peer.close();
         return;
       }
-      // Part of it needed history this copy lacks and was dropped: not taken as sent.
+      // Part of it needed history this copy lacks and was dropped: not taken as sent. With none
+      // of it forwarded (an editor's first keys, made against a replaced doc) its text goes back.
+      if (applied.pending && j.upSeq === sentBefore)
+        pending.lost = lateText(jd.replaced, bytes as Uint8Array);
       ack(!applied.pending);
       return;
     }
@@ -1918,12 +1934,14 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       if ((conn.gens.get(k) ?? 0) !== g) return;
       const bytes = conn.reasm.push(k, f);
       if (bytes === undefined) return;
+      const revBefore = od.rev;
       const r = bytes === "bad" ? "refused" : applyFrom(o, od, bytes, o.session.owner, conn, conn);
       // Every complete update is answered, in order: taken (ok) or not (stale / refused). A
       // rebuild inside applyFrom sends its reset first; the editor ignores the answer then. A
       // stale one carries its text (made against the replaced doc), in case its binding is gone
       // by the time the answer lands.
-      const lost = r === "stale" && bytes !== "bad" ? lateText(od.prev, bytes) : undefined;
+      const late = r === "stale" || (r === "missing-history" && od.rev === revBefore);
+      const lost = late && bytes !== "bad" ? lateText(od.replaced, bytes) : undefined;
       sendEditor(conn, { t: "ack", sid, doc: od.rel, rev: od.rev, ok: r === "ok", g, ...lost });
       if (r === "ok") {
         if (o.problems.delete(od.rel)) changed();
@@ -2002,7 +2020,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     for (const od of o.docs.values()) {
       od.gone = true;
       od.doc.destroy();
-      od.prev?.destroy();
+      for (const old of od.replaced ?? []) old.destroy();
     }
     owned.delete(sid);
     sessionsChanged();

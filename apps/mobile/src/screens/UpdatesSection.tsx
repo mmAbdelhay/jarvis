@@ -3,6 +3,7 @@
 // only draws update-view.ts's words and passes the presses back.
 import { useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { AppSwitch } from "@/components/AppSwitch";
 import type { Language } from "@/lib/i18n";
 import { t } from "@/lib/i18n";
 import { usePhoneUpdate, usePhoneUpdateStore } from "@/lib/phone-update-context";
@@ -65,6 +66,21 @@ export function UpdatesSection(props: { language: Language }): React.JSX.Element
         )}
       </View>
       {card.error !== undefined && <Text style={styles.errorText}>{card.error}</Text>}
+      {card.betas !== undefined && (
+        <View style={styles.betas}>
+          <View style={styles.betasText}>
+            <Text style={styles.betasTitle}>{t(props.language, "updates.betas")}</Text>
+            <Text style={styles.status}>{t(props.language, "updates.betasHint")}</Text>
+          </View>
+          <AppSwitch
+            value={card.betas.on}
+            disabled={card.betas.disabled}
+            accessibilityLabel={t(props.language, "updates.betas")}
+            accessibilityHint={t(props.language, "updates.betasHint")}
+            onValueChange={(on) => void store.setBetas(on)}
+          />
+        </View>
+      )}
     </View>
   );
 }
@@ -92,6 +108,15 @@ const styles = StyleSheet.create({
   },
   fill: { height: 6, backgroundColor: theme.colors.primary },
   row: { flexDirection: "row", gap: theme.spacing.sm, marginTop: theme.spacing.xs },
+  betas: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing.sm,
+    minHeight: 44,
+    marginTop: theme.spacing.xs,
+  },
+  betasText: { flex: 1 },
+  betasTitle: { color: theme.colors.text, fontSize: theme.font.size.md },
   secondary: {
     flex: 1,
     minHeight: 44,

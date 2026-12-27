@@ -43,7 +43,7 @@ export function filterActive(filter: TodoFilter): boolean {
 
 // ---- sections and the flat list ----------------------------------------------
 
-export type TodoSectionKey = "overdue" | "today" | "doing" | "blocked" | "upcoming";
+export type TodoSectionKey = "overdue" | "today" | "doing" | "blocked" | "upcoming" | "noDate";
 export type TodoSection = { key: TodoSectionKey; points: Point[] };
 
 /** The Today screen's groups in display order; empty ones are left out. */
@@ -55,6 +55,16 @@ export function buildSections(snapshot: TodoSnapshotView): TodoSection[] {
     { key: "blocked", points: snapshot.today.blocked },
     { key: "upcoming", points: snapshot.upcoming },
   ];
+  // What no group above holds, such as a todo made from a chat message: "All" must show it.
+  const grouped = new Set(all.flatMap((section) => section.points.map((p) => p.id)));
+  const own = new Set(snapshot.lists.filter((l) => l.kind !== "shared").map((l) => l.id));
+  all.push({
+    key: "noDate",
+    points: snapshot.points.filter(
+      (p) =>
+        p.parentId === undefined && p.status !== "done" && own.has(p.listId) && !grouped.has(p.id),
+    ),
+  });
   return all.filter((section) => section.points.length > 0);
 }
 

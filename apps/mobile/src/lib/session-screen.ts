@@ -109,6 +109,17 @@ export const KEY_CAPS: Readonly<Record<BarKey, string>> = {
   enter: "⏎",
   pipe: "|",
   tilde: "~",
+  slash: "/",
+  dash: "-",
+  quote: "'",
+  dquote: '"',
+  ctrlD: "^D",
+  ctrlL: "^L",
+  ctrlZ: "^Z",
+  home: "Home",
+  end: "End",
+  pageUp: "PgUp",
+  pageDown: "PgDn",
 };
 
 export const KEY_LABEL_KEYS: Readonly<Record<BarKey, MessageKey>> = {
@@ -127,6 +138,17 @@ export const KEY_LABEL_KEYS: Readonly<Record<BarKey, MessageKey>> = {
   enter: "key.enter",
   pipe: "key.pipe",
   tilde: "key.tilde",
+  slash: "key.slash",
+  dash: "key.dash",
+  quote: "key.quote",
+  dquote: "key.dquote",
+  ctrlD: "key.ctrlD",
+  ctrlL: "key.ctrlL",
+  ctrlZ: "key.ctrlZ",
+  home: "key.home",
+  end: "key.end",
+  pageUp: "key.pageUp",
+  pageDown: "key.pageDown",
 };
 
 /** The header's sub line, "api · claude-main · 18m": where, which agent, how

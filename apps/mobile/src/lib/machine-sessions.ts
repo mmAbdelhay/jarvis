@@ -25,7 +25,7 @@
 // machine and is never connected. It has nowhere to write a refresh token, so
 // no later machine can ever read one of its tokens.
 
-import type { AuthTokens } from "@jarvis/wire";
+import { type AuthTokens, CLOSE } from "@jarvis/wire";
 import type { AuthChannel, AuthSession, DeviceAuth, RefreshLock } from "./auth-session";
 import { createAuthSession } from "./auth-session";
 import { dropClearFailedSignal, setClearFailedSignal } from "./clear-failed-signal";
@@ -64,7 +64,10 @@ type BuiltScope = Omit<MachineScope, "generation">;
 
 export type SwitchOutcome = "switched" | "same" | "unknown" | "superseded";
 
-export type ForgetCause = "revoked" | "unpair" | "pair-again";
+/** `refused`: pairing again after the laptop refused the credentials
+ *  (4401). That can be a passing fault on the laptop, so the pairing goes and
+ *  what the phone holds for it stays. Every other cause wipes. */
+export type ForgetCause = "revoked" | "unpair" | "pair-again" | "refused";
 
 export type ForgetOutcome =
   | { kind: "clearFailed" }
@@ -94,6 +97,8 @@ export type MachineSessions = {
    *  the first one's answer. `null` is the null scope's own: nothing to remove,
    *  but a store that could not open is not "nothing". */
   forget(id: MachineId | null, cause: ForgetCause): Promise<ForgetOutcome>;
+  /** The cause of a forget the store could not carry out, for its retry. */
+  failedCause(id: MachineId): ForgetCause | undefined;
   /** A pairing or a join just made: stores it, then goes to it. Rejects only when
    *  the store refused it, with nothing changed. A switch that does not get there
    *  leaves the machine held: its own outcome is the store's `activeId`. Tokens
@@ -108,6 +113,18 @@ export type MachineSessions = {
    *  as `addAndSwitch` does, and stops there. The machine on screen stays, and the
    *  new one waits in the switcher. */
   add(record: PairingRecord, credential: Credential, tokens?: AuthTokens): Promise<MachineId>;
+  /** A second connection, to a machine that need not be on screen, for moving work between two.
+   *  It is that machine's own kept scope, so one login is never refreshed from two places.
+   *  `release` closes it unless the machine has come on screen meanwhile. */
+  borrow(id: MachineId): Promise<Borrowed | undefined>;
+  /** That machine is known to be back up: its client, on screen or kept, stops waiting. */
+  retryNow(id: MachineId): void;
+};
+
+export type Borrowed = {
+  client: RpcClient;
+  authSession: AuthSession;
+  release(): void;
 };
 
 export function createMachineSessions(deps: {
@@ -121,7 +138,16 @@ export function createMachineSessions(deps: {
   quiesceMs?: number;
   /** After a machine is removed: whatever the phone cached of that laptop
    *  (its todos) goes too, so another laptop never shows it. Never throws. */
-  onForgotten?(id: MachineId): Promise<void> | void;
+  onForgotten?(id: MachineId, how?: { keepData: boolean }): Promise<void> | void;
+  /** Before a removal that keeps the data: the last moment the record, which
+   *  says whose it is, can be read. */
+  onKeeping?(id: MachineId, record: PairingRecord): Promise<void> | void;
+  /** A pairing was stored, and nothing of the machine has been read yet. */
+  onPaired?(id: MachineId, record: PairingRecord): Promise<void> | void;
+  /** Just before the removal, and if the store then keeps the machine: what
+   *  lets a wipe the app dies in be finished at the next start. */
+  onForgetting?(id: MachineId): Promise<void> | void;
+  onForgetKept?(id: MachineId): Promise<void> | void;
 }): MachineSessions {
   const { store } = deps;
   const quiesceMs = deps.quiesceMs ?? DEFAULT_QUIESCE_MS;
@@ -131,7 +157,10 @@ export function createMachineSessions(deps: {
   const scopeKeys = new Map<MachineId, string>();
   /** The pairing each kept scope last connected with. */
   const scopeCredentials = new Map<MachineId, Credential>();
+  /** Who holds each borrowed client: it is let go with the last of them. */
+  const holders = new Map<RpcClient, number>();
   const forgetting = new Map<MachineId | null, Promise<ForgetOutcome>>();
+  const failed = new Map<MachineId, ForgetCause>();
   let generation = 0;
   let scope: MachineScope = { ...deps.buildScope(null), generation };
   let appActive = true;
@@ -372,6 +401,12 @@ export function createMachineSessions(deps: {
     tokens?: AuthTokens,
   ): Promise<MachineId> {
     const id = await store.add(record, credential);
+    failed.delete(id);
+    try {
+      await deps.onPaired?.(id, record);
+    } catch {
+      deps.log("machines: checking what was kept for a machine failed");
+    }
     try {
       // A new credential: an old scope at this address is dropped here, before
       // these tokens could land in it.
@@ -442,16 +477,32 @@ export function createMachineSessions(deps: {
       } catch {
         deps.log("machines: forgetting a machine's session failed");
       }
+      const keepData = cause === "refused";
+      try {
+        if (keepData) {
+          const record = (await store.load(id))?.record;
+          if (record !== undefined) await deps.onKeeping?.(id, record);
+        } else await deps.onForgetting?.(id);
+      } catch {
+        deps.log("machines: preparing a machine's cache for removal failed");
+      }
       try {
         await store.remove(id);
       } catch {
+        try {
+          await deps.onForgetKept?.(id);
+        } catch {
+          deps.log("machines: unmarking a kept machine's cache failed");
+        }
         deps.log("machines: removing a machine failed");
+        failed.set(id, cause);
         setClearFailedSignal(id);
         return { kind: "clearFailed" };
       }
+      failed.delete(id);
       dropScope(id);
       try {
-        await deps.onForgotten?.(id);
+        await deps.onForgotten?.(id, keepData ? { keepData } : undefined);
       } catch {
         deps.log("machines: clearing a forgotten machine's cache failed");
       }
@@ -483,7 +534,46 @@ export function createMachineSessions(deps: {
     }
   }
 
+  async function borrow(id: MachineId): Promise<Borrowed | undefined> {
+    while (switchesInFlight > 0) await lastSwitch;
+    let loaded: Awaited<ReturnType<MachineStore["load"]>>;
+    try {
+      loaded = await store.load(id);
+    } catch {
+      deps.log("machines: reading a machine to borrow failed");
+      return undefined;
+    }
+    if (loaded === undefined || isClearingPairing(id)) return undefined;
+    noteCredential(id, loaded.credential);
+    const built = scopeOf(id);
+    const state = built.client.state();
+    if (scope.client !== built.client && (state === "idle" || state === "closed")) {
+      built.client.connect(endpointOf(loaded.record), loaded.credential);
+    }
+    holders.set(built.client, (holders.get(built.client) ?? 0) + 1);
+    let held = true;
+    return {
+      client: built.client,
+      authSession: built.authSession,
+      release() {
+        if (!held) return;
+        held = false;
+        const left = (holders.get(built.client) ?? 1) - 1;
+        if (left > 0) {
+          holders.set(built.client, left);
+          return;
+        }
+        holders.delete(built.client);
+        if (scope.client !== built.client) built.client.disconnect();
+      },
+    };
+  }
+
   return {
+    borrow,
+    retryNow(id) {
+      (scope.id === id ? scope : scopes.get(id))?.client.retryNow?.();
+    },
     current: () => scope,
     subscribe(cb) {
       listeners.add(cb);
@@ -523,6 +613,7 @@ export function createMachineSessions(deps: {
       scope.authSession.setIdleMs(ms);
       for (const built of scopes.values()) built.authSession.setIdleMs(ms);
     },
+    failedCause: (id) => failed.get(id),
     forget(id, cause) {
       const running = forgetting.get(id);
       if (running !== undefined) return running;
@@ -616,7 +707,10 @@ export function createMachineScopeBuilder(
       clock: deps.clock,
       // Runs asynchronously off the store's onState reaction, never
       // synchronously from inside it.
-      onUnpaired: () => deps.onUnpaired(id),
+      // Only "revoked" (4410) says the owner removed this phone. Refused
+      // credentials (4401) keep the machine; its banner offers to pair again.
+      onUnpaired: async (closeCode) =>
+        closeCode === CLOSE.revoked ? deps.onUnpaired(id) : "cleared",
     });
     return { id, client, connectionStore, authSession };
   };
@@ -677,10 +771,12 @@ export function applyForgetOutcome(deps: {
  *  closed tree is still on screen, so the caller must go there itself
  *  (`openHeldMachine`). */
 export async function retryClear(
-  sessions: Pick<MachineSessions, "forget">,
+  sessions: Pick<MachineSessions, "forget"> & Partial<Pick<MachineSessions, "failedCause">>,
   id: MachineId | null,
 ): Promise<"scan" | "clearFailed" | { next: MachineId }> {
-  const outcome = await sessions.forget(id, "unpair");
+  // A retry must not wipe what the forget that failed was keeping.
+  const kept = id !== null && sessions.failedCause?.(id) === "refused";
+  const outcome = await sessions.forget(id, kept ? "refused" : "unpair");
   dropClearFailedSignal(id);
   if (outcome.kind === "next") return { next: outcome.id };
   return afterClearRetry(outcome.kind !== "clearFailed");
@@ -706,7 +802,7 @@ async function labelBefore(
  *  screen alone. */
 export function unpairedHandlerFor(deps: {
   id: MachineId | null;
-  cause: "revoked" | "pair-again";
+  cause: "revoked" | "pair-again" | "refused";
   sessions: Pick<MachineSessions, "current" | "forget">;
   loadRecord(id: MachineId): Promise<PairingRecord | undefined>;
   gate: NavigatorGate;

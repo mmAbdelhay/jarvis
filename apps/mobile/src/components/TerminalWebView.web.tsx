@@ -78,6 +78,7 @@ export const TerminalWebView = forwardRef<TerminalWebViewHandle, TerminalWebView
       onHardwareInput,
       onView,
       onFound,
+      onLink,
     },
     ref,
   ) {
@@ -224,13 +225,24 @@ export const TerminalWebView = forwardRef<TerminalWebViewHandle, TerminalWebView
             onResize({ cols: message.cols, rows: message.rows });
             return;
           case "modes":
-            onModes({ applicationCursor: message.applicationCursor });
+            onModes({
+              applicationCursor: message.applicationCursor,
+              alternate: message.alternate === true,
+            });
             return;
           case "wheel":
             onWheel(message.direction);
             return;
           case "view":
-            onView?.({ back: message.back, commands: message.commands });
+            onView?.({
+              back: message.back,
+              commands: message.commands,
+              ...(message.hint === undefined ? {} : { hint: message.hint }),
+              ...(message.failed === true ? { failed: true } : {}),
+            });
+            return;
+          case "link":
+            onLink?.(message.url, message.long === true);
             return;
           case "found":
             onFound?.(message.ok);
@@ -254,6 +266,7 @@ export const TerminalWebView = forwardRef<TerminalWebViewHandle, TerminalWebView
       getBatcher,
       onView,
       onFound,
+      onLink,
     ]);
 
     // A click on the terminal focuses the frame (the window blurs with the

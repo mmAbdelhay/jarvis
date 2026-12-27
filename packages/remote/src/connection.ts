@@ -159,6 +159,8 @@ export type ConnectionDeps = {
   now: Clock;
   timers: Timers;
   authenticate(deviceId: string, token: string): AuthenticatedDevice | undefined;
+  /** Whether refused credentials are those of a device this laptop revoked. */
+  wasRemoved?(deviceId: string, token: string): boolean;
   handle: RequestHandler;
   policies: ChannelPolicies;
   authorizeKey: AuthorizeKey;
@@ -185,6 +187,8 @@ export type ConnectionDeps = {
    *  subscriptions are dropped — the bridge destroys the device's sidecar
    *  handles and live sidecar sockets here. */
   onLock(deviceId: string): void;
+  /** This device asked to sign out, locked or not. */
+  onLogout?(deviceId: string): void;
 };
 
 export type Connection = {
@@ -613,7 +617,10 @@ export function createConnection(socket: SocketLike, deps: ConnectionDeps): Conn
     }
     const authenticated = deps.authenticate(message.deviceId, message.token);
     if (authenticated === undefined) {
-      refuseAuth("bad-credentials", CLOSE.unauthorized);
+      // `revoked` tells a phone to wipe; `unauthorized` only that it is not
+      // known here, which a lost or restored devices file also causes.
+      const removed = deps.wasRemoved?.(message.deviceId, message.token) === true;
+      refuseAuth("bad-credentials", removed ? CLOSE.revoked : CLOSE.unauthorized);
       return;
     }
     if (message.v !== PROTOCOL_VERSION) {
@@ -712,6 +719,7 @@ export function createConnection(socket: SocketLike, deps: ConnectionDeps): Conn
           const { effect } = outcome;
           if (effect !== undefined && "unlock" in effect) unlock(effect.unlock);
           if (effect !== undefined && "lock" in effect) lock(effect.lock);
+          if (channel === "auth:logout") deps.onLogout?.(device.id);
           deliverOutcome(id, { kind: "value", value: outcome.value });
         },
         (error: unknown) => {

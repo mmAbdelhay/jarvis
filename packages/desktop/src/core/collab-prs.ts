@@ -11,6 +11,7 @@ import {
   derivePr,
   type PrEvent,
   type PrGhPort,
+  type PrChecks,
   type PrGhSnapshot,
   type PrManualState,
   type PrRef,
@@ -46,6 +47,8 @@ export type PrView = {
   /** "ok", "unavailable" (no gh or no access: manual markers only) or "unknown". */
   github?: "ok" | "unavailable" | "unknown";
   checkedAt?: number;
+  /** The head commit's checks, when GitHub reports any. */
+  checks?: PrChecks;
   events?: PrEvent[];
   /** The PR's fix room, when it has one (from the fix-room service). */
   fixRoom?: FixRoomView;
@@ -114,6 +117,9 @@ export type PrsService = {
   }): boolean;
   /** A message was edited or deleted: a marker may be gone, so its thread is derived again. */
   changed(conv: string, id: string, by?: string): void;
+  /** Rows and messages changed underneath ("People on phone"): derive every thread again. What
+   *  arrived this way was already said on the other device, so no "your turn" alert. */
+  reload(): void;
   /** Polls the tracked PRs that are due. Called on a timer. */
   tick(): Promise<void>;
   /** Resolves when the background checks started so far are done (tests, shutdown). */
@@ -156,6 +162,7 @@ function eventsOf(json: string): PrEvent[] {
 }
 
 function toView(row: PrThreadRow): PrView {
+  const checks = parseSnapshot(row.gh)?.checks;
   return {
     repo: row.repo,
     number: row.number,
@@ -169,6 +176,7 @@ function toView(row: PrThreadRow): PrView {
     ...(row.author === "" ? {} : { author: row.author }),
     github: row.ghState as "ok" | "unavailable" | "unknown",
     ...(row.checkedAt === 0 ? {} : { checkedAt: row.checkedAt }),
+    ...(checks === undefined ? {} : { checks }),
     events: eventsOf(row.events),
   };
 }
@@ -491,6 +499,11 @@ export function createPrsService(deps: PrsDeps): PrsService {
         return;
       }
       recompute(conv, root, by ?? msg.sender);
+    },
+
+    reload() {
+      const self = deps.self();
+      for (const row of store.prThreads()) recompute(row.conv, row.root, self);
     },
 
     async tick() {

@@ -2,24 +2,45 @@
 
 export type ReleaseAsset = { name: string; url: string; size: number };
 
-/** `0.1.5` / `v0.1.5` → [0, 1, 5]; undefined for anything else. A
- *  pre-release suffix ("-beta.2") is not newer than its own release. */
-function parseVersion(version: string): [number, number, number] | undefined {
-  const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
+/** `0.1.5` / `v0.1.5` → [0, 1, 5, Infinity]; `0.1.5-beta.2` → [0, 1, 5, 2], so a beta comes
+ *  before its own release. Any other suffix counts as the very first beta (0): never newer than
+ *  the release it names. Undefined for anything else. */
+function parseVersion(version: string): [number, number, number, number] | undefined {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(.*)$/.exec(version.trim());
   if (match === null) return undefined;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
+  const suffix = match[4] as string;
+  const beta = /^-beta\.(\d+)$/.exec(suffix);
+  const stage = suffix === "" ? Number.POSITIVE_INFINITY : beta === null ? 0 : Number(beta[1]);
+  return [Number(match[1]), Number(match[2]), Number(match[3]), stage];
 }
 
 export function isNewer(latest: string, current: string): boolean {
   const a = parseVersion(latest);
   const b = parseVersion(current);
   if (a === undefined || b === undefined) return false;
-  for (let i = 0; i < 3; i++) {
-    const x = a[i] ?? 0;
-    const y = b[i] ?? 0;
+  for (let i = 0; i < 4; i++) {
+    const x = a[i] as number;
+    const y = b[i] as number;
     if (x !== y) return x > y;
   }
   return false;
+}
+
+const STABLE_TAG = /^v\d+\.\d+\.\d+$/;
+const BETA_TAG = /^v\d+\.\d+\.\d+-beta\.\d+$/;
+
+/** Whether a version is a beta by its own name, whatever GitHub's flag says. */
+export function isBetaVersion(version: string): boolean {
+  return BETA_TAG.test(`v${version.replace(/^v/, "")}`);
+}
+
+/** Whether a release from GitHub's list may be offered at all. Without `betas` only a stable tag
+ *  not marked as a pre-release passes; a beta tag published without the mark is still a beta. */
+export function isOfferable(release: Record<string, unknown>, betas: boolean): boolean {
+  const tag = release["tag_name"];
+  if (typeof tag !== "string" || release["draft"]) return false;
+  if (betas) return STABLE_TAG.test(tag) || BETA_TAG.test(tag);
+  return STABLE_TAG.test(tag) && !release["prerelease"];
 }
 
 /** One sha256sum line: 64 hex, then "  name" (text) or " *name" (binary). */
@@ -74,19 +95,19 @@ export type ReleaseList =
   | { kind: "current" }
   | { kind: "failed" };
 
-/** Select the newest stable release carrying both trusted phone update files. */
-export function parseReleaseList(raw: unknown, current: string): ReleaseList {
+/** Select the newest release carrying both trusted phone update files: stable ones only, and
+ *  betas too when the person asked for them. */
+export function parseReleaseList(raw: unknown, current: string, betas = false): ReleaseList {
   if (!Array.isArray(raw)) return { kind: "failed" };
   let chosen: ReleaseList = { kind: "current" };
   for (const entry of raw as unknown[]) {
     if (typeof entry !== "object" || entry === null) continue;
     const release = entry as Record<string, unknown>;
-    if (release["draft"] || release["prerelease"]) continue;
+    if (!isOfferable(release, betas)) continue;
     const tag = release["tag_name"];
     const pageUrl = release["html_url"];
     if (
       typeof tag !== "string" ||
-      /^v(\d+)\.(\d+)\.(\d+)$/.exec(tag)?.[0] !== tag ||
       typeof pageUrl !== "string" ||
       !pageUrl.startsWith("https://github.com/mmAbdelhay/jarvis/releases/")
     )

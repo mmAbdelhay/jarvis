@@ -1,0 +1,25 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- The phone's own Linux. Merged into the app's manifest.
+       - FOREGROUND_SERVICE_SPECIAL_USE: none of Android's named service types covers a developer
+         environment, and dataSync would stop it after 6 hours on Android 15.
+       - ACCESS_NETWORK_STATE: the DNS servers written to the Linux's resolv.conf. -->
+  <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+  <!-- proot and its loader are run as programs, so they must be real files on disk, not mapped
+       straight from the APK. plugins/android-phone-linux.cjs turns the gradle side on. -->
+  <application android:extractNativeLibs="true">
+    <service
+      android:name="expo.modules.phonelinux.LinuxService"
+      android:exported="false"
+      android:foregroundServiceType="specialUse">
+      <property
+        android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+        android:value="Runs the developer environment on this device that the user installed and started" />
+    </service>
+  </application>
+</manifest>

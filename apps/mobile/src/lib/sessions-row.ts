@@ -39,13 +39,14 @@ export function rowTimeLabel(row: MergedRow, now: number): string {
 /** "api · claude-main", plus "done", "imported" or "outside Jarvis" when the
  *  row is not simply live in Jarvis. */
 export function rowSubtitle(language: Language, row: MergedRow): string {
-  const status = row.imported
-    ? t(language, "sessions.imported").toLocaleLowerCase()
-    : row.origin === "external" && isActiveRow(row)
-      ? t(
-          language,
-          row.inJarvisTerminal === true ? "sessions.inJarvisTerminal" : "sessions.external",
-        )
+  const live = row.origin === "external" && isActiveRow(row);
+  const status = live
+    ? t(
+        language,
+        row.terminalPaneKey === undefined ? "sessions.external" : "sessions.inJarvisTerminal",
+      )
+    : row.imported
+      ? t(language, "sessions.imported").toLocaleLowerCase()
       : isActiveRow(row)
         ? undefined
         : t(

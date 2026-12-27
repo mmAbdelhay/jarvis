@@ -106,6 +106,11 @@ Bump `packages/desktop/package.json` first, then build the APK: an APK built
 before the bump reports the old version, and the phone keeps offering the
 update after installing it.
 
+A beta is versioned `<version>-beta.<n>` and tagged `v<version>-beta.<n>`. Add
+its `versionCode` to `PRERELEASE_VERSION_CODES` in `apps/mobile/app.config.ts`,
+and publish it as a GitHub **pre-release**, never as the latest release. Only
+people who turned on **Get beta versions** are offered it.
+
 Upload `SHA256SUMS` with the release, beside the files it lists — and list
 every file the release uploads, so each one can be checked. The desktop
 app's **Install update** downloads it and refuses to install anything whose

@@ -56,6 +56,8 @@ type Props = {
   onValueChange(on: boolean): void;
   onLogout(): void;
   onUnpair(): void;
+  /** The machine on screen is This phone: removed from its own screen, never unpaired here. */
+  thisPhone?: boolean;
   /** The Updates section's y inside these sections, once laid out. */
   onUpdatesLayout?(y: number): void;
   /** "Show welcome": replays the first-launch welcome without touching the pairing. */
@@ -325,7 +327,7 @@ export function SettingsSections(props: Props): React.JSX.Element {
         </View>
       )}
 
-      {shown("paired-computer") && (
+      {shown("paired-computer") && props.thisPhone !== true && (
         <View {...section("paired-computer")}>
           <Text style={sectionTitle}>{t(props.language, "settings.pairedLaptop")}</Text>
           {props.view.laptop === undefined ? (

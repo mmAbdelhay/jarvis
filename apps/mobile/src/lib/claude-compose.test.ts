@@ -111,7 +111,9 @@ it("submit blocked while busy; empty text sends only enter; text sends text then
       events.push(key);
       return result;
     },
-  } as SessionInput;
+    ctrlArmed: () => false,
+    altArmed: () => false,
+  } as unknown as SessionInput;
   let busy = true;
   const tray = { busy: () => busy, paths: () => [] as string[], clear: vi.fn() };
   expect(await submit(input, tray, "hi")).toBe("blocked");
@@ -138,9 +140,36 @@ it("submit includes attachment paths and keeps the tray if Enter fails", async (
       events.push(key);
       return { kind: "uncertain" };
     },
-  } as SessionInput;
+    ctrlArmed: () => false,
+    altArmed: () => false,
+  } as unknown as SessionInput;
   const tray = { busy: () => false, paths: () => ["/one", "/two"], clear: vi.fn() };
   expect(await submit(input, tray, "")).toEqual({ kind: "uncertain" });
   expect(events).toEqual(["@/one @/two ", "enter"]);
   expect(tray.clear).not.toHaveBeenCalled();
+});
+
+it("submit presses only Enter for a message whose Enter was lost, and holds while Claude asks", async () => {
+  const events: string[] = [];
+  const entered: SendResult[] = [{ kind: "offline" }];
+  const input = {
+    sendText: async (text: string) => {
+      events.push(text);
+      return { kind: "sent" };
+    },
+    sendKey: async (key: string) => {
+      events.push(key);
+      return entered.shift() ?? { kind: "sent" };
+    },
+    ctrlArmed: () => false,
+    altArmed: () => false,
+  } as unknown as SessionInput;
+  const tray = { busy: () => false, paths: () => ["/one"], clear: vi.fn() };
+  const left = { current: undefined };
+  const held: SendResult = { kind: "failed", text: "asking" };
+  expect(await submit(input, tray, "hi", left, async () => held)).toEqual(held);
+  expect(events).toEqual([]);
+  expect(await submit(input, tray, "hi", left)).toEqual({ kind: "offline" });
+  expect(await submit(input, tray, "hi", left)).toBe("sent");
+  expect(events).toEqual(["@/one hi", "enter", "enter"]);
 });

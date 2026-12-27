@@ -4,7 +4,7 @@
 // everything the bridge calls per-request runs off the in-memory `Map`,
 // never touching disk on the request path.
 
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import {
   EXPO_PUSH_TOKEN_PATTERN,
   FIREBASE_PROJECT_ID_PATTERN,
@@ -103,6 +103,12 @@ type DeviceRecord = {
   fcm?: DeviceFcm;
 };
 
+/** Enough to recognise a revoked phone when it comes back, and nothing else about it. */
+type RemovedRecord = { id: string; salt: string; hash: string };
+
+/** Far more revocations than one laptop sees; only keeps the file bounded. */
+const MAX_REMOVED_DEVICES = 200;
+
 export type DeviceStore = {
   load(): Promise<void>;
   list(): DeviceSummary[];
@@ -111,6 +117,9 @@ export type DeviceStore = {
   add(name: string, client?: DeviceClient): Promise<{ deviceId: string; token: string }>;
   authenticate(deviceId: string, token: string): DeviceSummary | undefined;
   touch(deviceId: string): Promise<void>;
+  /** True only for the id and token of a device that `revoke` removed. A phone
+   *  wipes its copies on this answer, so an unknown device is never enough. */
+  wasRemoved(deviceId: string, token: string): boolean;
   revoke(deviceId: string): Promise<boolean>;
   /** Unknown id -> "unknown-device", no write. An unchanged token/platform/
    *  language -> "ok", no write (registeredAt is left alone). Otherwise the
@@ -332,6 +341,27 @@ function serializeDevicesFile(records: readonly DeviceRecord[]): string {
   return `${JSON.stringify({ version: 1, devices }, null, 2)}\n`;
 }
 
+/** Undefined when the file is not one this version can read. */
+function parseRemovedFile(text: string): RemovedRecord[] | undefined {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  const file = raw as { version?: unknown; removed?: unknown } | null;
+  if (file?.version !== 1 || !Array.isArray(file.removed)) return undefined;
+  const records: RemovedRecord[] = [];
+  for (const entry of file.removed as unknown[]) {
+    const { id, salt, hash } = (entry ?? {}) as Record<string, unknown>;
+    if (typeof id !== "string" || !DEVICE_ID_PATTERN.test(id)) return undefined;
+    if (typeof salt !== "string" || !SALT_HEX_PATTERN.test(salt)) return undefined;
+    if (typeof hash !== "string" || !HASH_HEX_PATTERN.test(hash)) return undefined;
+    records.push({ id, salt, hash });
+  }
+  return records;
+}
+
 export function createDeviceStore(deps: {
   fs: RemoteFs;
   path: string;
@@ -344,6 +374,47 @@ export function createDeviceStore(deps: {
   const { fs, path, random, now, enforceFileModes, log = () => {} } = deps;
   const devices = new Map<string, DeviceRecord>();
   const dir = dirname(path);
+
+  // Beside devices.json rather than in it: losing or damaging this file only
+  // means a removed phone is told "unauthorized" and keeps its copies locked.
+  const removedPath = join(dir, "removed.json");
+  const removed = new Map<string, RemovedRecord>();
+  // Set when the file on disk could not be read, so it is never written over.
+  let removedUnreadable = false;
+
+  async function loadRemoved(): Promise<void> {
+    removed.clear();
+    removedUnreadable = false;
+    let records: RemovedRecord[] | undefined;
+    try {
+      records = parseRemovedFile(await fs.readFile(removedPath));
+      if (records !== undefined) await tightenFileMode(fs, removedPath, enforceFileModes);
+    } catch (error) {
+      if (isMissing(error)) return;
+    }
+    if (records === undefined) {
+      removedUnreadable = true;
+      log("devices: removed.json is unreadable");
+      return;
+    }
+    for (const record of records) removed.set(record.id, record);
+  }
+
+  /** Never fails a revocation: see `removedPath`. */
+  function persistRemoved(): Promise<void> {
+    if (removedUnreadable) return writeChain;
+    const snapshot = `${JSON.stringify({ version: 1, removed: [...removed.values()] }, null, 2)}\n`;
+    const task = writeChain.then(async () => {
+      try {
+        await ensurePrivateDir(fs, dir, enforceFileModes);
+        await writeFileAtomic(fs, removedPath, snapshot, 0o600, random);
+      } catch {
+        log("devices: removed.json write failed");
+      }
+    });
+    writeChain = task;
+    return task;
+  }
 
   // Every write is queued on this single chain, so two writes started close
   // together (e.g. `Promise.all([add(...), add(...)])`) still land on disk
@@ -376,6 +447,7 @@ export function createDeviceStore(deps: {
 
   return {
     async load() {
+      await loadRemoved();
       let text: string;
       try {
         text = await fs.readFile(path);
@@ -453,13 +525,28 @@ export function createDeviceStore(deps: {
       // `revoke` is called, before any `await`, so a caller that starts
       // `revoke()` but doesn't yet await it already sees the device gone
       // from `authenticate`/`count` (ruling 6, and the bite-proof test).
-      const existed = devices.delete(deviceId);
-      if (!existed) return Promise.resolve(false);
+      const record = devices.get(deviceId);
+      if (record === undefined) return Promise.resolve(false);
+      devices.delete(deviceId);
       revision += 1;
+      removed.set(deviceId, { id: deviceId, salt: record.salt, hash: record.hash });
+      for (const oldest of removed.keys()) {
+        if (removed.size <= MAX_REMOVED_DEVICES) break;
+        removed.delete(oldest);
+      }
       // A write failure must not restore the record (ruling 6/20) — persist()
       // rejecting here simply propagates; there is nothing to undo because
       // the delete already happened above.
-      return persist().then(() => true);
+      const written = persist();
+      const remembered = persistRemoved();
+      // Together, so a failed `written` is never left without a handler.
+      return Promise.all([written, remembered]).then(() => true);
+    },
+
+    wasRemoved(deviceId, token) {
+      const record = removed.get(deviceId);
+      const matches = tokenMatches(token, record ?? UNKNOWN_CREDENTIAL);
+      return matches && record !== undefined;
     },
 
     async setPush(deviceId, push) {

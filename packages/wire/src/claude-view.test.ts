@@ -20,6 +20,12 @@ const VALID: ClaudeView = {
 };
 
 describe("parseClaudeView", () => {
+  it("keeps that something is asked without a card", () => {
+    const view = { kind: "claude", sessionId: "s", turns: [], asking: true };
+    expect(parseClaudeView(view)).toMatchObject({ asking: true });
+    expect(parseClaudeView({ ...view, asking: "yes" })).not.toHaveProperty("asking");
+  });
+
   it("round-trips a valid view and a minimal one", () => {
     expect(parseClaudeView(JSON.parse(JSON.stringify(VALID)))).toEqual(VALID);
     expect(parseClaudeView({ kind: "claude", sessionId: "s", turns: [] })).toEqual({

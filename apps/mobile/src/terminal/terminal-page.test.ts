@@ -727,3 +727,76 @@ describe("fixedFont", () => {
     expect(controller.fixedFont(20, 1000, monoWidth)).toEqual({ size: 14, overflowing: false });
   });
 });
+
+describe("links, hints and marks on the phone", () => {
+  /** A 20-column screen of these rows; `wrapped` rows continue the one above. */
+  function page(lines: string[], wrapped: number[] = []) {
+    const term = makeFakeTerminal();
+    term.setSize(20, lines.length);
+    const deps = makeDeps(term);
+    deps.nav = {
+      viewportY: () => 0,
+      baseY: () => 0,
+      lineCount: () => lines.length,
+      lineText: (row) => lines[row] ?? "",
+      scrollToLine: () => {},
+      scrollToBottom: () => {},
+      select: () => {},
+      isWrapped: (row) => wrapped.includes(row),
+    };
+    return { controller: createPageController(deps), posted: deps.posted, term };
+  }
+  const url = "https://claude.ai/oauth/authorize?code=true&state=abc";
+
+  it("reads a wrapped link as one, from whichever of its rows is tapped", () => {
+    const rows = ["Visit:", url.slice(0, 20), url.slice(20, 40), url.slice(40), "$ "];
+    const { controller, posted } = page(rows, [2, 3]);
+    controller.tap(3, 3, false);
+    expect(posted).toEqual([{ t: "link", url }]);
+  });
+
+  it("joins rows a program cut at the edge itself, and says when the press was long", () => {
+    const { controller, posted } = page([url.slice(0, 20), url.slice(20, 40), url.slice(40)]);
+    controller.tap(0, 0, true);
+    expect(posted).toEqual([{ t: "link", url, long: true }]);
+  });
+
+  it("posts nothing off a link, or for another scheme, and drops trailing punctuation", () => {
+    const { controller, posted } = page(["see http://a.co/x).", "file:///etc/passwd", "plain"]);
+    controller.tap(1, 0, false);
+    controller.tap(2, 1, false);
+    controller.tap(1, 2, false);
+    controller.openLink("javascript:alert(1)");
+    expect(posted).toEqual([]);
+    controller.tap(6, 0, false);
+    expect(posted).toEqual([{ t: "link", url: "http://a.co/x" }]);
+  });
+
+  it("names what the last lines ask for, never the lines", () => {
+    for (const [line, hint] of [
+      ["Paste code here if prompted >", "code"],
+      ["Not logged in", "signin"],
+      ["Unable to connect to Anthropic services", "offline"],
+    ] as const) {
+      const { controller, posted } = page([line, "$ "]);
+      controller.viewChanged();
+      expect(posted).toEqual([{ t: "view", back: false, commands: false, hint }]);
+    }
+  });
+
+  it("says when the last command failed, until the next one starts", () => {
+    const { controller, posted } = page(["$ "]);
+    controller.commandDone(true);
+    controller.commandDone(false);
+    expect(posted).toEqual([
+      { t: "view", back: false, commands: false, failed: true },
+      { t: "view", back: false, commands: false },
+    ]);
+  });
+
+  it("writes media marks as shapes the phone's fonts have", () => {
+    const { controller, term } = page([""]);
+    controller.receive(JSON.stringify({ t: "write", data: "\u23f5\u23f5 auto \u23f8" }));
+    expect(term.written).toEqual(["\u25ba\u25ba auto \u2016"]);
+  });
+});

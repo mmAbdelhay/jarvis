@@ -20,6 +20,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "@/components/Avatar";
 import { SegmentTabs } from "@/components/SegmentTabs";
 import { Icon } from "@/components/Icon";
+import { PeopleDevice } from "@/components/PeopleDevice";
+import { ThisPhoneAlertsCard } from "@/components/ThisPhoneAlertsCard";
+import { PhoneContactsAdmin } from "@/components/PhoneContactsAdmin";
 import { StatusSheet } from "@/components/StatusSheet";
 import { END_KEY } from "@/lib/call-store";
 import { chatLocal } from "@/lib/chat-local-file";
@@ -226,6 +229,11 @@ export default function PeopleScreen() {
           <Icon name="plus" size={22} color={theme.colors.text} />
         </TouchableOpacity>
       </View>
+      <PeopleDevice />
+      <View style={styles.alerts}>
+        <ThisPhoneAlertsCard />
+      </View>
+      <PhoneContactsAdmin />
       <View style={styles.segments}>
         <SegmentTabs
           tall
@@ -624,6 +632,7 @@ function EmptyState(props: { text: string; action: string; onPress(): void }) {
 }
 
 const styles = StyleSheet.create({
+  alerts: { marginHorizontal: 16, marginBottom: 8 },
   container: { flex: 1, backgroundColor: theme.colors.ground },
   header: {
     flexDirection: "row",

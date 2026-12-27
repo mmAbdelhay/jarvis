@@ -18,8 +18,8 @@ type Slot =
 
 /**
  * The phone's bottom bar (beta 6): Home · People (with the inbox badge) · the raised Talk
- * button (the Voice tab) · Sessions · Workspace — four tabs, two on each side, so the mic is
- * exactly centred. Changes lives inside Workspace ([Files | Changes]). The row follows the
+ * button (the Voice tab) · Tracker · Workspace — four tabs, two on each side, so the mic is
+ * exactly centred. Changes and Sessions live inside Workspace. The row follows the
  * layout direction, so it mirrors in RTL with the mic still in the middle.
  */
 export function PhoneTabBar(

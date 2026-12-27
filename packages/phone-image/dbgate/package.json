@@ -1,0 +1,8 @@
+{
+  "name": "jarvis-phone-dbgate",
+  "version": "7.3.7",
+  "private": true,
+  "dependencies": {
+    "dbgate-serve": "7.3.7"
+  }
+}

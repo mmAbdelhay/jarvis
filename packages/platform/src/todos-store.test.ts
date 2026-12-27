@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTodoStore, type TodoStore } from "./todos-store.js";
 
 let dir: string;
@@ -240,7 +240,7 @@ describe("todo store", () => {
     const version = (db.prepare("PRAGMA user_version").get() as { user_version: number })
       .user_version;
     db.close();
-    expect(version).toBe(3);
+    expect(version).toBe(6);
   });
 });
 
@@ -281,7 +281,7 @@ describe("todo store tags", () => {
     const version = (raw.prepare("PRAGMA user_version").get() as { user_version: number })
       .user_version;
     raw.close();
-    expect(version).toBe(3);
+    expect(version).toBe(6);
   });
 
   it("drops a list's tags when the list is deleted", () => {
@@ -387,7 +387,7 @@ describe("todo store shares", () => {
       expect(count(t)).toBe(0);
     }
     s.close();
-    expect(userVersion()).toBe(3);
+    expect(userVersion()).toBe(6);
   });
 
   it("leaves a newer database alone", () => {
@@ -507,5 +507,170 @@ describe("todo store shares", () => {
     expect(s.points(l.id)).toHaveLength(3);
     expect(() => s.reidPoint("kid2", "top")).toThrow(/already exists/);
     expect(() => s.reidPoint("nope", "x")).toThrow(/no such point/);
+  });
+});
+
+describe("todo store sync", () => {
+  const at = (seq: number, extra: { device?: string; logId?: string; at?: number } = {}) => ({
+    device: "d1",
+    logId: "log1",
+    seq,
+    at: 500,
+    ...extra,
+  });
+
+  function withList() {
+    const s = openStore();
+    return { s, list: s.createList("L") };
+  }
+
+  const exec = (sql: string): void => {
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.exec(sql);
+    } finally {
+      db.close();
+    }
+  };
+
+  it("upgrades a v3 database, keeping its rows", () => {
+    const { s, list } = withList();
+    s.addPoint({ listId: list.id, title: "kept" });
+    s.close();
+    // v4 only adds tables, so a v3 file is a v4 one without them.
+    exec("DROP TABLE sync_positions; DROP TABLE sync_ids; DROP TABLE sync_refusals");
+    exec("PRAGMA user_version = 3");
+    const again = openStore();
+    expect(again.points().map((p) => p.title)).toEqual(["kept"]);
+    expect(again.syncLastSeq("d1", "log1")).toBe(0);
+    again.close();
+    expect(userVersion()).toBe(6);
+  });
+
+  it("saves the change, the number and the temporary id together", () => {
+    const { s, list } = withList();
+    const ran = s.applySyncEvent(at(1), () => {
+      const p = s.addPoint({ listId: list.id, title: "a" });
+      return { made: { tempId: "local:o1", pointId: p.id } };
+    });
+    expect(ran).toBe(true);
+    expect(s.syncLastSeq("d1", "log1")).toBe(1);
+    expect(s.syncLastSeq("d1", "log2")).toBe(0);
+    expect(s.syncLastSeq("d2", "log1")).toBe(0);
+    expect(s.syncPointId("d1", "local:o1")).toBe(s.points()[0]?.id);
+    expect(s.syncPointId("d2", "local:o1")).toBeUndefined();
+  });
+
+  it("runs nothing for a number that is not the next one", () => {
+    const { s } = withList();
+    const change = vi.fn();
+    expect(s.applySyncEvent(at(2), change)).toBe(false);
+    expect(s.applySyncEvent(at(1), () => undefined)).toBe(true);
+    expect(s.applySyncEvent(at(1), change)).toBe(false);
+    expect(change).not.toHaveBeenCalled();
+    expect(s.syncLastSeq("d1", "log1")).toBe(1);
+  });
+
+  it.each([
+    ["the change", ""],
+    [
+      "saving the id map",
+      "CREATE TRIGGER boom BEFORE INSERT ON sync_ids BEGIN SELECT RAISE(ABORT, 'boom'); END",
+    ],
+    [
+      "saving the number",
+      "CREATE TRIGGER boom BEFORE INSERT ON sync_positions BEGIN SELECT RAISE(ABORT, 'boom'); END",
+    ],
+    [
+      "saving a refusal",
+      "CREATE TRIGGER boom BEFORE INSERT ON sync_refusals BEGIN SELECT RAISE(ABORT, 'boom'); END",
+    ],
+  ])("leaves nothing changed when %s fails", (_step, trigger) => {
+    const { s, list } = withList();
+    if (trigger !== "") exec(trigger);
+    expect(() =>
+      s.applySyncEvent(at(1), () => {
+        const p = s.addPoint({ listId: list.id, title: "a", tags: ["x"] });
+        s.addComment(p.id, "me", "c");
+        if (trigger === "") throw new Error("boom");
+        return { made: { tempId: "local:o1", pointId: p.id }, refusal: "rejected" };
+      }),
+    ).toThrow("boom");
+    for (const table of ["points", "comments", "point_tags", "sync_ids", "sync_positions"]) {
+      expect(count(table)).toBe(0);
+    }
+    expect(count("sync_refusals")).toBe(0);
+    // The store is still usable: no transaction was left open.
+    s.addPoint({ listId: list.id, title: "after" });
+    expect(count("points")).toBe(1);
+  });
+
+  it("stamps what an event creates with its time, but not updatedAt", () => {
+    const { s, list } = withList();
+    let id = "";
+    s.applySyncEvent(at(1), () => {
+      id = s.addPoint({ listId: list.id, title: "a" }).id;
+      s.addComment(id, "me", "c");
+      s.updatePoint(id, { status: "done" });
+    });
+    expect(s.point(id)).toMatchObject({ createdAt: 500, doneAt: 500 });
+    expect(s.point(id)!.updatedAt).toBeGreaterThan(1000);
+    expect(s.comments(id)[0]?.at).toBe(500);
+    expect(s.addPoint({ listId: list.id, title: "b" }).createdAt).toBeGreaterThan(1000);
+  });
+
+  it("keeps refusals until cleared", () => {
+    const { s } = withList();
+    s.applySyncEvent(at(1), () => ({ refusal: "not-found" }));
+    s.applySyncEvent(at(2), () => ({ refusal: "rejected" }));
+    expect(s.syncRefusals("d1", "log1", [1, 2, 3])).toEqual([
+      { seq: 1, reason: "not-found" },
+      { seq: 2, reason: "rejected" },
+    ]);
+    s.clearSyncRefusal("d1", "log1", 2);
+    expect(s.syncRefusals("d1", "log1", [1, 2])).toEqual([{ seq: 1, reason: "not-found" }]);
+    expect(s.syncRefusals("d1", "log1", [])).toEqual([]);
+  });
+
+  it("reports each phone's last contact and newest refusals, until it is forgotten", () => {
+    const { s } = withList();
+    expect(s.syncReport()).toEqual([]);
+    s.noteSyncContact("d1", 900);
+    s.noteSyncContact("d1", 1000);
+    s.noteSyncContact("d2", 1100);
+    s.applySyncEvent(at(1), () => ({ refusal: "not-found", kind: "todo.comment" }));
+    s.applySyncEvent(at(2, { at: 600 }), () => ({ refusal: "rejected" }));
+    expect(s.syncReport()).toEqual([
+      {
+        device: "d1",
+        lastSyncAt: 1000,
+        refused: [
+          { reason: "rejected", at: 600 },
+          { reason: "not-found", at: 500, kind: "todo.comment" },
+        ],
+      },
+      { device: "d2", lastSyncAt: 1100, refused: [] },
+    ]);
+    s.forgetSyncDevice("d1");
+    expect(s.syncReport()).toEqual([{ device: "d2", lastSyncAt: 1100, refused: [] }]);
+  });
+
+  it("follows a re-ided point and forgets one device only", () => {
+    const { s, list } = withList();
+    s.addPointWithId({ id: "p", listId: list.id, title: "a" });
+    for (const device of ["d1", "d2"]) {
+      s.applySyncEvent(at(1, { device }), () => ({
+        made: { tempId: "local:o", pointId: "p" },
+        refusal: "rejected",
+      }));
+    }
+    s.reidPoint("p", "q");
+    expect(s.syncPointId("d1", "local:o")).toBe("q");
+    s.forgetSyncDevice("d1");
+    expect(s.syncLastSeq("d1", "log1")).toBe(0);
+    expect(s.syncPointId("d1", "local:o")).toBeUndefined();
+    expect(s.syncRefusals("d1", "log1", [1])).toEqual([]);
+    expect(s.syncLastSeq("d2", "log1")).toBe(1);
+    expect(s.syncPointId("d2", "local:o")).toBe("q");
   });
 });

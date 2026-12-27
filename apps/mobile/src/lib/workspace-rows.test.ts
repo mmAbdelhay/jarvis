@@ -1,3 +1,4 @@
+import { setOnThisPhone } from "./on-this-phone";
 import { describe, expect, it } from "vitest";
 import {
   breadcrumbParts,
@@ -114,5 +115,15 @@ describe("requestedWorkspaceProject", () => {
     expect(requestedWorkspaceProject(projects, "nope", "api")).toBeUndefined();
     expect(requestedWorkspaceProject(projects, undefined, "api")).toBeUndefined();
     expect(requestedWorkspaceProject(projects, "web", "web")).toBeUndefined();
+  });
+});
+
+describe("tabRowModel on this phone", () => {
+  it("does not say the kind twice", () => {
+    const tab = { kind: "terminal" as const, title: "phone — Terminal" };
+    expect(tabRowModel(tab, "en").title).toBe("Terminal · phone — Terminal");
+    setOnThisPhone(true);
+    expect(tabRowModel(tab, "en").title).toBe("phone — Terminal");
+    setOnThisPhone(false);
   });
 });

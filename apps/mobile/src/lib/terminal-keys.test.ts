@@ -14,6 +14,13 @@ import {
   sgrWheelSequence,
   NAV_KEYS,
   TERMINAL_KEYS,
+  sendEnters,
+  keysBetween,
+  sendLine,
+  type UnsentLine,
+  PHONE_KEYS,
+  PANEL_KEYS,
+  REPEAT_KEYS,
   terminalFooterKeys,
   TEXT_KEY_VALUE,
   isTextKey,
@@ -179,8 +186,170 @@ describe("key sets", () => {
   });
 
   it("sends | and ~ as text, not as control keys", () => {
-    expect(TEXT_KEY_VALUE).toEqual({ pipe: "|", tilde: "~" });
+    expect(TEXT_KEY_VALUE).toMatchObject({ pipe: "|", tilde: "~" });
     expect(isTextKey("pipe")).toBe(true);
+    expect(isTextKey("esc")).toBe(false);
+  });
+});
+
+describe("a shell on this phone", () => {
+  const input = (latched = false) => {
+    const calls: string[] = [];
+    return {
+      calls,
+      sendText: async (text: string) => {
+        calls.push(`text:${text}`);
+        return { kind: "sent" };
+      },
+      sendKey: async (key: "enter") => {
+        calls.push(`key:${key}`);
+        return { kind: "sent" };
+      },
+      ctrlArmed: () => latched,
+      altArmed: () => false,
+    };
+  };
+
+  it("runs the line, and presses Enter for an empty field", async () => {
+    const line = input();
+    await sendLine(line, "ls");
+    await sendLine(line, "");
+    expect(line.calls).toEqual(["text:ls", "key:enter", "key:enter"]);
+  });
+
+  it("presses no Enter after a chord or a failed send", async () => {
+    const chord = input(true);
+    await sendLine(chord, "c");
+    expect(chord.calls).toEqual(["text:c"]);
+    const failing = { ...input(), sendText: async () => ({ kind: "offline" }) };
+    await sendLine(failing, "ls");
+    expect(failing.calls).toEqual([]);
+  });
+
+  // A line whose text went but whose Enter did not, tried again.
+  const dropping = (answers: Record<string, string[]>) => {
+    const calls: string[] = [];
+    const answer = (call: string) => {
+      calls.push(call);
+      return { kind: answers[call]?.shift() ?? "sent" };
+    };
+    return {
+      calls,
+      sendText: async (text: string) => answer(text === "\x15" ? "wipe" : text),
+      sendKey: async (key: "enter") => answer(key),
+      ctrlArmed: () => false,
+      altArmed: () => false,
+    };
+  };
+
+  it.each(["offline", "uncertain", "rateLimited"])(
+    "presses only Enter when the same line is sent again after Enter was %s",
+    async (kind) => {
+      const line = dropping({ enter: [kind] });
+      const left: UnsentLine = { current: undefined };
+      expect(await sendLine(line, "git push", left)).toEqual({ kind });
+      expect(await sendLine(line, "git push", left)).toEqual({ kind: "sent" });
+      expect(line.calls).toEqual(["git push", "enter", "enter"]);
+      // Sent whole: the next one is a new command.
+      await sendLine(line, "git push", left);
+      expect(line.calls.slice(3)).toEqual(["git push", "enter"]);
+    },
+  );
+
+  it("clears the waiting text before a different line", async () => {
+    const line = dropping({ enter: ["offline"] });
+    const left: UnsentLine = { current: undefined };
+    await sendLine(line, "git push", left);
+    await sendLine(line, "git status", left);
+    expect(line.calls).toEqual(["git push", "enter", "wipe", "git status", "enter"]);
+  });
+
+  it("clears text that may have landed before typing it again", async () => {
+    const line = dropping({ "git push": ["uncertain"] });
+    const left: UnsentLine = { current: undefined };
+    await sendLine(line, "git push", left);
+    await sendLine(line, "git push", left);
+    expect(line.calls).toEqual(["git push", "wipe", "git push", "enter"]);
+  });
+
+  it("clears and types again once other keys went between, never doubling the line", async () => {
+    const line = dropping({ enter: ["offline"] });
+    const left: UnsentLine = { current: undefined };
+    await sendLine(line, "git push", left);
+    keysBetween(left, "left");
+    await sendLine(line, "git push", left);
+    expect(line.calls).toEqual(["git push", "enter", "wipe", "git push", "enter"]);
+  });
+
+  it("forgets a waiting line the person ran or cancelled", () => {
+    for (const key of ["enter", "ctrlC"] as const) {
+      const left: UnsentLine = { current: { text: "git push", landed: true } };
+      keysBetween(left, key);
+      expect(left.current).toBeUndefined();
+    }
+  });
+
+  it("types nothing over waiting text it could not clear", async () => {
+    const line = dropping({ enter: ["offline"], wipe: ["uncertain"] });
+    const left: UnsentLine = { current: undefined };
+    await sendLine(line, "git push", left);
+    expect(await sendLine(line, "git status", left)).toEqual({ kind: "uncertain" });
+    await sendLine(line, "git push", left);
+    expect(line.calls).toEqual(["git push", "enter", "wipe", "wipe", "git push", "enter"]);
+  });
+
+  it("asks before the text and again before Enter", async () => {
+    const line = dropping({});
+    const left: UnsentLine = { current: undefined };
+    const no = { kind: "asking" };
+    expect(await sendLine(line, "/model opus", left, async () => no)).toEqual(no);
+    expect(line.calls).toEqual([]);
+    const answers = [undefined, no];
+    expect(await sendLine(line, "/model opus", left, async () => answers.shift())).toEqual(no);
+    expect(line.calls).toEqual(["/model opus"]);
+    // A question may have swallowed the text, so Enter alone could send nothing.
+    await sendLine(line, "/model opus", left);
+    expect(line.calls).toEqual(["/model opus", "wipe", "/model opus", "enter"]);
+  });
+
+  it("clears every line of a longer text before typing it again", async () => {
+    const line = dropping({ "one\ntwo": ["uncertain"] });
+    const left: UnsentLine = { current: undefined };
+    await sendLine(line, "one\ntwo", left);
+    await sendLine(line, "one\ntwo", left);
+    expect(line.calls).toEqual(["one\ntwo", "wipe", "wipe", "wipe", "one\ntwo", "enter"]);
+  });
+
+  it("keeps laptops and full-screen programs as they were", () => {
+    expect(sendEnters({ onPhone: true, fullScreen: false })).toBe(true);
+    expect(sendEnters({ onPhone: true, fullScreen: true })).toBe(false);
+    expect(sendEnters({ onPhone: false, fullScreen: false })).toBe(false);
+  });
+});
+
+describe("the phone's key row and panel", () => {
+  it("keeps the first row short enough to fit a 360 wide phone, without Enter", () => {
+    expect(PHONE_KEYS).toEqual(["esc", "tab", "ctrl", "up", "down", "ctrlC"]);
+    // Six caps and "more", 44 each with 4 between, inside 340.
+    expect((PHONE_KEYS.length + 1) * 48 - 4).toBeLessThanOrEqual(340);
+  });
+
+  it("has Enter and the rest in the panel, with arrows and Backspace repeating", () => {
+    for (const key of ["alt", "shiftTab", "ctrlD", "ctrlZ", "slash", "home", "pageDown", "enter"]) {
+      expect(PANEL_KEYS).toContain(key);
+    }
+    expect([...REPEAT_KEYS].sort()).toEqual(["backspace", "down", "left", "right", "up"]);
+  });
+
+  it("sends what a terminal expects for the added keys", () => {
+    expect(keyBytes("ctrlD", NORMAL)).toBe("\x04");
+    expect(keyBytes("ctrlL", NORMAL)).toBe("\x0c");
+    expect(keyBytes("ctrlZ", NORMAL)).toBe("\x1a");
+    expect(keyBytes("home", NORMAL)).toBe("\x1b[H");
+    expect(keyBytes("end", APP_CURSOR)).toBe("\x1bOF");
+    expect(keyBytes("pageUp", NORMAL)).toBe("\x1b[5~");
+    expect(keyBytes("pageDown", NORMAL)).toBe("\x1b[6~");
+    expect(isTextKey("dquote")).toBe(true);
     expect(isTextKey("esc")).toBe(false);
   });
 });

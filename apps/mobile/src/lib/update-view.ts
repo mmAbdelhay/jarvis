@@ -14,6 +14,8 @@ export type UpdateCardView = {
   notes: string | undefined;
   /** Undefined where the platform never checks (web). */
   check: { label: string; disabled: boolean } | undefined;
+  /** The beta switch; undefined where the platform never checks, or before the choice is read. */
+  betas: { on: boolean; disabled: boolean } | undefined;
   /** Undefined when there is nothing to install, or the platform cannot. */
   update: { label: string; disabled: boolean } | undefined;
   /** 0..1 while downloading or verifying. */
@@ -123,6 +125,10 @@ export function updateCardView(view: PhoneUpdateView, language: Language): Updat
     check: view.canCheck
       ? { label: t(language, "updates.checkNow"), disabled: BUSY.has(state.kind) }
       : undefined,
+    betas:
+      view.canCheck && view.betas !== undefined
+        ? { on: view.betas, disabled: BUSY.has(state.kind) }
+        : undefined,
     update: view.canInstall ? updateButton(language, state) : undefined,
     progress:
       view.canInstall && (state.kind === "downloading" || state.kind === "verifying")

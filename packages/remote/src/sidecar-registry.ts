@@ -31,6 +31,8 @@ export type SidecarTarget = {
   kind: SidecarKind;
   port: number;
   basicAuth?: { login: string; password: string };
+  /** The sidecar's own session cookie, added on the way to it and never shown to the phone. */
+  cookie?: string;
 };
 export type PublishedSidecar = { handle: string; key: string };
 export type ResolvedSidecar = { handle: string; deviceId: string; target: SidecarTarget };
@@ -63,6 +65,7 @@ function copyTarget(target: SidecarTarget): SidecarTarget {
     ...(target.basicAuth === undefined
       ? {}
       : { basicAuth: { login: target.basicAuth.login, password: target.basicAuth.password } }),
+    ...(target.cookie === undefined ? {} : { cookie: target.cookie }),
   };
 }
 

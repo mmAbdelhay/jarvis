@@ -168,6 +168,7 @@ export default defineConfig({
           { text: "Conventions", link: "/docs/develop/conventions" },
           { text: "Testing", link: "/docs/develop/testing" },
           { text: "The sim peer", link: "/docs/develop/sim-peer" },
+          { text: "The phone's working day", link: "/docs/develop/phone-day" },
           { text: "Adding a Workspace tab", link: "/docs/develop/adding-a-tab" },
           { text: "Contributing", link: "/CONTRIBUTING" },
         ],

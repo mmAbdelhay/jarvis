@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { bannerModel } from "./banner-model";
+import { CLOSE } from "@jarvis/wire";
+import { bannerModel, pairAgainCause } from "./banner-model";
 import type { ConnectionView } from "./connection-store";
 
 function view(partial: Partial<ConnectionView>): ConnectionView {
@@ -81,7 +82,7 @@ describe("bannerModel", () => {
 describe("bannerModel: a phone revoked with no machine left", () => {
   it("idle says why", () => {
     expect(bannerModel(view({ state: "idle" }), true)).toEqual({
-      key: "conn.unpaired",
+      key: "conn.removed",
       pairAgain: false,
     });
   });
@@ -95,5 +96,23 @@ describe("bannerModel: a phone revoked with no machine left", () => {
       key: "conn.connecting",
       pairAgain: false,
     });
+  });
+});
+
+describe("after refused credentials", () => {
+  const refused = { state: "unpaired", stale: true, closeCode: CLOSE.unauthorized } as const;
+  const revoked = { state: "unpaired", stale: true, closeCode: CLOSE.revoked } as const;
+
+  it("asks to pair again", () => {
+    expect(bannerModel(refused)).toEqual({ key: "conn.refused", pairAgain: true });
+    expect(bannerModel(revoked)).toEqual({ key: "conn.removed", pairAgain: false });
+  });
+
+  it("pairs again in the way that keeps unsent work", () => {
+    expect(pairAgainCause(refused)).toBe("refused");
+    expect(pairAgainCause(revoked)).toBe("pair-again");
+    expect(pairAgainCause({ state: "reconnecting", stale: true, pinMismatch: true })).toBe(
+      "pair-again",
+    );
   });
 });

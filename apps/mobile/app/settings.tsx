@@ -4,6 +4,8 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon } from "@/components/Icon";
+import { KeptData } from "@/components/KeptData";
+import { NavRow } from "@/components/NavRow";
 import { WideShell } from "@/components/WideShell";
 import { realClock } from "@/lib/clock";
 import { clientPlatformFor } from "@/lib/client-platform";
@@ -20,6 +22,8 @@ import { loadScreenMachine, machineStore } from "@/lib/machine-store-instance";
 import { filePrefsStore } from "@/lib/prefs-file";
 import { usePushRegistration } from "@/lib/push-context";
 import { useAuthSession, useConnectionStore, useMachineId, useRpcClient } from "@/lib/rpc-context";
+import { isThisPhone } from "@/lib/this-phone";
+import { useThisPhone } from "@/lib/this-phone-context";
 import { SETTINGS_SCOPES, type SettingsScope, settingsWideLayout } from "@/lib/settings-sections";
 import { createSettingsStore, type SettingsView } from "@/lib/settings-store";
 import { theme } from "@/lib/theme";
@@ -55,6 +59,7 @@ function SettingsScreen() {
   const sessions = useMachineSessions();
   const gate = useNavigatorGate();
   const machineId = useMachineId();
+  const thisPhone = useThisPhone();
   const [scope, setScope] = useState<SettingsScope>("browser");
   // Home's update banner opens /settings?section=updates: scroll there once
   // both the sections and the Updates section have been laid out.
@@ -166,7 +171,17 @@ function SettingsScreen() {
         scrollToUpdates();
       }}
     >
+      {thisPhone !== undefined && (!wide || scope === "browser") && (
+        <NavRow
+          icon="smartphone"
+          title={t(language, "thisPhone.title")}
+          description={t(language, "thisPhone.screenTitle")}
+          onPress={() => router.push("/this-phone")}
+        />
+      )}
+      {(!wide || scope === "browser") && <KeptData />}
       <SettingsSections
+        thisPhone={isThisPhone(machineId)}
         language={language}
         platform={PLATFORM}
         view={view}

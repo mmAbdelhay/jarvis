@@ -9923,6 +9923,10 @@ body:not(.platform-darwin) ::-webkit-scrollbar-thumb:hover { background-color: v
 .pr-turn--them { background: var(--surface-alt); color: var(--text-muted); }
 .pr-turn--none { background: transparent; color: var(--text-muted); }
 .pr-round { font-size: 11px; color: var(--text-dim); }
+.pr-checks { font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+.pr-checks--passing { color: var(--good); }
+.pr-checks--failing { color: var(--bad); }
+.pr-checks--running { color: var(--text-muted); }
 .pr-ref { font-size: 11.5px; color: var(--text-muted); }
 .pr-sp { flex: 1; }
 .pr-marker { display: inline-flex; align-items: center; gap: 6px; margin-block-start: 5px; padding: 4px 9px; border-radius: 8px; font-size: 12px; font-weight: 600; background: var(--surface-alt); color: var(--text-secondary); }
@@ -11212,3 +11216,68 @@ button.todos-tw:hover { color: var(--text); }
   min-height: 72px;
   resize: vertical;
 }
+
+/* Settings → Phone access and Sync, and the revoke question (phone-settings.ts). */
+.phone-card { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--hairline-soft); border-radius: var(--r-control); }
+.phone-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.phone-card-name { font-size: 14px; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
+.phone-levels { display: inline-flex; flex-wrap: wrap; align-self: flex-start; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 9px; background: var(--ground); }
+.phone-level { min-height: 32px; padding: 0 12px; border: 0; border-radius: 7px; background: none; color: var(--text-muted); font-family: var(--font-ui); font-size: 12px; font-weight: 600; cursor: pointer; }
+.phone-level[aria-pressed="true"] { background: var(--selected); color: var(--text); }
+.phone-level:disabled { cursor: progress; }
+.phone-runner { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); }
+.phone-work-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.phone-work-actions .phone-level { border: 1px solid var(--border); }
+.phone-work-actions .phone-level:disabled { opacity: 0.5; cursor: default; }
+.phone-work-file { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border: 0; background: none; color: var(--text); font-size: 12px; text-align: start; cursor: pointer; overflow-wrap: anywhere; }
+.phone-work-diff { overflow-x: auto; }
+#settings-phone-work > .settings-note--warning { color: var(--warn); }
+.phone-work-actions .phone-level--primary { border-color: var(--accent); color: var(--text); background: var(--selected); }
+.move-work-details { display: flex; flex-direction: column; gap: 8px; }
+.move-work-details:empty { display: none; }
+.move-work-kept { display: flex; flex-direction: column; gap: 6px; }
+.move-work-kept .settings-note { flex-basis: 100%; }
+.move-work-scrim { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; background: rgb(0 0 0 / 0.5); }
+.move-work-scrim[hidden] { display: none; }
+.move-work-dialog { display: flex; flex-direction: column; gap: 12px; width: min(560px, 100%); max-height: 100%; overflow-y: auto; padding: 18px; border: 1px solid var(--border); border-radius: var(--r-control); background: var(--surface); color: var(--text); }
+.move-work-title { margin: 0; font-size: 16px; }
+.phone-tag { padding: 2px 8px; border-radius: 7px; background: var(--surface-raised); color: var(--text-muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.phone-tag--on { color: var(--good); }
+.phone-refused-title { font-size: 12px; font-weight: 700; color: var(--text); }
+.phone-refused { margin: 0; padding-inline-start: 18px; font-size: 12px; line-height: 1.6; color: var(--text-muted); }
+.phone-revoke { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1 1 100%; }
+.phone-revoke .settings-note { flex: 1 1 100%; }
+/* The later .settings-note rule would otherwise grey these warnings out. */
+.phone-card .settings-note--warning, .phone-revoke .settings-note--warning, #settings-phone-access > .settings-note--warning, #settings-phone-sync > .settings-note--warning { color: var(--warn); }
+
+/* Secrets on phone (phone-secrets.ts), inside Phone access. */
+.phone-secrets { margin-block-start: 12px; }
+.phone-secrets .settings-note--warning { color: var(--warn); }
+.phone-secret-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 30px; font-size: 13px; color: var(--text); }
+.phone-secret-row bdi { overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 12px; }
+.phone-secret-row input[type="text"] { flex: 1; min-width: 180px; }
+.phone-secret-row bdi.settings-note { font-family: inherit; }
+.phone-setup-shell { display: flex; flex-direction: column; gap: 8px; }
+.phone-setup-shell input[type="search"], .phone-secrets .phone-secret-row input[type="text"] { box-sizing: border-box; padding: 7px 10px; font: inherit; font-size: 13px; color: var(--text); background: transparent; border: 1px solid var(--hairline-soft); border-radius: var(--r-control); }
+.phone-setup-shell input[type="search"] { width: 100%; }
+.phone-setup-parts { display: flex; flex-wrap: wrap; column-gap: 20px; }
+.phone-setup bdi { text-transform: none; }
+.phone-setup-list { max-height: 280px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 6px 10px; border: 1px solid var(--hairline-soft); border-radius: var(--r-control); }
+.phone-setup-list .phone-secret-row { flex-shrink: 0; }
+.phone-setup-group { font-size: 11px; font-weight: 700; color: var(--text-secondary); padding-block: 6px 2px; }
+.phone-builder-part { display: flex; flex-direction: column; gap: 1px; flex: 1 1 200px; min-width: 0; }
+.phone-builder-part bdi { font-family: inherit; font-size: 13px; font-weight: 600; }
+.phone-builder-size { position: sticky; bottom: 0; padding: 10px 12px; border-radius: var(--r-control); background: var(--surface-raised); font-size: 13px; font-weight: 600; color: var(--text); }
+.phone-builder-guides { display: flex; flex-direction: column; gap: 8px; }
+.phone-builder-line { display: flex; flex-direction: column; gap: 4px; padding-top: 10px; }
+.phone-builder-line textarea { box-sizing: border-box; width: 100%; padding: 8px 10px; font: inherit; font-size: 13px; line-height: 1.5; color: var(--text); background: transparent; border: 1px solid var(--hairline-soft); border-radius: var(--r-control); resize: vertical; }
+.phone-builder .phone-level[hidden], .phone-builder .phone-secret-row[hidden] { display: none; }
+.phone-setup-left summary { cursor: pointer; font-size: 13px; color: var(--text); }
+.phone-secrets .phone-level { border: 1px solid var(--border); }
+.phone-secrets .phone-level.primary { align-self: flex-start; color: var(--ground); background: var(--accent); border-color: var(--accent); }
+
+/* People on phone (phone-people.ts): the phone has People, with the way back. */
+.people-banner { position: fixed; inset-inline: 0; bottom: 14px; margin-inline: auto; width: fit-content; max-width: calc(100% - 28px); z-index: 50; display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: var(--r-control); border: 1px solid var(--border); background: var(--surface-alt); color: var(--warn); font-size: 12.5px; }
+.people-banner[hidden] { display: none; }
+.people-banner .phone-level { border: 1px solid var(--border); }
+.phone-people .settings-add, .phone-people .collab-control { align-self: flex-start; justify-self: start; }

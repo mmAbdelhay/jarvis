@@ -508,7 +508,8 @@ export function shellArgs(integration: ShellIntegration): string[] {
  * shellCommand.
  */
 export function createRealShellSpawner(
-  env: NodeJS.ProcessEnv = process.env,
+  /** Or a function, read at each shell's start (createPtySpawner's reason). */
+  env: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv) = process.env,
   integration: ShellIntegration = {},
   platform: NodeJS.Platform = "darwin",
 ): ShellSpawner {
@@ -531,12 +532,13 @@ export function createRealShellSpawner(
   };
 
   return ({ cwd, cols, rows }) => {
-    const child = pty.spawn(shellCommand(env, platform), shellArgs(integration), {
+    const resolved = typeof env === "function" ? env() : env;
+    const child = pty.spawn(shellCommand(resolved, platform), shellArgs(integration), {
       name: "xterm-256color",
       cols,
       rows,
       cwd,
-      env: shellEnv(env, integration),
+      env: shellEnv(resolved, integration),
     });
 
     return {

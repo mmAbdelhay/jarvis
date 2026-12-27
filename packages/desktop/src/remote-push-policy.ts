@@ -130,9 +130,9 @@ export const REMOTE_PUSH_POLICY: {
   "window:systemClock": "desktop-only",
   // The Office's activity changed; this window's own.
   "office:changed": "desktop-only",
-  // Tracker (D10): desktop only, its change notice too.
-  "tracker:changed": "desktop-only",
-  "tracker:actionChanged": "desktop-only",
+  // Tracker: the phone re-reads on either; the laptop's own alerts and AI fill stay here.
+  "tracker:changed": { kind: "latest" },
+  "tracker:actionChanged": { kind: "reliable" },
   "tracker:alert": "desktop-only",
   "tracker:aiFillEvent": "desktop-only",
   "tracker:openApproval": "desktop-only",
@@ -187,6 +187,10 @@ export const REMOTE_PUSH_POLICY: {
   "reviews:changed": { kind: "reliable" },
   // Todos: no payload; the phone re-reads todos:snapshot.
   "todos:changed": { kind: "reliable" },
+  // "Move work": no payload; the phone asks move:asked and move:overview again.
+  "move:changed": { kind: "reliable" },
+  // This phone's core: a page to open or a text to copy, each asked of the person.
+  "phone:openRequest": { kind: "reliable" },
   // Keep awake (Task 18): unkeyed; the payload is the whole status, so a
   // phone's toggle redraws from the push alone.
   "awake:changed": { kind: "reliable" },
@@ -202,6 +206,9 @@ export const REMOTE_PUSH_POLICY: {
     kind: "reliable",
     keyOf: (payload) => stringField(payload, "paneKey"),
   },
+
+  // No payload: the phone re-reads terminal:attention.
+  "terminal:attentionChanged": { kind: "reliable" },
 
   "terminal:data": terminalDataPolicy,
   "session:output": sessionOutputPolicy,

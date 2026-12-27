@@ -84,7 +84,8 @@ export type MessageAction =
   | "copy"
   | "addTodo"
   | "edit"
-  | "delete";
+  | "delete"
+  | "markUnread";
 
 /** The long-press sheet's rows for a message (a deleted one has none; edit/delete are mine only,
  *  and a file, GIF or agent reply has no text to edit). */

@@ -517,6 +517,36 @@ describe("createGhPrState", () => {
     });
   });
 
+  const cancelled = {
+    name: "test",
+    workflowName: "CI",
+    status: "COMPLETED",
+    conclusion: "CANCELLED",
+    startedAt: "2026-12-10T09:00:00Z",
+  };
+  it.each([
+    [[{ status: "COMPLETED", conclusion: "SUCCESS" }, { state: "SUCCESS" }], "passing"],
+    [[{ status: "IN_PROGRESS", conclusion: "" }, { state: "SUCCESS" }], "running"],
+    [[{ status: "IN_PROGRESS" }, { state: "FAILURE" }], "failing"],
+    [[], undefined],
+    [
+      [cancelled, { ...cancelled, conclusion: "SUCCESS", startedAt: "2026-12-10T09:01:00Z" }],
+      "passing",
+    ],
+    [[cancelled, { ...cancelled, name: "lint", conclusion: "SUCCESS" }], "failing"],
+    [[cancelled], "failing"],
+  ])("sums up the checks %j", async (statusCheckRollup, checks) => {
+    const port = createGhPrState({
+      gh: async () => ({
+        code: 0,
+        stdout: JSON.stringify({ ...view, statusCheckRollup }),
+        stderr: "",
+      }),
+    });
+    const r = await port.prState(ref);
+    expect(r.kind === "ok" && r.snapshot.checks).toBe(checks);
+  });
+
   it("reads a merged PR", async () => {
     const port = createGhPrState({
       gh: async () => ({

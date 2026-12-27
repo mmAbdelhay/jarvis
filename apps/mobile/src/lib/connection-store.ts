@@ -54,7 +54,7 @@ export function createConnectionStore(deps: {
   // not this store's business) — a `"clearFailed"` outcome is what lets
   // the episode be retried instead of being marked handled forever on a
   // failure this store has no other way to see.
-  onUnpaired(): Promise<"cleared" | "clearFailed">;
+  onUnpaired(closeCode?: number): Promise<"cleared" | "clearFailed">;
 }): ConnectionStore {
   const listeners = new Set<(view: ConnectionView) => void>();
 
@@ -140,9 +140,10 @@ export function createConnectionStore(deps: {
         // Async and unawaited (controller carry #2): never call back into
         // the client, or run onUnpaired's own work (clearPairing, a
         // navigation), synchronously from inside this onState reaction.
+        const code = detail.closeCode;
         queueMicrotask(() => {
           deps
-            .onUnpaired()
+            .onUnpaired(code)
             .then((outcome) => {
               // A failed clear must NOT mark this episode handled — reset
               // the guard so a later "unpaired" notification (however it

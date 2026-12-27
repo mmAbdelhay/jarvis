@@ -162,3 +162,11 @@ describe("smarter review pushes", () => {
     expect(planNavigation({ kind: "review-digest" }, new Set())).toEqual({ route: "/reviews" });
   });
 });
+
+describe("a push for an agent in a terminal", () => {
+  test("opens that pane", () => {
+    expect(planNavigation({ kind: "session-waiting", pane: "tab-1:p2" }, new Set())).toEqual({
+      route: "/terminal/tab-1%3Ap2?tabId=tab-1",
+    });
+  });
+});

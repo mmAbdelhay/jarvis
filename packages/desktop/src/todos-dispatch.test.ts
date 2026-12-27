@@ -306,3 +306,38 @@ describe("shared todos channels", () => {
     await expect(desktop(t, "chat:taskThreads", { limit: 0 })).rejects.toThrow("limit");
   });
 });
+
+describe("todos:sync", () => {
+  const batch = { log: "log1", events: [{ v: 1 }] };
+
+  it("passes the signed-in device, never one from the batch", async () => {
+    const sync = vi.fn(async () => ({ lastSeq: 0, refused: [] }));
+    const t = table({ sync });
+    await call(t, "todos:sync", REMOTE_ORIGIN, { ...batch, device: "other" });
+    expect(sync).toHaveBeenCalledWith({ id: "d1", name: "Phone" }, batch);
+  });
+
+  it("refuses the laptop's own window", () => {
+    const sync = vi.fn();
+    expect(() => desktop(table({ sync }), "todos:sync", batch)).toThrow(
+      "todos:sync: only from a paired phone",
+    );
+    expect(sync).not.toHaveBeenCalled();
+  });
+
+  it("rejects a bad or oversized batch", () => {
+    const sync = vi.fn();
+    const t = table({ sync });
+    for (const bad of [undefined, [], { log: "l" }, { log: 3, events: [] }]) {
+      expect(() => call(t, "todos:sync", REMOTE_ORIGIN, bad)).toThrow("todos:sync: invalid batch");
+    }
+    const many = { log: "l", events: Array.from({ length: 501 }, () => ({})) };
+    expect(() => call(t, "todos:sync", REMOTE_ORIGIN, many)).toThrow("todos:sync: batch too large");
+    // Counted in bytes: each of these characters takes three.
+    const heavy = { log: "l", events: ["\u20ac".repeat(200_000)] };
+    expect(() => call(t, "todos:sync", REMOTE_ORIGIN, heavy)).toThrow(
+      "todos:sync: batch too large",
+    );
+    expect(sync).not.toHaveBeenCalled();
+  });
+});

@@ -185,3 +185,27 @@ describe("parsePageMessage: selection (wide layout, fix round 1)", () => {
     expect(encodeNativeMessage({ t: "clearSelection" })).toBe('{"t":"clearSelection"}');
   });
 });
+
+describe("parsePageMessage: links and the view's hints", () => {
+  it("takes only web links, long ones included", () => {
+    const url = `https://claude.ai/oauth?x=${"a".repeat(600)}`;
+    expect(parsePageMessage(JSON.stringify({ t: "link", url, long: true }))).toEqual({
+      t: "link",
+      url,
+      long: true,
+    });
+    for (const bad of ["file:///x", "intent://x", "https://a b", 4]) {
+      expect(parsePageMessage(JSON.stringify({ t: "link", url: bad }))).toBeUndefined();
+    }
+  });
+
+  it("takes a known hint and drops an unknown one", () => {
+    const view = { t: "view", back: false, commands: true };
+    expect(parsePageMessage(JSON.stringify({ ...view, hint: "code", failed: true }))).toEqual({
+      ...view,
+      hint: "code",
+      failed: true,
+    });
+    expect(parsePageMessage(JSON.stringify({ ...view, hint: "secret text" }))).toEqual(view);
+  });
+});

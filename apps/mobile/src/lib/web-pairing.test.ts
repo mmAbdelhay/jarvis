@@ -9,7 +9,7 @@ import {
 } from "./web-pairing";
 
 const LINK: PairingLink = {
-  host: "100.79.83.16",
+  host: "100.101.102.103",
   port: 7717,
   secret: "s".repeat(43),
   fingerprint: "a".repeat(64),

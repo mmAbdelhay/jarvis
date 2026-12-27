@@ -380,7 +380,7 @@ describe("listAgentProcesses", () => {
     const lsofOut = [
       "p96359",
       "fcwd",
-      "n/Users/u/projects/saudisale",
+      "n/Users/u/projects/acme",
       "p98800",
       "fcwd",
       "n/Users/u/projects/jarvis",
@@ -409,7 +409,7 @@ describe("listAgentProcesses", () => {
           pid: 96359,
           agentId: "claude",
           command: "claude",
-          cwd: "/Users/u/projects/saudisale",
+          cwd: "/Users/u/projects/acme",
           startedAt: now - 5000,
           terminalPaneKey: "tab-3",
         },

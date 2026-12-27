@@ -22,7 +22,7 @@ import {
   type TodoList,
 } from "@jarvis/core";
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 6;
 
 // A sub-task chain is capped at this many levels on insert (root = 1). The
 // UI shows fewer; the data is allowed to be deeper than what is drawn.
@@ -64,6 +64,29 @@ export type PointShare = {
 
 export type PendingOp = { taskId: string; opId: string; op: string; at: number };
 
+/** One event of a phone's log. `at` is when it happened, already checked
+ *  against the laptop's clock. */
+export type SyncEventPosition = { device: string; logId: string; seq: number; at: number };
+
+export type SyncOutcome = {
+  /** The temporary id the phone used and the point it became. */
+  made?: { tempId: string; pointId: string };
+  refusal?: string;
+  /** What the refused change was, for the laptop's Sync screen. */
+  kind?: string;
+};
+
+/** What the laptop's Sync screen says about one phone. */
+export type SyncDeviceReport = {
+  device: string;
+  lastSyncAt?: number;
+  /** Newest first. */
+  refused: { reason: string; at?: number; kind?: string }[];
+};
+
+/** Old refusals stay in the table for resends; the screen shows the newest. */
+const MAX_REPORTED_REFUSALS = 20;
+
 export type TodoStore = {
   lists(): TodoList[];
   /** Returns true when a list was added, archived or restored. */
@@ -104,6 +127,18 @@ export type TodoStore = {
   /** Gives a point a new id, keeping its place and everything attached to it (children,
    *  comments, session links, tags, source). */
   reidPoint(id: string, newId: string): void;
+  /** The last event applied from this log; 0 for a log never seen. */
+  syncLastSeq(device: string, logId: string): number;
+  syncPointId(device: string, tempId: string): string | undefined;
+  /** Runs `change` and records the event, in one transaction. What `change` creates is dated
+   *  `event.at`. False, with nothing run, when `event.seq` is not the next one. */
+  applySyncEvent(event: SyncEventPosition, change: () => SyncOutcome | undefined): boolean;
+  syncRefusals(device: string, logId: string, seqs: number[]): { seq: number; reason: string }[];
+  clearSyncRefusal(device: string, logId: string, seq: number): void;
+  forgetSyncDevice(device: string): void;
+  /** A batch of this phone's was just answered. */
+  noteSyncContact(device: string, at: number): void;
+  syncReport(): SyncDeviceReport[];
   close(): void;
 };
 
@@ -253,17 +288,33 @@ export function createTodoStore(
     db.prepare(sql).run(...params);
   };
 
-  const inTransaction = <T>(fn: () => T): T => {
-    db.exec("BEGIN");
+  // Savepoints when nested, so a synced event can wrap the ordinary writes
+  // and still commit or roll back as one.
+  let depth = 0;
+  // Set while a synced event is applied: the time it happened on the phone.
+  let happenedAt: number | undefined;
+  const inTransaction = <T>(fn: () => T, begin = "BEGIN"): T => {
+    const nested = depth > 0;
+    db.exec(nested ? `SAVEPOINT s${depth}` : begin);
+    depth++;
     try {
       const out = fn();
-      db.exec("COMMIT");
+      db.exec(nested ? `RELEASE s${depth - 1}` : "COMMIT");
       return out;
     } catch (error) {
-      db.exec("ROLLBACK");
+      db.exec(nested ? `ROLLBACK TO s${depth - 1}; RELEASE s${depth - 1}` : "ROLLBACK");
       throw error;
+    } finally {
+      depth--;
     }
   };
+
+  const lastSeq = (device: string, logId: string): number =>
+    get<{ lastSeq: number }>(
+      "SELECT lastSeq FROM sync_positions WHERE device = ? AND logId = ?",
+      device,
+      logId,
+    )?.lastSeq ?? 0;
 
   const listRow = (id: string): ListRow => {
     const row = get<ListRow>("SELECT * FROM lists WHERE id = ?", id);
@@ -364,7 +415,8 @@ export function createTodoStore(
         notes === "" ? null : notes,
         priority,
         input.due ?? null,
-        t,
+        happenedAt ?? t,
+        // updatedAt stays the laptop's time: sharing compares it with its last post.
         t,
       );
       writeTags(id, tags);
@@ -481,6 +533,7 @@ export function createTodoStore(
           "point_tags",
           "point_shares",
           "point_sources",
+          "sync_ids",
         ]) {
           run(`UPDATE ${table} SET pointId = ? WHERE pointId = ?`, to, id);
         }
@@ -510,7 +563,7 @@ export function createTodoStore(
         if ("status" in patch) {
           if (!isStatus(patch.status)) throw new TodoInputError("invalid status");
           set("status", patch.status);
-          if (patch.status === "done" && cur.status !== "done") set("doneAt", t);
+          if (patch.status === "done" && cur.status !== "done") set("doneAt", happenedAt ?? t);
           else if (patch.status !== "done" && cur.status === "done") set("doneAt", null);
         }
         if ("due" in patch) {
@@ -568,7 +621,7 @@ export function createTodoStore(
         pointId,
         author,
         clean,
-        now(),
+        happenedAt ?? now(),
       );
       return toComment(commentRow(id));
     },
@@ -727,6 +780,114 @@ export function createTodoStore(
       );
     },
 
+    syncLastSeq: lastSeq,
+
+    syncPointId(device, tempId) {
+      return get<{ pointId: string }>(
+        "SELECT pointId FROM sync_ids WHERE device = ? AND tempId = ?",
+        device,
+        tempId,
+      )?.pointId;
+    },
+
+    applySyncEvent({ device, logId, seq, at }, change) {
+      // IMMEDIATE: a second core on the same file cannot apply between the check and the write.
+      return inTransaction(() => {
+        if (seq !== lastSeq(device, logId) + 1) return false;
+        happenedAt = at;
+        let outcome: SyncOutcome | undefined;
+        try {
+          outcome = change();
+        } finally {
+          happenedAt = undefined;
+        }
+        if (outcome?.made) {
+          run(
+            "INSERT OR REPLACE INTO sync_ids (device, tempId, pointId) VALUES (?, ?, ?)",
+            device,
+            outcome.made.tempId,
+            outcome.made.pointId,
+          );
+        }
+        if (outcome?.refusal !== undefined) {
+          run(
+            `INSERT OR REPLACE INTO sync_refusals (device, logId, seq, reason, kind, at)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+            device,
+            logId,
+            seq,
+            outcome.refusal,
+            outcome.kind ?? null,
+            at,
+          );
+        }
+        run(
+          `INSERT INTO sync_positions (device, logId, lastSeq) VALUES (?, ?, ?)
+           ON CONFLICT (device, logId) DO UPDATE SET lastSeq = excluded.lastSeq`,
+          device,
+          logId,
+          seq,
+        );
+        return true;
+      }, "BEGIN IMMEDIATE");
+    },
+
+    syncRefusals(device, logId, seqs) {
+      const wanted = new Set(seqs);
+      return all<{ seq: number; reason: string }>(
+        "SELECT seq, reason FROM sync_refusals WHERE device = ? AND logId = ? ORDER BY seq",
+        device,
+        logId,
+      )
+        .filter((r) => wanted.has(r.seq))
+        .map((r) => ({ seq: r.seq, reason: r.reason }));
+    },
+
+    clearSyncRefusal(device, logId, seq) {
+      run(
+        "DELETE FROM sync_refusals WHERE device = ? AND logId = ? AND seq = ?",
+        device,
+        logId,
+        seq,
+      );
+    },
+
+    forgetSyncDevice(device) {
+      inTransaction(() => {
+        for (const table of ["sync_positions", "sync_ids", "sync_refusals", "sync_contacts"]) {
+          run(`DELETE FROM ${table} WHERE device = ?`, device);
+        }
+      });
+    },
+
+    noteSyncContact(device, at) {
+      run("INSERT OR REPLACE INTO sync_contacts (device, lastSyncAt) VALUES (?, ?)", device, at);
+    },
+
+    syncReport() {
+      const contacts = all<{ device: string; lastSyncAt: number }>(
+        "SELECT device, lastSyncAt FROM sync_contacts",
+      );
+      const devices = new Set(contacts.map((c) => c.device));
+      for (const r of all<{ device: string }>("SELECT DISTINCT device FROM sync_refusals")) {
+        devices.add(r.device);
+      }
+      return [...devices].sort().map((device) => {
+        const lastSyncAt = contacts.find((c) => c.device === device)?.lastSyncAt;
+        const refused = all<{ reason: string; at: number | null; kind: string | null }>(
+          `SELECT reason, at, kind FROM sync_refusals WHERE device = ?
+           ORDER BY at DESC, seq DESC LIMIT ?`,
+          device,
+          MAX_REPORTED_REFUSALS,
+        ).map((r) => ({
+          reason: r.reason,
+          ...(r.at === null ? {} : { at: r.at }),
+          ...(r.kind === null ? {} : { kind: r.kind }),
+        }));
+        return { device, ...(lastSyncAt === undefined ? {} : { lastSyncAt }), refused };
+      });
+    },
+
     close() {
       // node:sqlite throws on a second close; a store closed twice is not
       // worth a crash.
@@ -837,6 +998,58 @@ function createSchemaV3(db: DatabaseSync): void {
   `);
 }
 
+// v4: what each phone's event log has applied, so a resent event does nothing.
+// Refusals are kept because the answer naming them can be lost on the way.
+function createSchemaV4(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sync_positions (
+      device TEXT NOT NULL,
+      logId TEXT NOT NULL,
+      lastSeq INTEGER NOT NULL,
+      PRIMARY KEY (device, logId)
+    );
+    CREATE TABLE IF NOT EXISTS sync_ids (
+      device TEXT NOT NULL,
+      tempId TEXT NOT NULL,
+      pointId TEXT NOT NULL,
+      PRIMARY KEY (device, tempId)
+    );
+    CREATE TABLE IF NOT EXISTS sync_refusals (
+      device TEXT NOT NULL,
+      logId TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      reason TEXT NOT NULL,
+      PRIMARY KEY (device, logId, seq)
+    );
+  `);
+}
+
+// v5: what the laptop's Sync screen reads: when each phone last synced, and
+// what a refused change was.
+function createSchemaV5(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sync_contacts (
+      device TEXT PRIMARY KEY,
+      lastSyncAt INTEGER NOT NULL
+    );
+    ALTER TABLE sync_refusals ADD COLUMN kind TEXT;
+    ALTER TABLE sync_refusals ADD COLUMN at INTEGER;
+  `);
+}
+
+// v6: on This phone, what each todo was when it last matched a laptop's (own-todos.ts).
+function createSchemaV6(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS own_sync (
+      source TEXT NOT NULL,
+      pointId TEXT NOT NULL,
+      sha256 TEXT NOT NULL,
+      PRIMARY KEY (source, pointId)
+    );
+    CREATE TABLE IF NOT EXISTS own_sync_at (source TEXT PRIMARY KEY, at INTEGER NOT NULL);
+  `);
+}
+
 function migrate(db: DatabaseSync): void {
   const row = db.prepare("PRAGMA user_version").get() as { user_version: number } | undefined;
   const version = row?.user_version ?? 0;
@@ -848,6 +1061,9 @@ function migrate(db: DatabaseSync): void {
     if (version < 1) createSchemaV1(db);
     if (version < 2) createSchemaV2(db);
     if (version < 3) createSchemaV3(db);
+    if (version < 4) createSchemaV4(db);
+    if (version < 5) createSchemaV5(db);
+    if (version < 6) createSchemaV6(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (error) {

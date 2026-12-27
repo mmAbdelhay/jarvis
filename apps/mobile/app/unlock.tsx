@@ -27,8 +27,11 @@ import type { MessageKey } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { offlineTodosUnlock, offlineTodosUnlockAllowed } from "@/lib/offline-todos-unlock";
 import { useAuthSession, useConnectionStore, useMachineId, useReconnect } from "@/lib/rpc-context";
+import { phoneVault } from "@/lib/todos-cache-file";
 import { hasCachedTodos } from "@/lib/todos-shared";
 import { connectionStateKey } from "@/lib/settings-store";
+import { isThisPhone } from "@/lib/this-phone";
+import { useThisPhone } from "@/lib/this-phone-context";
 import { theme } from "@/lib/theme";
 import {
   lockCauseKey,
@@ -87,11 +90,16 @@ function UnlockScreen() {
     setWorking(false);
   }, []);
 
+  // This phone has no password the user knows: the screen lock opens it, through its own login.
+  const unlockMachineId = useMachineId();
+  const thisPhone = useThisPhone();
+  const phone = isThisPhone(unlockMachineId) ? thisPhone : undefined;
+
   const tryBiometric = useCallback(async () => {
     setWorking(true);
     setMessage(undefined);
-    finish(await auth.unlockWithStoredRefresh());
-  }, [auth, finish]);
+    finish(phone === undefined ? await auth.unlockWithStoredRefresh() : await phone.signIn(auth));
+  }, [auth, finish, phone]);
 
   // The device-owner check raises itself only at launch and on a return
   // to the foreground (`autoPrompt`, consumed by the attempt) — never
@@ -125,13 +133,20 @@ function UnlockScreen() {
   );
   const [hasCache, setHasCache] = useState(false);
   const [deviceCheckAvailable, setDeviceCheckAvailable] = useState(false);
+  const [grace, setGrace] = useState<"open" | "locked" | "unavailable">("unavailable");
   useEffect(() => {
     let cancelled = false;
     setHasCache(false);
+    setGrace("unavailable");
     if (machineId !== null) {
-      void hasCachedTodos(machineId).then((has) => {
-        if (!cancelled) setHasCache(has);
-      });
+      // The cache first: reading an earlier build's starts its grace.
+      void (async () => {
+        const has = await hasCachedTodos(machineId);
+        const state = await phoneVault.grace.check(machineId);
+        if (cancelled) return;
+        setHasCache(has);
+        setGrace(state);
+      })().catch(() => undefined);
     }
     return () => {
       cancelled = true;
@@ -153,12 +168,22 @@ function UnlockScreen() {
     state: connectionView.state,
     hasCache,
     deviceCheckAvailable,
+    graceOpen: grace === "open",
   });
+  // Said out loud, or the button would just be gone.
+  const offlineTodosExpired = hasCache && grace === "locked" && connectionView.state !== "open";
 
   async function openOfflineTodos(): Promise<void> {
-    if (working) return;
+    if (working || machineId === null) return;
     setWorking(true);
     setMessage(undefined);
+    // Asked again: this screen may have been up for days.
+    const state = await phoneVault.grace.check(machineId);
+    if (state !== "open") {
+      setGrace(state);
+      setWorking(false);
+      return;
+    }
     let passed = false;
     try {
       passed = await deviceAuth.authenticate();
@@ -191,44 +216,69 @@ function UnlockScreen() {
             <Text style={styles.status}>{t(language, connectionStateKey(connectionView))}</Text>
           ))}
 
-        <Text style={styles.hint}>{t(language, "auth.passwordHint")}</Text>
-        <TextInput
-          style={styles.input}
-          value={password}
-          onChangeText={setPassword}
-          placeholder={t(language, "auth.password")}
-          placeholderTextColor={theme.colors.textMuted}
-          secureTextEntry
-          autoCapitalize="none"
-          autoCorrect={false}
-          autoComplete="current-password"
-          textContentType="password"
-          returnKeyType="go"
-          editable={!working}
-          onSubmitEditing={() => void submitPassword()}
-        />
-        <TouchableOpacity
-          style={[styles.button, !canSubmit && styles.buttonDisabled]}
-          disabled={!canSubmit}
-          onPress={() => void submitPassword()}
-        >
-          {working ? (
-            <ActivityIndicator color={theme.colors.primaryText} />
-          ) : (
-            <Text style={styles.buttonText}>{t(language, "auth.unlock")}</Text>
-          )}
-        </TouchableOpacity>
+        {phone !== undefined && (
+          <>
+            <Text style={styles.hint}>
+              {t(
+                language,
+                authView.biometricUnavailable ? "thisPhone.unlockNoLock" : "thisPhone.unlockHint",
+              )}
+            </Text>
+            <TouchableOpacity
+              style={[styles.button, (!locked || working) && styles.buttonDisabled]}
+              disabled={!locked || working}
+              onPress={() => void tryBiometric()}
+            >
+              {working ? (
+                <ActivityIndicator color={theme.colors.primaryText} />
+              ) : (
+                <Text style={styles.buttonText}>{t(language, "auth.unlock")}</Text>
+              )}
+            </TouchableOpacity>
+          </>
+        )}
+        {phone === undefined && (
+          <>
+            <Text style={styles.hint}>{t(language, "auth.passwordHint")}</Text>
+            <TextInput
+              style={styles.input}
+              value={password}
+              onChangeText={setPassword}
+              placeholder={t(language, "auth.password")}
+              placeholderTextColor={theme.colors.textMuted}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="current-password"
+              textContentType="password"
+              returnKeyType="go"
+              editable={!working}
+              onSubmitEditing={() => void submitPassword()}
+            />
+            <TouchableOpacity
+              style={[styles.button, !canSubmit && styles.buttonDisabled]}
+              disabled={!canSubmit}
+              onPress={() => void submitPassword()}
+            >
+              {working ? (
+                <ActivityIndicator color={theme.colors.primaryText} />
+              ) : (
+                <Text style={styles.buttonText}>{t(language, "auth.unlock")}</Text>
+              )}
+            </TouchableOpacity>
 
-        {authView.biometricUnavailable ? (
-          <Text style={styles.note}>{t(language, "auth.noBiometric")}</Text>
-        ) : (
-          <TouchableOpacity
-            style={styles.secondary}
-            disabled={!locked || working}
-            onPress={() => void tryBiometric()}
-          >
-            <Text style={styles.secondaryText}>{t(language, "auth.useBiometric")}</Text>
-          </TouchableOpacity>
+            {authView.biometricUnavailable ? (
+              <Text style={styles.note}>{t(language, "auth.noBiometric")}</Text>
+            ) : (
+              <TouchableOpacity
+                style={styles.secondary}
+                disabled={!locked || working}
+                onPress={() => void tryBiometric()}
+              >
+                <Text style={styles.secondaryText}>{t(language, "auth.useBiometric")}</Text>
+              </TouchableOpacity>
+            )}
+          </>
         )}
 
         {offlineTodosOffered && (
@@ -240,6 +290,10 @@ function UnlockScreen() {
           >
             <Text style={styles.secondaryText}>{t(language, "todos.openOffline")}</Text>
           </TouchableOpacity>
+        )}
+
+        {offlineTodosExpired && (
+          <Text style={styles.note}>{t(language, "todos.offlineExpired")}</Text>
         )}
 
         {message !== undefined && <Text style={styles.error}>{t(language, message)}</Text>}

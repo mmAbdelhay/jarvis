@@ -112,6 +112,12 @@ function isLocalHost(hostname: string): boolean {
   return v6 === "::1" || /^f[cd][0-9a-f]{2}:/.test(v6) || /^fe[89ab][0-9a-f]:/.test(v6);
 }
 
+/** Reachable only from this LAN or tailnet: a phone on another network cannot use it. */
+export function relayIsLocal(url: string): boolean {
+  const key = relayKey(url);
+  return key !== undefined && isLocalHost(new URL(key).hostname);
+}
+
 /**
  * May we open a socket to this relay? A contact's stored relay can name any address, so plain
  * `ws://` is dialled only on this machine, the LAN or the tailnet, or when it is our own home

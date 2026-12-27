@@ -4,6 +4,7 @@
 // question, with that question. The laptop only reports a waiting prompt
 // when asked, so the live sessions are asked on an interval while Home is
 // on screen, and never otherwise.
+import { PANE_ATTENTION_CHANGED } from "@jarvis/wire";
 import {
   type CapacityCard,
   type CapacityTrend,
@@ -11,10 +12,17 @@ import {
   parseProviderCapacity,
   parseSessionsPerDay,
 } from "./home-capacity";
+import { attentionContext, fetchAttention, PANE_PREFIX } from "./pane-attention";
 import type { RpcClient } from "./rpc-client";
 import { fetchPrompt, type PhonePrompt } from "./session-prompt";
 
-export type WaitingSession = { sessionId: string; prompt: PhonePrompt };
+export type WaitingSession = {
+  /** A session id, or `pane:<paneKey>` for an agent typed into a terminal. */
+  sessionId: string;
+  prompt: PhonePrompt;
+  /** A pane's "project · account", which no session row holds. */
+  context?: string;
+};
 
 export type HomeView = {
   capacity: CapacityCard[];
@@ -60,6 +68,7 @@ export function createHomeStore(deps: {
   let again = false;
   let unsubscribeProviders: (() => void) | undefined;
   let unsubscribeState: (() => void) | undefined;
+  let unsubscribeAttention: (() => void) | undefined;
 
   function setView(patch: Partial<HomeView>): void {
     view = { ...view, ...patch };
@@ -85,7 +94,10 @@ export function createHomeStore(deps: {
     polling = true;
     try {
       const ids = [...live];
-      const prompts = await Promise.all(ids.map((id) => fetchPrompt(deps.client, id)));
+      const [prompts, panes] = await Promise.all([
+        Promise.all(ids.map((id) => fetchPrompt(deps.client, id))),
+        fetchAttention(deps.client),
+      ]);
       if (!focused) return;
       const waiting: WaitingSession[] = [];
       ids.forEach((sessionId, index) => {
@@ -94,6 +106,18 @@ export function createHomeStore(deps: {
         // meanwhile has no question left to answer.
         if (prompt !== undefined && live.includes(sessionId)) waiting.push({ sessionId, prompt });
       });
+      for (const item of panes) {
+        waiting.push({
+          sessionId: `${PANE_PREFIX}${item.paneKey}`,
+          prompt: {
+            question: item.question,
+            options: item.options,
+            ...(item.about === undefined ? {} : { about: item.about }),
+            ...(item.digest === undefined ? {} : { digest: item.digest }),
+          },
+          context: attentionContext(item),
+        });
+      }
       setView({ waiting });
     } finally {
       polling = false;
@@ -122,6 +146,8 @@ export function createHomeStore(deps: {
         });
         deps.client.subscribe("providers:update");
       }
+      unsubscribeAttention = deps.client.onPush(PANE_ATTENTION_CHANGED, () => void poll());
+      deps.client.subscribe(PANE_ATTENTION_CHANGED);
       unsubscribeState = deps.client.onState((state) => {
         if (state === "open") {
           if (capacityOn) void loadTrends();
@@ -138,6 +164,8 @@ export function createHomeStore(deps: {
       if (capacityOn) deps.client.unsubscribe("providers:update");
       unsubscribeProviders?.();
       unsubscribeState?.();
+      deps.client.unsubscribe(PANE_ATTENTION_CHANGED);
+      unsubscribeAttention?.();
       unsubscribeProviders = undefined;
       unsubscribeState = undefined;
       stop(timer);
@@ -148,7 +176,11 @@ export function createHomeStore(deps: {
       const changed = next.length !== live.length || next.some((id, index) => id !== live[index]);
       live = next;
       if (!changed) return;
-      setView({ waiting: view.waiting.filter((entry) => live.includes(entry.sessionId)) });
+      setView({
+        waiting: view.waiting.filter(
+          (entry) => entry.sessionId.startsWith(PANE_PREFIX) || live.includes(entry.sessionId),
+        ),
+      });
       void poll();
     },
     dismiss(sessionId) {

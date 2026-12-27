@@ -30,7 +30,7 @@ const FUNNEL = {
 const ON: RemoteConfig = {
   ...DEFAULT_REMOTE,
   enabled: true,
-  bindAddress: "100.79.83.16",
+  bindAddress: "100.101.102.103",
   port: 7717,
   tls: { certPath: "/tls/a.crt", keyPath: "/tls/a.key" },
   tailnet: { enabled: true, relay: false },
@@ -385,7 +385,7 @@ describe("the guard and the bridge", () => {
     expect(h.tailnet()).toEqual({ kind: "blocked", reason: "unverified" });
     expect(h.openListeners()).toBe(0);
 
-    h.state.selfIps = ["100.79.83.16"];
+    h.state.selfIps = ["100.101.102.103"];
     await h.poll();
 
     expect(h.tailnet()).toEqual({ kind: "blocked", reason: "bad-bind" });

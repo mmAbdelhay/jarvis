@@ -37,11 +37,16 @@ const isDone = (pr: PrView): boolean => pr.status === "merged" || pr.status === 
 /** Whether this thread is tracked (polled, shown with status). */
 export const isTracked = (pr: PrView | undefined): pr is PrView => pr?.mode === "tracking";
 
+function checksChip(checks: NonNullable<PrView["checks"]>): HTMLElement {
+  return el("span", `pr-checks pr-checks--${checks}`, T().prChecks(checks));
+}
+
 /** "● Changes requested" · "Your turn · re-review" · "Round 2". */
 export function prPill(pr: PrView): HTMLElement {
   const line = el("div", "pr-line");
   const status = pr.status ?? "waiting-review";
   line.append(el("span", `pr-status pr-status--${status}`, `● ${T().prStatus(status)}`));
+  if (pr.checks !== undefined) line.append(checksChip(pr.checks));
   const turn = pr.turn ?? "none";
   if (turn !== "none" || isDone(pr)) {
     line.append(el("span", `pr-turn pr-turn--${turn}`, T().prTurn(turn, status)));
@@ -163,6 +168,7 @@ export function prHeader(
   const status = pr.status ?? "waiting-review";
   const turn = pr.turn ?? "none";
   const meta = el("div", "pr-head-meta");
+  if (pr.checks !== undefined) meta.append(checksChip(pr.checks));
   if (turn !== "none" || isDone(pr)) {
     meta.append(el("span", `pr-turn pr-turn--${turn}`, T().prTurn(turn, status)));
   }

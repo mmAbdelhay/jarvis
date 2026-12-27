@@ -52,7 +52,7 @@ function fakeClient(answer: (channel: string, args: unknown[]) => RpcResult) {
 }
 
 async function flush(): Promise<void> {
-  for (let i = 0; i < 5; i++) await Promise.resolve();
+  for (let i = 0; i < 12; i++) await Promise.resolve();
 }
 
 const PROMPT = { question: "Run it?", options: [{ label: "Yes" }, { label: "No" }] };
@@ -168,7 +168,7 @@ describe("createHomeStore", () => {
     const timer = fakeTimer();
     const store = createHomeStore({ client: fake.client, ...timer });
     store.focus();
-    expect(fake.subscribed).toEqual(["providers:update"]);
+    expect(fake.subscribed).toEqual(["providers:update", "terminal:attentionChanged"]);
     fake.push("providers:update", [
       {
         id: "claude-main",
@@ -181,7 +181,7 @@ describe("createHomeStore", () => {
     ]);
     expect(store.get().capacity[0]?.left).toBe(50);
     store.blur();
-    expect(fake.unsubscribed).toEqual(["providers:update"]);
+    expect(fake.unsubscribed).toEqual(["providers:update", "terminal:attentionChanged"]);
     expect(timer.cleared()).toBe(true);
   });
 
@@ -263,10 +263,10 @@ describe("createHomeStore", () => {
     store.focus({ capacity: false });
     store.setLiveSessions(["s1"]);
     await flush();
-    expect(fake.subscribed).toEqual([]);
+    expect(fake.subscribed).toEqual(["terminal:attentionChanged"]);
     expect(fake.calls.some((call) => call.channel === "usage:history")).toBe(false);
     expect(fake.calls.some((call) => call.channel !== "usage:history")).toBe(true);
     store.blur();
-    expect(fake.unsubscribed).toEqual([]);
+    expect(fake.unsubscribed).toEqual(["terminal:attentionChanged"]);
   });
 });

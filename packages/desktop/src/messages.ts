@@ -29,7 +29,7 @@ import type {
   RemoteProblem,
   RemoteStatus,
 } from "@jarvis/remote";
-import type { AuthChannel, PushKind } from "@jarvis/wire";
+import type { AuthChannel, CopyRefusal, PushKind } from "@jarvis/wire";
 import type { RemoteWebState } from "./remote-web.js";
 import type { RunningCounts, UpdateError } from "./updater.js";
 import type { AwakeStatus } from "./keep-awake.js";
@@ -170,7 +170,66 @@ const TASK_REFUSALS = {
 } satisfies Record<string, Bi>;
 export type TaskRefusalReason = keyof typeof TASK_REFUSALS;
 
+/** [English, Arabic] for each refusal of copy:* and sessionCopy:*. */
+const COPY_REFUSALS: Record<CopyRefusal, readonly [string, string]> = {
+  invalid: ["That request is not valid.", "هذا الطلب غير صالح."],
+  "not-allowed": ["That is not allowed on this machine.", "هذا غير مسموح على هذا الجهاز."],
+  "no-access": [
+    "This project's access level does not allow that.",
+    "مستوى الوصول لهذا المشروع لا يسمح بذلك.",
+  ],
+  "no-project": ["There is no such project here.", "لا يوجد مشروع بهذا الاسم هنا."],
+  "not-a-repo": ["This project is not a git repository.", "هذا المشروع ليس مستودع git."],
+  exists: ["A folder with that name is already there.", "يوجد مجلد بهذا الاسم بالفعل."],
+  "not-found": ["That is no longer available. Start again.", "لم يعد ذلك متاحًا. ابدأ من جديد."],
+  "too-large": ["That is too large to copy.", "هذا أكبر من أن يُنسخ."],
+  "bad-hash": ["The data arrived damaged. Send it again.", "وصلت البيانات تالفة. أعد إرسالها."],
+  "bad-bundle": [
+    "The commits could not be read. Send the whole project again.",
+    "تعذّرت قراءة الالتزامات. أرسل المشروع كاملًا من جديد.",
+  ],
+  nothing: ["There is nothing to copy.", "لا يوجد ما يُنسخ."],
+  dirty: ["Commit or discard your changes first.", "احفظ تغييراتك في التزام أو تجاهلها أولًا."],
+  conflicts: ["Merging would cause conflicts.", "الدمج سيسبب تعارضات."],
+  detached: ["No branch is checked out.", "لا يوجد فرع مفعّل حاليًا."],
+  "branch-exists": ["A branch with that name already exists.", "يوجد فرع بهذا الاسم بالفعل."],
+  moved: [
+    "The branch changed since you looked. Look again.",
+    "تغيّر الفرع منذ اطّلعت عليه. راجعه من جديد.",
+  ],
+  unsent: ["Some commits are only on this phone.", "بعض الالتزامات موجودة على هذا الهاتف فقط."],
+  uncommitted: ["There are changes that are not committed.", "هناك تغييرات لم تُحفظ في التزام."],
+  running: ["That conversation is still running.", "هذه المحادثة ما زالت تعمل."],
+  "choose-agent": ["Choose which Claude account gets it.", "اختر حساب Claude الذي سيستلمها."],
+  "no-gh": ["gh is not signed in to that GitHub account.", "أداة gh غير مسجّلة الدخول بهذا الحساب."],
+  busy: ["Claude is still working on this project.", "ما زال Claude يعمل على هذا المشروع."],
+  question: [
+    "Claude is waiting for your answer in this project.",
+    "ينتظر Claude إجابتك في هذا المشروع.",
+  ],
+  "mid-merge": [
+    "A merge or rebase is not finished here. Finish or cancel it first.",
+    "يوجد دمج أو إعادة تأسيس لم يكتمل هنا. أكمله أو ألغه أولًا.",
+  ],
+  "in-the-way": [
+    "Files that git does not know are in the way here. Move or rename them first.",
+    "توجد ملفات لا يعرفها git في الطريق. انقلها أو غيّر أسماءها أولًا.",
+  ],
+  failed: ["That did not work.", "تعذّر تنفيذ ذلك."],
+};
+
 export const MESSAGES = {
+  // copy:* and sessionCopy:* (moving projects and conversations to the phone and back).
+  copyRefused: (language: "ar" | "en", reason: CopyRefusal): string =>
+    COPY_REFUSALS[reason][language === "ar" ? 1 : 0],
+  copyPlainClaude: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لا يمكن تجهيز وكيل هذا المشروع على الهاتف، لذا سيُستخدم claude العادي."
+      : "This project's agent cannot be set up on the phone, so it uses plain claude.",
+  copyKeptBoth: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "المحادثة الموجودة هنا أحدث أو مختلفة، فاحتُفظ بالاثنتين."
+      : "The conversation here is newer or different, so both were kept.",
   planPanelLabel: (language: "ar" | "en"): string =>
     language === "ar" ? "لوحة الخطة" : "Plan panel",
   // Task 8 fix round 1: the palette's own toggle for it — the file
@@ -1080,6 +1139,12 @@ export const MESSAGES = {
   // Settings → General → Updates (update-settings.ts).
   updateCheckNow: (language: "ar" | "en"): string =>
     language === "ar" ? "تحقّق الآن" : "Check now",
+  updateBetas: (language: "ar" | "en"): string =>
+    language === "ar" ? "استلام الإصدارات التجريبية" : "get beta versions",
+  updateBetasNote: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "تصلك الميزات الجديدة قبل غيرك، وقد تكون بها أخطاء. عند إيقافه لا تُعرض عليك إلا الإصدارات النهائية."
+      : "New features before everyone else, with rough edges. Off, only finished versions are offered.",
   updateChecking: (language: "ar" | "en"): string =>
     language === "ar" ? "جارٍ التحقق…" : "Checking…",
   updateVersion: (version: string, language: "ar" | "en"): string =>
@@ -6681,6 +6746,12 @@ export const MESSAGES = {
       prGhUnavailable: ar
         ? "حالة GitHub غير متاحة (العلامات فقط)"
         : "GitHub status unavailable (markers only)",
+      prChecks: (checks: "passing" | "failing" | "running"): string =>
+        ({
+          passing: ar ? "✓ الفحوصات ناجحة" : "✓ Checks pass",
+          failing: ar ? "✗ الفحوصات فاشلة" : "✗ Checks fail",
+          running: ar ? "… الفحوصات قيد التشغيل" : "… Checks running",
+        })[checks],
       prChecked: (time: string): string => (ar ? `آخر فحص ${time}` : `checked ${time}`),
       prGhFailed: (why: string): string =>
         ar
@@ -8273,6 +8344,522 @@ export const MESSAGES = {
     return platform === "ios" ? "Notifications on (iPhone)" : "Notifications on (Android)";
   },
   remoteRevoke: (language: "ar" | "en"): string => (language === "ar" ? "إلغاء الإقران" : "Revoke"),
+  // Settings → Phone access, Sync, and removing a paired phone. The removal
+  // words state the limits: a phone out of reach cannot be wiped.
+  moveWorkUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      title: ar ? "نقل العمل" : "Move work",
+      button: ar ? "نقل العمل" : "Move work",
+      intro: ar
+        ? "ينقل الفرع والملفات غير المكتملة ومحادثات Claude بين هذا الحاسوب وهاتفك. الهاتف هو من يحملها: افتح Jarvis عليه."
+        : "Moves the branch, unfinished files and Claude chats between this computer and your phone. The phone carries them: open Jarvis on it.",
+      none: ar ? "لا توجد مشاريع." : "There are no projects.",
+      here: ar ? "تعمل عليه هنا" : "Working on it here",
+      there: (device: string): string => (ar ? `على ${device}` : `On ${device}`),
+      since: (when: string): string => (ar ? `منذ ${when}` : `Since ${when}`),
+      live: ar
+        ? "هذا المشروع «مباشر فقط»، لذا لا ينتقل. غيّره في «وصول الهاتف»."
+        : "This project is Live only, so it does not move. Change that under Phone access.",
+      toPhone: ar ? "انقل إلى الهاتف" : "Move to the phone",
+      toLaptop: ar ? "أعده من الهاتف" : "Bring back from the phone",
+      allToPhone: ar ? "انقل كل شيء إلى الهاتف" : "Move everything to the phone",
+      allToLaptop: ar ? "أعد كل شيء من الهاتف" : "Bring everything back",
+      allSure: (count: number): string =>
+        ar ? `اضغط مرة أخرى لنقل ${count} مشاريع` : `Press again to move ${count} projects`,
+      waiting: ar
+        ? "في انتظار هاتفك. افتح Jarvis عليه، ويبدأ خلال دقيقة تقريبًا."
+        : "Waiting for your phone. Open Jarvis on it; it starts within about a minute.",
+      moving: ar ? "هاتفك ينقله الآن." : "Your phone is moving it now.",
+      cancel: ar ? "إلغاء" : "Cancel",
+      close: ar ? "إغلاق" : "Close",
+      move: ar ? "انقل" : "Move",
+      notNow: ar ? "ليس الآن" : "Not now",
+      reading: ar ? "جارٍ النظر فيما سينتقل" : "Looking at what will move",
+      branch: (name: string): string => (ar ? `الفرع ${name}` : `Branch ${name}`),
+      files: (count: number): string =>
+        ar ? `ملفات غير مكتملة: ${count}` : `Unfinished files: ${count}`,
+      noFiles: ar ? "لا توجد ملفات غير مكتملة" : "No unfinished files",
+      more: (count: number): string => (ar ? `و${count} أخرى` : `and ${count} more`),
+      chats: ar ? "محادثات Claude" : "Claude chats",
+      stays: ar ? "يبقى هنا" : "Stays here",
+      staysNote: ar
+        ? "ملفات الإعدادات مثل ‎.env وقواعد البيانات والخوادم العاملة لا تنتقل."
+        : "Settings files like .env, databases and running servers do not move.",
+      elsewhere: (count: number): string =>
+        ar
+          ? `ملفات غير مكتملة في نسخ عمل أخرى، وتبقى: ${count}`
+          : `Unfinished files in other worktrees, which stay: ${count}`,
+      agent: (state: "busy" | "question"): string =>
+        state === "busy"
+          ? ar
+            ? "ما زال Claude يعمل. ينتظر النقل حتى ينهي خطوته."
+            : "Claude is still working. The move waits until it finishes its step."
+          : ar
+            ? "ينتظر Claude إجابتك. أجب عنه ليكمل النقل."
+            : "Claude is waiting for your answer. Answer it and the move goes on.",
+      both: (why: string, to: "laptop" | "phone"): string => {
+        if (why === "newer") {
+          return ar
+            ? "لدى الجهتين إيداعات جديدة على هذا الفرع. لم يتغيّر شيء."
+            : "Both sides have new commits on this branch. Nothing was changed.";
+        }
+        if (why === "in-use") {
+          return ar
+            ? "هذا الفرع مفتوح في نسخة عمل أخرى. لم يتغيّر شيء."
+            : "This branch is open in another worktree. Nothing was changed.";
+        }
+        if (to === "laptop") {
+          return ar
+            ? "لديك تغييرات غير مكتملة هنا أيضًا. لم يتغيّر شيء."
+            : "You have unfinished changes here too. Nothing was changed.";
+        }
+        return ar
+          ? "على الهاتف تغييرات غير مكتملة أيضًا. لم يتغيّر شيء."
+          : "The phone has unfinished changes too. Nothing was changed.";
+      },
+      keepBoth: (why: string): string =>
+        why === "newer" || why === "in-use"
+          ? ar
+            ? "انقل إلى فرع جديد"
+            : "Move to a new branch"
+          : ar
+            ? "احفظ تغييرات تلك الجهة جانبًا وانقل"
+            : "Set that side's changes aside and move",
+      keptTitle: ar ? "محفوظ جانبًا هنا" : "Set aside here",
+      kept: (kind: "saved" | "moved", branch: string, files: number): string =>
+        kind === "saved"
+          ? ar
+            ? `تغييراتك على ${branch}، الملفات: ${files}`
+            : `Your changes on ${branch}, files: ${files}`
+          : ar
+            ? `انتقلت من ${branch}، الملفات: ${files}. تُحفظ أسبوعين.`
+            : `Moved away from ${branch}, files: ${files}. Kept for two weeks.`,
+      putBack: ar ? "أعدها" : "Put back",
+      drop: ar ? "احذف" : "Delete",
+      dropSure: ar ? "اضغط مرة أخرى لحذفها" : "Press again to delete them",
+      failed: ar ? "لم يتم ذلك. حاول مجددًا." : "That did not happen. Try again.",
+    };
+  },
+  phoneWorkUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      title: ar ? "العمل من هاتفك" : "Work from your phone",
+      intro: ar
+        ? "ما أرسله هاتفك يبقى جانبًا حتى تأخذه. لا يُدمج شيء تلقائيًا."
+        : "What your phone sent is kept aside until you take it. Nothing is merged by itself.",
+      none: ar ? "لا يوجد عمل من الهاتف في الانتظار." : "No phone work is waiting.",
+      ahead: (count: number): string => (ar ? `إيداعات جديدة: ${count}` : `New commits: ${count}`),
+      merged: ar ? "موجود بالفعل في أحد فروعك." : "Already in one of your branches.",
+      conflicts: ar
+        ? "تغيّرت هذه الملفات على هذا الحاسوب أيضًا. لم يُدمج شيء والنسختان سليمتان."
+        : "These files also changed on this computer. Nothing was merged and both versions are safe.",
+      dirty: ar
+        ? "لديك تغييرات غير مُثبَّتة: ثبّتها قبل الدمج."
+        : "You have uncommitted changes: commit them before merging.",
+      merge: (branch: string): string => (ar ? `دمج في ${branch}` : `Merge into ${branch}`),
+      newBranch: ar ? "احفظه في فرع جديد" : "Keep on a new branch",
+      branchName: ar ? "اسم الفرع الجديد" : "Name of the new branch",
+      discard: ar ? "تجاهل" : "Discard",
+      discardSure: ar ? "اضغط مرة أخرى لحذفه" : "Press again to delete it",
+      noDiff: ar ? "لا يوجد فرق يمكن عرضه." : "There is no difference to show.",
+      loadFailed: ar ? "تعذّرت قراءة عمل الهاتف." : "Could not read the phone's work.",
+      actionFailed: ar ? "لم يتم ذلك. حاول مجددًا." : "That did not happen. Try again.",
+    };
+  },
+  phonePeopleUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      title: ar ? "المحادثات على الهاتف" : "People on phone",
+      intro: ar
+        ? "المحادثات والمهام المشتركة والمكالمات من Jarvis الخاص بالهاتف وهذا الحاسوب مغلق. جهاز واحد يعمل في كل مرة، والأولوية لهذا الحاسوب."
+        : "Chat, shared todos and calls from the phone's own Jarvis while this computer is off. One device is active at a time, and this computer always comes first.",
+      switch: ar ? "المحادثات على الهاتف" : "People on phone",
+      choose: ar ? "اختر الهاتف" : "Choose the phone",
+      noApp: ar
+        ? "لا يوجد هاتف مقترن. اقرن تطبيق الهاتف أولًا (المتصفح لا يصلح)."
+        : "No phone is paired. Pair the phone app first (a browser does not count).",
+      confirmTitle: (name: string) => (ar ? `يُنسخ إلى «${name}»:` : `This is copied to "${name}":`),
+      copied: ar
+        ? "مفتاح هويتك، وجهات الاتصال، والمحادثات، والرسائل المنتظرة، والمهام المشتركة. لا يُنسخ رمز GitHub ولا أي مفتاح Cloudflare."
+        : "Your identity key, contacts, chats, waiting messages and shared todos. No GitHub token and no Cloudflare key.",
+      lost: ar
+        ? "من يملك هاتفًا ضائعًا ومفتوحًا يستطيع مراسلة جهات اتصالك باسمك. عندها استخدم «استبدال هويتي»، وستحتاج كل جهة اتصال إلى قبولك من جديد."
+        : "Whoever holds a lost, unlocked phone can message your contacts as you. Then use Replace my identity, and every contact has to accept you again.",
+      confirm: ar ? "تشغيل ونسخ" : "Turn on and copy",
+      cancel: ar ? "إلغاء" : "Cancel",
+      offNote: ar
+        ? "عند الإيقاف أو إلغاء اقتران الهاتف، يمسح الهاتف كل ذلك عند أول اتصال تالٍ."
+        : "Turn it off, or revoke the phone, and the phone erases all of it at its next contact.",
+      phone: (name: string) => (ar ? `الهاتف: ${name}` : `Phone: ${name}`),
+      local: ar
+        ? "مُرحِّلك يعمل على Tailscale أو الشبكة المحلية، ولن يصل إليه الهاتف وهذا الحاسوب مغلق. يلزم مُرحِّل Cloudflare أو عام."
+        : "Your relay is on Tailscale or your local network, so the phone cannot use it while this computer is off. This needs a Cloudflare or public relay.",
+      noRelay: ar ? "لا يوجد مُرحِّل مُعَدّ." : "No relay is set up.",
+      signedOut: ar
+        ? "سجّل الدخول إلى GitHub في التعاون أولًا."
+        : "Sign in to GitHub under Collaboration first.",
+      replaced: ar
+        ? "المحادثات تعمل الآن على هاتفك. هذا الحاسوب غير متصل بالمُرحِّل."
+        : "People is running on your phone now. This computer is off the relay.",
+      reclaim: ar ? "استخدام على هذا الحاسوب" : "Use on this laptop",
+      replace: ar ? "استبدال هويتي" : "Replace my identity",
+      replaceWarn: ar
+        ? "يُنشئ مفتاحًا جديدًا لهذا الحاسوب. على كل جهة اتصال أن تحذفك ثم تقبل دعوة جديدة منك، وتُحذف الرسائل المنتظرة. وألغِ اقتران الهاتف الضائع."
+        : "Makes a new key for this computer. Every contact has to remove you and accept a new invite from you, and waiting messages are dropped. Also revoke the lost phone.",
+      oldKey: ar
+        ? "بعدها احذف المفتاح القديم يدويًا: ١. افتح صفحة المفاتيح على GitHub. ٢. تحت «Signing keys» ابحث عن مفتاح Jarvis الأقدم. ٣. اضغط Delete."
+        : "Then delete the old key by hand: 1. Open your keys page on GitHub. 2. Under Signing keys, find the older Jarvis key. 3. Press Delete.",
+      oldKeyLink: ar ? "فتح صفحة المفاتيح على GitHub" : "Open your keys page on GitHub",
+      replaceConfirm: ar ? "استبدال المفتاح" : "Replace the key",
+      failed: ar ? "لم يتم ذلك. حاول مجددًا." : "That did not work. Try again.",
+    };
+  },
+  secretsUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      title: ar ? "الأسرار على الهاتف" : "Secrets on phone",
+      intro: ar
+        ? "تُرسل مباشرةً إلى هاتفك عبر اتصال Jarvis المشفَّر. لا تُعرض القيم ولا تُسجَّل. تستطيع برامج الهاتف، ومنها Claude، قراءة ما ترسله، فاستخدم قيم الاختبار و UAT."
+        : "Sent straight to your phone over Jarvis's own encrypted connection. Values are never shown or logged. Programs on the phone, Claude included, can read what you send, so use test and UAT values.",
+      loadFailed: ar ? "تعذّرت قراءة هذه الإعدادات." : "Could not read these settings.",
+      saveFailed: ar ? "لم يُحفظ ذلك. حاول مجددًا." : "That was not saved. Try again.",
+      projectSwitch: ar ? "أرسل أسرار هذا المشروع" : "Send this project's secrets",
+      liveOnly: ar
+        ? "مستوى هذا المشروع «مباشر فقط»، فلا يُرسل شيء. اختر «قراءة فقط» أو أعلى."
+        : "This project is Live only, so nothing is sent. Choose Read only or higher.",
+      noFiles: ar ? "لا توجد ملفات يتجاهلها git ويمكن اقتراحها." : "No ignored files to suggest.",
+      addFile: ar ? "إضافة ملف" : "Add file",
+      filePlaceholder: ar ? "المسار داخل المشروع" : "Path inside the project",
+      addName: ar ? "إضافة متغير" : "Add variable",
+      namePlaceholder: ar ? "اسم المتغير" : "Variable name",
+      remove: ar ? "إزالة" : "Remove",
+      production: ar ? "يبدو للإنتاج" : "Looks like production",
+      confirmProduction: (name: string): string =>
+        ar ? `أرسل ${name} رغم ذلك` : `Send ${name} anyway`,
+      problem: {
+        missing: ar ? "غير موجود" : "Not found",
+        tracked: ar ? "git يتتبّعه، فلا يُرسل" : "Tracked by git, so not sent",
+        "not-ignored": ar ? "git لا يتجاهله، فلا يُرسل" : "Not ignored by git, so not sent",
+        outside: ar ? "يقود إلى خارج المشروع، فلا يُرسل" : "Leads outside the project, so not sent",
+        "too-large": ar ? "أكبر من 1 ميغابايت" : "Larger than 1 MB",
+      },
+      signins: ar ? "تسجيلات الدخول على الهاتف" : "Sign-ins on phone",
+      github: ar ? "حسابات GitHub" : "GitHub accounts",
+      noAccounts: ar
+        ? "لا يوجد حساب في gh على هذا الحاسوب."
+        : "gh has no account on this computer.",
+      signInOnPhone: ar
+        ? "لا يُنسخ: سجّل الدخول على الهاتف مرة واحدة."
+        : "Not copied: sign in on the phone once.",
+      npm: ar ? "تسجيل دخول npm (سطور المصادقة فقط)" : "npm sign-in (the sign-in lines only)",
+      composer: ar ? "تسجيل دخول Composer ‏(auth.json)" : "Composer sign-in (auth.json)",
+      env: ar ? "متغيرات البيئة" : "Environment variables",
+      notes: ar
+        ? "SSH: ينشئ الهاتف مفتاحه الخاص، وأنت تضيف نصفه العام إلى GitHub. ‏Claude: يسجّل الهاتف دخوله بنفسه. لا تُعرض تسجيلات دخول AWS و Google و Azure و Kubernetes."
+        : "SSH: the phone makes its own key and you add its public half to GitHub. Claude: the phone signs in by itself. AWS, Google, Azure and Kubernetes sign-ins are not offered.",
+      waiting: (name: string): string =>
+        ar ? `في انتظار الحذف من ${name}` : `Waiting to delete on ${name}`,
+      waitingNote: ar ? "يُحذف عند اتصال الهاتف التالي." : "Deleted at the phone's next connection.",
+      removedNote: ar
+        ? "أُزيل هذا الهاتف. يحذفها حين يعرف بذلك، ولا يستطيع تأكيد الحذف. إن كان مفقودًا فغيّر هذه القيم."
+        : "This phone was removed. It deletes them when it learns of that, and cannot confirm it. If the phone is lost, change these values.",
+      dismiss: ar ? "إخفاء" : "Dismiss",
+      kept: ar ? "اخترت الاحتفاظ به على الهاتف:" : "Kept on the phone by your choice:",
+    };
+  },
+  /** Settings, Phone access: "Build your phone". */
+  builderUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      title: ar ? "جهّز هاتفك" : "Build your phone",
+      intro: ar
+        ? "ينظر Jarvis في عملك ويقترح ما يحتاجه الهاتف، وأنت تختار. لا يُشغَّل شيء، ولا تُقرأ ملفات تبدو سرية."
+        : "Jarvis looks at your work and suggests what the phone needs. You choose. Nothing is run, and files that look secret are not read.",
+      accounts: ar ? "الحسابات" : "Accounts",
+      projects: ar ? "المشاريع" : "Projects",
+      live: ar ? "مباشر فقط، فلا يُقرأ" : "Live only, so it is not read",
+      quick: ar ? "استخدم الاقتراحات" : "Use suggestions",
+      choose: ar ? "أختار بنفسي" : "Let me choose",
+      looking: ar ? "جارٍ النظر في عملك…" : "Looking at your work…",
+      failed: ar ? "لم ينجح ذلك. حاول مرة أخرى." : "That did not work. Try again.",
+      secret: ar
+        ? "سطر في الدليل يشبه كلمة سر. احذفه ثم أرسل."
+        : "A line of a guide looks like a secret. Take it out, then send.",
+      groups: {
+        project: ar ? "تحتاجها مشاريعك وحساباتك" : "Needed by your projects and accounts",
+        skill: ar ? "تستخدمها مهاراتك وأدواتك" : "Used by your skills and tools",
+      },
+      nothing: ar
+        ? "لا شيء إضافي: ما على الهاتف يكفي."
+        : "Nothing extra: what the phone has is enough.",
+      cannot: ar ? "لا يعمل على الهاتف" : "Does not go to the phone",
+      ready: ar ? "جاهز" : "Ready-made",
+      own: ar ? "يثبّته الهاتف" : "Installed by the phone",
+      fresh: ar ? "جديد" : "New",
+      packs: {
+        php: ar ? "PHP وMySQL وRedis" : "PHP, MySQL and Redis",
+        go: ar ? "Go وMariaDB" : "Go and MariaDB",
+        browser: ar ? "متصفح وPlaywright" : "Browser and Playwright",
+        editor: ar ? "المحرر وصفحات قواعد البيانات" : "Editor and database pages",
+        copilot: "Copilot",
+        codex: "Codex",
+      },
+      docker: ar
+        ? "Docker: يشغّل الهاتف الخدمات بنفسه، والدليل يوضح ذلك"
+        : "Docker: the phone runs the services itself, and the guide says how",
+      mac: ar ? "برامج ماك فقط" : "Mac only",
+      production: ar ? "يصل إلى خوادم خارجية" : "Reaches outside servers",
+      stops: (n: number): string =>
+        ar
+          ? `بدونه لا تعمل مهارات كاملة: ${n}`
+          : n === 1
+            ? "1 skill will not fully work without it"
+            : `${n} skills will not fully work without it`,
+      size: (mb: number, own: number): string =>
+        ar
+          ? `نحو ${mb} ميجابايت جاهزة${own > 0 ? `، و${own} يثبّتها الهاتف` : ""}`
+          : `About ${mb} MB ready-made${own > 0 ? `, and ${own} installed by the phone` : ""}`,
+      guides: ar ? "ما يعرفه كل حساب على الهاتف" : "What each account knows on the phone",
+      guidesNote: ar
+        ? "على الهاتف فقط. مهاراتك وجلساتك على اللابتوب تبقى كما هي."
+        : "Only on the phone. Your skills and your laptop sessions stay as they are.",
+      general: ar ? "عام" : "In general",
+      edited: ar ? "عدّلته أنت" : "Edited by you",
+      undo: ar ? "ارجع إلى اقتراح Jarvis" : "Back to what Jarvis wrote",
+      ask: (accounts: string): string =>
+        ar ? `اسأل ${accounts} عن المزيد` : `Ask ${accounts} for more`,
+      askNote: ar
+        ? "يستهلك من حصة الحساب. يقرأ كل حساب مهاراته وقواعده وذاكرته فقط، دون أي أدوات."
+        : "Uses that account's quota. Each account reads only its own skills, rules and memories, with no tools.",
+      asking: ar ? "جارٍ السؤال…" : "Asking…",
+      cancelAsk: ar ? "إلغاء" : "Cancel",
+      suggested: ar ? "اقترحها الذكاء الاصطناعي" : "Suggested by AI",
+      byAi: ar ? "من الذكاء الاصطناعي" : "From AI",
+      added: (n: number): string =>
+        ar
+          ? `اقتراحات الذكاء الاصطناعي: ${n}. لا شيء منها محدد.`
+          : n === 1
+            ? "1 suggestion from AI, not ticked."
+            : `${n} suggestions from AI, none ticked.`,
+      askState: {
+        ok: (id: string): string => (ar ? `${id}: أجاب.` : `${id}: answered.`),
+        empty: (id: string): string =>
+          ar ? `${id}: لا يوجد ما يقرؤه.` : `${id}: has nothing to read.`,
+        failed: (id: string): string =>
+          ar
+            ? `${id}: لم يرد بإجابة مفيدة. تأكد من تسجيل الدخول.`
+            : `${id}: gave no usable answer. Check that it is signed in.`,
+        timeout: (id: string): string =>
+          ar ? `${id}: استغرق وقتًا طويلًا.` : `${id}: took too long.`,
+        cancelled: (id: string): string => (ar ? `${id}: أُلغي.` : `${id}: cancelled.`),
+        unsupported: (id: string): string =>
+          ar
+            ? `${id}: لا يُسأل، فلا يمكن تشغيله دون أدوات.`
+            : `${id}: not asked, it cannot run without tools.`,
+      },
+      send: ar ? "أرسل إلى الهاتف" : "Send to the phone",
+      back: ar ? "رجوع" : "Back",
+      sent: ar
+        ? "محفوظ. يسألك الهاتف مرة واحدة عند اتصاله، ثم يثبّت ما اخترته."
+        : "Saved. The phone asks you once when it connects, then installs what you chose.",
+      summary: (parts: number, guides: number): string =>
+        ar ? `الأجزاء: ${parts}. الأدلة: ${guides}.` : `Parts: ${parts}. Guides: ${guides}.`,
+      again: ar ? "ابحث عن جديد" : "Look for changes",
+      change: ar ? "غيّر القائمة" : "Change the list",
+      changed: (n: number): string =>
+        ar ? `اقتراحات جديدة: ${n}` : n === 1 ? "1 new suggestion" : `${n} new suggestions`,
+      none: ar ? "لا جديد." : "Nothing new.",
+    };
+  },
+  setupUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      title: ar ? "إعداد الطرفية" : "Terminal setup",
+      intro: ar
+        ? "يأخذ الهاتف ما تحدده هنا: الحسابات، واختصارات الصدفة، وإعدادات Claude و Codex و Copilot، وgit. تسجيلات الدخول لا تُنسخ: سجّل الدخول على الهاتف مرة لكل حساب. الطرفيات الجديدة على الهاتف تلتقط التغييرات."
+        : "The phone takes what you tick here: accounts, shell shortcuts, Claude, Codex and Copilot settings, and git. Sign-ins are not copied: sign in on the phone once per account. New terminals on the phone pick up changes.",
+      send: ar ? "أرسل إعداد الطرفية" : "Send my terminal setup",
+      agents: ar ? "الحسابات" : "Accounts",
+      noAgents: ar ? "لا توجد حسابات في jarvis.yaml." : "No accounts in jarvis.yaml.",
+      shell: ar ? "اختصارات الصدفة" : "Shell shortcuts",
+      noShell: ar ? "لم يُعثر على اختصارات." : "No shortcuts found.",
+      tickAll: ar ? "تحديد كل ما يعمل" : "Tick all that work",
+      untickAll: ar ? "إلغاء الكل" : "Untick all",
+      search: ar ? "ابحث في الاختصارات" : "Search shortcuts",
+      ticked: (n: number, of: number): string =>
+        ar ? `محدَّد ${n} من ${of}` : `${n} of ${of} ticked`,
+      works: ar ? "تعمل على الهاتف" : "Works on the phone",
+      worksNot: ar ? "لا تعمل على الهاتف أو لا تُرسل" : "Does not work there, or is not sent",
+      noMatch: ar ? "لا نتيجة." : "Nothing matches.",
+      kind: {
+        alias: ar ? "اسم مستعار" : "alias",
+        function: ar ? "دالة" : "function",
+        export: ar ? "متغير" : "variable",
+      },
+      problem: {
+        mac: ar ? "لن يعمل على الهاتف" : "Won't work on the phone",
+        zsh: ar ? "يحتاج zsh، وصدفة الهاتف bash" : "Needs zsh; the phone's shell is bash",
+        secret: ar
+          ? "يحوي سرًّا فلا يُرسل: أضفه في «الأسرار على الهاتف»"
+          : "Holds a secret, so not sent: add it in Secrets on phone",
+        "too-large": ar ? "كبير جدًا" : "Too large",
+      },
+      folder: (id: string): string => (ar ? `إعدادات ${id}` : `Settings of ${id}`),
+      part: {
+        instructions: ar ? "ملف التعليمات" : "Instructions file",
+        settings: ar ? "الإعدادات" : "Settings",
+        skills: ar ? "المهارات" : "Skills",
+        commands: ar ? "الأوامر" : "Commands",
+        agents: ar ? "الوكلاء الفرعيون" : "Subagents",
+        keybindings: ar ? "اختصارات المفاتيح" : "Keybindings",
+        plugins: ar ? "الإضافات (تُثبَّت على الهاتف)" : "Plugins (installed on the phone)",
+        tools: ar ? "الأدوات (خوادم MCP)" : "Tools (MCP servers)",
+        memories: ar ? "الذاكرة (في الاتجاهين)" : "Memories (both ways)",
+      },
+      git: ar ? "اسمك وبريدك وتفضيلات git" : "git name, email and preferences",
+      everything: ar ? "أرسل كل شيء للحسابات المحددة" : "Send everything for the ticked accounts",
+      everythingNote: ar
+        ? "يحدد المهارات والإعدادات والذاكرة والأدوات والإضافات واختصارات الصدفة وgit. الذاكرة وأدوات المشروع تذهب فقط للمشاريع التي يتجاوز مستواها «مباشر فقط»."
+        : "Ticks their skills, settings, memories, tools and plugins, plus shell shortcuts and git. Memories and project tools go only for projects above Live only.",
+      everythingOn: ar
+        ? "كل شيء محدد للحسابات المحددة."
+        : "Everything is ticked for the ticked accounts.",
+      skipped: ar ? "لم يُرسل" : "Not sent",
+      why: {
+        secret: ar
+          ? "يبدو سرًّا: أضفه في «الأسرار على الهاتف»"
+          : "looks secret: add it in Secrets on phone",
+        "too-large": ar ? "كبير جدًا" : "too large",
+        outside: ar
+          ? "يقود إلى خارج مجلده أو لا يمكن تثبيته"
+          : "leads outside its folder, or cannot be installed there",
+        "not-text": ar ? "ليس نصًا يمكن قراءته" : "not readable text",
+        "over-cap": ar ? "تجاوز الحد الأقصى" : "over the limit",
+        program: ar
+          ? "يحتاج برنامجًا أو خدمة على هذا الحاسوب"
+          : "needs a program or service on this computer",
+      },
+      hooks: ar ? "الخطافات" : "Hooks",
+      hook: {
+        guarded: ar
+          ? "يعمل فقط إن كان برنامجه موجودًا على الهاتف"
+          : "runs only if its program is on the phone",
+        removed: ar ? "أُزيل: يعمل على Mac فقط" : "removed: Mac only",
+      },
+    };
+  },
+  phoneUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    const at = (ms: number): string => new Date(ms).toLocaleString(ar ? "ar" : "en");
+    return {
+      accessNav: ar ? "وصول الهاتف" : "Phone access",
+      accessTitle: ar ? "ما يمكن للهاتف الاحتفاظ به" : "What the phone may keep",
+      accessIntro: ar
+        ? "«مباشر فقط» يعني ألا تغادر أي نسخة هذا الحاسوب، وهو الافتراضي لكل مشروع. المستوى لا يقيّد أبدًا ما يستطيعه هاتف مسجَّل الدخول مباشرةً."
+        : "Live only means no copy leaves this computer. That is the default for every project. A level never limits what a signed-in phone can already do live.",
+      level: {
+        live: ar ? "مباشر فقط" : "Live only",
+        read: ar ? "قراءة فقط" : "Read only",
+        edit: ar ? "تعديل" : "Edit",
+        full: ar ? "كامل" : "Full",
+      },
+      explain: {
+        live: ar
+          ? "يستخدم الهاتف المشروع مباشرةً على هذا الحاسوب كما اليوم. لا تغادر أي نسخة."
+          : "The phone uses it live on this computer, as today. No copy leaves.",
+        read: ar
+          ? "يمكن للهاتف الاحتفاظ بنسخة للتصفح. لا يستطيع إرسال تغييرات منها."
+          : "The phone may keep a copy to browse. It cannot send changes back.",
+        edit: ar
+          ? "يمكن للهاتف الاحتفاظ بنسخة وتعديلها وإرسال تعديلاته المحفوظة (commits)."
+          : "The phone may keep a copy, change it and send its commits back.",
+        full: ar
+          ? "التعديل، ومعه الأوامر ومهام المشغّل من الهاتف."
+          : "Edit, plus commands and runner jobs from the phone.",
+      },
+      accessFor: (project: string): string =>
+        ar ? `وصول الهاتف إلى ${isolateName(project)}` : `Phone access for ${project}`,
+      runnerSwitch: ar ? "السماح بمهام المشغّل" : "Allow runner jobs",
+      runnerNote: ar
+        ? "لا تأثير له بعد: المشغّلات ليست ضمن هذا الإصدار."
+        : "Has no effect yet: runners are not part of this version.",
+      noProjects: ar ? "لا توجد مشاريع بعد." : "No projects yet.",
+      accessLoadFailed: ar ? "تعذّرت قراءة وصول المشاريع." : "Could not read project access.",
+      saveFailed: (project: string): string =>
+        ar
+          ? `تعذّر حفظ التغيير لمشروع ${isolateName(project)}. عاد الإعداد السابق.`
+          : `Could not save the change to ${project}. The old setting is back.`,
+      syncNav: ar ? "المزامنة" : "Sync",
+      noPhones: ar ? "لا يوجد هاتف مقترن." : "No phone is paired.",
+      connected: ar ? "متصل" : "Connected",
+      notConnected: ar ? "غير متصل" : "Not connected",
+      lastSynced: (ms: number): string => (ar ? `آخر مزامنة: ${at(ms)}` : `Last synced ${at(ms)}`),
+      neverSynced: ar
+        ? "لم تتم مزامنة شيء من هذا الهاتف بعد."
+        : "Nothing synced from this phone yet.",
+      offlineNote: ar
+        ? "الهاتف غير متصل. تصل التغييرات التي تُجرى عليه عند عودته، وتبقى على الهاتف حتى ذلك الحين."
+        : "The phone is not connected. Changes made on it arrive when it reconnects, and stay on the phone until then.",
+      refusedTitle: ar ? "تغييرات مرفوضة" : "Refused changes",
+      refused: (kind: string | undefined, reason: string): string => {
+        const what =
+          kind === "todo.quickAdd"
+            ? ar
+              ? "مهمة جديدة"
+              : "A new todo"
+            : kind === "todo.addSubtask"
+              ? ar
+                ? "مهمة فرعية جديدة"
+                : "A new sub-task"
+              : kind === "todo.setStatus"
+                ? ar
+                  ? "تغيير حالة"
+                  : "A status change"
+                : kind === "todo.comment"
+                  ? ar
+                    ? "تعليق"
+                    : "A comment"
+                  : ar
+                    ? "تغيير"
+                    : "A change";
+        const why =
+          reason === "malformed"
+            ? ar
+              ? "تعذّرت قراءته على هذا الحاسوب"
+              : "this computer could not read it"
+            : reason === "too-large"
+              ? ar
+                ? "أطول من المسموح"
+                : "it is too long"
+              : reason === "not-found"
+                ? ar
+                  ? "العنصر لم يعد موجودًا"
+                  : "the item is no longer here"
+                : reason === "not-allowed"
+                  ? ar
+                    ? "العنصر للقراءة فقط"
+                    : "the item is read-only"
+                  : ar
+                    ? "لم يُقبل"
+                    : "it was not accepted";
+        return `${what}: ${why}`;
+      },
+      syncLoadFailed: ar ? "تعذّرت قراءة حالة المزامنة." : "Could not read the sync state.",
+      revokeAsk: (name: string): string =>
+        ar
+          ? `إلغاء اقتران ${isolateName(name)}؟ يرفضه هذا الحاسوب فورًا. لا تُمسح نسخته دون اتصال إلا عندما يصل الهاتف إلى هذا الحاسوب مرة أخرى؛ وحتى ذلك الحين تُقفل بعد 7 أيام من آخر اتصال. يضيع العمل الذي لم تتم مزامنته.`
+          : `Revoke ${name}? This computer refuses it at once. Its offline copy is wiped only when the phone next reaches this computer; until then it locks 7 days after its last contact. Work that has not synced is lost.`,
+      revokeOnlyPhone: ar
+        ? "هذا هو الهاتف المقترن الوحيد، لذا يُغلق حذفه الوصول عن بُعد أيضًا. لن يعلم بالحذف إلا بعد إقران هاتف آخر أو تشغيل الوصول عبر Tailscale."
+        : "This is the only paired phone, so removing it also closes remote access. It hears about the removal only once another phone is paired or Tailscale access is on.",
+      revokeKeep: ar ? "إبقاء" : "Keep",
+      revoked: (name: string): string =>
+        ar
+          ? `أُلغي اقتران ${isolateName(name)}. تُمسح نسخته دون اتصال عندما يصل إلى هذا الحاسوب مرة أخرى؛ وحتى ذلك الحين تُقفل بعد 7 أيام من آخر اتصال.`
+          : `${name} is revoked. Its offline copy is wiped when it next reaches this computer; until then it locks 7 days after its last contact.`,
+    };
+  },
   // Phase 1: browser access — its switch, what it does, and its state line,
   // which (like remoteCertificateReal) comes from the bridge's own status,
   // never the draft. A closed table: a web state added without a

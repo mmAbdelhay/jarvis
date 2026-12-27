@@ -36,6 +36,9 @@ import { loadPrefs, setMachineLinks } from "@/lib/prefs";
 import { filePrefsStore } from "@/lib/prefs-file";
 import { useConnectionStore, useMachineId, useRpcClient } from "@/lib/rpc-context";
 import { systemTransportFor } from "@/lib/system-transport";
+import { isThisPhone } from "@/lib/this-phone";
+import { useThisPhone, useThisPhoneState } from "@/lib/this-phone-context";
+import { linuxWaitKey, statusKey } from "@/lib/this-phone-view";
 import { fetchDiscovered, startDiscoveredPoll } from "@/lib/tailnet-peers-store";
 import { theme } from "@/lib/theme";
 import { createAppTransport } from "@/lib/trust-routing-transport";
@@ -278,7 +281,16 @@ export function MachineSwitcher(props: { visible: boolean; onClose(): void }) {
     };
   }, [discovering, client]);
 
+  const phone = useThisPhoneState();
+  const controller = useThisPhone();
   const rows = switcherRows({
+    thisPhone:
+      phone === undefined
+        ? undefined
+        : {
+            label: t(language, "thisPhone.title"),
+            subtitle: t(language, phone.paired ? statusKey(phone) : "thisPhone.state.notSetUp"),
+          },
     entries,
     activeId: machineId ?? undefined,
     activeConnection: connection,
@@ -286,6 +298,10 @@ export function MachineSwitcher(props: { visible: boolean; onClose(): void }) {
     discovered,
   });
   const self = entries.find((entry) => entry.id === machineId);
+  const openThisPhone = () => {
+    onClose();
+    gate.navigate(() => router.push("/this-phone"));
+  };
 
   return (
     <Sheet visible={visible} onClose={onClose} title={t(language, "machines.title")}>
@@ -300,7 +316,53 @@ export function MachineSwitcher(props: { visible: boolean; onClose(): void }) {
         )}
         {PLATFORM !== "web" &&
           rows.map((row) =>
-            row.kind === "found" ? (
+            row.kind === "this-phone" ? (
+              <View key={row.id} style={[styles.row, row.active && styles.rowActive]}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: row.active }}
+                  onPress={() => {
+                    // Not set up, or stopped: there is nothing to switch to yet.
+                    if (!row.held || row.active || !controller?.isRunning()) {
+                      openThisPhone();
+                      return;
+                    }
+                    tapSwitcherRow(
+                      { ...row, kind: "machine" },
+                      {
+                        switchTo: sessions.switchTo,
+                        close: onClose,
+                        notice: () => dialogs.notice(t(language, "machines.openFailed")),
+                        log: (line) => console.warn(line),
+                      },
+                    );
+                  }}
+                  style={styles.phoneMain}
+                >
+                  <Icon name="smartphone" size={20} color={theme.colors.accentText} />
+                  <View style={styles.rowText}>
+                    <Text style={styles.name} numberOfLines={1}>
+                      {row.label}
+                    </Text>
+                    <Text style={styles.subtitle} numberOfLines={1}>
+                      {row.subtitle}
+                    </Text>
+                  </View>
+                  {row.active && (
+                    <Text style={styles.current}>{t(language, "machines.current")}</Text>
+                  )}
+                </Pressable>
+                {row.held && (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={openThisPhone}
+                    style={styles.addLinkButton}
+                  >
+                    <Text style={styles.current}>{t(language, "thisPhone.manage")}</Text>
+                  </Pressable>
+                )}
+              </View>
+            ) : row.kind === "found" ? (
               <Pressable
                 key={`found:${row.joinText}`}
                 accessibilityRole="button"
@@ -411,7 +473,12 @@ function PillButton(props: { onPress(): void; label: string }) {
     };
   }, [machineId]);
 
-  const pill = machinePillModel(connection, laptopName);
+  const linuxWait = linuxWaitKey(useThisPhoneState());
+  const pill = machinePillModel(
+    connection,
+    isThisPhone(machineId) ? t(language, "thisPhone.title") : laptopName,
+    isThisPhone(machineId) ? linuxWait : undefined,
+  );
   const palette = PILL_PALETTE[pill.tone];
   const pillText = pill.label.kind === "name" ? pill.label.name : t(language, pill.label.key);
   return (
@@ -457,7 +524,9 @@ function OtherMachinesLink(props: { onPress(): void }) {
     };
   }, []);
 
-  if (!otherMachinesLinkVisible(entries, machineId ?? undefined)) return null;
+  const thisPhone = useThisPhone();
+  const toThisPhone = thisPhone !== undefined && !isThisPhone(machineId);
+  if (!toThisPhone && !otherMachinesLinkVisible(entries, machineId ?? undefined)) return null;
   return (
     <Pressable accessibilityRole="button" onPress={props.onPress} style={styles.link}>
       <Text style={styles.linkText}>{t(language, "machines.other")}</Text>
@@ -516,6 +585,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.colors.hairline,
     backgroundColor: theme.colors.surface,
+  },
+  phoneMain: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    minHeight: 44,
   },
   rowActive: { backgroundColor: theme.colors.selected },
   rowText: { flex: 1, minWidth: 0, gap: 2 },

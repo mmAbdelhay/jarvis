@@ -99,3 +99,12 @@ export function isOnSidecarOrigin(url: string, origin: string): boolean {
   const altOrigin = defaultPortOrigin(origin);
   return altOrigin !== undefined && (url === altOrigin || url.startsWith(`${altOrigin}/`));
 }
+
+// This phone's own daemon: plain http on loopback, on whichever port was free.
+const PHONE_SIDECAR = /^(http:\/\/127\.0\.0\.1:([1-9]\d{0,4}))\/s\/[0-9a-f]{32}\/(?:\?[^#]*)?$/;
+
+/** The origin of a sidecar This phone's daemon handed out, or undefined for any other URL. */
+export function phoneSidecarOrigin(url: string): string | undefined {
+  const match = PHONE_SIDECAR.exec(url);
+  return match !== null && Number(match[2]) <= 65535 ? match[1] : undefined;
+}

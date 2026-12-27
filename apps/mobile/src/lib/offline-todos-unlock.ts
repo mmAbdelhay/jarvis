@@ -54,11 +54,13 @@ export function subscribeSynced(
 }
 
 /** The lock screen's "Open offline todos" button: only without a connection,
- *  with something cached, on a phone that can run the device-owner check. */
+ *  with something cached, on a phone that can run the device-owner check, and
+ *  within the offline grace (offline-grace.ts). */
 export function offlineTodosUnlockAllowed(input: {
   state: ClientState;
   hasCache: boolean;
   deviceCheckAvailable: boolean;
+  graceOpen: boolean;
 }): boolean {
-  return input.state !== "open" && input.hasCache && input.deviceCheckAvailable;
+  return input.state !== "open" && input.hasCache && input.deviceCheckAvailable && input.graceOpen;
 }

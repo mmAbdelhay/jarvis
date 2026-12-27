@@ -57,7 +57,7 @@ function flag(row: SessionRowView, source: MergedRow["source"]): MergedRow {
 }
 
 /**
- * The union by id; the live row wins a clash. Order: active rows first
+ * The union by id, and by transcript for a running agent; the live row wins a clash. Order: active rows first
  * (waiting before running, then the most recent activity), then the rest
  * newest first by when they ended.
  */
@@ -67,8 +67,18 @@ export function mergeSessions(
 ): MergedRow[] {
   const byId = new Map<string, MergedRow>();
   for (const row of live) byId.set(row.id, flag(row, "live"));
+  // An agent typed into a terminal is listed by its process, its saved
+  // conversation by its own id. Shown twice, the second would offer Resume
+  // on a conversation that is still running.
+  const running = new Set(
+    live
+      .filter((row) => isLiveState(row.state) && row.transcriptBy === "pid")
+      .map((row) => row.transcriptPath),
+  );
   for (const session of history) {
-    if (!byId.has(session.id)) byId.set(session.id, flag(historyRow(session), "history"));
+    if (byId.has(session.id)) continue;
+    if (session.transcriptPath !== undefined && running.has(session.transcriptPath)) continue;
+    byId.set(session.id, flag(historyRow(session), "history"));
   }
   const rows = [...byId.values()];
   const active = rows
@@ -106,4 +116,24 @@ export function findRow(rows: readonly MergedRow[], id: string | undefined): Mer
  *  Jarvis has no pty behind it, so it is never picked. */
 export function firstOpenableRow(rows: readonly MergedRow[]): MergedRow | undefined {
   return rows.find((row) => row.origin !== "external");
+}
+
+/** Whether tapping the row leads anywhere: an agent outside Jarvis has no terminal to show. */
+export function canOpenRow(row: Pick<MergedRow, "origin" | "terminalPaneKey">): boolean {
+  return row.origin !== "external" || row.terminalPaneKey !== undefined;
+}
+
+/** A finished conversation stays in its project's short list this long, with Resume. */
+export const RECENT_FINISHED_MS = 24 * 60 * 60 * 1000;
+
+/** A project's short list: what runs now, then what finished within the last day. A live
+ *  row "outside Jarvis" whose process has gone is dropped by the laptop's next scan, and its
+ *  saved conversation takes its place here. */
+export function recentRows(rows: readonly MergedRow[], project: string, now: number): MergedRow[] {
+  return rows
+    .filter(
+      (row) =>
+        row.project === project && (isActiveRow(row) || now - rowMoment(row) < RECENT_FINISHED_MS),
+    )
+    .slice(0, 8);
 }

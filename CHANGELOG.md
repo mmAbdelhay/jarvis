@@ -6,6 +6,27 @@ Each released version has its own page on the
 [releases](https://github.com/mmAbdelhay/jarvis/releases), with the long
 version and the downloads. This file is the index.
 
+## [0.6.0-beta.1] — 2026-12-27
+
+A beta. It is offered only to people who turned on **Get beta versions**, and from 0.5.1 or older it
+has to be installed by hand.
+
+- **This phone:** an Android phone can be a Jarvis machine of its own, with the laptop off. A Linux
+  inside the app runs terminals, Claude Code, git, databases, an editor and a browser. See
+  [This phone](docs/guide/this-phone.md). The Linux image is not a download yet: build it with
+  `node packages/phone-image/build.mjs --out <folder>`.
+- **Move work:** one press takes a project from the laptop to the phone or back: branch, commits,
+  unfinished files and Claude chats. A move that is cut goes on by itself.
+- **Build your phone** (Settings → Phone access): Jarvis finds which programs your accounts and
+  projects need, and the phone installs the ones you tick.
+- **Accounts on the phone:** skills, settings, tools, memories and shell shortcuts come along, and
+  chosen secrets too. Sign-ins are never copied. Each project starts as Live only.
+- **People on phone:** chats, shared todos and calls move to the phone when the laptop goes off, and
+  back when it returns. Your own todos sync both ways.
+- The phone app has a Tracker tab, a reworked terminal and Claude chat, and a new bottom bar.
+- **Get beta versions:** a switch under Updates, on the laptop and on the phone, off by default.
+- Fixed: words typed in a co-edited file could be lost when an editor froze for a long time.
+
 ## [0.5.1] — 2026-12-24
 
 - **Images in chat:** a received image shows in the conversation, and images from your contacts arrive without Accept (Settings → Collaboration → Chat to turn it off).
@@ -272,7 +293,7 @@ By Mohamed Gaber:
 ## [0.1.13] — 2026-11-01
 
 - Phone: the Claude chat view now works for every Claude account, not only
-  the default one (e.g. a `claude-saudisale` wrapper with its own
+  the default one (e.g. a `claude-acme` wrapper with its own
   `CLAUDE_CONFIG_DIR`). The session row also gets that account's transcript.
 - Terminal: a file sidebar button at the left of the band above the panes,
   beside the existing ⌘P action; pressed while the sidebar is open.

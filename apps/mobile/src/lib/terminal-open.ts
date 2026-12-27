@@ -29,7 +29,7 @@ function isString(value: unknown): value is string {
 }
 
 export async function openTerminal(
-  client: RpcClient,
+  client: Pick<RpcClient, "call">,
   project: string,
 ): Promise<TerminalOpenOutcome> {
   const result = await client.call("terminal:open", [project], {

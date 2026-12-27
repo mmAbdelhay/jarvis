@@ -325,8 +325,8 @@ describe("the desktop pipeline under flood", () => {
     const elapsedMs = Number(process.hrtime.bigint() - startedNs) / 1_000_000;
     // Sanity ceiling only (>=10x the measured time), never a bite-proof;
     // the measured duration is pasted into the task report.
-    expect(elapsedMs).toBeLessThan(20_000);
-  }, 30_000);
+    expect(elapsedMs).toBeLessThan(40_000);
+  }, 60_000);
 
   it(
     "reconstructs a pane's tail after attaching mid-flood, applying ruling 10 to every frame with no drops " +

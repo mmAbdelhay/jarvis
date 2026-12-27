@@ -5,6 +5,7 @@ import {
   activeRows,
   activeSubtitle,
   activeTitle,
+  countsUnknown,
   workingCount,
 } from "./home-active";
 
@@ -105,5 +106,21 @@ describe("workingCount", () => {
         session({ id: "e", state: "starting" }),
       ]),
     ).toBe(3);
+  });
+});
+
+describe("an agent typed into a Jarvis terminal", () => {
+  const typed = session({ id: "ext-7", origin: "external", terminalPaneKey: "tab-3:p2" });
+  it("opens its terminal and says where it is", () => {
+    expect(only(typed).openId).toBe("pane:tab-3:p2");
+    expect(activeSubtitle("en", only(typed), 0)).toContain("in Jarvis terminal");
+  });
+  it("leaves one outside Jarvis closed, and opens a session as itself", () => {
+    expect(only(session({ id: "ext-8", origin: "external" })).openId).toBeUndefined();
+    expect(only(session({ id: "s1" })).openId).toBe("s1");
+  });
+  it("is not counted as surely working", () => {
+    expect(countsUnknown([typed])).toBe(true);
+    expect(countsUnknown([session({})])).toBe(false);
   });
 });

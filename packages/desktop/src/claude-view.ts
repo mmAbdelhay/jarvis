@@ -8,9 +8,16 @@
 // name, or any transcript or screen text — only category tokens.
 
 import { basename, dirname } from "node:path";
-import { readClaudeScreen } from "@jarvis/core";
+import {
+  type ClaudeStatus,
+  readAgentMenu,
+  readClaudeScreen,
+  readClaudeStatus,
+  readPanePrompt,
+} from "@jarvis/core";
 import { type ExternalAgentProcess, parseChatTranscript } from "@jarvis/platform";
 import type { ClaudeAnswerResult, ClaudeView, TerminalPaneInfo } from "@jarvis/wire";
+import { promptDigest } from "./pane-attention.js";
 import type { PaneClaudeLookup, PaneClaudeSession } from "./pane-claude-session.js";
 import { createChatCache, createPaneSessionCache } from "./pane-session-cache.js";
 
@@ -56,9 +63,31 @@ const NONE: ClaudeView = { kind: "none" };
 
 type Chat = ReturnType<typeof parseChatTranscript>;
 
+function statusFor(text: string): { status?: ClaudeStatus } {
+  const status = readClaudeStatus(text);
+  return status === undefined ? {} : { status };
+}
+
+/** Claude's own words for "I cannot work", near the bottom of an idle screen. */
+export function problemOf(
+  text: string,
+  screen: { prompt?: unknown; working?: unknown },
+): { problem?: "signin" | "offline" } {
+  if (screen.prompt !== undefined || screen.working !== undefined) return {};
+  const tail = text
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .slice(-12)
+    .join("\n");
+  if (/Not logged in|Please run \/login|Invalid API key|Select login method/.test(tail)) {
+    return { problem: "signin" };
+  }
+  return tail.includes("Unable to connect to Anthropic services") ? { problem: "offline" } : {};
+}
+
 export function createClaudeViewHandlers(deps: ClaudeViewDeps): {
   view(paneKey: unknown): Promise<ClaudeView>;
-  answer(paneKey: unknown, index: unknown, label: unknown): ClaudeAnswerResult;
+  answer(paneKey: unknown, index: unknown, label: unknown, digest?: unknown): ClaudeAnswerResult;
   /** Drops a pane's cached session (its shell exited). */
   forgetPane(paneKey: string): void;
   /** The transcript of the Claude session in this pane: its path; null for
@@ -100,7 +129,7 @@ export function createClaudeViewHandlers(deps: ClaudeViewDeps): {
   const sessionFor = cache.sessionFor;
 
   function chatOf(session: PaneClaudeSession, path: string): Promise<Chat> {
-    return chats.get(session.sessionId, path, (text) => parseChatTranscript(text));
+    return chats.get(session.sessionId, path, (text) => parseChatTranscript(text, undefined, true));
   }
 
   return {
@@ -176,8 +205,12 @@ export function createClaudeViewHandlers(deps: ClaudeViewDeps): {
         }
       }
       let screen: ReturnType<typeof readClaudeScreen>;
+      let prompt: ReturnType<typeof readPanePrompt>;
       try {
-        screen = readClaudeScreen(deps.screenText(paneKey) ?? "");
+        const text = deps.screenText(paneKey) ?? "";
+        screen = readClaudeScreen(text);
+        // The reading answer() types from, so a card is never one it would refuse.
+        prompt = readPanePrompt(text);
       } catch {
         return none("screen");
       }
@@ -188,15 +221,20 @@ export function createClaudeViewHandlers(deps: ClaudeViewDeps): {
         ...(chat.model === undefined ? {} : { model: chat.model }),
         mode: screen.mode,
         turns: chat.turns,
-        ...(screen.prompt === undefined
-          ? {}
+        ...(prompt === undefined
+          ? readAgentMenu(deps.screenText(paneKey) ?? "", "anthropic") === undefined
+            ? {}
+            : { asking: true }
           : {
               prompt: {
-                question: screen.prompt.question,
-                options: screen.prompt.options.map(({ label, keys }) => ({ label, keys })),
+                question: prompt.question,
+                options: prompt.options.map(({ label, keys }) => ({ label, keys })),
               },
             }),
         ...(screen.working === undefined ? {} : { working: screen.working }),
+        ...statusFor(deps.screenText(paneKey) ?? ""),
+        ...(chat.contextTokens === undefined ? {} : { contextTokens: chat.contextTokens }),
+        ...problemOf(deps.screenText(paneKey) ?? "", screen),
       };
     },
 
@@ -204,11 +242,15 @@ export function createClaudeViewHandlers(deps: ClaudeViewDeps): {
     // the same rule as session:answer. The phone names the option by index
     // and label; both must match the screen now, and the keys typed are the
     // ones read now, never any the phone holds.
-    answer(paneKey, index, label) {
+    answer(paneKey, index, label, digest) {
       try {
         if (!live(paneKey)) return { ok: false, reason: "gone" };
-        const prompt = readClaudeScreen(deps.screenText(paneKey) ?? "").prompt;
+        const prompt = readPanePrompt(deps.screenText(paneKey) ?? "");
         if (prompt === undefined) return { ok: false, reason: "gone" };
+        // An older app sends no digest.
+        if (digest !== undefined && digest !== promptDigest(prompt)) {
+          return { ok: false, reason: "changed" };
+        }
         const option = Number.isInteger(index) ? prompt.options[index as number] : undefined;
         if (option === undefined || option.label !== label) {
           return { ok: false, reason: "changed" };

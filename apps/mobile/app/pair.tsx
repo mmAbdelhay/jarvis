@@ -18,6 +18,8 @@ import { takeClearFailedSignal } from "@/lib/clear-failed-signal";
 import { phaseAfterReadForJoin, takeJoinNameSignal } from "@/lib/join-name-signal";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { IconButton } from "@/components/IconButton";
+import { KeptData } from "@/components/KeptData";
+import { RemovedCard } from "@/components/RemovedCard";
 import { clientPlatformFor, clientStringFor } from "@/lib/client-platform";
 import { realClock } from "@/lib/clock";
 import { dialogs } from "@/lib/dialog";
@@ -57,6 +59,7 @@ import { leavePairScreen } from "@/lib/scope-routing";
 import { screenHeaderModel } from "@/lib/screen-header";
 import { systemTransportFor } from "@/lib/system-transport";
 import { theme } from "@/lib/theme";
+import { useThisPhone } from "@/lib/this-phone-context";
 import { createAppTransport } from "@/lib/trust-routing-transport";
 
 const CLIENT_STRING = clientStringFor(Platform.OS, Constants.expoConfig?.version ?? "0.0.0");
@@ -205,6 +208,7 @@ function PairScreen() {
   const router = useRouter();
   const gate = useNavigatorGate();
   const sessions = useMachineSessions();
+  const thisPhone = useThisPhone();
   const clearFailedIdRef = useRef<MachineId | null>(null);
   const [permission, requestPermission] = useCameraPermissions();
   const [phase, setPhase] = useState<Phase>({ kind: "checking" });
@@ -712,6 +716,20 @@ function PairScreen() {
           onSubmit={(name, password) => void startJoin(name, password)}
           onCancel={handleCancelConfirm}
         />
+      )}
+
+      {phase.kind === "scan" && (
+        <>
+          <RemovedCard />
+          <KeptData />
+        </>
+      )}
+
+      {/* The way in for a phone with no computer to pair: the switcher is not here. */}
+      {phase.kind === "scan" && thisPhone !== undefined && (
+        <TouchableOpacity style={styles.button} onPress={() => router.push("/this-phone")}>
+          <Text style={styles.buttonText}>{t(language, "thisPhone.fromPair")}</Text>
+        </TouchableOpacity>
       )}
 
       {phase.kind === "scan" && (

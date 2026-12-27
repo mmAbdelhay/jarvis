@@ -1,3 +1,5 @@
+import type { PhoneOpenRequest } from "./phone-open.js";
+import { noSecrets } from "./phone-secrets-config.js";
 import { homedir } from "node:os";
 import type { NewTabChoice, NewTabItem } from "./new-tab-menu.js";
 import type { DevToolsDock } from "./browser-host.js";
@@ -35,7 +37,12 @@ import {
 } from "@jarvis/core";
 import type { AgentAttachResult } from "./agent-attach.js";
 import type { TaskView } from "./core/collab-tasks.js";
-import type { PointDetail, ShareTargets, TodoSnapshot } from "./todo-service.js";
+import type {
+  PointDetail,
+  ShareTargets,
+  TodoSnapshot,
+  TodoSyncReportEntry,
+} from "./todo-service.js";
 import type { UnusedSettingsKey as UnusedTrackerSettingsKey } from "./tracker-ipc.js";
 import type * as Tracker from "@jarvis/core/tracker";
 import type { TrackerActionChange, TrackerAlert } from "./tracker-action-events.js";
@@ -133,10 +140,61 @@ import type {
   AttachUploadResult,
   ClaudeAnswerResult,
   ClaudeView,
+  PaneAttention,
+  CopyArrived,
+  CopyChunk,
+  CopyGithubAccount,
+  CopyInfo,
+  CopyOffer,
+  CopyOfferOptions,
+  CopyPhoneAgent,
+  CopyReceived,
+  CopyReceiveInput,
+  CopyReceiveStart,
+  CopyResult,
+  CopyTaken,
+  CopyTakeInput,
+  SessionCopyOffer,
+  SessionCopyReceived,
+  SessionCopyReceiveInput,
+  SessionCopyReceiveStart,
+  SessionCopyRow,
+  WorkAsk,
+  WorkHeld,
+  WorkLanded,
+  WorkLandInput,
+  WorkOverview,
+  WorkPreview,
+  WorkSettled,
+  WorkSettleInput,
   FcmRegistration,
+  PhoneBrowserFile,
+  PhoneBrowserKey,
+  PhoneBrowserResult,
+  PhoneBrowserUpdate,
+  PhoneBrowserViewport,
+  ProjectAccess,
+  PeopleDesktopView,
+  MemoryBase,
+  OwnTodo,
+  MemoryRef,
+  MemoryScope,
+  SecretsAck,
+  SecretsDesktopView,
+  PartsAsked,
+  PartsChoices,
+  PartsFound,
+  PartsView,
+  PhonePart,
+  PhoneAccount,
+  SetupChoices,
+  SecretsPutInput,
+  SecretsSignins,
   PushFirebaseOffer,
   PushRegisterResult,
   PushRegistration,
+  SyncAnswer,
+  SyncBatch,
   TailnetPeers,
   TerminalPaneInfo,
 } from "@jarvis/wire";
@@ -317,6 +375,7 @@ export type IpcChannels = {
   // The phone's chat view of a pane (claude-view.ts): "look again", keyed
   // by pane and throttled per pane. The key is the whole payload.
   "terminal:claudeViewChanged": { paneKey: string };
+  "terminal:attentionChanged": null;
   // The Office's activity changed (office-activity.ts). No content: the
   // renderer asks office:activity again.
   "office:changed": Record<string, never>;
@@ -665,6 +724,9 @@ export type ReportedRect = {
   devicePixelRatio: number;
 };
 
+/** One row of access:list: a project and its effective access. */
+export type ProjectAccessEntry = { project: string } & ProjectAccess;
+
 export type RendererApi = {
   /** The host OS, as `process.platform` spells it.
    *
@@ -861,6 +923,8 @@ export type RendererApi = {
   /** From "ready" only: swaps the app in and quits (macOS, Linux AppImage),
    *  or opens the installer (Windows). */
   updateInstall(): Promise<UpdateState>;
+  /** Whether betas are offered too; checks again when it changed. */
+  updateSetBetas(on: boolean): Promise<UpdateState>;
   /** Returns the unsubscribe. */
   onUpdateState(cb: (state: UpdateState) => void): () => void;
   // Workspace. Every call is fire-and-forget: the authoritative state comes
@@ -1189,6 +1253,8 @@ export type RendererApi = {
    * subscribes, so it never needs this either.
    */
   terminalSnapshot(paneKey: string): Promise<StreamSnapshot>;
+  /** The panes whose agent is waiting at a question, for a phone's Home. */
+  terminalAttention(): Promise<PaneAttention[]>;
   /** The phone's chat view of a pane running Claude Code: transcript turns
    *  plus the prompt, mode and spinner on its screen; `none` otherwise. */
   terminalClaudeView(paneKey: string): Promise<ClaudeView>;
@@ -1241,6 +1307,7 @@ export type RendererApi = {
   terminalDictateFinish(id: string): Promise<DictationFinish>;
   terminalDictateCancel(id: string): Promise<{ ok: boolean }>;
   onTerminalClaudeViewChanged(cb: (payload: { paneKey: string }) => void): void;
+  onTerminalAttentionChanged(cb: () => void): void;
   /** What each agent pane and Jarvis session is doing, for the Office:
    *  state, question, what it is doing. Desktop only. */
   officeActivity(): Promise<OfficeActivity>;
@@ -1814,6 +1881,8 @@ export type RendererApi = {
    *  plansRead/plansComments on receipt, the same "push says look again"
    *  contract turn:new and workspace:update already follow. */
   onPlansChanged(cb: (path: string) => void): void;
+  /** This phone's core only; no desktop window listens. */
+  onPhoneOpenRequest(cb: (request: PhoneOpenRequest) => void): void;
   /** Task 8 (controller ruling): opens a plan block's own rendered link in
    *  the OS browser, via Electron's `shell.openExternal` — main's
    *  webContents deny every `target=_blank` outright, so a plan link has no
@@ -1920,8 +1989,13 @@ export type RendererApi = {
   todosUnshare(input: { pointId: string }): Promise<{ ok: true }>;
   todosFromMessage(input: { conv: string; messageId: string; listId?: string }): Promise<TodoPoint>;
   todosShareTargets(input: { pointId: string }): Promise<ShareTargets>;
+  /** A paired phone's offline changes, applied once each. Refused on this machine. */
+  todosSync(batch: SyncBatch): Promise<SyncAnswer>;
+  /** When each paired phone last synced and what was refused. This machine only. */
+  todosSyncReport(): Promise<TodoSyncReportEntry[]>;
   /** Something in the todos changed; re-read with todosSnapshot. */
   onTodosChanged(cb: () => void): void;
+  onMoveChanged(cb: () => void): void;
   // Tracker (PR Tracker port, Task 9): one channel per TrackerService method (tracker-ipc.ts),
   // all desktop-only (D10). Each answers PT's TrackerResult: a failure is data (kind, message,
   // what it names), never a rejection. No answer carries a token (tracker-ipc.test.ts).
@@ -2182,6 +2256,20 @@ export type RendererApi = {
    */
   trackerTakeOpenApproval(): Promise<string | null>;
   /** The Refresh button: a sync cycle now, or the running one joined. */
+  /** The workspaces a phone may copy (no token travels), and adding them to the phone's core. */
+  trackerFailingChecks(
+    repositoryId: string,
+    number: number,
+  ): Promise<
+    Tracker.TrackerResult<{ name: string; link: string; log: string; rerunnable: boolean }[]>
+  >;
+  trackerRerunFailedChecks(
+    repositoryId: string,
+    number: number,
+  ): Promise<Tracker.TrackerResult<number>>;
+  claudeSessionOpen(repository: string): Promise<unknown>;
+  trackerExportDefinitions(): Promise<unknown>;
+  trackerImportDefinitions(definitions: unknown): Promise<unknown>;
   trackerRefresh(): Promise<Tracker.TrackerResult<Tracker.RefreshResult>>;
   /** Something in the Tracker changed (a write, a sync cycle); re-read what is shown. */
   onTrackerChanged(cb: () => void): void;
@@ -2204,6 +2292,201 @@ export type RendererApi = {
   /** The other Jarvis machines on this user's tailnet (tailnet-peers.ts),
    *  cached for 30 s. */
   tailnetPeers(): Promise<TailnetPeers>;
+  /** The browser in the phone's own Linux; shapes and limits are in @jarvis/wire's
+   *  phone-browser.ts. "not-available" everywhere else. */
+  phoneBrowserOpen(
+    project: string,
+    viewport: PhoneBrowserViewport,
+  ): Promise<PhoneBrowserResult<PhoneBrowserUpdate>>;
+  phoneBrowserFrame(
+    project: string,
+    after: number,
+  ): Promise<PhoneBrowserResult<PhoneBrowserUpdate>>;
+  phoneBrowserNavigate(project: string, url: string): Promise<PhoneBrowserResult>;
+  phoneBrowserHistory(
+    project: string,
+    action: "back" | "forward" | "reload",
+  ): Promise<PhoneBrowserResult>;
+  phoneBrowserTab(
+    project: string,
+    action: "new" | "select" | "close",
+    id?: string,
+  ): Promise<PhoneBrowserResult>;
+  phoneBrowserTap(project: string, x: number, y: number): Promise<PhoneBrowserResult>;
+  phoneBrowserScroll(
+    project: string,
+    x: number,
+    y: number,
+    dx: number,
+    dy: number,
+  ): Promise<PhoneBrowserResult>;
+  phoneBrowserText(project: string, text: string): Promise<PhoneBrowserResult>;
+  phoneBrowserKey(
+    project: string,
+    key: PhoneBrowserKey,
+    count?: number,
+  ): Promise<PhoneBrowserResult>;
+  phoneBrowserDialog(
+    project: string,
+    accept: boolean,
+    promptText?: string,
+  ): Promise<PhoneBrowserResult>;
+  phoneBrowserFiles(
+    project: string,
+    dir: string,
+  ): Promise<PhoneBrowserResult<{ files: PhoneBrowserFile[] }>>;
+  phoneBrowserUpload(project: string, paths: string[]): Promise<PhoneBrowserResult>;
+  phoneBrowserKeep(project: string, kept: boolean): Promise<PhoneBrowserResult>;
+  phoneBrowserStop(project: string): Promise<PhoneBrowserResult>;
+  phoneBrowserClear(project: string): Promise<PhoneBrowserResult>;
+  /** Every configured project with what a phone may keep of it. */
+  listProjectAccess(): Promise<ProjectAccessEntry[]>;
+  /** Changes one project's access and returns the new list. Only the laptop. */
+  setProjectAccess(project: string, patch: Partial<ProjectAccess>): Promise<ProjectAccessEntry[]>;
+  /** Copying projects and finished conversations between the laptop's core and
+   *  the phone's; shapes and limits are in @jarvis/wire's project-copy.ts. */
+  copyInfo(project: string): Promise<CopyResult<CopyInfo>>;
+  copyOffer(project: string, options?: CopyOfferOptions): Promise<CopyResult<CopyOffer>>;
+  copyRead(offerId: string, offset: number): Promise<CopyResult<CopyChunk>>;
+  copyClose(offerId: string): Promise<CopyResult<object>>;
+  copyReceiveBegin(input: CopyReceiveInput): Promise<CopyResult<CopyReceiveStart>>;
+  copyReceiveAppend(
+    receiveId: string,
+    offset: number,
+    data: string,
+  ): Promise<CopyResult<{ received: number }>>;
+  copyReceiveFinish(receiveId: string): Promise<CopyResult<CopyReceived>>;
+  copyReceiveCancel(receiveId: string): Promise<CopyResult<object>>;
+  copyArrived(project: string): Promise<CopyResult<CopyArrived>>;
+  copyFileDiff(
+    project: string,
+    from: string,
+    branch: string,
+    path: string,
+  ): Promise<CopyResult<{ diff: GitFileDiff }>>;
+  copyTake(project: string, input: CopyTakeInput): Promise<CopyResult<CopyTaken>>;
+  copyDiscard(
+    project: string,
+    from: string,
+    branch?: string,
+  ): Promise<CopyResult<{ removed: number }>>;
+  copyConfirm(
+    project: string,
+    shas: string[],
+  ): Promise<CopyResult<{ confirmed: number; unsent: number }>>;
+  copyRemove(project: string, confirm?: string): Promise<CopyResult<{ removed: true }>>;
+  copyAgents(): Promise<CopyResult<{ agents: CopyPhoneAgent[] }>>;
+  copyAccounts(): Promise<CopyResult<{ accounts: CopyGithubAccount[] }>>;
+  copySetAccount(
+    project: string,
+    login: string | null,
+  ): Promise<CopyResult<{ githubUser: string | null }>>;
+  /** People on phone (@jarvis/wire's phone-people.ts). The first four answer only this
+   *  computer's window; the rest a signed-in phone app. */
+  peopleView(): Promise<PeopleDesktopView>;
+  peopleSetEnabled(on: boolean, phoneId?: string): Promise<PeopleDesktopView>;
+  peopleReclaim(): Promise<PeopleDesktopView>;
+  peopleReplaceIdentity(): Promise<PeopleDesktopView>;
+  alertsIssue(): Promise<unknown>;
+  alertsRevoke(): Promise<unknown>;
+  peopleExport(): Promise<unknown>;
+  peopleApply(transfer: string): Promise<unknown>;
+  peopleRead(transfer: string, part: number): Promise<unknown>;
+  peopleWrite(transfer: string, part: number, parts: number, chunk: string): Promise<unknown>;
+  peopleState(): Promise<unknown>;
+  peopleMerge(source: string, transfer: string): Promise<unknown>;
+  peopleCommit(transfer: string): Promise<unknown>;
+  peopleHandback(source: string): Promise<unknown>;
+  peopleTake(): Promise<unknown>;
+  peopleWipe(source: string): Promise<unknown>;
+  /** Secrets on phone (@jarvis/wire's phone-secrets.ts). The first four answer only this
+   *  computer's window; no value ever reaches it. */
+  secretsView(): Promise<SecretsDesktopView>;
+  secretsSetProject(
+    project: string,
+    patch: { on?: boolean; files?: string[]; confirmed?: string[] },
+  ): Promise<SecretsDesktopView>;
+  secretsAccounts(): Promise<
+    { ok: true; accounts: PhoneAccount[] } | { ok: false; reason: string }
+  >;
+  secretsSetTerminal(patch: Partial<SetupChoices>): Promise<SecretsDesktopView>;
+  secretsSetSignins(
+    patch: Partial<SecretsSignins> & { confirmed?: string[] },
+  ): Promise<SecretsDesktopView>;
+  secretsForget(deviceId: string): Promise<SecretsDesktopView>;
+  secretsManifest(): Promise<unknown>;
+  secretsRead(id: string): Promise<unknown>;
+  secretsAck(held: SecretsAck): Promise<unknown>;
+  secretsState(source: string): Promise<unknown>;
+  secretsPut(input: SecretsPutInput): Promise<unknown>;
+  secretsDrop(source: string, ids: string[], force?: boolean): Promise<unknown>;
+  secretsKeep(source: string, id: string): Promise<unknown>;
+  secretsNote(source: string, signInOnPhone: string[]): Promise<unknown>;
+  secretsSshKey(): Promise<unknown>;
+  /** "Build your phone": all but `partsState`/`partsAccept` answer only this computer's window. */
+  partsView(): Promise<PartsView>;
+  partsFind(input: {
+    accounts: string[];
+    projects: string[];
+    ticked?: string[];
+    extra?: PhonePart[];
+  }): Promise<PartsFound>;
+  partsSave(choices: PartsChoices): Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** The ticked accounts' own AI, on a person's press. */
+  partsAsk(input: { accounts: string[]; projects: string[] }): Promise<PartsAsked>;
+  partsCancel(): Promise<void>;
+  partsState(): Promise<unknown>;
+  partsAccept(key: string): Promise<unknown>;
+  memoriesList(scope?: Pick<MemoryScope, "project" | "folder">[]): Promise<unknown>;
+  memoriesRead(ref: MemoryRef): Promise<unknown>;
+  memoriesWrite(ref: MemoryRef, data: string | null, expected: string | null): Promise<unknown>;
+  memoriesBase(source: string): Promise<unknown>;
+  memoriesSaveBase(source: string, base: MemoryBase): Promise<unknown>;
+  ownTodosList(): Promise<unknown>;
+  ownTodosRead(ids: string[]): Promise<unknown>;
+  ownTodosWrite(
+    writes: { id: string; todo: OwnTodo | null; expected: string | null }[],
+  ): Promise<unknown>;
+  ownTodosBase(source: string): Promise<unknown>;
+  ownTodosSaveBase(source: string, base: Record<string, string>, done?: boolean): Promise<unknown>;
+  ownTodosWaiting(): Promise<unknown>;
+  /** "Move work" (work-move.ts). The phone app calls the steps of a move; the window only
+   *  previews, asks, and puts back or drops what was set aside. */
+  movePreview(project: string): Promise<CopyResult<WorkPreview>>;
+  moveHold(project: string): Promise<CopyResult<WorkHeld>>;
+  moveLand(project: string, input: WorkLandInput): Promise<CopyResult<WorkLanded>>;
+  moveSettle(project: string, input: WorkSettleInput): Promise<CopyResult<WorkSettled>>;
+  moveOverview(): Promise<CopyResult<WorkOverview>>;
+  moveRestore(project: string, id: string): Promise<CopyResult<{ branch: string }>>;
+  moveDrop(project: string, id: string): Promise<CopyResult<object>>;
+  moveAsk(
+    items: Pick<WorkAsk, "project" | "to" | "chats" | "beside">[],
+  ): Promise<CopyResult<object>>;
+  moveCancelAsk(project: string): Promise<CopyResult<object>>;
+  moveAsked(): Promise<CopyResult<{ asks: WorkAsk[] }>>;
+  moveTake(id: string): Promise<CopyResult<object>>;
+  moveFinish(
+    id: string,
+    result: { state: "done" | "both" | "failed"; text?: string },
+  ): Promise<CopyResult<object>>;
+  sessionCopyList(project: string): Promise<CopyResult<{ sessions: SessionCopyRow[] }>>;
+  sessionCopyOffer(
+    project: string,
+    sessionId: string,
+    options?: { idle?: boolean },
+  ): Promise<CopyResult<SessionCopyOffer>>;
+  sessionCopyRead(offerId: string, offset: number): Promise<CopyResult<CopyChunk>>;
+  sessionCopyClose(offerId: string): Promise<CopyResult<object>>;
+  sessionCopyReceiveBegin(
+    input: SessionCopyReceiveInput,
+  ): Promise<CopyResult<SessionCopyReceiveStart>>;
+  sessionCopyReceiveAppend(
+    receiveId: string,
+    offset: number,
+    data: string,
+  ): Promise<CopyResult<{ received: number }>>;
+  sessionCopyReceiveFinish(receiveId: string): Promise<CopyResult<SessionCopyReceived>>;
+  sessionCopyReceiveCancel(receiveId: string): Promise<CopyResult<object>>;
   /** Shows another machine's web client full-window over this one
    *  (machine-views.ts), creating its view on first use and keeping it alive
    *  while hidden. Workspace pages are hidden first. A bad target is
@@ -5275,7 +5558,7 @@ export function createSettingsHandlers(deps: SettingsHandlerDeps): SettingsHandl
     // An updater over the config the serialized write itself reads, so a
     // change made on the laptop between the phone's read and this write
     // (the bridge turned off, say) is never overwritten with a stale copy.
-    // `remote` (the bridge, its tailnet switch) and `daemon` are the
+    // `remote` (the bridge, its tailnet switch), `daemon` and `access` are the
     // laptop's own: whatever the draft says of them, the file's win.
     async saveFromRemote(draft) {
       const validated = deps.validateDraft(draft);
@@ -5298,6 +5581,9 @@ export function createSettingsHandlers(deps: SettingsHandlerDeps): SettingsHandl
             ...validated.value,
             remote: current.remote,
             daemon: current.daemon,
+            // What a phone may keep is the laptop's decision alone.
+            access: current.access ?? {},
+            secrets: current.secrets ?? noSecrets(),
             ...(hasCollab
               ? { collab: { ...collab, ...(giphyKey === undefined ? {} : { giphyKey }) } }
               : {}),

@@ -87,12 +87,26 @@ export type PageNav = {
   scrollToLine(row: number): void;
   scrollToBottom(): void;
   select(column: number, row: number, length: number): void;
+  /** Whether a row continues the one above (a soft wrap). */
+  isWrapped?(row: number): boolean;
 };
 
 /** Where a command's prompt was drawn, as xterm tracks it through
  *  scrollback trimming (an `IMarker`). */
 export type CommandMark = { readonly line: number; readonly isDisposed: boolean };
 
+const MEDIA_MARKS: Readonly<Record<string, string>> = {
+  "\u23f4": "\u25c4",
+  "\u23f5": "\u25ba",
+  "\u23f6": "\u25b2",
+  "\u23f7": "\u25bc",
+  "\u23f8": "\u2016",
+  "\u23f9": "\u25a0",
+  "\u23fa": "\u25cf",
+};
+/** How far a wrapped link is followed, and the longest one reported. */
+const MAX_LINK_ROWS = 20;
+const MAX_LINK_CHARS = 4096;
 /** The longest search the page accepts; longer is refused, not cut. */
 const MAX_FIND_CHARS = 200;
 
@@ -118,6 +132,13 @@ export function createPageController(deps: PageDeps): {
   touchEnd(): void;
   // Wired to xterm's onSelectionChange in the browser build only.
   selectionChanged(): void;
+  /** A finger lifted without moving: the https/http link under it, if any,
+   *  goes to the app (`long` offers to copy it instead of opening it). */
+  tap(column: number, row: number, long: boolean): void;
+  /** xterm's own link activation (an OSC 8 link whose text is not its address). */
+  openLink(url: string): void;
+  /** The shell reported a command's exit code (OSC 133;D), or a new one began. */
+  commandDone(failed: boolean): void;
   /** A shell prompt began here (OSC 133;A from the laptop's shell
    *  integration): one stop for "previous / next command". */
   commandMark(mark: CommandMark): void;
@@ -135,6 +156,7 @@ export function createPageController(deps: PageDeps): {
   let lastCols = -1;
   let lastRows = -1;
   let lastApplicationCursor = deps.term.modes.applicationCursorKeysMode;
+  let lastAlternate = false;
   // Bug 8: set once native has ever reported the pty's real size; from then
   // on every re-layout reapplies it instead of calling fit().
   let fixedSize: { cols: number; rows: number } | undefined;
@@ -151,6 +173,8 @@ export function createPageController(deps: PageDeps): {
   // Where the last find matched, so the next one continues past it.
   let findRow: number | undefined;
   let findQuery = "";
+  let failed = false;
+  let lastLink = { url: "", at: 0 };
 
   function liveMarkLines(): number[] {
     const lines: number[] = [];
@@ -171,14 +195,79 @@ export function createPageController(deps: PageDeps): {
   function viewChanged(): void {
     const nav = deps.nav;
     if (nav === undefined) return;
+    const hint = screenHint(nav);
     const view = JSON.stringify({
       t: "view",
       back: nav.viewportY() < nav.baseY(),
       commands: liveMarkLines().length > 0,
+      ...(hint === undefined ? {} : { hint }),
+      ...(failed ? { failed: true } : {}),
     });
     if (view === lastView) return;
     lastView = view;
     deps.post(view);
+  }
+
+  /** What the last lines ask of the user, as one of three fixed words: the
+   *  app offers a button for it. Never the lines themselves. */
+  function screenHint(nav: PageNav): "code" | "signin" | "offline" | undefined {
+    const tail: string[] = [];
+    for (let row = nav.lineCount() - 1; row >= 0 && tail.length < 12; row--) {
+      const text = nav.lineText(row);
+      if (text.trim() !== "") tail.push(text);
+    }
+    if (tail.slice(0, 3).some((text) => text.includes("Paste code here if prompted")))
+      return "code";
+    const all = tail.join("\n");
+    if (/Not logged in|Please run \/login|Invalid API key/.test(all)) return "signin";
+    return all.includes("Unable to connect to Anthropic services") ? "offline" : undefined;
+  }
+
+  /** The link at a cell: the rows of a wrapped line are read as one. */
+  function linkAt(nav: PageNav, column: number, row: number): string | undefined {
+    const cols = deps.term.cols;
+    // Soft wrap, or a program that cut a long line at the edge itself.
+    const continues = (at: number): boolean =>
+      at > 0 &&
+      at < nav.lineCount() &&
+      (nav.isWrapped?.(at) === true ||
+        (nav.lineText(at - 1).length >= cols && /^[^\s]/.test(nav.lineText(at))));
+    let start = row;
+    while (row - start < MAX_LINK_ROWS && continues(start)) start--;
+    let joined = "";
+    let offset = -1;
+    for (let at = start; at - start < 2 * MAX_LINK_ROWS && at < nav.lineCount(); at++) {
+      if (at !== start && !continues(at)) break;
+      if (at === row) offset = joined.length + column;
+      joined += nav.lineText(at).padEnd(continues(at + 1) ? cols : 0);
+    }
+    for (const match of joined.matchAll(/https?:\/\/[^\s<>"'`|\\]+/g)) {
+      const url = match[0].replace(/[.,;:!?)\]}]+$/, "");
+      if (offset >= match.index && offset < match.index + url.length) return url;
+    }
+    return undefined;
+  }
+
+  function postLink(url: string, long: boolean): void {
+    if (url.length > MAX_LINK_CHARS || !/^https?:\/\/[^\s]+$/.test(url)) return;
+    // A tap on a visible OSC 8 link is reported twice: by tap() and by xterm.
+    const now = Date.now();
+    if (url === lastLink.url && now - lastLink.at < 700) return;
+    lastLink = { url, at: now };
+    deps.post(JSON.stringify({ t: "link", url, ...(long ? { long: true } : {}) }));
+  }
+
+  function tap(column: number, row: number, long: boolean): void {
+    const nav = deps.nav;
+    if (nav === undefined || column < 0 || row < 0) return;
+    const url = linkAt(nav, column, row);
+    if (url !== undefined) postLink(url, long);
+  }
+
+  function commandDone(next: boolean): void {
+    if (failed === next) return;
+    failed = next;
+    viewChanged();
   }
 
   function jump(to: unknown): void {
@@ -237,11 +326,24 @@ export function createPageController(deps: PageDeps): {
     deps.post(JSON.stringify({ t: "found", ok: false }));
   }
 
+  // `alternate` is only sent while true.
+  function postModes(): void {
+    deps.post(
+      JSON.stringify({
+        t: "modes",
+        applicationCursor: lastApplicationCursor,
+        ...(lastAlternate ? { alternate: true } : {}),
+      }),
+    );
+  }
+
   function postModesIfChanged(): void {
     const current = deps.term.modes.applicationCursorKeysMode;
-    if (current !== lastApplicationCursor) {
+    const alternate = deps.term.buffer.active.type === "alternate";
+    if (current !== lastApplicationCursor || alternate !== lastAlternate) {
       lastApplicationCursor = current;
-      deps.post(JSON.stringify({ t: "modes", applicationCursor: current }));
+      lastAlternate = alternate;
+      postModes();
     }
   }
 
@@ -261,7 +363,8 @@ export function createPageController(deps: PageDeps): {
     lastRows = deps.term.rows;
     lastApplicationCursor = deps.term.modes.applicationCursorKeysMode;
     deps.post(JSON.stringify({ t: "ready", cols: lastCols, rows: lastRows }));
-    deps.post(JSON.stringify({ t: "modes", applicationCursor: lastApplicationCursor }));
+    lastAlternate = deps.term.buffer.active.type === "alternate";
+    postModes();
   }
 
   function layoutChanged(): void {
@@ -291,7 +394,9 @@ export function createPageController(deps: PageDeps): {
       if (typeof obj.data !== "string") {
         return;
       }
-      const data = obj.data;
+      // Android's monospace fonts have no media symbols and draw boxes; these
+      // shapes are the same width and are in every font.
+      const data = obj.data.replace(/[\u23f4-\u23fa]/g, (mark) => MEDIA_MARKS[mark] ?? mark);
       deps.term.write(data, () => {
         postModesIfChanged();
         viewChanged();
@@ -425,6 +530,9 @@ export function createPageController(deps: PageDeps): {
     touchMove,
     touchEnd,
     selectionChanged,
+    tap,
+    openLink: (url) => postLink(url, false),
+    commandDone,
     commandMark,
     viewChanged,
   };

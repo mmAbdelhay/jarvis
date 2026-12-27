@@ -1,6 +1,7 @@
 // Pure view-model helpers for the phone Workspace: what an open-tab row
 // shows, which pane the inline file list reads through, and the file
 // list's breadcrumb. Layout stays in the screen and components.
+import { isOnThisPhone } from "./on-this-phone";
 import type { MobileWorkspaceTab } from "@jarvis/wire";
 import { crumbs } from "./file-browser";
 import type { IconName } from "./icon-paths";
@@ -72,7 +73,13 @@ export function tabRowModel(
   return {
     icon: KIND_ICON[tab.kind],
     tone: tab.kind === "terminal" ? "accent" : tab.kind === "database" ? "success" : "muted",
-    title: tab.title === "" ? kind : `${kind} · ${tab.title}`,
+    // This phone names a tab "project — Terminal": the kind is not said twice.
+    title:
+      tab.title === ""
+        ? kind
+        : isOnThisPhone() && tab.title.includes(kind)
+          ? tab.title
+          : `${kind} · ${tab.title}`,
     subtitle,
   };
 }

@@ -14,6 +14,7 @@ import { MachineLimitError, type MachineEntry } from "./machine-store";
 import { JOINED_HOST, type JoinOutcome, needsHost, withHost } from "./pairing";
 import { PairingAlreadyExistsError, type PairingRecord } from "./pairing-record";
 import type { Credential } from "./rpc-client";
+import { isThisPhone } from "./this-phone";
 
 export type PairFlowPhaseKind =
   | "checking"
@@ -62,7 +63,9 @@ export function intakeLink(params: {
 }): LinkIntake {
   if (!canStartIntake({ held: false, phaseKind: params.phaseKind })) return { kind: "dropped" };
   const link = parsePairingUri(params.uri);
-  if (link === undefined) return { kind: "invalid" };
+  // This phone is paired by its own setup only: a link from outside must not
+  // put something else under its name.
+  if (link === undefined || isThisPhone(machineIdOf(link))) return { kind: "invalid" };
   const step = intakeStep(link);
   // A link with no address yet has no id: `heldAfterHost` asks once it has one.
   if (step.kind === "needsHost") return { kind: "step", link, step };
@@ -377,7 +380,7 @@ export type HostStep = { kind: "invalid" } | ConfirmStep;
  */
 export function hostStep(link: PairingLink, hostText: string): HostStep {
   const resolved = withHost(link, hostText);
-  if (resolved === undefined) {
+  if (resolved === undefined || isThisPhone(machineIdOf(resolved))) {
     return { kind: "invalid" };
   }
   return toConfirmStep(resolved);
@@ -436,7 +439,7 @@ export function afterClearRetry(cleared: boolean): "scan" | "clearFailed" {
  */
 export function afterForgetRoute(cause: ForgetCause, outcome: ForgetOutcome): "pair" | "stay" {
   if (outcome.kind !== "next") return "pair";
-  return cause === "pair-again" ? "pair" : "stay";
+  return cause === "pair-again" || cause === "refused" ? "pair" : "stay";
 }
 
 /**

@@ -333,6 +333,11 @@ export function waitUntilReady(url: string, timeoutMs = 15_000): Promise<boolean
 export function createRealCodeServerSpawner(
   env: EnvSource = process.env,
   platform?: NodeJS.Platform,
+  options: {
+    /** Asks for this session cookie instead of `--auth none`: on a phone any app can reach
+     *  127.0.0.1, so loopback alone does not keep the editor's terminal to Jarvis. */
+    hashedPassword?: string;
+  } = {},
 ): CodeServerSpawner {
   return ({ port, userDataDir, extensionsDir, folderPath }) => {
     const resolvedEnv = resolveEnv(env);
@@ -343,7 +348,7 @@ export function createRealCodeServerSpawner(
       "code-server",
       [
         "--auth",
-        "none",
+        options.hashedPassword === undefined ? "none" : "password",
         "--bind-addr",
         `127.0.0.1:${port}`,
         "--user-data-dir",
@@ -359,7 +364,10 @@ export function createRealCodeServerSpawner(
     );
     const child = spawn(target.file, target.args, {
       stdio: "ignore",
-      env: resolvedEnv,
+      env:
+        options.hashedPassword === undefined
+          ? resolvedEnv
+          : { ...resolvedEnv, HASHED_PASSWORD: options.hashedPassword },
       ...("windowsVerbatimArguments" in target ? { windowsVerbatimArguments: true } : {}),
     });
 

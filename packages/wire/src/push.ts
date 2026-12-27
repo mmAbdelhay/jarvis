@@ -66,6 +66,8 @@ export type PushData = {
   sessionId?: string;
   project?: string;
   pr?: string;
+  // A session-waiting push for an agent typed into a Terminal pane: the pane to open.
+  pane?: string;
   // The target's own device id, which is how a phone holding many machines
   // tells which one sent this. An older laptop sends none.
   device?: string;
@@ -142,6 +144,13 @@ export function parsePushData(value: unknown): PushData | undefined {
     sessionId = sessionIdRaw;
   }
 
+  const paneRaw = raw["pane"];
+  let pane: string | undefined;
+  if (paneRaw !== undefined) {
+    if (!isSubscriptionKey(paneRaw)) return undefined;
+    pane = paneRaw;
+  }
+
   const projectRaw = raw["project"];
   let project: string | undefined;
   if (projectRaw !== undefined) {
@@ -176,6 +185,7 @@ export function parsePushData(value: unknown): PushData | undefined {
     ...(conv !== undefined ? { conv } : {}),
     ...(thread !== undefined ? { thread } : {}),
     ...(sessionId !== undefined ? { sessionId } : {}),
+    ...(pane !== undefined ? { pane } : {}),
     ...(project !== undefined ? { project } : {}),
     ...(pr !== undefined ? { pr } : {}),
     ...(device !== undefined ? { device } : {}),

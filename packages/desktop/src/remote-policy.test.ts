@@ -1,7 +1,14 @@
+import type { InvokeChannel } from "./channels.js";
 import { describe, expect, it } from "vitest";
 import { INVOKE_CHANNELS } from "./channels.js";
-import { auditPolicyFor, CHANNEL_POLICY, isRemoteAllowed, REMOTE_EFFECT } from "./remote-policy.js";
-import { REMOTE_PUSH_POLICY, remotePushPolicies } from "./remote-push-policy.js";
+import {
+  PHONE_CHANNEL_POLICY,
+  auditPolicyFor,
+  CHANNEL_POLICY,
+  isRemoteAllowed,
+  REMOTE_EFFECT,
+} from "./remote-policy.js";
+import { remotePushPolicies } from "./remote-push-policy.js";
 
 describe("remote policy", () => {
   it("classifies every invoke channel, and nothing else", () => {
@@ -594,6 +601,7 @@ describe("shared todos policy", () => {
     ["todos:unshare", "mutate"],
     ["todos:fromMessage", "mutate"],
     ["todos:shareTargets", "read"],
+    ["todos:sync", "mutate"],
     ["chat:taskThreads", "read"],
   ] as const)("allows %s remotely, classified %s", (channel, effect) => {
     expect(isRemoteAllowed(channel)).toBe(true);
@@ -607,72 +615,134 @@ describe("todos:* policy", () => {
     expect(REMOTE_EFFECT[channel as keyof typeof REMOTE_EFFECT]).toBe("read");
   });
 
-  it.each(["todos:quickAdd", "todos:addPoint", "todos:updatePoint", "todos:addComment"])(
-    "allows %s remotely and audits it as a mutation",
-    (channel) => {
-      expect(isRemoteAllowed(channel)).toBe(true);
-      expect(REMOTE_EFFECT[channel as keyof typeof REMOTE_EFFECT]).toBe("mutate");
-      expect(auditPolicyFor(channel, () => false)).toBe("always");
-    },
-  );
+  it.each([
+    "todos:quickAdd",
+    "todos:addPoint",
+    "todos:updatePoint",
+    "todos:addComment",
+    "todos:sync",
+  ])("allows %s remotely and audits it as a mutation", (channel) => {
+    expect(isRemoteAllowed(channel)).toBe(true);
+    expect(REMOTE_EFFECT[channel as keyof typeof REMOTE_EFFECT]).toBe("mutate");
+    expect(auditPolicyFor(channel, () => false)).toBe("always");
+  });
 });
 
 describe("tracker:* policy", () => {
-  // D10: the Tracker is desktop-only. Every channel, read or write, is refused on the bridge.
   const trackerChannels = Object.values(INVOKE_CHANNELS).filter((channel) =>
     channel.startsWith("tracker:"),
   );
 
-  it("has tracker channels to check", () => {
-    expect(trackerChannels).toContain("tracker:listRepositories");
-    expect(trackerChannels).toContain("tracker:setProfileToken");
-    expect(trackerChannels).toContain("tracker:refresh");
-    // P2: the feature, matrix and organise channels.
-    expect(trackerChannels).toContain("tracker:getMatrix");
-    expect(trackerChannels).toContain("tracker:getFeature");
-    expect(trackerChannels).toContain("tracker:createFeature");
-    expect(trackerChannels).toContain("tracker:setHold");
-    expect(trackerChannels).toContain("tracker:compareEnvironments");
-    // P4: approve, confirm and delete are never reachable over the bridge (plan-p4 safety rules).
-    expect(trackerChannels).toContain("tracker:planAction");
-    expect(trackerChannels).toContain("tracker:confirmPlan");
-    expect(trackerChannels).toContain("tracker:approveAction");
-    expect(trackerChannels).toContain("tracker:overrideGuard");
-    expect(trackerChannels).toContain("tracker:checkBranchDeletions");
-    expect(trackerChannels).toContain("tracker:takeOpenApproval");
-    expect(trackerChannels).toContain("tracker:setUpProjectTracker");
-    expect(trackerChannels).toContain("tracker:linkWorkspaceProject");
-  });
+  // Credentials, profiles, repositories, settings, workspaces, a guard override,
+  // branch deletion, AI fill and this window's own notification stay here.
+  const desktopOnly = [
+    "getSettings",
+    "updateSettings",
+    "listAccountProfiles",
+    "findAccountProfile",
+    "addAccountProfile",
+    "updateAccountProfile",
+    "removeAccountProfile",
+    "listGhAccounts",
+    "setProfileToken",
+    "clearProfileToken",
+    "hasProfileToken",
+    "checkRepositoryAccess",
+    "disableRepository",
+    "addRepository",
+    "updateRepository",
+    "setRepositoryEnvironments",
+    "removeRepository",
+    "inspectGitHubRepository",
+    "createWorkspace",
+    "renameWorkspace",
+    "deleteWorkspace",
+    "linkWorkspaceProject",
+    "setUpProjectTracker",
+    "applyTrackerDrafts",
+    "aiFillProjects",
+    "aiFillDraft",
+    "aiFillRevise",
+    "aiFillCancel",
+    "updateEnvironments",
+    "renameEnvironment",
+    "overrideGuard",
+    "listConflictDetails",
+    "updateApprovalOverrides",
+    "checkBranchDeletions",
+    "listDeletedBranches",
+    "takeOpenApproval",
+    "importDefinitions",
+  ].map((name) => `tracker:${name}`);
 
-  it("keeps every tracker:* invoke channel desktop-only, with no remote effect", () => {
-    for (const channel of trackerChannels) {
-      expect(CHANNEL_POLICY[channel]).toBe("desktop-only");
+  it("keeps the laptop's own channels off the bridge", () => {
+    for (const channel of desktopOnly) {
+      expect(trackerChannels).toContain(channel);
       expect(isRemoteAllowed(channel)).toBe(false);
       expect(Object.hasOwn(REMOTE_EFFECT, channel)).toBe(false);
     }
   });
 
-  it("lists the AI fill and gh status channels, all desktop-only", () => {
-    for (const channel of [
-      "tracker:aiFillProjects",
-      "tracker:aiFillDraft",
-      "tracker:aiFillRevise",
-      "tracker:aiFillCancel",
-      "tracker:ghStatus",
-    ]) {
-      expect(trackerChannels).toContain(channel);
+  it("classifies every other one as a read or a change", () => {
+    for (const channel of trackerChannels.filter((one) => !desktopOnly.includes(one))) {
+      expect(isRemoteAllowed(channel)).toBe(true);
+      expect(["read", "mutate"]).toContain(REMOTE_EFFECT[channel as keyof typeof REMOTE_EFFECT]);
+    }
+  });
+
+  it.each(["planAction", "confirmPlan", "approveAction", "rejectAction", "refresh", "setHold"])(
+    "audits %s as a change",
+    (name) => {
+      expect(auditPolicyFor(`tracker:${name}`, () => false)).toBe("always");
+    },
+  );
+
+  it("tells a phone about changes, never about this window's alerts", () => {
+    expect(remotePushPolicies().has("tracker:changed")).toBe(true);
+    expect(remotePushPolicies().has("tracker:actionChanged")).toBe(true);
+    for (const channel of ["tracker:alert", "tracker:openApproval", "tracker:aiFillEvent"]) {
+      expect(remotePushPolicies().has(channel)).toBe(false);
+    }
+  });
+});
+
+describe("this phone's own core", () => {
+  const listed = Object.keys(PHONE_CHANNEL_POLICY);
+
+  it("lets its app do what only a window could, and a laptop refuses each one", () => {
+    expect(listed.length).toBeGreaterThan(15);
+    for (const channel of listed) {
+      expect(Object.values(INVOKE_CHANNELS)).toContain(channel);
+      expect(isRemoteAllowed(channel)).toBe(false);
+      expect(auditPolicyFor(channel, () => false)).toBe(
+        PHONE_CHANNEL_POLICY[channel as InvokeChannel] === "mutate" ? "always" : "never",
+      );
+      expect(isRemoteAllowed(channel, true)).toBe(true);
     }
   });
 
   it.each([
-    "tracker:changed",
-    "tracker:actionChanged",
-    "tracker:alert",
-    "tracker:openApproval",
-    "tracker:aiFillEvent",
-  ])("keeps the %s push desktop-only", (channel) => {
-    expect(REMOTE_PUSH_POLICY[channel as keyof typeof REMOTE_PUSH_POLICY]).toBe("desktop-only");
-    expect(remotePushPolicies().has(channel)).toBe(false);
+    "access:set",
+    "brain:confirm",
+    "secrets:setProject",
+    "secrets:setSignins",
+    "secrets:view",
+    "update:install",
+    "tracker:setProfileToken",
+    "tracker:updateSettings",
+    "tracker:deleteWorkspace",
+    "tracker:overrideGuard",
+    "tracker:updateApprovalOverrides",
+    "collab:signIn",
+    "collab:setClientId",
+    "made:up",
+    "constructor",
+  ])("never opens %s", (channel) => {
+    expect(isRemoteAllowed(channel, true)).toBe(false);
+  });
+
+  it("lists nothing that manages the bridge or the app itself", () => {
+    expect(listed.filter((c) => /^(remote|secrets|access|brain|update):/.test(c))).toEqual([]);
   });
 });
 
@@ -694,6 +764,40 @@ describe("terminal chat view policy", () => {
     expect(REMOTE_EFFECT["terminal:claudeView"]).toBe(REMOTE_EFFECT["session:transcript"]);
     expect(REMOTE_EFFECT["terminal:answer"]).toBe(REMOTE_EFFECT["session:answer"]);
     expect(REMOTE_EFFECT["terminal:attachUpload"]).toBe(REMOTE_EFFECT["remote:readJsonUpload"]);
+  });
+});
+
+describe("access:* policy", () => {
+  it("lets a phone read project access", () => {
+    expect(isRemoteAllowed("access:list")).toBe(true);
+    expect(REMOTE_EFFECT["access:list"]).toBe("read");
+    expect(auditPolicyFor("access:list", () => false)).toBe("never");
+  });
+
+  it("keeps changing it on the laptop", () => {
+    expect(isRemoteAllowed("access:set")).toBe(false);
+    expect(Object.hasOwn(REMOTE_EFFECT, "access:set")).toBe(false);
+  });
+});
+
+describe("copy:* and sessionCopy:* policy", () => {
+  const channels = Object.values(INVOKE_CHANNELS).filter((channel) =>
+    /^(copy|sessionCopy):/.test(channel),
+  );
+
+  it("lets the phone app reach all of them; the services check the rest", () => {
+    expect(channels).toHaveLength(25);
+    for (const channel of channels) expect(isRemoteAllowed(channel)).toBe(true);
+  });
+
+  it("audits mutations, and one line for a whole chunked transfer", () => {
+    for (const channel of ["copy:offer", "copy:receiveFinish", "copy:take", "copy:remove"]) {
+      expect(auditPolicyFor(channel, () => false)).toBe("always");
+    }
+    for (const channel of ["copy:receiveAppend", "sessionCopy:receiveAppend"]) {
+      expect(auditPolicyFor(channel, () => false)).toBe("first-per-key");
+    }
+    expect(auditPolicyFor("copy:read", () => false)).toBe("never");
   });
 });
 

@@ -1,5 +1,6 @@
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { paneRoute } from "@/lib/pane-attention";
 import {
   Platform,
   Pressable,
@@ -42,6 +43,7 @@ import {
   firstOpenableRow,
   isActiveRow,
   type MergedRow,
+  canOpenRow,
   mergeSessions,
   selectedRow,
 } from "@/lib/sessions-merge";
@@ -251,7 +253,13 @@ export default function SessionsScreen() {
   }, [store, historyStore]);
 
   const selectSession = useCallback(
-    (row: MergedRow) => openSession(router, sessionTarget(kind, row.id, "sessions", row.source)),
+    (row: MergedRow) => {
+      if (row.origin === "external") {
+        if (row.terminalPaneKey !== undefined) router.push(paneRoute(row.terminalPaneKey));
+        return;
+      }
+      openSession(router, sessionTarget(kind, row.id, "sessions", row.source));
+    },
     [router, kind],
   );
 
@@ -314,7 +322,7 @@ export default function SessionsScreen() {
           {...(rowCounts(row, counts) === undefined ? {} : { counts: rowCounts(row, counts) })}
           // A row outside Jarvis has no pty behind it — never navigate
           // into a terminal nothing is attached to.
-          {...(row.origin === "external" ? {} : { onPress: () => selectSession(row) })}
+          {...(canOpenRow(row) ? { onPress: () => selectSession(row) } : {})}
           selected={wide && row.id === selectedId}
           {...(wide ? { density: "compact" as const } : {})}
           {...(resumable(row) && !wide

@@ -321,6 +321,22 @@ describe("restoreWorkspace", () => {
     expect(t.host.state().tabs[0]?.customTitle).toBe("Build");
   });
 
+  it("resumes one conversation in one terminal only; the second is a shell with its old text", async () => {
+    const session = { sessionId: "abc", agentId: "claude", cwd: "/work" };
+    const t = setup(
+      file([
+        term({ cwd: "/work", session }),
+        term({ cwd: "/p/acme", scrollback: "scrollback-1-bbbbbbbb.txt", session }),
+        term({ cwd: "/work", session: { ...session, sessionId: "def" } }),
+      ]),
+    );
+    t.mem.files.set(join(DIR, "scrollback-1-bbbbbbbb.txt"), "old output\n");
+    await restoreWorkspace(t.deps);
+    expect(t.typed).toEqual(["claude --resume abc\r", "claude --resume def\r"]);
+    expect(t.opened.map((o) => o.cwd)).toEqual(["/work", "/p/acme", "/work"]);
+    expect(t.seeded[1]?.text).toBe(`old output\r\n${RESTORED_SEPARATOR}`);
+  });
+
   it("replays the saved scrollback for a plain shell, with the separator", async () => {
     const t = setup(file([term({ cwd: "/work", scrollback: "scrollback-0-aaaaaaaa.txt" })]));
     t.mem.files.set(join(DIR, "scrollback-0-aaaaaaaa.txt"), "old output\n");

@@ -173,6 +173,90 @@ describe("createUpdater", () => {
     expect(h.updater.state()).toMatchObject({ phase: "error", error: "offline", lastChecked: 5 });
   });
 
+  describe("betas", () => {
+    const LIST = "https://api.github.com/repos/mmAbdelhay/jarvis/releases?per_page=30";
+    const V = "0.2.0-beta.1";
+    const at = `https://github.com/mmAbdelhay/jarvis/releases/download/v${V}/`;
+    const names = [`Jarvis-${V}-arm64.dmg`, "SHA256SUMS"];
+    const beta = {
+      tag_name: `v${V}`,
+      html_url: `https://github.com/mmAbdelhay/jarvis/releases/tag/v${V}`,
+      prerelease: true,
+      body: "Try it.",
+      assets: names.map((name) => ({
+        name,
+        browser_download_url: at + name,
+        size: PAYLOAD.length,
+      })),
+    };
+    const routes = {
+      [LIST]: () => Response.json([beta, { ...release(), tag_name: "v0.1.8" }]),
+      [API]: () => Response.json({ ...release(), tag_name: "v0.1.8" }),
+      [`${at}SHA256SUMS`]: () => new Response(`${sha(PAYLOAD)}  ${names[0]}\n`),
+      [at + names[0]]: () => new Response(PAYLOAD),
+    };
+
+    it("off by default: the list is never asked and no beta is offered", async () => {
+      const h = harness({}, routes);
+      await h.updater.start();
+      expect(h.updater.state()).toMatchObject({ phase: "current" });
+      expect(h.updater.state().betas).toBeUndefined();
+      expect(h.calls).not.toContain(LIST);
+    });
+
+    it("on: checks at once, downloads and verifies the beta, and is kept over a restart", async () => {
+      const h = harness({}, routes);
+      await h.updater.start();
+      expect(await h.updater.setBetas(true)).toMatchObject({
+        phase: "available",
+        latest: V,
+        betas: true,
+      });
+      expect(await h.updater.download()).toMatchObject({ phase: "ready", latest: V, betas: true });
+      const again = harness({}, routes);
+      await again.updater.start();
+      expect(again.updater.state()).toMatchObject({ phase: "available", latest: V, betas: true });
+    });
+
+    it("off again: a downloaded beta is taken away, even offline", async () => {
+      let offline = false;
+      const h = harness(
+        {},
+        {
+          ...routes,
+          [API]: () => {
+            if (offline) throw new Error("offline");
+            return routes[API]();
+          },
+        },
+      );
+      await h.updater.start();
+      await h.updater.setBetas(true);
+      await h.updater.download();
+      offline = true;
+      const after = await h.updater.setBetas(false);
+      expect(after).toMatchObject({ phase: "error", error: "offline" });
+      expect(after.latest).toBeUndefined();
+      expect(after.betas).toBeUndefined();
+      expect((await h.updater.install()).phase).toBe("error");
+    });
+
+    it("a choice that cannot be saved is not made", async () => {
+      const h = harness(
+        {
+          fs: {
+            ...nodeUpdaterFs,
+            writeFile: () => Promise.reject(new Error("read-only disk")),
+          },
+        },
+        routes,
+      );
+      await h.updater.start();
+      expect((await h.updater.setBetas(true)).betas).toBeUndefined();
+      expect(h.calls).not.toContain(LIST);
+    });
+  });
+
   it("removes stale downloads at start but keeps state.json", async () => {
     mkdirSync(updatesDir());
     writeFileSync(join(updatesDir(), "old.dmg"), "x");

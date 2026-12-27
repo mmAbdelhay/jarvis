@@ -54,7 +54,10 @@ import {
   replyInFlight,
   subscribeReplySend,
 } from "@/lib/reviews-store";
-import { useRpcClient } from "@/lib/rpc-context";
+import { useMachineId, useRpcClient } from "@/lib/rpc-context";
+import { isThisPhone } from "@/lib/this-phone";
+import { askClaude } from "@/lib/ask-claude";
+import { Button, trackerStyles } from "@/components/tracker/parts";
 import { theme } from "@/lib/theme";
 import { useKeyboardHeight } from "@/lib/use-keyboard-height";
 import { useLayoutClass } from "@/lib/use-layout-class";
@@ -100,6 +103,8 @@ function ReviewThreadScreen({ prKey: key }: { prKey: PrKey | undefined }) {
   const language = useLanguage();
   const router = useRouter();
   const client = useRpcClient();
+  const machineId = useMachineId();
+  const [findingsNote, setFindingsNote] = useState<string | undefined>(undefined);
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
   const wide = useLayoutClass().kind === "wide";
@@ -165,6 +170,31 @@ function ReviewThreadScreen({ prKey: key }: { prKey: PrKey | undefined }) {
     }, [store, key]),
   );
   const thread = state.thread;
+  // The review comments, put in front of Claude for the user to send.
+  const sendFindings = async () => {
+    if (thread === undefined) return;
+    setFindingsNote(undefined);
+    const text = [
+      `${t(language, "claude.findingsIntro")} ${thread.pr.repo}#${thread.pr.number} (${thread.pr.headRef})`,
+      ...thread.comments
+        .filter(({ comment }) => !comment.isBot)
+        .map(({ comment }) =>
+          [
+            `- ${comment.author}${comment.path === undefined ? "" : ` ${comment.path}:${comment.line ?? ""}`}`,
+            comment.body,
+          ].join("\n"),
+        ),
+    ].join("\n\n");
+    const asked = await askClaude(client, thread.pr.repo, text);
+    if (asked.ok) {
+      router.push({
+        pathname: "/terminal/[paneKey]",
+        params: { paneKey: asked.paneKey, tabId: asked.tabId },
+      });
+    } else {
+      setFindingsNote(t(language, `claude.no.${asked.reason}`));
+    }
+  };
   const composerBusy = busy || replySending;
   const title = thread === undefined ? t(language, "reviews.title") : threadTitle(thread);
   useWidePanelTitle(thread === undefined ? undefined : title);
@@ -529,6 +559,17 @@ function ReviewThreadScreen({ prKey: key }: { prKey: PrKey | undefined }) {
                     </Pressable>
                   </View>
                 ))}
+                {isThisPhone(machineId) && thread.comments.length > 0 && (
+                  <>
+                    <Button
+                      label={t(language, "claude.sendFindings")}
+                      onPress={() => void sendFindings()}
+                    />
+                    {findingsNote !== undefined && (
+                      <Text style={trackerStyles.meta}>{findingsNote}</Text>
+                    )}
+                  </>
+                )}
                 {thread.comments.length === 0 && (
                   <Text style={styles.empty}>{t(language, "reviews.noComments")}</Text>
                 )}

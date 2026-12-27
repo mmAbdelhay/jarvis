@@ -68,7 +68,7 @@ function remoteStatus(overrides: Partial<RemoteStatus> = {}): RemoteStatus {
   return {
     enabled: true,
     listening: {
-      host: "100.79.83.16",
+      host: "100.101.102.103",
       port: 7717,
       fingerprint: "ab".repeat(32),
       certificate: { source: "self-signed", hostname: undefined },
@@ -397,7 +397,7 @@ describe("set-password", () => {
 // --- pair ------------------------------------------------------------------
 
 describe("pair", () => {
-  const URI = `jarvis://pair?v=2&host=100.79.83.16&port=7717&secret=${"s".repeat(43)}&fp=${"ab".repeat(31)}c0de`;
+  const URI = `jarvis://pair?v=2&host=100.101.102.103&port=7717&secret=${"s".repeat(43)}&fp=${"ab".repeat(31)}c0de`;
   const open = remoteStatus({
     pairing: { kind: "open", uri: URI, expiresAt: 1_000_000 + 120_000 },
   });
@@ -506,7 +506,7 @@ describe("pair", () => {
     const io = fakeIo({ lines: ["n"] });
     // As long as a real web pairing link (229 bytes over a Tailscale name):
     // past what a version-10 code holds.
-    const webUri = `https://e1089167.tailfee19e.ts.net:17718/pair#v=2&name=e1089167.tailfee19e.ts.net&host=100.79.83.16&port=17717&secret=${"s".repeat(43)}&fp=${"ab".repeat(32)}`;
+    const webUri = `https://e1089167.tailfee19e.ts.net:17718/pair#v=2&name=e1089167.tailfee19e.ts.net&host=100.101.102.103&port=17717&secret=${"s".repeat(43)}&fp=${"ab".repeat(32)}`;
     const withWeb = remoteStatus({
       web: { kind: "on", port: 17718, origin: "https://e1089167.tailfee19e.ts.net:17718" },
       pairing: { kind: "open", uri: URI, expiresAt: 1_120_000, webUri },

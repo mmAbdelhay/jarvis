@@ -8,6 +8,7 @@ import type { MachineOnline } from "./machine-probe";
 import type { SwitchOutcome } from "./machine-sessions";
 import type { MachineEntry } from "./machine-store";
 import type { PairingRecord } from "./pairing-record";
+import { THIS_PHONE_ID, isThisPhone } from "./this-phone";
 import { DEFAULT_BRIDGE_PORT } from "./machine-address";
 import { isMachineLink, machineLinkUrl } from "./web-machines";
 
@@ -22,6 +23,18 @@ export type SwitcherRow = {
   subtitle: string;
   online: MachineOnline;
   active: boolean;
+};
+
+/** The phone's own Linux. `held`: it is set up and paired; otherwise the row
+ *  opens its setup. */
+export type ThisPhoneRow = {
+  kind: "this-phone";
+  id: MachineId;
+  label: string;
+  subtitle: string;
+  held: boolean;
+  active: boolean;
+  online: MachineOnline;
 };
 
 /** A found machine this phone does not hold. Tapping it opens the join form
@@ -52,15 +65,35 @@ export function switcherRows(input: {
   activeConnection: ConnectionView;
   online: ReadonlyMap<MachineId, MachineOnline>;
   discovered?: readonly DiscoveredMachine[];
-}): (SwitcherRow | FoundRow)[] {
-  const held = input.entries.map(({ id, record }): SwitcherRow => {
+  /** Given only where the phone can run Linux. */
+  thisPhone?: { label: string; subtitle: string };
+}): (SwitcherRow | FoundRow | ThisPhoneRow)[] {
+  const onlineOf = (id: MachineId): MachineOnline =>
+    id === input.activeId
+      ? activeOnline(input.activeConnection)
+      : (input.online.get(id) ?? "checking");
+  const phone: ThisPhoneRow[] =
+    input.thisPhone === undefined
+      ? []
+      : [
+          {
+            kind: "this-phone",
+            id: THIS_PHONE_ID,
+            ...input.thisPhone,
+            held: input.entries.some((entry) => isThisPhone(entry.id)),
+            active: isThisPhone(input.activeId),
+            online: onlineOf(THIS_PHONE_ID),
+          },
+        ];
+  const laptops = input.entries.filter((entry) => !isThisPhone(entry.id));
+  const held = laptops.map(({ id, record }): SwitcherRow => {
     const active = id === input.activeId;
     return {
       kind: "machine",
       id,
       label: machineLabel(record),
       subtitle: record.name ?? record.host,
-      online: active ? activeOnline(input.activeConnection) : (input.online.get(id) ?? "checking"),
+      online: onlineOf(id),
       active,
     };
   });
@@ -80,7 +113,7 @@ export function switcherRows(input: {
         joinText: joinTextFor(machine),
       }),
     );
-  return [...held, ...found];
+  return [...phone, ...held, ...found];
 }
 
 /** `found`: from the tailnet and not saved; it opens as a saved link does. */

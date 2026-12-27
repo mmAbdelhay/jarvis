@@ -321,6 +321,8 @@ const SETTINGS_CASES: Array<[ServiceMethod, unknown[], unknown[]]> = [
   ],
   ["checkRepositoryAccess", ["repo-backend"], ["repo-backend"]],
   ["getRepositoryAccessCheck", ["repo-backend"], ["repo-backend"]],
+  ["failingChecks", ["repo-backend", 12], ["repo-backend", 12]],
+  ["rerunFailedChecks", ["repo-backend", 12], ["repo-backend", 12]],
   ["disableRepository", ["repo-backend"], ["repo-backend"]],
   [
     "updateEnvironments",
@@ -504,7 +506,15 @@ describe("tracker IPC contract", () => {
   it("names each channel tracker:<method> and each RendererApi method tracker<Method>", () => {
     const channels = INVOKE_CHANNELS as Record<string, string>;
     // takeOpenApproval answers from main's own state (a clicked notification), never the core's.
-    const methods = [...TRACKER_IPC_METHODS, "refresh", "takeOpenApproval", ...AI_FILL_METHODS];
+    // The definition copy is dispatch's own (tracker-remote.ts).
+    const methods = [
+      ...TRACKER_IPC_METHODS,
+      "refresh",
+      "takeOpenApproval",
+      "exportDefinitions",
+      "importDefinitions",
+      ...AI_FILL_METHODS,
+    ];
 
     for (const method of methods) {
       expect(channels[`tracker${capitalized(method)}`]).toBe(`tracker:${method}`);
@@ -1792,7 +1802,7 @@ describe("AI fill channels", () => {
     await expect(handlers().ghStatus()).resolves.toEqual({ ok: true, value: { installed: false } });
   });
 
-  it("reaches the handlers through the dispatch table, desktop-only", async () => {
+  it("reaches the handlers through the dispatch table; fill with AI stays on the laptop", async () => {
     const result = await dispatch(trackerFor(createFakeService()), "ghStatus", []);
     expect(result).toEqual({ ok: true, value: { installed: false } });
     for (const channel of [
@@ -1800,7 +1810,6 @@ describe("AI fill channels", () => {
       "tracker:aiFillDraft",
       "tracker:aiFillRevise",
       "tracker:aiFillCancel",
-      "tracker:ghStatus",
     ] as const) {
       expect(CHANNEL_POLICY[channel]).toBe("desktop-only");
     }

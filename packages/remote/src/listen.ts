@@ -3,6 +3,8 @@
 // main entry (index.ts) never reaches any of this, so importing the
 // package alone can never open a port; only `desktop/src/main.ts` imports
 // from `@jarvis/remote/listen`.
+export { alertsProof, createAlertsServer } from "./alerts-server.js";
+export type { AlertsServer, AlertsServerDeps } from "./alerts-server.js";
 export { listenTls } from "./server.js";
 export { loadCertificate, notAfterOf, type CertificateDeps } from "./certificate.js";
 export { nodeFs, nodeTimers } from "./node-io.js";

@@ -1,3 +1,4 @@
+import { MoveWorkLink } from "@/components/WorkTransfers";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -14,8 +15,11 @@ import { ActiveList } from "@/components/ActiveList";
 import { ActiveTable } from "@/components/ActiveTable";
 import { AwakeToggle } from "@/components/AwakeToggle";
 import { NewSessionSheet } from "@/components/NewSessionSheet";
+import { LockedPanel } from "@/components/OfflineGate";
 import { ProjectToolRow } from "@/components/ProjectToolRow";
+import { SyncRow } from "@/components/SyncRow";
 import { ReviewsSection } from "@/components/ReviewsSection";
+import { ThisPhoneAlertsCard } from "@/components/ThisPhoneAlertsCard";
 import { TodosSection } from "@/components/TodosSection";
 import { Icon } from "@/components/Icon";
 import { IconButton } from "@/components/IconButton";
@@ -30,12 +34,15 @@ import { createDashboardStore } from "@/lib/dashboard-store";
 import { workingCount } from "@/lib/home-active";
 import { createHomeStore, type HomeView } from "@/lib/home-store";
 import { homeTopInsets } from "@/lib/home-insets";
-import { PROJECT_TOOLS, type ProjectTool } from "@/lib/home-wide";
+import { answerPane, PANE_PREFIX, paneRoute } from "@/lib/pane-attention";
+import { PROJECT_TOOLS, type ProjectTool, THIS_PHONE_TOOLS } from "@/lib/home-wide";
+import { isThisPhone } from "@/lib/this-phone";
 import { dialogs } from "@/lib/dialog";
 import { STRINGS, t } from "@/lib/i18n";
 import type { MessageKey } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { loadProjectChoices } from "@/lib/new-session";
+import { GetStarted, useStartSteps } from "@/components/PhoneEmptyProjects";
 import { loadScreenMachine } from "@/lib/machine-store-instance";
 import {
   createReviewsStore,
@@ -45,6 +52,7 @@ import {
 } from "@/lib/reviews-store";
 import { useConnectionStore, useMachineId, useRpcClient } from "@/lib/rpc-context";
 import { createAppTodosStore } from "@/lib/todos-shared";
+import { useOfflineLock } from "@/lib/use-offline-lock";
 import type { TodosState } from "@/lib/todos-store";
 import { useReconnectReload } from "@/lib/use-reconnect-reload";
 import { usePhoneUpdateSelect } from "@/lib/phone-update-context";
@@ -86,6 +94,7 @@ export default function DashboardScreen() {
   const [reviews, setReviews] = useState<ReviewsState>({});
   // TODOS next to REVIEWS: the laptop's Today points, live via todos:changed.
   const todosStore = useMemo(() => createAppTodosStore(client, machineId), [client, machineId]);
+  const offlineLock = useOfflineLock();
   const [todos, setTodos] = useState<TodosState>({});
   useReconnectReload(() => void todosStore.load());
   // Keep awake: the laptop's stay-awake switch, live via awake:changed.
@@ -116,6 +125,8 @@ export default function DashboardScreen() {
       setView(store.get());
       const unsubscribe = store.subscribe(setView);
       store.focus();
+      // A restart of this phone's Linux leaves the last scan's agents listed until it looks again.
+      if (isThisPhone(machineId)) void client.call("sessions:refresh", []);
       setHome(homeStore.get());
       const unsubscribeHome = homeStore.subscribe(setHome);
       homeStore.focus();
@@ -158,6 +169,7 @@ export default function DashboardScreen() {
         cancelled = true;
       };
     }, [
+      client,
       store,
       homeStore,
       countsStore,
@@ -218,6 +230,10 @@ export default function DashboardScreen() {
     },
     [client],
   );
+  const startSteps = useStartSteps(
+    isThisPhone(machineId),
+    view.loading ? undefined : view.projects,
+  );
   // One project: New terminal skips the sheet and opens straight into it.
   const newTerminal = () => {
     const only = view.projects.length === 1 ? view.projects[0] : undefined;
@@ -236,17 +252,29 @@ export default function DashboardScreen() {
       });
     else if (tool === "docker") router.push(`/docker/${name}`);
     else if (tool === "api") router.push(`/api/${name}`);
+    else if (tool === "browser") router.push(`/phone-browser/${name}`);
     else router.push(`/sidecars/${name}`);
   };
   const content = contentWidth(width, layout.compact ? "rail" : "full");
   const inner = Math.min(content - 64, WIDE_PANEL_MAX_WIDTH);
-  const openById = (id: string) => openSession(router, sessionTarget(layout.kind, id, "elsewhere"));
-  const answer = async (sessionId: string, index: number, label: string) => {
-    const outcome = await answerPrompt(client, sessionId, index, label);
+  const openById = (id: string) =>
+    id.startsWith(PANE_PREFIX)
+      ? router.push(paneRoute(id.slice(PANE_PREFIX.length)))
+      : openSession(router, sessionTarget(layout.kind, id, "elsewhere"));
+  const answer = async (
+    sessionId: string,
+    index: number,
+    label: string,
+    digest: string | undefined,
+  ) => {
+    const outcome = sessionId.startsWith(PANE_PREFIX)
+      ? await answerPane(client, sessionId.slice(PANE_PREFIX.length), index, label, digest)
+      : await answerPrompt(client, sessionId, index, label);
     if (outcome === "answered") homeStore.dismiss(sessionId);
     return outcome;
   };
-  const awakeToggle = (
+  // This phone's Linux has no laptop to keep awake.
+  const awakeToggle = isThisPhone(machineId) ? null : (
     <AwakeToggle
       language={language}
       status={awake.status}
@@ -254,7 +282,10 @@ export default function DashboardScreen() {
       onToggle={() => void awakeStore.toggle()}
     />
   );
-  const reviewsSection = (
+  // A fresh This phone: the steps still open, in one card.
+  const addWork = <GetStarted steps={startSteps} />;
+  // Its own "Sign in to GitHub" would say the same thing twice.
+  const reviewsSection = !startSteps.includes("github") && (
     <ReviewsSection
       language={language}
       model={reviewsHomeModel({
@@ -267,7 +298,7 @@ export default function DashboardScreen() {
       onAll={() => router.push("/reviews")}
     />
   );
-  const todosSection = (
+  const todosCard = (
     <TodosSection
       language={language}
       snapshot={todos.snapshot}
@@ -279,6 +310,16 @@ export default function DashboardScreen() {
       onAll={() => router.push("/todos")}
     />
   );
+  // Cached titles: not drawn once the offline grace has passed.
+  const todosSection =
+    offlineLock === "locked" ? (
+      <LockedPanel />
+    ) : offlineLock === "open" ? (
+      <>
+        {todosCard}
+        <SyncRow />
+      </>
+    ) : null;
   const topInsets = homeTopInsets(wide, insets.top);
   return (
     <View style={styles.container}>
@@ -346,6 +387,7 @@ export default function DashboardScreen() {
             <View style={[styles.lower, homeSideBySide(content) && styles.lowerRow]}>
               <View style={[styles.activeStack, homeSideBySide(content) && styles.activeCol]}>
                 {awakeToggle}
+                <ThisPhoneAlertsCard />
                 {reviewsSection}
                 {todosSection}
                 <ActiveTable
@@ -360,7 +402,9 @@ export default function DashboardScreen() {
                 <Text style={styles.sectionTitle}>
                   {t(language, "dashboard.projects").toUpperCase()}
                 </Text>
-                {view.projects.length === 0 && (
+                <MoveWorkLink />
+                {addWork}
+                {view.projects.length === 0 && !isThisPhone(machineId) && (
                   <Text style={styles.empty}>{t(language, "dashboard.noProjects")}</Text>
                 )}
                 {view.projects.map((project) => (
@@ -368,7 +412,7 @@ export default function DashboardScreen() {
                     key={project.name}
                     language={language}
                     name={project.name}
-                    tools={PROJECT_TOOLS}
+                    tools={isThisPhone(machineId) ? THIS_PHONE_TOOLS : PROJECT_TOOLS}
                     disabled={connection.state !== "open" || terminalBusy ? ["terminal"] : []}
                     onTool={(tool) => runTool(project.name, tool)}
                   />
@@ -418,6 +462,7 @@ export default function DashboardScreen() {
               </Pressable>
             </View>
             {awakeToggle}
+            <ThisPhoneAlertsCard />
             {reviewsSection}
             {todosSection}
             <ActiveList
@@ -432,7 +477,9 @@ export default function DashboardScreen() {
               <Text style={styles.sectionTitle}>
                 {t(language, "dashboard.projects").toUpperCase()}
               </Text>
-              {view.projects.length === 0 && (
+              <MoveWorkLink />
+              {addWork}
+              {view.projects.length === 0 && !isThisPhone(machineId) && (
                 <Text style={styles.empty}>{t(language, "dashboard.noProjects")}</Text>
               )}
               {view.projects.map((project) => (
@@ -440,7 +487,7 @@ export default function DashboardScreen() {
                   key={project.name}
                   language={language}
                   name={project.name}
-                  tools={PROJECT_TOOLS}
+                  tools={isThisPhone(machineId) ? THIS_PHONE_TOOLS : PROJECT_TOOLS}
                   disabled={connection.state !== "open" || terminalBusy ? ["terminal"] : []}
                   onTool={(tool) => runTool(project.name, tool)}
                   stacked

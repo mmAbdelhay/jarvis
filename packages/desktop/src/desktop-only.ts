@@ -60,6 +60,7 @@ export const ELECTRON_BOUND_CHANNELS: readonly (ElectronBoundChannel & DesktopOn
   "update:cancel",
   "update:counts",
   "update:install",
+  "update:setBetas",
   "background:status",
   "background:setEnabled",
   "background:restart",
@@ -173,7 +174,7 @@ export type DesktopOnlyDeps = {
   // Electron `shell`, the same discipline `dialog` above follows.
   shell: Pick<Shell, "openExternal">;
   /** The updater (updater.ts); its state pushes go out from main.ts. */
-  updater: Pick<Updater, "checkNow" | "download" | "cancel" | "counts" | "install">;
+  updater: Pick<Updater, "checkNow" | "download" | "cancel" | "counts" | "install" | "setBetas">;
   language: "ar" | "en";
   /** B1: picked files to send, by opaque handle (main.ts swaps it back in files:offer). */
   fileHandles: Pick<FileHandles, "remember">;
@@ -412,13 +413,14 @@ export function registerDesktopOnly(deps: DesktopOnlyDeps): void {
   // target=_blank outright (main.ts's setWindowOpenHandler). A url that
   // fails isAllowedPlanLinkUrl is silently ignored, never thrown into the
   // renderer's own await.
-  // The updater takes no arguments: what to download and install is the
-  // state it already holds, never something the renderer names.
+  // The updater takes no arguments but the beta choice: what to download and
+  // install is the state it already holds, never something the renderer names.
   deps.handle("update:check", () => deps.updater.checkNow());
   deps.handle("update:download", () => deps.updater.download());
   deps.handle("update:cancel", () => deps.updater.cancel());
   deps.handle("update:counts", () => deps.updater.counts());
   deps.handle("update:install", () => deps.updater.install());
+  deps.handle("update:setBetas", (_event, on) => deps.updater.setBetas(on === true));
   deps.handle("plans:openLink", (_event, url) => {
     if (typeof url !== "string" || !isAllowedPlanLinkUrl(url)) return;
     deps.shell.openExternal(url).catch((error: unknown) => {

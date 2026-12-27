@@ -125,6 +125,7 @@ export function createSidecarProxy(deps: SidecarProxyDeps): SidecarProxy {
       headers: requestHeaders(request.headers, {
         port: target.port,
         basicAuth: target.basicAuth,
+        cookie: target.cookie,
         identity: rewriteDocument,
       }),
       agent: false,
@@ -301,6 +302,7 @@ export function createSidecarProxy(deps: SidecarProxyDeps): SidecarProxy {
       const headers = requestHeaders(request.headers, {
         port: resolved.target.port,
         basicAuth: resolved.target.basicAuth,
+        cookie: resolved.target.cookie,
         upgrade: true,
       });
       const lines = [`${request.method ?? "GET"} ${rest} HTTP/1.1`];

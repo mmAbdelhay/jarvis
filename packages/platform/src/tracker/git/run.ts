@@ -118,6 +118,8 @@ const SCRUBBED_VARIABLES = new Set([
   "GIT_NAMESPACE",
   "GIT_PREFIX",
   "GIT_ASKPASS",
+  // Prints HTTP headers, the sign-in among them.
+  "GIT_CURL_VERBOSE",
   "SSH_ASKPASS",
   "GIT_EXEC_PATH",
   "GIT_DEFAULT_REF_FORMAT",
@@ -183,6 +185,29 @@ const spawnGit = (
     ? spawn("git", args, { ...options, stdio: ["pipe", "pipe", "pipe"] })
     : spawn("git", args, { ...options, stdio: ["ignore", "pipe", "pipe"] });
 
+// GitHub over HTTPS with the sign-in gh stored for the account named in the URL
+// (https://<login>@github.com/…), so two accounts work side by side. The token
+// is asked of gh when git needs it: it is never in a URL, argv or a config file.
+const GITHUB_HELPER =
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax, not a template.
+  '!f() { test "$1" = get || return 0; u=; while read -r l && test -n "$l"; do case "$l" in username=*) u=${l#username=};; esac; done; ' +
+  'case "$u" in ""|*[!A-Za-z0-9-]*) return 0;; esac; ' +
+  't=$(env -u GH_TOKEN -u GITHUB_TOKEN -u GH_DEBUG -u DEBUG GH_PROMPT_DISABLED=1 gh auth token --hostname github.com --user "$u") || return 0; ' +
+  'echo "password=$t"; }; f';
+const NETWORK_COMMANDS = new Set(["clone", "fetch", "ls-remote", "push"]);
+
+export const githubHelperVariables = (args: readonly string[]): Record<string, string> =>
+  args.some((arg) => NETWORK_COMMANDS.has(arg))
+    ? {
+        GIT_CONFIG_COUNT: "2",
+        GIT_CONFIG_KEY_0: "credential.https://github.com.helper",
+        // The empty entry drops any helper a repository's own config names.
+        GIT_CONFIG_VALUE_0: "",
+        GIT_CONFIG_KEY_1: "credential.https://github.com.helper",
+        GIT_CONFIG_VALUE_1: GITHUB_HELPER,
+      }
+    : {};
+
 const startGit = (
   args: readonly string[],
   options: RunGitOptions,
@@ -197,6 +222,7 @@ const startGit = (
     LC_ALL: "C",
     ...(options.indexFile === undefined ? {} : { GIT_INDEX_FILE: options.indexFile }),
     ...identityVariables(options.identity),
+    ...githubHelperVariables(args),
   };
   const { timeoutMilliseconds, input } = options;
   // Own process group only with a timeout, so it can also stop ssh grandchildren holding our pipes.

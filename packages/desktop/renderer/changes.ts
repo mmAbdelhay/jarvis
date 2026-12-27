@@ -219,7 +219,7 @@ function renderSideBySide(diff: GitFileDiff): HTMLElement {
   return wrapper;
 }
 
-function renderUnified(diff: GitFileDiff): HTMLElement {
+export function renderUnified(diff: GitFileDiff): HTMLElement {
   const wrapper = document.createElement("div");
   wrapper.className = "diff-unified";
   for (const hunk of diff.hunks) {

@@ -40,8 +40,8 @@ describe("parseMachineAddress", () => {
   });
 
   it.each([
-    ["a bare IPv4", "100.79.83.16"],
-    ["an IPv4 with a port", "100.79.83.16:7717"],
+    ["a bare IPv4", "100.101.102.103"],
+    ["an IPv4 with a port", "100.101.102.103:7717"],
     ["an IPv6", "::1"],
     ["a bracketed IPv6", "[fd7a::1]:7717"],
     ["port 0", `${NAME}:0`],

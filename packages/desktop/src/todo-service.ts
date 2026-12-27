@@ -2,6 +2,14 @@
 // phone. The renderer cannot import core values, so every grouping (Today,
 // Upcoming, counts) is computed here and handed over in the snapshot.
 import {
+  clampEventTime,
+  planSyncBatch,
+  type SyncAnswer,
+  type SyncEvent,
+  type SyncRefusal,
+  type SyncRefusalCode,
+} from "@jarvis/wire";
+import {
   dueMs,
   dueState,
   extractTags,
@@ -26,9 +34,17 @@ import {
   type PointPatch,
   type PointShare,
   type TodoStore,
+  type SyncDeviceReport,
 } from "@jarvis/platform";
 import { randomUUID } from "node:crypto";
 import type { OwnerEdit, TasksService } from "./core/collab-tasks.js";
+
+/** Caps on what a caller may send, shared by the todos:* channels and todo sync. */
+export const TODO_LIMITS = { id: 128, title: 500, comment: 5_000, quickAdd: 1_000 } as const;
+
+/** The signed-in phone: `name` authors its comments, as on todos:addComment. */
+export type SyncDevice = { id: string; name: string };
+export type TodoSyncReportEntry = Omit<SyncDeviceReport, "device"> & { deviceId: string };
 
 export type TodoSnapshot = {
   // Open lists (the rail); their points are in `points`.
@@ -140,6 +156,12 @@ export type TodoService = {
   fromMessage(conv: string, messageId: string, listId?: string): Point;
   /** The conversations a point could be shared in, with who can be reached. */
   shareTargets(pointId: string): ShareTargets;
+  /** Applies a phone's event log, each event once. One phone's batches run one at a time. */
+  sync(device: SyncDevice, batch: { log: string; events: readonly unknown[] }): Promise<SyncAnswer>;
+  /** A removed phone: drops its log positions and temporary ids. */
+  forgetSyncDevice(deviceId: string): Promise<void>;
+  /** For the laptop's Sync screen. */
+  syncReport(): Promise<TodoSyncReportEntry[]>;
   onChanged(cb: () => void): () => void;
   dispose(): void;
 };
@@ -190,6 +212,9 @@ export function createUnavailableTodoService(reason: string): TodoService {
     unshare: refuse,
     fromMessage: refuse,
     shareTargets: refuse,
+    sync: async () => refuse(),
+    forgetSyncDevice: async () => undefined,
+    syncReport: async () => refuse(),
     onChanged: () => () => undefined,
     dispose: () => undefined,
   };
@@ -227,6 +252,16 @@ export function openTodoService(deps: {
 // the parser leaves it in the title; swapped back afterwards.
 const KEEP_HASH = "\u0000";
 
+/** A refusal with the reason a phone is told. */
+class SyncRefused extends TodoInputError {
+  constructor(
+    readonly reason: SyncRefusalCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 export function createTodoService(deps: {
   store: TodoStore;
   /** Every session the app knows, live ones first: for an id in both, the first wins. */
@@ -237,7 +272,23 @@ export function createTodoService(deps: {
   const now = deps.now ?? (() => new Date());
   const listeners = new Set<() => void>();
 
+  // While a synced event is in its transaction, everything that reaches outside
+  // the database waits here: a rollback must leave nothing said or sent.
+  type Effect = { run: () => unknown; sends?: true };
+  let held: Effect[] | undefined;
+
+  /** Runs `run` now, or after the commit. A `sends` effect resolves false when undelivered. */
+  function after(run: () => unknown, sends?: true): unknown {
+    if (!held) return run();
+    held.push({ run, ...(sends ? { sends } : {}) });
+    return undefined;
+  }
+
   function changed(): void {
+    after(notify);
+  }
+
+  function notify(): void {
     for (const cb of [...listeners]) {
       try {
         cb();
@@ -378,7 +429,8 @@ export function createTodoService(deps: {
     };
   }
 
-  function quickAdd(text: string, listId?: string): Point {
+  /** `typedAt`: what "tomorrow" counts from, for text that arrives later than it was typed. */
+  function quickAdd(text: string, listId?: string, typedAt = now()): Point {
     // The shared list only gets points through sharing, never a quick add.
     const open = store.lists().filter((l) => !l.archived && l.kind !== "shared");
     // Archived lists are never matched: a #word naming one stays in the title.
@@ -409,7 +461,7 @@ export function createTodoService(deps: {
     }
     // Every other #word stays in the title; the parser would take one as its
     // project, so it is hidden behind KEEP_HASH.
-    const parsed = parseQuickAdd(rest.replace(/(^|\s)#(?=\S)/g, `$1${KEEP_HASH}`), now());
+    const parsed = parseQuickAdd(rest.replace(/(^|\s)#(?=\S)/g, `$1${KEEP_HASH}`), typedAt);
     parsed.title = parsed.title.split(KEEP_HASH).join("#");
     if (list === undefined && listId !== undefined) list = open.find((l) => l.id === listId);
     list ??= open.find((l) => l.kind === "project") ?? open[0];
@@ -427,6 +479,7 @@ export function createTodoService(deps: {
   }
 
   const READ_ONLY = "this shared point is read-only";
+  const readOnly = (): SyncRefused => new SyncRefused("not-allowed", READ_ONLY);
 
   /** The root's share when a point belongs to a shared one. */
   const shareFor = (p: Point): { top: Point; share: PointShare | undefined } => {
@@ -445,16 +498,24 @@ export function createTodoService(deps: {
 
   /** Sends a mirror's edits to the owner one after the other; the point changes when the owner
    *  (or the optimistic write) says so. */
-  const forwardAll = (rootId: string, ops: Omit<TaskOp, "opId">[]): void => {
+  const forwardAll = (
+    rootId: string,
+    ops: Omit<TaskOp, "opId">[],
+    // Whether the point already reads as asked: forward also says false for that.
+    done: () => boolean = () => false,
+  ): void => {
     const t = needTasks();
-    void (async () => {
+    const send = async (): Promise<boolean> => {
       for (const op of ops) {
         if (!(await t.forward(rootId, op))) {
+          if (done()) continue;
           console.error(`todos: an edit of shared point ${rootId} was not sent`);
-          return;
+          return false;
         }
       }
-    })();
+      return true;
+    };
+    void after(send, true);
   };
 
   /** An owner of an active share cannot take an edit the mirrors could never receive (over a share
@@ -493,7 +554,10 @@ export function createTodoService(deps: {
     if (Object.keys(local).length > 0) {
       out = mutate(() => store.updatePoint(p.id, local as PointPatch));
     }
-    if (ops.length > 0) forwardAll(top.id, ops);
+    if (ops.length > 0) {
+      const wanted = sub.status ?? patch.status;
+      forwardAll(top.id, ops, () => wanted !== undefined && store.point(p.id)?.status === wanted);
+    }
     return out;
   }
 
@@ -503,7 +567,7 @@ export function createTodoService(deps: {
     if (!p || !top || !share || share.state === "left")
       return mutate(() => store.updatePoint(id, patch));
     if (share.role === "mirror") {
-      if (share.state !== "active") throw new TodoInputError(READ_ONLY);
+      if (share.state !== "active") throw readOnly();
       return mirrorUpdate(p, top, patch);
     }
     const edit: OwnerEdit = {};
@@ -515,7 +579,7 @@ export function createTodoService(deps: {
     }
     checkOwnerEdit(top, share, edit);
     const out = mutate(() => store.updatePoint(id, patch));
-    tasks?.ownerEdited(top.id);
+    after(() => tasks?.ownerEdited(top.id));
     return out;
   }
 
@@ -535,7 +599,7 @@ export function createTodoService(deps: {
       throw new TodoInputError("shared points have one level of sub-tasks");
     }
     if (share.role === "mirror") {
-      if (share.state !== "active") throw new TodoInputError(READ_ONLY);
+      if (share.state !== "active") throw readOnly();
       if (title.trim() === "") throw new TodoInputError("title is required");
       const id = randomUUID();
       const op = { addSubtask: title, id };
@@ -557,7 +621,7 @@ export function createTodoService(deps: {
     }
     checkOwnerEdit(top, share, { subtask: { title } });
     const out = mutate(() => store.addPoint({ ...input, title, tags: merged }));
-    tasks?.ownerEdited(top.id);
+    after(() => tasks?.ownerEdited(top.id));
     return out;
   }
 
@@ -599,10 +663,25 @@ export function createTodoService(deps: {
     const share = store.share(pointId);
     if (share && share.state !== "left") {
       if (!sharing) throw new TodoInputError("shared todos are not available");
-      if (share.state !== "active") throw new TodoInputError(READ_ONLY);
-      return sharing
-        .reply({ conv: share.conv, root: share.root, text })
-        .then(() => ({ ok: true as const }));
+      if (share.state !== "active") throw readOnly();
+      const chat = sharing;
+      const reply = () =>
+        chat
+          .reply({ conv: share.conv, root: share.root, text })
+          .then(() => ({ ok: true as const }));
+      if (!held) return reply();
+      after(
+        () =>
+          reply().then(
+            () => true,
+            (error: unknown) => {
+              console.error(`todos: a synced comment was not sent: ${String(error)}`);
+              return false;
+            },
+          ),
+        true,
+      );
+      return Promise.resolve({ ok: true as const });
     }
     return mutate(() => store.addComment(pointId, author, text));
   }
@@ -661,10 +740,164 @@ export function createTodoService(deps: {
     changed();
   }
 
+  /** The same work, with the same limits, as the channel each kind replaces. */
+  function runEvent(device: SyncDevice, event: SyncEvent, at: number) {
+    const refuse = (reason: SyncRefusalCode): never => {
+      throw new SyncRefused(reason, reason);
+    };
+    const words = (value: string, max: number): string => {
+      if (value.length > max) return refuse("too-large");
+      return value.trim() === "" ? refuse("malformed") : value;
+    };
+    const pointId = (value: string): string => {
+      const real = value.startsWith("local:") ? store.syncPointId(device.id, value) : value;
+      return real !== undefined && store.point(real) ? real : refuse("not-found");
+    };
+    const made = (opId: string, point: Point) => ({ tempId: `local:${opId}`, pointId: point.id });
+    switch (event.kind) {
+      case "todo.quickAdd": {
+        const point = quickAdd(
+          words(event.body.text, TODO_LIMITS.quickAdd),
+          event.body.listId,
+          new Date(at),
+        );
+        return { made: made(event.body.opId, point) };
+      }
+      case "todo.addSubtask": {
+        const { opId, parentId, listId, title } = event.body;
+        const point = addPoint({
+          parentId: pointId(parentId),
+          listId: store.lists().some((l) => l.id === listId) ? listId : refuse("not-found"),
+          title: words(title, TODO_LIMITS.title),
+        });
+        return { made: made(opId, point) };
+      }
+      case "todo.setStatus":
+        updatePoint(pointId(event.body.id), { status: event.body.status });
+        return {};
+      case "todo.comment":
+        void addComment(
+          pointId(event.body.pointId),
+          device.name,
+          words(event.body.text, TODO_LIMITS.comment),
+        );
+        return {};
+    }
+  }
+
+  async function syncEvent(device: SyncDevice, logId: string, event: SyncEvent): Promise<void> {
+    const at = {
+      device: device.id,
+      logId,
+      seq: event.seq,
+      at: clampEventTime(event.at, now().getTime()),
+    };
+    const effects: Effect[] = [];
+    let applied: boolean;
+    try {
+      applied = store.applySyncEvent(at, () => {
+        held = effects;
+        try {
+          const outcome = runEvent(device, event, at.at);
+          // Recorded as undelivered until the send succeeds, so a crash in between
+          // still tells the phone.
+          return effects.some((e) => e.sends)
+            ? { ...outcome, refusal: "rejected" satisfies SyncRefusalCode, kind: event.kind }
+            : outcome;
+        } finally {
+          held = undefined;
+        }
+      });
+    } catch (error) {
+      // Anything else (a full disk, a bug) must not count the event as handled.
+      if (!(error instanceof TodoInputError)) throw error;
+      const reason = error instanceof SyncRefused ? error.reason : "rejected";
+      store.applySyncEvent(at, () => ({ refusal: reason, kind: event.kind }));
+      return;
+    }
+    if (!applied) return;
+    let delivered = true;
+    let sent = false;
+    for (const effect of effects) {
+      try {
+        const result = await effect.run();
+        if (effect.sends) {
+          sent = true;
+          delivered &&= result === true;
+        }
+      } catch (error) {
+        console.error(`todos: after a synced event: ${String(error)}`);
+        if (effect.sends) delivered = false;
+      }
+    }
+    if (sent && delivered) store.clearSyncRefusal(device.id, logId, event.seq);
+  }
+
+  const queues = new Map<string, Promise<unknown>>();
+  const removed = new Set<string>();
+
+  /** One phone's work, in the order asked, whether or not the one before failed. */
+  function inTurn<T>(deviceId: string, work: () => T | Promise<T>): Promise<T> {
+    const next = (queues.get(deviceId) ?? Promise.resolve()).then(work);
+    const settled = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    queues.set(deviceId, settled);
+    void settled.then(() => {
+      if (queues.get(deviceId) === settled) queues.delete(deviceId);
+    });
+    return next;
+  }
+
+  async function syncBatch(
+    device: SyncDevice,
+    batch: { log: string; events: readonly unknown[] },
+  ): Promise<SyncAnswer> {
+    const assertPresent = () => {
+      if (removed.has(device.id)) throw new TodoInputError("this phone was removed");
+    };
+    assertPresent();
+    const { log } = batch;
+    const plan = planSyncBatch(
+      { device: device.id, lastSeq: store.syncLastSeq(device.id, log) },
+      batch.events,
+    );
+    if (plan.stop?.reason === "batch-too-large") throw new TodoInputError("batch too large");
+    for (const step of plan.steps) {
+      assertPresent();
+      if (step.type === "apply") await syncEvent(device, log, step.event);
+      else {
+        store.applySyncEvent(
+          { device: device.id, logId: log, seq: step.seq, at: now().getTime() },
+          () => ({ refusal: step.reason }),
+        );
+      }
+    }
+    store.noteSyncContact(device.id, now().getTime());
+    // Read back, so a resend hears again what an answer lost on the way said.
+    const seqs = [...plan.repeats, ...plan.steps.map((s) => ("seq" in s ? s.seq : s.event.seq))];
+    return {
+      lastSeq: store.syncLastSeq(device.id, log),
+      refused: store.syncRefusals(device.id, log, seqs) as SyncRefusal[],
+      ...(plan.stop?.reason === "gap" ? { missingSeq: plan.stop.missingSeq } : {}),
+      ...(plan.stop?.reason === "unsupported-version" ? { unsupported: true as const } : {}),
+      ...(plan.stop?.reason === "malformed" ? { malformed: true as const } : {}),
+    };
+  }
+
   return {
+    sync: (device, batch) => inTurn(device.id, () => syncBatch(device, batch)),
+    syncReport: async () =>
+      store.syncReport().map(({ device, ...rest }) => ({ deviceId: device, ...rest })),
+    forgetSyncDevice(deviceId) {
+      // At once, so batches already waiting stop; the rows go after the running one.
+      removed.add(deviceId);
+      return inTurn(deviceId, () => store.forgetSyncDevice(deviceId));
+    },
     snapshot,
     detail,
-    quickAdd,
+    quickAdd: (text, listId) => quickAdd(text, listId),
     ensureProjectLists(projects) {
       if (store.ensureProjectLists(projects)) changed();
     },

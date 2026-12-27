@@ -22,7 +22,8 @@ describe("the channel table", () => {
   it("spells every channel namespace:name", () => {
     const all = [...Object.values(INVOKE_CHANNELS), ...Object.values(PUSH_CHANNELS)];
 
-    expect(all.filter((channel) => !/^[a-z]+:[A-Za-z]+$/.test(channel))).toEqual([]);
+    // The bridge's own rule (@jarvis/remote protocol.ts): `sessionCopy:` is one.
+    expect(all.filter((channel) => !/^[a-z][A-Za-z]*:[A-Za-z]+$/.test(channel))).toEqual([]);
   });
 
   // The table only stays the single source of truth if preload reads it
@@ -62,7 +63,9 @@ describe("the channel table", () => {
       "git:counts",
       "machine:state",
       "metrics:update",
+      "move:changed",
       "office:changed",
+      "phone:openRequest",
       "plans:changed",
       "popout:changed",
       "popout:focusPane",
@@ -77,6 +80,7 @@ describe("the channel table", () => {
       "sessions:update",
       "setup:output",
       "status:update",
+      "terminal:attentionChanged",
       "terminal:claudeViewChanged",
       "terminal:data",
       "terminal:exit",

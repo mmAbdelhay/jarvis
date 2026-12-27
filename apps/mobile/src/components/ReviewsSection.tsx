@@ -1,4 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useGithubSignIn } from "@/components/PhoneEmptyProjects";
+import { isOnThisPhone } from "@/lib/on-this-phone";
 import { formatClockTime } from "@/lib/format";
 import { type Language, type MessageKey, t } from "@/lib/i18n";
 import {
@@ -234,6 +236,29 @@ const SETUP_KEYS: Record<
 
 /** Why Reviews is empty: a compact card (title + hint, no buttons); tapping opens /reviews. */
 export function ReviewsSetupCard(props: {
+  language: Language;
+  reason: Extract<ReviewsHomeModel, { kind: "setup" }>["reason"];
+  onPress?(): void;
+}) {
+  // On this phone the sign-in is a tap away, not an instruction to go and type it.
+  return isOnThisPhone() && props.reason === "logged-out" ? (
+    <PhoneSignInCard {...props} />
+  ) : (
+    <SetupCard {...props} />
+  );
+}
+
+function PhoneSignInCard(props: Parameters<typeof ReviewsSetupCard>[0]) {
+  const signIn = useGithubSignIn();
+  return (
+    <>
+      <SetupCard {...props} onPress={signIn.open} />
+      {signIn.failed && <Text style={styles.sub}>{t(props.language, "github.failed")}</Text>}
+    </>
+  );
+}
+
+function SetupCard(props: {
   language: Language;
   reason: Extract<ReviewsHomeModel, { kind: "setup" }>["reason"];
   onPress?(): void;

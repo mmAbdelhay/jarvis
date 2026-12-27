@@ -50,6 +50,7 @@ import {
 import { type MachineFlags, type PrefsStore, loadPrefs, savePrefs } from "./prefs";
 import type { Credential } from "./rpc-client";
 import type { SecureStore } from "./secure-store";
+import { THIS_PHONE_ID, isThisPhone } from "./this-phone";
 
 export type MachineEntry = { id: MachineId; record: PairingRecord };
 
@@ -319,12 +320,20 @@ export function createMachineStore(deps: {
     return id;
   }
 
+  /** This phone's own entry is outside every limit: it must never cost the
+   *  user a laptop, and a full phone must still take it. */
+  function laptopIds(): MachineId[] {
+    return index.ids.filter((id) => !isThisPhone(id));
+  }
+
   function assertRoomFor(id: MachineId): void {
-    if (index.ids.length >= MAX_MACHINES) throw new MachineLimitError();
-    const ids = [...index.ids, id];
+    if (isThisPhone(id)) return;
+    if (laptopIds().length >= MAX_MACHINES) throw new MachineLimitError();
+    const ids = [...laptopIds(), id];
     // Sized with the longest id active, so that no later `setActive` can
     // take the value past the limit. All ids are ASCII: length is bytes.
     const longest = ids.reduce((a, b) => (b.length > a.length ? b : a));
+    // MAX_INDEX_BYTES leaves room under the keychain's limit for this phone's id.
     if (JSON.stringify({ ...index, ids, active: longest }).length > MAX_INDEX_BYTES) {
       throw new MachineLimitError();
     }
@@ -477,7 +486,9 @@ export function createMachineStore(deps: {
     },
     nextAfter(id) {
       assertOpen();
-      return index.ids.find((other) => other !== id);
+      // A laptop first: its Linux may well be stopped.
+      const others = index.ids.filter((other) => other !== id);
+      return others.find((other) => other !== THIS_PHONE_ID) ?? others[0];
     },
     async findByDeviceId(deviceId) {
       const entries = await list();
@@ -489,7 +500,7 @@ export function createMachineStore(deps: {
     },
     count() {
       assertOpen();
-      return index.ids.length;
+      return laptopIds().length;
     },
     refreshKey(id) {
       assertOpen();

@@ -12,13 +12,16 @@ import type { RpcClient } from "./rpc-client";
 import { matchesPaneExit } from "./terminal-stream";
 
 export type ClaudeViewState = { view: ClaudeView; tab: "chat" | "term"; answering: boolean };
+/** How a refresh went. "failed": `get()` may be out of date. "missing": the
+ *  laptop is older than the Claude view and has no such channel. */
+export type ViewRead = "read" | "failed" | "missing";
 export type ClaudeViewStore = {
   get(): ClaudeViewState;
   subscribe(fn: (state: ClaudeViewState) => void): () => void;
   setTab(tab: ClaudeViewState["tab"]): void;
   open(): void;
   close(): void;
-  refresh(): Promise<void>;
+  refresh(): Promise<ViewRead>;
   answer(index: number, label: string): Promise<ClaudeAnswerResult>;
 };
 
@@ -42,6 +45,11 @@ export function sameClaudeView(a: ClaudeView, b: ClaudeView): boolean {
     lastA?.role === lastB?.role &&
     lastA?.text === lastB?.text &&
     lastA?.tools.length === lastB?.tools.length &&
+    lastA?.tools.at(-1)?.failed === lastB?.tools.at(-1)?.failed &&
+    a.contextTokens === b.contextTokens &&
+    a.problem === b.problem &&
+    a.asking === b.asking &&
+    JSON.stringify(a.status) === JSON.stringify(b.status) &&
     promptKey(a) === promptKey(b)
   );
 }
@@ -58,8 +66,9 @@ export function createClaudeViewStore(deps: {
   let seenClaude = false;
   let generation = 0;
   let off: (() => void) | undefined;
-  let inFlight: Promise<void> | undefined;
-  let queued = false;
+  let inFlight: Promise<ViewRead> | undefined;
+  /** The one read that follows it, for everyone who asked meanwhile. */
+  let waiting: Promise<ViewRead> | undefined;
   /** A push arrived while the Term tab hid the chat: refetch on Chat. */
   let stale = false;
 
@@ -68,41 +77,62 @@ export function createClaudeViewStore(deps: {
     for (const fn of [...listeners]) fn(state);
   }
 
-  function refresh(): Promise<void> {
+  /** Settles with a read begun after it was asked for, never with one already
+   *  out. Later pushes start reads of their own, and it does not wait for those. */
+  function refresh(): Promise<ViewRead> {
     // A closed store fetches nothing and changes no state.
-    if (!opened) return Promise.resolve();
-    if (inFlight) {
-      queued = true;
-      return inFlight;
-    }
+    if (!opened) return Promise.resolve("failed");
+    if (waiting) return waiting;
+    if (!inFlight) return read();
     const current = generation;
-    const run = async () => {
-      do {
-        queued = false;
-        try {
-          const result = await deps.client.call(CLAUDE_VIEW_CHANNEL, [deps.paneKey], {
-            whenNotOpen: "reject",
-          });
-          if (current !== generation) return;
-          if (result.ok) {
-            const view = parseClaudeView(result.value);
-            const tab = view.kind === "none" ? "term" : seenClaude ? state.tab : "chat";
-            // Claude gone: a later Claude in this pane opens on Chat again.
-            seenClaude = view.kind === "claude";
-            // An unchanged view re-renders nothing.
-            if (tab !== state.tab || !sameClaudeView(view, state.view)) setState({ view, tab });
-          } else deps.log("claude-view: refresh failed");
-        } catch {
+    waiting = inFlight.then(() => {
+      if (current !== generation) return "failed";
+      waiting = undefined;
+      return read();
+    });
+    return waiting;
+  }
+
+  function read(): Promise<ViewRead> {
+    const current = generation;
+    const run = async (): Promise<ViewRead> => {
+      let outcome: ViewRead = "failed";
+      try {
+        const result = await deps.client.call(CLAUDE_VIEW_CHANNEL, [deps.paneKey], {
+          whenNotOpen: "reject",
+        });
+        if (current !== generation) return "failed";
+        if (result.ok) {
+          const view = parseClaudeView(result.value);
+          // A malformed view parses to none, which says nothing about the pane.
+          const none = (result.value as { kind?: unknown } | null | undefined)?.kind === "none";
+          if (view.kind === "claude" || none) outcome = "read";
+          const tab = view.kind === "none" ? "term" : seenClaude ? state.tab : "chat";
+          // Claude gone: a later Claude in this pane opens on Chat again.
+          seenClaude = view.kind === "claude";
+          // An unchanged view re-renders nothing.
+          if (tab !== state.tab || !sameClaudeView(view, state.view)) setState({ view, tab });
+        } else {
+          const { error } = result;
+          if (
+            error.kind === "unsupported" ||
+            (error.kind === "remote" && error.code === "unknown-channel")
+          ) {
+            outcome = "missing";
+          }
           deps.log("claude-view: refresh failed");
         }
-      } while (queued && current === generation);
-      // Cleared as the loop exits, not in a `.finally`: a refresh() landing
-      // in the microtasks between would join this finished run and be lost.
-      if (inFlight === promise) inFlight = undefined;
+      } catch {
+        deps.log("claude-view: refresh failed");
+      }
+      // Cleared here, not in a `.finally`: a refresh() landing in the
+      // microtasks between would wait for this finished run.
+      if (current !== generation) return "failed";
+      inFlight = undefined;
+      return outcome;
     };
-    const promise: Promise<void> = run();
-    inFlight = promise;
-    return promise;
+    inFlight = run();
+    return inFlight;
   }
 
   return {
@@ -139,7 +169,7 @@ export function createClaudeViewStore(deps: {
       opened = false;
       stale = false;
       generation++;
-      queued = false;
+      waiting = undefined;
       inFlight = undefined;
       off?.();
       off = undefined;

@@ -1,3 +1,4 @@
+import { wireMoveWork } from "./move-work.js";
 import { initSetup } from "./setup.js";
 import { initWelcome, openWelcomeOrSetup } from "./welcome.js";
 import { hostPlatform, keyLabel, setVoiceHotkeys } from "./keys.js";
@@ -34,6 +35,7 @@ import {
   refreshWorkspaceProjects,
   renderWorkspace,
   reportWorkspaceBounds,
+  selectedProject,
   restoreWorkspaceViews,
   setBrowserSnapshot,
   setTreeScale,
@@ -873,6 +875,11 @@ function wireNav(): void {
     initUpdateSettings();
   } catch (error) {
     console.error(`background settings did not initialise: ${String(error)}`);
+  }
+  try {
+    wireMoveWork(selectedProject);
+  } catch (error) {
+    console.error(`move work did not initialise: ${String(error)}`);
   }
   try {
     // A minimal test harness (app.test.ts) is allowed to lay down only the

@@ -1201,7 +1201,7 @@ describe("createGitRemoteOps pull requests", () => {
       },
     });
     const signedOut = await createGitRemoteOps({ gh }).pullRequest(local);
-    expect(signedOut.ok ? "ok" : signedOut.error.code).toBe("no-gh");
+    expect(signedOut.ok ? "ok" : signedOut.error.code).toBe("signed-out");
   });
 });
 

@@ -53,6 +53,11 @@ export function PrLine(props: { pr: PrInfo; language: Language; compact?: boolea
           {`● ${prStatusLabel(pr.status, language)}`}
         </Text>
       </View>
+      {pr.checks !== undefined && (
+        <Text style={[styles.pillText, styles[pr.checks]]}>
+          {t(language, `pr.checks.${pr.checks}`)}
+        </Text>
+      )}
       {showsTurn(pr) && (
         <View style={[styles.pill, turn === "me" ? styles.turnMe : styles.turnOther]}>
           <Text style={[styles.pillText, turn === "me" ? styles.turnMeText : styles.turnOtherText]}>
@@ -257,6 +262,9 @@ function eventStatus(
 }
 
 const styles = StyleSheet.create({
+  passing: { color: theme.colors.successText },
+  failing: { color: theme.colors.dangerText },
+  running: { color: theme.colors.textMuted },
   line: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 6 },
   pill: {
     minHeight: 22,

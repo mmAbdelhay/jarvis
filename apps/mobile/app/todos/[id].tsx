@@ -1,3 +1,4 @@
+import { PhoneTodoAdmin } from "@/components/PhoneTodoAdmin";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
@@ -13,6 +14,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { OfflineGate } from "@/components/OfflineGate";
 import { ScreenHeader } from "@/components/ScreenHeader";
 import { SegmentTabs } from "@/components/SegmentTabs";
 import {
@@ -79,6 +81,15 @@ import { useReconnectReload } from "@/lib/use-reconnect-reload";
 // and the thread with a pinned composer. The store's open point is closed
 // again when the screen loses focus.
 export default function TodoPointRoute() {
+  const language = useLanguage();
+  return (
+    <OfflineGate title={t(language, "todos.title")}>
+      <TodoPointScreen />
+    </OfflineGate>
+  );
+}
+
+function TodoPointScreen() {
   const id = pointIdFromParam(useLocalSearchParams().id);
   const language = useLanguage();
   const router = useRouter();
@@ -388,6 +399,15 @@ export default function TodoPointRoute() {
                   />
                 )}
                 {notice !== undefined && <Text style={styles.error}>{notice}</Text>}
+                {!readOnly && (
+                  <PhoneTodoAdmin
+                    pointId={point.id}
+                    linked={detail.sessions}
+                    comments={share === undefined ? detail.comments : []}
+                    onChanged={reload}
+                    onDeleted={goBack}
+                  />
+                )}
                 {point.notes !== undefined && point.notes !== "" && (
                   <View style={styles.block}>
                     <Text style={styles.label}>{t(language, "todos.notes").toUpperCase()}</Text>

@@ -26,7 +26,11 @@ export function BranchSheet(props: {
       tall
       title={t(language, "changes.branches")}
     >
-      <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        style={styles.list}
+        contentContainerStyle={styles.listContent}
+      >
         {branches?.local.map((branch) => {
           const current = !branches.detached && branches.current === branch;
           return (

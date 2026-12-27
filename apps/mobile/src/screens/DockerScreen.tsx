@@ -8,7 +8,9 @@
 // background — M5 ruling: a device's follower streams exist only while
 // attached, and the phone must detach on blur/background rather than leave
 // a laptop-side `docker logs -f` running for nobody.
-import { Stack, useFocusEffect } from "expo-router";
+import { UnavailableOnPhone } from "@/components/UnavailableOnPhone";
+import { isThisPhone } from "@/lib/this-phone";
+import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -34,7 +36,7 @@ import { formatBytes } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import type { Language, MessageKey } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
-import { useRpcClient } from "@/lib/rpc-context";
+import { useMachineId, useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
 import { MALFORMED_REPLY_NOTICE } from "@/lib/workspace-results";
 
@@ -58,9 +60,13 @@ function stateLabel(row: DockerRow): string {
 }
 
 /** A project's Docker view: the full-screen `/docker/[project]` route on a
- *  phone, or an inline Workspace tab on a wide screen (`embedded`: no
- *  stack header, the tab strip already names it). */
-export function DockerScreen({ project, embedded }: { project: string; embedded: boolean }) {
+ *  phone, or an inline Workspace tab on a wide screen. */
+export function DockerScreen(props: { project: string }) {
+  if (isThisPhone(useMachineId())) return <UnavailableOnPhone reason="thisPhone.noDocker" />;
+  return <DockerView {...props} />;
+}
+
+function DockerView({ project }: { project: string }) {
   const language = useLanguage();
   const client = useRpcClient();
   const projectName = project;
@@ -193,10 +199,6 @@ export function DockerScreen({ project, embedded }: { project: string; embedded:
         />
       }
     >
-      {!embedded && (
-        <Stack.Screen options={{ title: projectName || t(language, "docker.title") }} />
-      )}
-
       {state.phase === "loading" && (
         <View style={styles.center}>
           <ActivityIndicator color={theme.colors.primary} />

@@ -137,6 +137,9 @@ export type PrReview = {
 };
 
 /** What `gh pr view` says about a PR. Times are ms. */
+/** The head commit's checks, summed up. */
+export type PrChecks = "passing" | "failing" | "running";
+
 export type PrGhSnapshot = {
   state: "OPEN" | "MERGED" | "CLOSED";
   isDraft: boolean;
@@ -152,6 +155,7 @@ export type PrGhSnapshot = {
   headRepoOwner?: string;
   headRepoName?: string;
   reviewDecision?: string;
+  checks?: PrChecks;
   reviews: PrReview[];
   /** Logins asked for a review. */
   reviewRequests: string[];

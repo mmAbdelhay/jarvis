@@ -69,6 +69,24 @@ export const ICONS = {
       path("M21 20a6 6 0 0 0-4-5.6"),
     ],
   },
+  globe: {
+    shapes: [circle(12, 12, 9), path("M3 12h18M12 3c3 3 3 15 0 18c-3-3-3-15 0-18")],
+  },
+  box: { shapes: [path("M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8")] },
+  cluster: {
+    shapes: [
+      circle(12, 5, 2.5),
+      circle(5, 18, 2.5),
+      circle(19, 18, 2.5),
+      path("M11 7.2l-5 8.6M13 7.2l5 8.6M7.5 18h9"),
+    ],
+  },
+  keyboard: {
+    shapes: [
+      { kind: "rect", attrs: { x: 2, y: 6, width: 20, height: 12, rx: 2 } },
+      path("M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"),
+    ],
+  },
   plus: { strokeWidth: 2.6, shapes: [path("M12 5v14M5 12h14")] },
   search: { shapes: [circle(11, 11, 7), path("M20 20l-3.5-3.5")] },
   chevronDown: { strokeWidth: 2.2, shapes: [path("M6 9l6 6 6-6")] },
@@ -76,6 +94,15 @@ export const ICONS = {
   back: { strokeWidth: 2.2, mirror: true, shapes: [path("M15 18l-6-6 6-6")] },
   more: { fill: true, shapes: [circle(5, 12, 1.8), circle(12, 12, 1.8), circle(19, 12, 1.8)] },
   send: { strokeWidth: 2.4, mirror: true, shapes: [path("M5 12h14M13 6l6 6-6 6")] },
+  // The Tracker tab: a branch leaving a line.
+  track: {
+    strokeWidth: 2,
+    shapes: [
+      path("M6 7.2V21M13 5h3a2 2 0 0 1 2 2v9.8M15.5 2.5 13 5l2.5 2.5"),
+      circle(6, 5, 2.2),
+      circle(18, 19, 2.2),
+    ],
+  },
   branch: {
     strokeWidth: 2.2,
     shapes: [
@@ -140,6 +167,18 @@ export const ICONS = {
     shapes: [
       { kind: "rect", attrs: { x: 3, y: 4, width: 18, height: 12, rx: 2 } },
       path("M2 20h20"),
+    ],
+  },
+  lock: {
+    shapes: [
+      { kind: "rect", attrs: { x: 5, y: 11, width: 14, height: 10, rx: 2 } },
+      path("M8 11V8a4 4 0 0 1 8 0v3"),
+    ],
+  },
+  smartphone: {
+    shapes: [
+      { kind: "rect", attrs: { x: 6, y: 2, width: 12, height: 20, rx: 2 } },
+      path("M11 18h2"),
     ],
   },
   bolt: { strokeWidth: 2.4, shapes: [path("M13 3L5 14h6l-1 7 8-11h-6z")] },

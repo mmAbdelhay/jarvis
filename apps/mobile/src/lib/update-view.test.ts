@@ -5,15 +5,36 @@ import { updateBannerText, updateCardView } from "./update-view";
 const CHECKED_AT = Date.UTC(2026, 9, 28, 9, 30);
 
 function android(state: UpdateState, lastCheckedAt?: number): PhoneUpdateView {
-  return { state, current: "0.1.11", canInstall: true, canCheck: true, lastCheckedAt };
+  return {
+    state,
+    current: "0.1.11",
+    canInstall: true,
+    canCheck: true,
+    lastCheckedAt,
+    betas: false,
+  };
 }
 
 function ios(state: UpdateState): PhoneUpdateView {
-  return { state, current: "0.1.11", canInstall: false, canCheck: true, lastCheckedAt: undefined };
+  return {
+    state,
+    current: "0.1.11",
+    canInstall: false,
+    canCheck: true,
+    lastCheckedAt: undefined,
+    betas: false,
+  };
 }
 
 function web(state: UpdateState): PhoneUpdateView {
-  return { state, current: "0.1.11", canInstall: false, canCheck: false, lastCheckedAt: undefined };
+  return {
+    state,
+    current: "0.1.11",
+    canInstall: false,
+    canCheck: false,
+    lastCheckedAt: undefined,
+    betas: false,
+  };
 }
 
 const ALL_STATES: UpdateState[] = [
@@ -31,6 +52,17 @@ const ALL_STATES: UpdateState[] = [
 ];
 
 describe("updateCardView", () => {
+  it("shows the beta switch where updates are checked, still while busy", () => {
+    expect(updateCardView(android({ kind: "idle" }), "en").betas).toEqual({
+      on: false,
+      disabled: false,
+    });
+    const busy = { ...android({ kind: "checking" }), betas: true };
+    expect(updateCardView(busy, "en").betas).toEqual({ on: true, disabled: true });
+    expect(updateCardView({ ...busy, betas: undefined }, "en").betas).toBeUndefined();
+    expect(updateCardView(web({ kind: "idle" }), "en").betas).toBeUndefined();
+  });
+
   it("always shows the installed version and Check now", () => {
     for (const state of ALL_STATES) {
       const card = updateCardView(android(state), "en");

@@ -21,6 +21,9 @@ import { isMeshAddress, primaryBindChoices, proposedBindAddress } from "./remote
 import { latestRemoteStatus, onRemoteStatusChange, withNameInBdi } from "./remote-status.js";
 import { remoteDeviceClient, remoteWebState, remoteWebUrl } from "../src/remote-web.js";
 import { encodeQr, qrToCanvas } from "./vendor/qr.js";
+import { openPhoneAccess, renderPhoneSync, wirePhoneSettings } from "./phone-settings.js";
+import { openMoveWork } from "./move-work.js";
+import { openPhoneWork } from "./phone-work.js";
 import { syncPrayerSettings } from "./prayer.js";
 import {
   type ProjectTrackerButtons,
@@ -198,7 +201,12 @@ export function initSettings(): void {
         const target = event.target instanceof Node ? event.target : null;
         // Settings → Tracker writes through its own channels at once and never edits the
         // draft, so nothing inside it is a jarvis.yaml edit.
-        if (target !== null && document.getElementById("settings-tracker")?.contains(target)) {
+        // Phone access writes through access:set the same way.
+        if (
+          target !== null &&
+          (document.getElementById("settings-tracker")?.contains(target) ||
+            document.getElementById("settings-phone-access")?.contains(target))
+        ) {
           return;
         }
         if (view === null || (target !== null && view.contains(target))) {
@@ -207,6 +215,7 @@ export function initSettings(): void {
       });
     }
   }
+  wirePhoneSettings(() => (remoteStatusCache ?? DEFAULT_REMOTE_STATUS).devices);
   // Keep awake: the topbar button or a phone may change the mode while
   // Settings is open. A field the user has not touched follows it, so a
   // later Save does not put the old value back; the status line redraws.
@@ -243,6 +252,7 @@ export function initSettings(): void {
     remoteStatusCache = status;
     renderRemotePairArea();
     renderPairedDevices();
+    void renderPhoneSync(status.devices);
     if (status.ownerVersion !== undefined && status.ownerVersion !== lastOwnerVersion) {
       lastOwnerVersion = status.ownerVersion;
       void refreshOwnerPasskeys();
@@ -253,6 +263,8 @@ export function initSettings(): void {
 export async function openSettings(): Promise<void> {
   clearSaveStatus();
   otherBindPicked = false;
+  revokeAsking = undefined;
+  revokedName = undefined;
   // Whatever remote-status.ts already knows, shown immediately — the pair
   // area and device list do not wait on a fresh round trip to draw.
   remoteStatusCache = latestRemoteStatus();
@@ -289,6 +301,10 @@ export async function openSettings(): Promise<void> {
   }
   renderRemotePairArea();
   renderPairedDevices();
+  void openPhoneAccess();
+  void openMoveWork();
+  void openPhoneWork();
+  void renderPhoneSync((remoteStatusCache ?? DEFAULT_REMOTE_STATUS).devices);
 }
 
 function renderSettings(): void {
@@ -3468,19 +3484,32 @@ function bindChoiceCaption(choice: BindChoice, language: "ar" | "en"): Node {
 /** Devices are milestone 4's devices.json, and deliberately not jarvis.yaml
  *  (a Settings save rewrites that file wholesale) — RemoteStatus.devices is
  *  the only source for this list. */
+/** The device being asked about, kept across a status push's re-render. */
+let revokeAsking: string | undefined;
+/** Said under the list after a revoke: the row itself is gone by then. */
+let revokedName: string | undefined;
+
 function renderPairedDevices(): void {
   const status = remoteStatusCache ?? DEFAULT_REMOTE_STATUS;
   const container = $("settings-remote-devices");
+  const after: HTMLElement[] = [];
+  if (revokedName !== undefined) {
+    const note = document.createElement("div");
+    note.className = "settings-note settings-note--warning";
+    note.setAttribute("role", "status");
+    note.textContent = MESSAGES.phoneUi(PRIMARY_LANGUAGE).revoked(revokedName);
+    after.push(note);
+  }
 
   if (status.devices.length === 0) {
     const empty = document.createElement("div");
     empty.className = "settings-note";
     empty.textContent = MESSAGES.remoteNoDevices(PRIMARY_LANGUAGE);
-    container.replaceChildren(empty);
+    container.replaceChildren(empty, ...after);
     return;
   }
 
-  container.replaceChildren(...status.devices.map((device) => deviceRow(device)));
+  container.replaceChildren(...status.devices.map((device) => deviceRow(device)), ...after);
 }
 
 function deviceRow(device: RemoteDeviceStatus): HTMLElement {
@@ -3528,6 +3557,37 @@ function deviceRow(device: RemoteDeviceStatus): HTMLElement {
   revoke.className = "settings-add settings-add--danger";
   revoke.textContent = MESSAGES.remoteRevoke(language);
   revoke.addEventListener("click", () => {
+    revokeAsking = device.id;
+    renderPairedDevices();
+  });
+  if (revokeAsking === device.id) row.append(revokeConfirm(device, failure), failure);
+  else row.append(revoke, failure);
+
+  return row;
+}
+
+function revokeConfirm(device: RemoteDeviceStatus, failure: HTMLElement): HTMLElement {
+  const language = PRIMARY_LANGUAGE;
+  const ui = MESSAGES.phoneUi(language);
+  const status = remoteStatusCache ?? DEFAULT_REMOTE_STATUS;
+  const box = document.createElement("div");
+  box.className = "phone-revoke";
+  box.setAttribute("role", "group");
+
+  const lines = [ui.revokeAsk(device.name)];
+  if (status.devices.length === 1 && status.tailnet.kind === "off") lines.push(ui.revokeOnlyPhone);
+  for (const line of lines) {
+    const text = document.createElement("div");
+    text.className = "settings-note settings-note--warning";
+    text.textContent = line;
+    box.append(text);
+  }
+
+  const revoke = document.createElement("button");
+  revoke.type = "button";
+  revoke.className = "settings-add settings-add--danger phone-revoke-yes";
+  revoke.textContent = MESSAGES.remoteRevoke(language);
+  revoke.addEventListener("click", () => {
     // Disabled for the round trip: a second click before the first
     // resolves would revoke the same device twice (harmless on the bridge
     // side, but a stray double-request over IPC for no reason).
@@ -3538,19 +3598,30 @@ function deviceRow(device: RemoteDeviceStatus): HTMLElement {
         if (!result.ok) {
           failure.textContent = result.text;
           revoke.disabled = false;
+          return;
         }
         // A success re-renders via the next RemoteStatus push (the device
         // drops out of the list), so the button is left disabled rather
         // than re-enabled on a row that is about to disappear.
+        revokeAsking = undefined;
+        revokedName = device.name;
       })
       .catch((error: unknown) => {
         console.error(`settings: revokeRemoteDevice failed: ${String(error)}`);
         revoke.disabled = false;
       });
   });
-  row.append(revoke, failure);
 
-  return row;
+  const keep = document.createElement("button");
+  keep.type = "button";
+  keep.className = "settings-add phone-revoke-keep";
+  keep.textContent = ui.revokeKeep;
+  keep.addEventListener("click", () => {
+    revokeAsking = undefined;
+    renderPairedDevices();
+  });
+  box.append(revoke, keep);
+  return box;
 }
 
 async function loadBindChoices(): Promise<void> {

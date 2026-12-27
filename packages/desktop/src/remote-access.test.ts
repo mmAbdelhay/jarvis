@@ -1928,6 +1928,8 @@ describe("fcmKindOf / envelopeOf", () => {
     expect(idOf({ kind: "session-done", sessionId: "s1" }, "other")).toBe("jarvis-other-s1");
     expect(idOf({ kind: "session-done", sessionId: "s2" }, "other")).toBe("jarvis-other-s2");
     expect(idOf({ kind: "review", pr: "p7" }, "request")).toBe("jarvis-request-p7");
+    // A new question from the same terminal replaces the one before it.
+    expect(idOf({ kind: "session", pane: "t4" }, "request")).toBe("jarvis-request-t4");
     expect(envelopeOf(m, "call", "en", { call: { id: "k1", video: true } }).c).toEqual({
       id: "k1",
       video: true,

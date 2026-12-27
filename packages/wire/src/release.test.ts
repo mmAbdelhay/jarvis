@@ -23,6 +23,17 @@ describe("shared release helpers", () => {
     expect(isNewer("invalid", "0.1.9")).toBe(false);
   });
 
+  it("orders betas: after the last release, among themselves, before their own release", () => {
+    const order = ["0.5.1", "0.6.0-beta.1", "0.6.0-beta.2", "0.6.0-beta.10", "0.6.0", "0.6.1"];
+    for (const [i, a] of order.entries()) {
+      for (const [j, b] of order.entries()) {
+        expect(isNewer(a, b), `${a} over ${b}`).toBe(i > j);
+      }
+    }
+    expect(isNewer("0.6.0-rc.1", "0.6.0")).toBe(false);
+    expect(isNewer("0.6.0-rc.1", "0.6.0-beta.1")).toBe(false);
+  });
+
   it("parses checksums and drops conflicting names", () => {
     const a = "a".repeat(64);
     const b = "b".repeat(64);
@@ -51,6 +62,37 @@ describe("shared release helpers", () => {
     ]) {
       expect(isReleaseDownloadUrl(bad, "0.1.9", "SHA256SUMS"), bad).toBe(false);
     }
+  });
+});
+
+describe("betas", () => {
+  const beta = (version: string) => ({ ...release(version), prerelease: true });
+
+  it("are offered only to someone who asked for them", () => {
+    const list = [beta("0.6.0-beta.1"), release("0.5.1")];
+    expect(parseReleaseList(list, "0.5.0")).toMatchObject({ version: "0.5.1" });
+    expect(parseReleaseList(list, "0.5.1")).toEqual({ kind: "current" });
+    expect(parseReleaseList(list, "0.5.1", true)).toMatchObject({
+      version: "0.6.0-beta.1",
+      apk: { name: "jarvis-mobile-0.6.0-beta.1.apk" },
+    });
+  });
+
+  it("stay hidden when published without GitHub's pre-release mark", () => {
+    expect(parseReleaseList([release("0.6.0-beta.1")], "0.5.1")).toEqual({ kind: "current" });
+  });
+
+  it("give way to the final release, with the choice on or off", () => {
+    const list = [release("0.6.0"), beta("0.6.0-beta.2")];
+    for (const betas of [true, false]) {
+      expect(parseReleaseList(list, "0.6.0-beta.1", betas)).toMatchObject({ version: "0.6.0" });
+      expect(parseReleaseList(list, "0.6.0", betas)).toEqual({ kind: "current" });
+    }
+  });
+
+  it("never a draft, nor another kind of pre-release tag", () => {
+    const list = [{ ...beta("0.6.0-beta.1"), draft: true }, beta("0.6.0-rc.1"), beta("0.6.0-beta")];
+    expect(parseReleaseList(list, "0.5.1", true)).toEqual({ kind: "current" });
   });
 });
 

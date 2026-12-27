@@ -1625,6 +1625,7 @@ describe("the Workspace's layout and marks", () => {
         onTerminalLayout: vi.fn(),
         onTabPlans: vi.fn(),
         onPlansChanged: vi.fn(),
+        onPhoneOpenRequest: vi.fn(),
         onTabRename: vi.fn(),
         onNewTabChosen: vi.fn(),
         onDevToolsDockChosen: vi.fn(),

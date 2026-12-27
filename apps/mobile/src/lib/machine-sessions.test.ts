@@ -1193,7 +1193,7 @@ describe("forget", () => {
         await settle();
         expect(revokedOnTree).toEqual([true]);
         const nullView = h.sessions.current().connectionStore.get();
-        expect(bannerModel(nullView, revokedOnTree[0])).toMatchObject({ key: "conn.unpaired" });
+        expect(bannerModel(nullView, revokedOnTree[0])).toMatchObject({ key: "conn.removed" });
 
         await h.sessions.addAndSwitch(recordOf(B_ID), { deviceId: "b".repeat(32), token: "B" });
 
@@ -1317,7 +1317,7 @@ describe("forget", () => {
       await settle();
 
       expect(h.routes).toEqual(["/pair"]);
-      expect(banner()?.key).toBe("conn.unpaired");
+      expect(banner()?.key).toBe("conn.removed");
     });
 
     it.each(["unpair", "pair-again"] as const)("%s alone: nothing", async (cause) => {
@@ -1364,19 +1364,19 @@ describe("forget", () => {
       welcome(h.socketOf(A_ID));
       revoke(h, A_ID);
       await settle();
-      expect(banner()).not.toEqual({ key: "conn.unpaired", pairAgain: false });
+      expect(banner()).not.toEqual({ key: "conn.removed", pairAgain: false });
 
       welcome(h.socketOf(B_ID));
       revoke(h, B_ID);
       await settle();
-      expect(banner()?.key).toBe("conn.unpaired");
+      expect(banner()?.key).toBe("conn.removed");
 
       await h.store.add(recordOf(B_ID), {
         deviceId: recordOf(B_ID).deviceId,
         token: "N".repeat(43),
       });
       expect(await h.sessions.reconnect()).toBe("connected");
-      expect(banner()?.key).not.toBe("conn.unpaired");
+      expect(banner()?.key).not.toBe("conn.removed");
     });
   });
 

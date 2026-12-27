@@ -6,7 +6,9 @@ import {
   historyRow,
   selectedRow,
   isActiveRow,
+  canOpenRow,
   mergeSessions,
+  recentRows,
 } from "./sessions-merge";
 import type { SessionRowView } from "./sessions-store";
 
@@ -44,6 +46,22 @@ describe("mergeSessions", () => {
     const rows = mergeSessions([live({ id: "x", summary: "from live" })], [saved({ id: "x" })]);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ summary: "from live", source: "live" });
+  });
+
+  it("shows a running agent once, not again as a finished conversation to resume", () => {
+    const agent = { id: "ext-7", origin: "external", transcriptPath: "/t/s1.jsonl" } as const;
+    const conversation = saved({ id: "s1", transcriptPath: "/t/s1.jsonl" });
+    const ids = (row: SessionRowView) => mergeSessions([row], [conversation]).map((r) => r.id);
+    expect(ids(live({ ...agent, transcriptBy: "pid" }))).toEqual(["ext-7"]);
+    // Only a guess, or no longer running: the saved conversation stays.
+    expect(ids(live({ ...agent, transcriptBy: "dir" }))).toEqual(["ext-7", "s1"]);
+    expect(ids(live({ ...agent, transcriptBy: "pid", state: "done" }))).toContain("s1");
+  });
+
+  it("opens an outside agent only when it runs in a Jarvis terminal", () => {
+    expect(canOpenRow(live())).toBe(true);
+    expect(canOpenRow(live({ origin: "external" }))).toBe(false);
+    expect(canOpenRow(live({ origin: "external", terminalPaneKey: "tab-3" }))).toBe(true);
   });
 
   it("flags history-only rows", () => {
@@ -112,5 +130,28 @@ describe("firstOpenableRow", () => {
 
   it("is undefined for an empty list", () => {
     expect(firstOpenableRow([])).toBeUndefined();
+  });
+});
+
+describe("recentRows", () => {
+  const row = (id: string, state: string, endedAt?: number) =>
+    ({
+      id,
+      state,
+      source: "live",
+      project: "shop",
+      lastActivityAt: 0,
+      ...(endedAt && { endedAt }),
+    }) as never;
+
+  it("keeps the running ones and a day of finished ones", () => {
+    const now = 100 * 60 * 60 * 1000;
+    const rows = [
+      row("run", "running"),
+      row("new", "done", now - 1000),
+      row("old", "done", now - 25 * 60 * 60 * 1000),
+    ];
+    expect(recentRows(rows, "shop", now).map((r) => r.id)).toEqual(["run", "new"]);
+    expect(recentRows(rows, "other", now)).toEqual([]);
   });
 });

@@ -199,7 +199,7 @@ All of it is also a site, with search across every page: **[mmabdelhay.github.io
 - [Dashboard](docs/guide/dashboard.md), [Agents and sessions](docs/guide/agents-and-sessions.md), [Voice](docs/guide/voice.md), [Terminal](docs/guide/terminal.md), [Changes](docs/guide/changes.md), [Todos](docs/guide/todos.md)
 - [The routes](docs/guide/routes.md), [Workspace tabs](docs/guide/workspace-tabs.md), [The API client](docs/guide/api-client.md)
 - People: [Collaboration overview](docs/guide/collaboration.md), [People and chat](docs/guide/people-and-chat.md), [Calls](docs/guide/calls.md), [Rooms](docs/guide/rooms.md), [Shared todos and PR threads](docs/guide/shared-todos-and-pr-threads.md)
-- Phone and remote: [Phone app](docs/guide/phone-app.md), [Remote access](docs/guide/remote-access.md), [Phone notifications](docs/guide/phone-notifications.md)
+- Phone and remote: [Phone app](docs/guide/phone-app.md), [This phone](docs/guide/this-phone.md), [Remote access](docs/guide/remote-access.md), [Phone notifications](docs/guide/phone-notifications.md)
 - Running it: [Setup](SETUP.md), [Installation details](docs/guide/installation.md), [Configuration](docs/guide/configuration.md), [Background daemon](docs/guide/background-daemon.md), [Updates](docs/guide/updates.md), [Troubleshooting](docs/guide/troubleshooting.md)
 
 **How it works**

@@ -1,4 +1,4 @@
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import type { PhonePrompt } from "@/lib/session-prompt";
 import { theme } from "@/lib/theme";
 
@@ -47,6 +47,7 @@ export function PromptCard(props: {
           </Text>
         )}
       </View>
+      <About rows={props.prompt.about} />
       <Text style={styles.question}>{props.prompt.question}</Text>
       <View style={row ? styles.optionsRow : styles.options}>
         {props.prompt.options.map((label, index) => (
@@ -99,6 +100,18 @@ export function PromptCard(props: {
 
 type Props = Parameters<typeof PromptCard>[0];
 
+/** What would be allowed, such as the command, laid out as the terminal shows it. */
+function About(props: { rows: string[] | undefined }) {
+  if (props.rows === undefined) return null;
+  return (
+    <ScrollView style={styles.about} nestedScrollEnabled>
+      <Text style={styles.aboutText} selectable>
+        {props.rows.join("\n")}
+      </Text>
+    </ScrollView>
+  );
+}
+
 /** Wide Home: kicker and question at the start, the buttons at the end. */
 function BannerCard(props: Props) {
   const kicker =
@@ -109,6 +122,7 @@ function BannerCard(props: Props) {
         <Text style={styles.heading} numberOfLines={1}>
           {kicker}
         </Text>
+        <About rows={props.prompt.about} />
         <Text style={styles.bannerQuestion}>{props.prompt.question}</Text>
         {props.note !== undefined && <Text style={styles.note}>{props.note}</Text>}
       </View>
@@ -201,6 +215,14 @@ const styles = StyleSheet.create({
     fontFamily: theme.font.semibold,
     fontSize: 15,
     lineHeight: 21,
+  },
+  about: { maxHeight: 140, flexGrow: 0 },
+  aboutText: {
+    color: theme.colors.warningText,
+    fontFamily: theme.font.mono,
+    fontSize: 12,
+    lineHeight: 17,
+    writingDirection: "ltr",
   },
   options: { gap: 6 },
   optionsRow: { flexDirection: "row", gap: 8 },

@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { fakeClock } from "./clock-double.js";
 import type { DeviceFcm, DevicePush } from "./devices.js";
@@ -695,5 +696,58 @@ describe("createDeviceStore: fcm", () => {
     await store.setFcm(deviceId, FCM);
     expect(store.list()[0]?.push).toBe("android");
     expect(JSON.stringify(store.list())).not.toMatch(/APA91b|AQEBAQ/);
+  });
+});
+
+describe("createDeviceStore: removed devices", () => {
+  const PATH = "/remote/devices.json";
+  const REMOVED = join("/remote", "removed.json");
+  let calls = 0;
+  const open = (fs: ReturnType<typeof memoryFs>) =>
+    createDeviceStore({
+      fs,
+      path: PATH,
+      random: (size) => Buffer.alloc(size, ++calls),
+      now: () => 5,
+      enforceFileModes: true,
+    });
+
+  it("remembers a revoked device across a reload, only for its own token", async () => {
+    const fs = memoryFs();
+    const store = open(fs);
+    const { deviceId, token } = await store.add("Phone");
+    expect(store.wasRemoved(deviceId, token)).toBe(false);
+    await store.revoke(deviceId);
+    expect(store.wasRemoved(deviceId, token)).toBe(true);
+
+    const reloaded = open(fs);
+    await reloaded.load();
+    expect(reloaded.wasRemoved(deviceId, token)).toBe(true);
+    expect(reloaded.wasRemoved(deviceId, "A".repeat(token.length))).toBe(false);
+    expect(reloaded.wasRemoved("unknown", token)).toBe(false);
+    expect(fs.files.get(REMOVED)?.mode).toBe(0o600);
+    expect(fs.files.get(REMOVED)?.data ?? "").not.toContain(token);
+  });
+
+  it("never says removed for a device that was merely lost with its file", async () => {
+    const fs = memoryFs();
+    const { deviceId, token } = await open(fs).add("Phone");
+    fs.files.clear();
+    const reloaded = open(fs);
+    await reloaded.load();
+    expect(reloaded.wasRemoved(deviceId, token)).toBe(false);
+  });
+
+  it("loads the devices when removed.json is unreadable, and leaves that file alone", async () => {
+    const fs = memoryFs();
+    const first = open(fs);
+    const { deviceId, token } = await first.add("Phone");
+    fs.files.set(REMOVED, { data: "not json", mode: 0o600 });
+    const store = open(fs);
+    await store.load();
+    expect(store.count()).toBe(1);
+    await store.revoke(deviceId);
+    expect(store.wasRemoved(deviceId, token)).toBe(true);
+    expect(fs.files.get(REMOVED)?.data).toBe("not json");
   });
 });

@@ -2,6 +2,11 @@ import { readFileSync } from "node:fs";
 import type { GitProvider, Session, WorkspaceState, WorkspaceTab } from "@jarvis/core";
 import type { RemoteStatus } from "@jarvis/remote";
 import { describe, expect, it, vi } from "vitest";
+import { createMemoriesHandlers } from "./phone-memories.js";
+import { createOwnTodosHandlers } from "./phone-todos.js";
+import { createWorkHandlers } from "./work-move.js";
+import { createPartsHandlers } from "./phone-parts-channels.js";
+import { createSecretsHandlers } from "./phone-secrets-channels.js";
 import { INVOKE_CHANNELS } from "./channels.js";
 import { MAX_CONTROL_FRAME_BYTES } from "./daemon/control/frames.js";
 import { ELECTRON_BOUND_CHANNELS } from "./desktop-only.js";
@@ -48,6 +53,35 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
       confirm: vi.fn(async () => undefined),
     },
     sessionStore: { history: vi.fn(() => []), edit: vi.fn() },
+    projectCopy: {
+      info: vi.fn(async () => ({ ok: true }) as never),
+      offer: vi.fn(async () => ({ ok: true }) as never),
+      read: vi.fn(async () => ({ ok: true }) as never),
+      close: vi.fn(async () => ({ ok: true }) as never),
+      receiveBegin: vi.fn(async () => ({ ok: true }) as never),
+      receiveAppend: vi.fn(async () => ({ ok: true }) as never),
+      receiveFinish: vi.fn(async () => ({ ok: true }) as never),
+      receiveCancel: vi.fn(async () => ({ ok: true }) as never),
+      arrived: vi.fn(async () => ({ ok: true }) as never),
+      fileDiff: vi.fn(async () => ({ ok: true }) as never),
+      take: vi.fn(async () => ({ ok: true }) as never),
+      discard: vi.fn(async () => ({ ok: true }) as never),
+      confirm: vi.fn(async () => ({ ok: true }) as never),
+      remove: vi.fn(async () => ({ ok: true }) as never),
+      agents: vi.fn(async () => ({ ok: true }) as never),
+      accounts: vi.fn(async () => ({ ok: true }) as never),
+      setAccount: vi.fn(async () => ({ ok: true }) as never),
+    },
+    sessionCopy: {
+      list: vi.fn(async () => ({ ok: true }) as never),
+      offer: vi.fn(async () => ({ ok: true }) as never),
+      read: vi.fn(async () => ({ ok: true }) as never),
+      close: vi.fn(async () => ({ ok: true }) as never),
+      receiveBegin: vi.fn(async () => ({ ok: true }) as never),
+      receiveAppend: vi.fn(async () => ({ ok: true }) as never),
+      receiveFinish: vi.fn(async () => ({ ok: true }) as never),
+      receiveCancel: vi.fn(async () => ({ ok: true }) as never),
+    },
     ipLocate: {
       lookup: vi.fn(async () => ({ latitude: 31.2, longitude: 29.9, name: "Alexandria, Egypt" })),
     },
@@ -343,6 +377,8 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
       addComment: vi.fn(() => ({}) as never),
       editComment: vi.fn(() => ({}) as never),
       deleteComment: vi.fn(),
+      sync: vi.fn(async () => ({ lastSeq: 0, refused: [] })),
+      syncReport: vi.fn(async () => []),
       link: vi.fn(() => ({}) as never),
       unlink: vi.fn(),
       pointsForSession: vi.fn(() => []),
@@ -359,6 +395,50 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
       refresh: vi.fn(async () => ({ outcome: "not-running" as const, results: [] })),
       ghStatus: vi.fn(async () => ({ installed: false })),
     },
+    accessConfig: () => undefined,
+    people: {
+      "people:view": vi.fn(),
+      "people:setEnabled": vi.fn(),
+      "people:reclaim": vi.fn(),
+      "people:replaceIdentity": vi.fn(),
+      "people:export": vi.fn(),
+      "people:apply": vi.fn(),
+      "people:state": vi.fn(),
+      "people:merge": vi.fn(),
+      "people:commit": vi.fn(),
+      "people:handback": vi.fn(),
+      "people:take": vi.fn(),
+      "people:wipe": vi.fn(),
+      "people:read": vi.fn(),
+      "people:write": vi.fn(),
+    } as unknown as DispatchDeps["people"],
+    parts: createPartsHandlers({
+      isPhone: false,
+      choices: {} as never,
+      installer: {} as never,
+    }),
+    move: createWorkHandlers({} as never),
+    ownTodos: createOwnTodosHandlers({
+      isPhone: false,
+      dbPath: "/nowhere",
+      projects: () => ({}),
+      level: () => "live",
+      checkPhone: () => undefined,
+      changed: () => undefined,
+    }),
+    memories: createMemoriesHandlers({
+      isPhone: false,
+      home: "/nowhere",
+      projects: () => ({}),
+      checkPhone: () => undefined,
+    }),
+    secrets: createSecretsHandlers({
+      isPhone: false,
+      source: {} as never,
+      store: {} as never,
+      home: "",
+      env: () => ({}),
+    }),
     awake: {
       status: vi.fn(() => AWAKE_OFF),
       set: vi.fn(async () => AWAKE_OFF),
@@ -1925,6 +2005,10 @@ describe("dispatch table: collab", () => {
       issue: "not-set" as const,
       sockets: [],
     })),
+    pause: vi.fn(),
+    resume: vi.fn(async () => undefined),
+    reload: vi.fn(async () => undefined),
+    replaceIdentity: vi.fn(async () => undefined),
     networkStatus: vi.fn(() => ({
       home: "unconfigured" as const,
       issue: "not-set" as const,

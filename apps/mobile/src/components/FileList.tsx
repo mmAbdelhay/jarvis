@@ -15,6 +15,7 @@ import {
   validateEntryName,
 } from "@/lib/file-browser";
 import { t, type Language } from "@/lib/i18n";
+import { isOnThisPhone } from "@/lib/on-this-phone";
 import type { RpcClient } from "@/lib/rpc-client";
 import { theme } from "@/lib/theme";
 import { breadcrumbParts } from "@/lib/workspace-rows";
@@ -55,7 +56,12 @@ export function FileList(props: {
     setPicked(undefined);
     void listDir(props.client, props.paneKey, path).then((next) => {
       if (cancelled) return;
-      setEntries(next);
+      // This phone: git's own folder is noise in a list this short.
+      setEntries(
+        isOnThisPhone()
+          ? next?.filter((entry) => !(entry.directory && entry.name === ".git"))
+          : next,
+      );
       setLoading(false);
     });
     return () => {
