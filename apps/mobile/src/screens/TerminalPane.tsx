@@ -521,7 +521,7 @@ function TerminalPaneBody({
   const [fullScreen, setFullScreen] = useState(false);
   const onPhone = isOnThisPhone();
   const claudeHere = claudeView !== undefined;
-  const runsOnSend = sendEnters({ onPhone, fullScreen, claude: claudeHere });
+  const runsOnSend = sendEnters({ fullScreen, claude: claudeHere });
   // The phone's own terminal controls; the wide layout keeps the desktop's.
   const [panel, setPanel] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
