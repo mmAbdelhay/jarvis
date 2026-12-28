@@ -190,6 +190,8 @@ async function main(argv: readonly string[]): Promise<void> {
           resourcesPath: asar >= 0 ? distSrc.slice(0, asar) : "",
           devRoot: join(distSrc, "..", "..", "..", ".."),
         }),
+      // The build id starts with the package's version (build-id.ts).
+      version: () => build.split("+")[0] ?? "0.0.0",
       phoneRecipes: () =>
         phoneRecipesPath({
           packaged: asar >= 0,

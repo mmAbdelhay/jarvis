@@ -612,6 +612,13 @@ export const INVOKE_CHANNELS = {
   secretsNote: "secrets:note",
   secretsSshKey: "secrets:sshKey",
   // "Build your phone" (phone-parts-*.ts): all but the last two are the laptop's window.
+  // iPhone and iPad (apple-device/service.ts): this Mac's window only.
+  appleView: "apple:view",
+  appleOpen: "apple:open",
+  appleInstall: "apple:install",
+  appleCancel: "apple:cancel",
+  appleForget: "apple:forget",
+  appleAutoRenew: "apple:autoRenew",
   phoneSetupView: "phoneSetup:view",
   phoneSetupBuild: "phoneSetup:build",
   phoneSetupSend: "phoneSetup:send",

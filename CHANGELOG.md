@@ -11,7 +11,11 @@ version and the downloads. This file is the index.
 - **This phone:** an Android phone can be a Jarvis machine of its own, with the laptop off. A Linux
   inside the app runs terminals, Claude Code, git, databases, an editor and a browser. See
   [This phone](docs/guide/this-phone.md).
-- **Set up a phone** (Settings → Phone access): an assistant asks what you use the phone for, your
+- **Phones and tablets** (Settings): one place to put Jarvis on a phone or tablet. On a Mac, plug in
+  an iPhone or iPad and Jarvis signs the app with your own free Apple Account, installs it, shows
+  the days left and renews it every week when the device is connected. Android starts here too. See
+  [iPhone and iPad](docs/guide/ios-install.md).
+- **Set up a phone** (Settings → Phones and tablets): an assistant asks what you use the phone for, your
   laptop builds the phone's Linux from the makers' own downloads, and sends it over the charging
   cable. No Docker, no developer settings, no files to pick. See
   [This phone](docs/guide/this-phone.md#set-it-up).

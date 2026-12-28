@@ -1,17 +1,14 @@
 # iPhone and iPad
 
-Jarvis's companion app runs on iOS and iPadOS, but it is not on the App
-Store and there is no TestFlight build. Both require Apple's paid
-developer programme ($99/year), which an open-source side project does
-not carry. What ships instead is an **unsigned IPA** on every
-[release](https://github.com/mmAbdelhay/jarvis/releases), and each user
-signs it onto their own devices with their own **free Apple ID**. That
-is Apple's sanctioned free path, and it comes with fixed limits:
+Jarvis runs on iPhone and iPad, but it is not in the App Store: that needs
+Apple's paid developer programme. Instead, every
+[release](https://github.com/mmAbdelhay/jarvis/releases) carries an
+**unsigned app**, and you sign it onto your own devices with your own
+**free Apple Account**. With a Mac, Jarvis does this for you. The free
+account comes with fixed limits:
 
-- **The app expires 7 days after signing** and must be refreshed. The
-  tools below automate this so it normally happens without you.
-- **At most 3 sideloaded apps per device**, and the sideloading tool
-  itself counts as one.
+- **The app stops opening 7 days after signing** until it is renewed.
+- **At most 3 apps like this on one device.**
 - **No push notifications** — free signing strips that entitlement, so
   the laptop cannot ping the phone when an agent finishes. The app
   detects this and says so in Settings; everything else (pairing,
@@ -23,10 +20,37 @@ is Apple's sanctioned free path, and it comes with fixed limits:
   is not deleted.
 
 A signature made with a free Apple ID only works on devices tied to that
-Apple ID — nobody can sign once and hand out a working app. Pick one of
-the three routes below.
+Apple ID — nobody can sign once and hand out a working app. Without a
+Mac, use SideStore below.
 
-## Route A: AltStore Classic + AltServer (Mac or Windows nearby)
+## With a Mac: from Jarvis itself
+
+1. On the Mac, open **Settings → Phones and tablets** and choose
+   **iPhone or iPad**.
+2. **This Mac:** Jarvis checks for Xcode, Apple's free tool that signs the
+   app, and opens the App Store if it is missing. Open Xcode once and agree
+   to Apple's terms. If Xcode offers to download iOS, you do not need it.
+3. **Apple Account:** sign in inside Xcode (Xcode → Settings → Accounts).
+   Jarvis never sees the password.
+4. **Your device:** plug it in, tap **Trust**, and turn on **Developer
+   Mode** (Settings → Privacy & Security). The page notices each step.
+5. **Install:** Jarvis gets the app from its own release, checks it, signs
+   it and copies it over. The first time, allow it on the device under
+   Settings → General → VPN & Device Management.
+6. **Connect:** scan the code with the app.
+
+The page then shows the days left. With 3 days or less, Jarvis renews the
+app by itself when the device is connected; you can switch that off, and
+**Renew now** always works. The Mac reminds you on the last day. A renewal
+also installs the app of the Jarvis version on your Mac, and keeps your
+pairing and settings.
+
+If the app has stopped opening, do not delete it. Plug the device in and
+renew.
+
+The other ways below are for computers without Xcode.
+
+## AltStore Classic + AltServer (Mac or Windows nearby)
 
 Best when the desktop that runs Jarvis is a Mac or Windows machine on
 your home network — refreshes happen over plain Wi-Fi in the background,
@@ -53,7 +77,7 @@ and **Tailscale can stay on**, since no VPN is involved.
 The one gap: more than 7 days away from that network and the app expires
 until you are back. If that is your life, use SideStore instead.
 
-## Route B: SideStore (no computer after setup)
+## SideStore (no computer after setup)
 
 Best for Linux desktops and for people often away from home. SideStore
 refreshes **on the device itself** — no computer needed after the
@@ -78,7 +102,7 @@ Daily rather than weekly, so one missed run (phone locked, off Wi-Fi)
 costs nothing. Pairing over the local network is unaffected by all of
 this — the VPN dance only matters for Tailscale users.
 
-## Route C: build from source in Xcode (developers)
+## Build from source in Xcode (developers)
 
 A Mac with Xcode can build straight onto a cable-connected device with a
 free Apple ID — no AltStore involved, same 7-day limit, refreshed by
@@ -109,5 +133,5 @@ screen.
 
 When fewer than 2 days of signature remain, the Dashboard shows a
 warning banner and the app schedules a local "expires tomorrow"
-notification — if you see either, run a refresh (AltStore/SideStore) or
-rebuild (Xcode).
+notification. If you see either, plug the device in to the Mac, or run a
+refresh in AltStore or SideStore.

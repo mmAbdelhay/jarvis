@@ -17,7 +17,28 @@ env:
   RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
 
 jobs:
+  # A release that already carries the app keeps it: Jarvis checks the file
+  # against the release's SHA256SUMS, so a second build would never install.
+  look:
+    runs-on: ubuntu-latest
+    outputs:
+      missing: ${{ steps.look.outputs.missing }}
+    steps:
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          names="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' || true)"
+          if echo "$names" | grep -qx "jarvis-mobile-${RELEASE_TAG#v}.ipa"; then
+            echo "missing=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "missing=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: look
+    if: needs.look.outputs.missing == 'true'
     runs-on: macos-latest
 
     steps:
@@ -75,6 +96,15 @@ jobs:
           gh release upload "$RELEASE_TAG" "apps/mobile/ios/$IPA_NAME" --clobber ||
             gh release create "$RELEASE_TAG" "apps/mobile/ios/$IPA_NAME" \
               --draft --verify-tag --title "$RELEASE_TAG" --notes "Draft — assets landing."
+
+      - name: Add the app to the release's checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$RELEASE_TAG" --pattern SHA256SUMS --dir sums || exit 0
+          (cd apps/mobile/ios && shasum -a 256 "$IPA_NAME") >> sums/SHA256SUMS
+          sort -k 2 -o sums/SHA256SUMS sums/SHA256SUMS
+          gh release upload "$RELEASE_TAG" sums/SHA256SUMS --clobber
 
       # A manually selected older tag predates this script, so use the current
       # default-branch copy to build the post-upload preview.

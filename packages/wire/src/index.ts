@@ -28,6 +28,7 @@ export * from "./phone-memories.js";
 export * from "./phone-todos.js";
 export * from "./phone-parts.js";
 export * from "./phone-cable.js";
+export * from "./apple-device.js";
 export * from "./phone-image.js";
 export * from "./phone-secrets.js";
 export * from "./sealed-item.js";

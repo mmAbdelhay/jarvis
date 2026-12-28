@@ -21,7 +21,12 @@ import { isMeshAddress, primaryBindChoices, proposedBindAddress } from "./remote
 import { latestRemoteStatus, onRemoteStatusChange, withNameInBdi } from "./remote-status.js";
 import { remoteDeviceClient, remoteWebState, remoteWebUrl } from "../src/remote-web.js";
 import { encodeQr, qrToCanvas } from "./vendor/qr.js";
-import { openPhoneAccess, renderPhoneSync, wirePhoneSettings } from "./phone-settings.js";
+import {
+  openDevices,
+  openPhoneAccess,
+  renderPhoneSync,
+  wirePhoneSettings,
+} from "./phone-settings.js";
 import { openMoveWork } from "./move-work.js";
 import { openPhoneWork } from "./phone-work.js";
 import { syncPrayerSettings } from "./prayer.js";
@@ -301,6 +306,7 @@ export async function openSettings(): Promise<void> {
   }
   renderRemotePairArea();
   renderPairedDevices();
+  openDevices();
   void openPhoneAccess();
   void openMoveWork();
   void openPhoneWork();

@@ -926,6 +926,7 @@ app.whenReady().then(async () => {
             resourcesPath: process.resourcesPath,
             devRoot: fileURLToPath(new URL("../../../../", import.meta.url)),
           }),
+        version: () => app.getVersion(),
         phoneRecipes: () =>
           phoneRecipesPath({
             packaged: app.isPackaged,

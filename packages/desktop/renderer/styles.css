@@ -11298,6 +11298,38 @@ button.todos-tw:hover { color: var(--text); }
 .phone-secrets .phone-level { border: 1px solid var(--border); }
 .phone-secrets .phone-level.primary { align-self: flex-start; color: var(--ground); background: var(--accent); border-color: var(--accent); }
 
+/* Phones and tablets (devices-setup.ts). */
+.device-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.device-pick { display: flex; flex-direction: column; gap: 6px; padding: 14px; border: 1px solid var(--border); border-radius: var(--r-control); background: var(--surface-raised); color: var(--text); font-family: var(--font-ui); font-size: 13px; text-align: start; cursor: pointer; }
+.device-pick span { color: var(--text-muted); font-size: 12px; line-height: 1.5; }
+.device-pick:hover { border-color: var(--accent); }
+.device-step { align-items: flex-start; gap: 12px; padding-block: 12px; }
+.device-step-words { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+.device-step-words .settings-note { white-space: pre-line; }
+.device-step-title { font-size: 13px; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
+.device-dot { flex: none; display: grid; place-items: center; box-sizing: border-box; width: 20px; height: 20px; border: 2px solid var(--border); border-radius: 50%; font-size: 11px; font-weight: 700; color: var(--ground); }
+.device-dot--done { border-color: var(--good); background: var(--good); }
+.device-dot--bad { border-color: var(--bad); background: var(--bad); }
+.device-dot--busy { border-color: var(--accent); border-block-start-color: transparent; animation: device-turn 1s linear infinite; }
+.device-bar { height: 6px; overflow: hidden; border-radius: 3px; background: var(--surface-raised); }
+.device-bar span { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+.device-bar--going span { width: 35%; animation: device-slide 1.4s ease-in-out infinite alternate; }
+.device-days { display: flex; align-items: center; gap: 16px; padding-block: 4px; }
+.device-days-bars { display: flex; gap: 5px; }
+.device-days-bars span { width: 26px; height: 8px; border-radius: 4px; background: var(--surface-raised); }
+.device-days-left { font-size: 13px; font-weight: 700; color: var(--device-tone); }
+.device-days-bars .on { background: var(--device-tone); }
+.device-card--good { --device-tone: var(--good); }
+.device-card--warn { --device-tone: var(--warn); }
+.device-card--bad { --device-tone: var(--bad); }
+.phone-card .device-good { color: var(--good); }
+.device-qr { align-self: flex-start; padding: 6px; border-radius: var(--r-control); background: #fff; }
+.device-qr canvas { display: block; }
+#settings-section-devices .settings-note--warning { color: var(--warn); }
+@keyframes device-turn { to { transform: rotate(1turn); } }
+@keyframes device-slide { to { margin-inline-start: 65%; } }
+@media (prefers-reduced-motion: reduce) { .device-dot--busy, .device-bar--going span { animation: none; } }
+
 /* People on phone (phone-people.ts): the phone has People, with the way back. */
 .people-banner { position: fixed; inset-inline: 0; bottom: 14px; margin-inline: auto; width: fit-content; max-width: calc(100% - 28px); z-index: 50; display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: var(--r-control); border: 1px solid var(--border); background: var(--surface-alt); color: var(--warn); font-size: 12.5px; }
 .people-banner[hidden] { display: none; }

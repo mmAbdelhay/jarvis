@@ -188,6 +188,7 @@ import type {
   PartsView,
   PhonePack,
   PhonePart,
+  AppleView,
   PhoneSetupView,
   PhoneTalked,
   PhoneTalkLine,
@@ -2428,6 +2429,13 @@ export type RendererApi = {
   secretsKeep(source: string, id: string): Promise<unknown>;
   secretsNote(source: string, signInOnPhone: string[]): Promise<unknown>;
   secretsSshKey(): Promise<unknown>;
+  /** iPhone and iPad: signs Jarvis with the person's own Apple Account. This Mac's window only. */
+  appleView(): Promise<AppleView>;
+  appleOpen(what: "app-store" | "xcode"): Promise<void>;
+  appleInstall(udid: string): Promise<void>;
+  appleCancel(): Promise<void>;
+  appleForget(udid: string): Promise<void>;
+  appleAutoRenew(on: boolean): Promise<void>;
   /** "Set up a phone": builds an image here and sends it over the cable. This window only. */
   phoneSetupView(): Promise<PhoneSetupView>;
   phoneSetupBuild(packs: PhonePack[]): Promise<void>;

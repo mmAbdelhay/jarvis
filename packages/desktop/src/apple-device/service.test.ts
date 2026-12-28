@@ -1,0 +1,219 @@
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import type { AppleView } from "@jarvis/wire";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Origin } from "../dispatch.js";
+import { AppleError } from "./install.js";
+import { type AppleChannel, createAppleDevices } from "./service.js";
+import type { Run } from "./tools.js";
+
+const here = { kind: "desktop" } as Origin;
+const far = { kind: "remote", deviceId: "d", deviceName: "Phone" } as Origin;
+const UDID = "00001111-000A11112222333A";
+const DAY = 24 * 60 * 60 * 1000;
+const START = Date.UTC(2027, 0, 1);
+const ID = "ABCDE12345.dev.jarvis.mobile.abcde12345";
+
+let home: string;
+beforeEach(async () => {
+  home = await mkdtemp(join(tmpdir(), "apple-test-"));
+  await mkdir(join(home, "Xcode.app/Contents/Developer/usr/bin"), { recursive: true });
+  await writeFile(join(home, "Xcode.app/Contents/Developer/usr/bin/xcodebuild"), "");
+});
+afterEach(() => rm(home, { recursive: true, force: true }));
+
+/** A pretend Xcode with one account and one iPad. */
+function setup(over: { mac?: boolean; app?: () => Promise<string> } = {}) {
+  const world = {
+    now: START,
+    plugged: true,
+    signedIn: true,
+    copy: { code: 0, out: "" },
+    launch: { code: 0, out: "" },
+  };
+  const calls: string[][] = [];
+  const permission = (id: string) => `<key>DeveloperCertificates</key><array><data>aGVsbG8=</data>
+    </array><key>application-identifier</key><string>${id}</string><key>ExpirationDate</key>
+    <date>${new Date(world.now + 7 * DAY).toISOString()}</date><key>ProvisionedDevices</key>
+    <array><string>${UDID}</string></array><key>UUID</key><string>u</string>`;
+  const run: Run = async (file, args) => {
+    calls.push([file, ...args]);
+    const ok = { code: 0, out: "" };
+    if (args.includes("IDEProvisioningTeamByIdentifier")) {
+      const team = { teamID: "ABCDE12345", teamName: "Sam", isFreeProvisioningTeam: true };
+      return world.signedIn
+        ? { code: 0, out: JSON.stringify({ a: [team] }) }
+        : { code: 1, out: "" };
+    }
+    if (args.includes("list")) {
+      const device = {
+        connectionProperties: { pairingState: "paired", transportType: "wired" },
+        deviceProperties: { name: "Sam's iPad", developerModeStatus: "enabled" },
+        hardwareProperties: { udid: UDID, deviceType: "iPad", reality: "physical" },
+      };
+      const result = { devices: world.plugged ? [device] : [] };
+      await writeFile(args.at(-1) ?? "", JSON.stringify({ result }));
+      return ok;
+    }
+    if (args[0] === "cms" && args.length === 4) {
+      const kept = await readFile(args[3] ?? "", "utf8").catch(() => ID);
+      return { code: 0, out: permission(kept) };
+    }
+    if (args.includes("install")) return world.copy;
+    if (args.includes("launch")) return world.launch;
+    return ok;
+  };
+  const remind = vi.fn();
+  const service = createAppleDevices({
+    mac: over.mac ?? true,
+    version: "1.0.0",
+    home,
+    run,
+    xcode: join(home, "Xcode.app"),
+    app:
+      over.app ??
+      (async (work) => {
+        await mkdir(join(work, "Jarvis.app/Frameworks/One.framework"), { recursive: true });
+        return join(work, "Jarvis.app");
+      }),
+    write: async (path, text) => {
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, text);
+    },
+    remind,
+    now: () => world.now,
+    sleep: async () => {
+      world.launch = { code: 0, out: "" };
+    },
+  });
+  const call = (channel: AppleChannel, args: unknown[] = [], origin = here) =>
+    service.handlers[channel](args, origin);
+  const view = () => call("apple:view") as Promise<AppleView>;
+  const until = (step: string) =>
+    vi.waitFor(async () => expect((await view()).run?.step).toBe(step), { interval: 2 });
+  const install = async () => {
+    await call("apple:install", [UDID]);
+    await until("done");
+  };
+  const installs = () => calls.filter((c) => c.includes("install")).length;
+  return { world, calls, call, view, until, install, installs, service, remind };
+}
+
+describe("iPhone and iPad", () => {
+  it("answers only this Mac's own window", async () => {
+    const { call } = setup();
+    await expect(call("apple:view", [], far)).rejects.toThrow("not allowed");
+    await expect(call("apple:install", [UDID], far)).rejects.toThrow("not allowed");
+    await expect(call("apple:install", ["--all"])).rejects.toThrow("bad device");
+  });
+
+  it("runs none of Apple's tools on another computer", async () => {
+    const { view, calls, call } = setup({ mac: false });
+    expect((await view()).mac).toBe(false);
+    await expect(call("apple:open", ["xcode"])).rejects.toThrow("not allowed");
+    expect(calls).toEqual([]);
+  });
+
+  it("signs the frameworks first, copies the app and keeps Apple's date", async () => {
+    const { install, view, calls } = setup();
+    await install();
+    const signed = calls.filter(([file]) => file === "/usr/bin/codesign").map((c) => c.at(-1));
+    expect(signed.map((path) => path?.split("/").at(-1))).toEqual(["One.framework", "Jarvis.app"]);
+    const [device] = (await view()).devices;
+    expect(device).toMatchObject({ udid: UDID, version: "1.0.0", here: true });
+    expect(device?.expires).toBe(START + 7 * DAY);
+  });
+
+  it("removes Jarvis's own old permission and nobody else's", async () => {
+    const folder = join(home, "Library/Developer/Xcode/UserData/Provisioning Profiles");
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, "ours.mobileprovision"), ID);
+    await writeFile(join(folder, "other.mobileprovision"), "ABCDE12345.com.example.other");
+    await setup().install();
+    expect(await readdir(folder)).toEqual(["other.mobileprovision"]);
+  });
+
+  it("waits for the person to trust the app the first time only", async () => {
+    const { world, install, calls } = setup();
+    world.launch = { code: 1, out: "has not been explicitly trusted by the user" };
+    await install();
+    const launches = () => calls.filter((c) => c.includes("launch")).length;
+    expect(launches()).toBe(2);
+    await install();
+    expect(launches()).toBe(2);
+  });
+
+  it("says why it stopped, and at which step", async () => {
+    const { world, call, view, until } = setup();
+    world.copy = { code: 1, out: "error: the device was not, or could not be, unlocked" };
+    await call("apple:install", [UDID]);
+    await until("stopped");
+    expect((await view()).run).toMatchObject({ at: "copy", why: "locked" });
+    expect((await view()).devices).toEqual([]);
+    world.plugged = false;
+    await call("apple:install", [UDID]);
+    expect((await view()).run).toMatchObject({ why: "gone" });
+  });
+
+  it("passes on that the release has no such app", async () => {
+    const app = async () => {
+      throw new AppleError("no-app");
+    };
+    const { call, view, until } = setup({ app });
+    await call("apple:install", [UDID]);
+    await until("stopped");
+    expect((await view()).run).toMatchObject({ at: "app", why: "no-app" });
+  });
+
+  it("renews by itself with 3 days left, not before", async () => {
+    const { world, install, installs, service, until } = setup();
+    await install();
+    world.now += 3 * DAY;
+    await service.look();
+    expect(installs()).toBe(1);
+    world.now += 1 * DAY;
+    await service.look();
+    await vi.waitFor(() => expect(installs()).toBe(2));
+    await until("done");
+    await service.look();
+    expect(installs()).toBe(2);
+  });
+
+  it("does not renew by itself when that is switched off", async () => {
+    const { world, install, installs, service, call } = setup();
+    await install();
+    await call("apple:autoRenew", [false]);
+    world.now += 6 * DAY;
+    await service.look();
+    expect(installs()).toBe(1);
+  });
+
+  it("reminds once, the day before", async () => {
+    const { world, install, service, remind } = setup();
+    await install();
+    world.plugged = false;
+    world.now += 5 * DAY;
+    await service.look();
+    expect(remind).not.toHaveBeenCalled();
+    world.now += DAY;
+    await service.look();
+    await service.look();
+    expect(remind.mock.calls).toEqual([["Sam's iPad", 1]]);
+  });
+
+  it("tries again only after a while when a renewal by itself fails", async () => {
+    const { world, install, installs, service, until } = setup();
+    await install();
+    world.now += 6 * DAY;
+    world.copy = { code: 1, out: "device is locked" };
+    await service.look();
+    await until("stopped");
+    await service.look();
+    expect(installs()).toBe(2);
+    world.now += 11 * 60_000;
+    await service.look();
+    await vi.waitFor(() => expect(installs()).toBe(3));
+    await until("stopped");
+  });
+});
