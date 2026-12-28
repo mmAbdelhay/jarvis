@@ -1068,11 +1068,14 @@ describe("copy:* and the project's Claude account", () => {
     // The script runs `claude` in that folder, arguments kept.
     writeFileSync(join(tmp, "claude"), '#!/bin/sh\necho "$CLAUDE_CONFIG_DIR $*"\n');
     chmodSync(join(tmp, "claude"), 0o755);
-    const run = execFileSync(command, ["--resume", "a b"], {
-      env: { PATH: `${tmp}:/usr/bin:/bin` },
-      encoding: "utf8",
-    });
-    expect(run).toBe(`${configDir} --resume a b\n`);
+    // Only on a phone, so never on Windows.
+    if (!onWindows) {
+      const run = execFileSync(command, ["--resume", "a b"], {
+        env: { PATH: `${tmp}:/usr/bin:/bin` },
+        encoding: "utf8",
+      });
+      expect(run).toBe(`${configDir} --resume a b\n`);
+    }
 
     expect(ok(await t.phone.copy.agents(APP)).agents).toEqual([
       { id: "claude", name: "claude", command: "claude", signedIn: false },

@@ -116,7 +116,7 @@ function setup(name: string) {
   put(join(phone, ".bashrc"), "# mine\n");
   const env: NodeJS.ProcessEnv = {
     HOME: from,
-    PATH: "/usr/bin:/bin",
+    PATH: onWindows ? (process.env["PATH"] ?? "") : "/usr/bin:/bin",
     SHELL: "/bin/bash",
     GIT_CONFIG_NOSYSTEM: "1",
   };

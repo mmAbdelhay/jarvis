@@ -187,18 +187,22 @@ describe("memories", () => {
     expect(await w.onPhone["memories:base"](["lap"], APP)).toEqual({ ok: true, base: {} });
   });
 
-  it("gives no list when a folder cannot be read, or the phone would drop its copies", async () => {
-    const w = world();
-    await w.choose(["memories"]);
-    const memory = w.memory("shop");
-    put(join(memory, "team/rules.md"), "- rules\n");
-    chmodSync(join(memory, "team"), 0);
-    try {
-      expect(await w.onLaptop["memories:list"]([], APP)).toEqual({ ok: false, reason: "failed" });
-    } finally {
-      chmodSync(join(memory, "team"), 0o700);
-    }
-  });
+  // Windows has no folder modes for chmod to set.
+  it.skipIf(process.platform === "win32")(
+    "gives no list when a folder cannot be read, or the phone would drop its copies",
+    async () => {
+      const w = world();
+      await w.choose(["memories"]);
+      const memory = w.memory("shop");
+      put(join(memory, "team/rules.md"), "- rules\n");
+      chmodSync(join(memory, "team"), 0);
+      try {
+        expect(await w.onLaptop["memories:list"]([], APP)).toEqual({ ok: false, reason: "failed" });
+      } finally {
+        chmodSync(join(memory, "team"), 0o700);
+      }
+    },
+  );
 
   it("knows a memory path", () => {
     expect(isMemoryPath("team/notes.md")).toBe(true);

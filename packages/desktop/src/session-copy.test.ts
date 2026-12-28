@@ -325,10 +325,13 @@ describe("a copied project's account", () => {
     );
     chmodSync(join(tmp, "claude"), 0o755);
     const command = resumeCommandFor(made.command, ID, "posix") as string;
-    const out = execFileSync("sh", ["-c", command], {
-      env: { PATH: `${tmp}:/usr/bin:/bin` },
-      encoding: "utf8",
-    });
-    expect(out).toBe(record(project, "hello"));
+    // Only on a phone, so never on Windows.
+    if (process.platform !== "win32") {
+      const out = execFileSync("sh", ["-c", command], {
+        env: { PATH: `${tmp}:/usr/bin:/bin` },
+        encoding: "utf8",
+      });
+      expect(out).toBe(record(project, "hello"));
+    }
   });
 });

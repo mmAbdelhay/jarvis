@@ -372,7 +372,9 @@ export async function planSetup(deps: SetupDeps, choices: SetupChoices): Promise
   }
 
   const shown = (path: string) =>
-    path.startsWith(`${deps.home}/`) ? `~${path.slice(deps.home.length)}` : path;
+    path.startsWith(deps.home + sep)
+      ? `~${path.slice(deps.home.length).split(sep).join("/")}`
+      : path;
   // Claude keeps the usual account's servers beside its folder, not in it.
   const toolsPath = (folder: Folder, root: string) =>
     folder.phone === ".claude"
