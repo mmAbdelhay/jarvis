@@ -7,6 +7,8 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     flexShrink: 1,
     flexBasis: 380,
+    // A device can put two on a line too narrow for both; neither may be squeezed past reading.
+    minWidth: 300,
     gap: 12,
     padding: 18,
     borderRadius: theme.radius.card16,
