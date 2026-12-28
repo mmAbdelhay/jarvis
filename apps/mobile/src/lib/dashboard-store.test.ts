@@ -162,6 +162,7 @@ describe("createDashboardStore: focus/blur", () => {
       {
         id: "s1",
         project: "acme",
+        projectPath: "/repos/acme",
         agentId: "claude-main",
         state: "running",
         summary: "fixing tests",
@@ -193,6 +194,7 @@ describe("createDashboardStore: focus/blur", () => {
       {
         id: "s1",
         project: "acme",
+        projectPath: "/repos/acme",
         agentId: "claude-main",
         state: "running",
         summary: "fixing tests",
@@ -312,6 +314,7 @@ describe("createDashboardStore: focus/blur", () => {
       {
         id: "from-push",
         project: "acme",
+        projectPath: "/repos/acme",
         agentId: "claude-main",
         state: "running",
         summary: "pushed",
@@ -333,6 +336,7 @@ describe("createDashboardStore: focus/blur", () => {
       {
         id: "from-push",
         project: "acme",
+        projectPath: "/repos/acme",
         agentId: "claude-main",
         state: "running",
         summary: "pushed",

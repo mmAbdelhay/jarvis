@@ -5,11 +5,13 @@ import type { SessionSummary } from "./dashboard-store";
 import { formatSessionElapsed } from "./format";
 import { type Language, t } from "./i18n";
 import { PANE_PREFIX } from "./pane-attention";
+import { sessionLabelOf } from "./sessions-store";
 
 export type ActiveRow = {
   id: string;
   title: string;
-  project: string | null;
+  /** Its project, else the folder it runs in; empty when neither is known. */
+  folder: string;
   agentId: string;
   waiting: boolean;
   /** Found by the process scan, not started by Jarvis. */
@@ -49,7 +51,7 @@ export function activeRows(
       return {
         id: session.id,
         title: session.summary,
-        project: session.project,
+        folder: sessionLabelOf(session.project, session.projectPath),
         agentId: session.agentId,
         waiting: session.state === "waiting",
         external: session.origin === "external",
@@ -79,14 +81,15 @@ const GENERIC = new Set([
 ]);
 export const isGenericSummary = (summary: string): boolean => GENERIC.has(summary);
 
-const saysItsWork = (row: ActiveRow): boolean => !row.external || !isGenericSummary(row.title);
-
-/** Phone row title: a session's summary, or for one found by the scan and not matched yet its
- *  project, else its agent. */
-export function activeTitle(row: ActiveRow): string {
-  if (saysItsWork(row)) return row.title;
-  return row.project !== null && row.project !== "" ? row.project : row.agentId;
+/** The one name of a session on every screen: its summary, or for one found by the scan and not
+ *  matched yet its project or folder, else its agent. */
+export function sessionTitle(row: { summary: string; label: string; agentId: string }): string {
+  if (!isGenericSummary(row.summary)) return row.summary;
+  return row.label !== "" ? row.label : row.agentId;
 }
+
+export const activeTitle = (row: ActiveRow): string =>
+  sessionTitle({ summary: row.title, label: row.folder, agentId: row.agentId });
 
 /** "project · agent · waiting" or "project · agent · running 14m"; an
  *  row titled by its project does not say it twice. */
@@ -96,7 +99,7 @@ export function activeSubtitle(language: Language, row: ActiveRow, now: number):
     : row.waiting
       ? t(language, "home.waiting")
       : t(language, "home.running", { time: formatSessionElapsed(now - row.startedAt) });
-  return [saysItsWork(row) ? row.project : null, row.agentId, status]
+  return [isGenericSummary(row.title) ? null : row.folder, row.agentId, status]
     .filter((part): part is string => part !== null && part !== "")
     .join(" · ");
 }

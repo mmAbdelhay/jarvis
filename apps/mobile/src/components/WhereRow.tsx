@@ -23,7 +23,10 @@ export function WhereRow(props: { project: string | null | undefined }) {
     mayMove(where.view, project, where.there);
   return (
     <View style={styles.row}>
-      <MachineTag side={where.here} />
+      {/* The tag aligns itself to the start; the box keeps it in the middle of the row. */}
+      <View>
+        <MachineTag side={where.here} />
+      </View>
       {may && (
         <Pressable accessibilityRole="button" onPress={() => setMoving(true)} style={styles.move}>
           <Text style={styles.moveText}>

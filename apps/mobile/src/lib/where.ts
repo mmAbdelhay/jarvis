@@ -4,7 +4,7 @@
 
 import type { MobileWorkspaceTab, PhoneAccessLevel } from "@jarvis/wire";
 import { parseProjects } from "./dashboard-store";
-import { isGenericSummary } from "./home-active";
+import { sessionTitle } from "./home-active";
 import { type Place, readOverview } from "./move-replies";
 import { maySend, placeOf } from "./phone-projects";
 import { readAccessList } from "./project-access";
@@ -237,12 +237,6 @@ export function reportOf(work: Pick<SideWork, "sessions" | "projects">) {
 
 export const running = <T extends Pick<SessionRowView, "state">>(rows: readonly T[]): T[] =>
   rows.filter((row) => isLiveState(row.state));
-
-/** One the process scan found says the same line for every row: its project says more. */
-export function sessionTitle(row: Pick<SessionRowView, "summary" | "project" | "agentId">): string {
-  if (!isGenericSummary(row.summary)) return row.summary;
-  return row.project !== null && row.project !== "" ? row.project : row.agentId;
-}
 
 /** The machines a project is on; the one it is worked on first. */
 export function sidesOf(view: WhereView, project: string): Side[] {

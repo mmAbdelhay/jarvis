@@ -25,7 +25,8 @@ export type ProjectSummary = { name: string; path?: string };
 export type SessionSummary = Pick<
   Session,
   "id" | "project" | "agentId" | "state" | "summary" | "startedAt" | "origin" | "terminalPaneKey"
->;
+> &
+  Partial<Pick<Session, "projectPath">>;
 
 export type DashboardView = {
   projects: ProjectSummary[];
@@ -81,6 +82,7 @@ export function parseSessions(value: unknown): SessionSummary[] {
     sessions.push({
       id: session.id,
       project: session.project,
+      projectPath: session.projectPath,
       agentId: session.agentId,
       state: session.state,
       summary: session.summary,

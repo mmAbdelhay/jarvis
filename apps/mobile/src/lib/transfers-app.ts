@@ -251,6 +251,8 @@ export function createAppTransfers(
     ...connections,
     async prepare() {},
     signIn: async () => "cancelled",
+    // A laptop that is off must not hold up a move waiting at another.
+    openLimitMs: 12_000,
   });
   const asks = createAskCarrier({
     laptops,

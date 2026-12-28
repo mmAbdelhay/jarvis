@@ -1,3 +1,4 @@
+import { sessionTitle } from "@/lib/home-active";
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { paneRoute } from "@/lib/pane-attention";
@@ -330,7 +331,7 @@ export default function SessionsScreen() {
     return (
       <View key={`${row.side ?? ""}${row.id}`} style={styles.rowBox}>
         <SessionRow
-          title={row.summary}
+          title={sessionTitle(row)}
           subtitle={rowSubtitle(language, row)}
           time={rowTimeLabel(row, now)}
           variant={variant}

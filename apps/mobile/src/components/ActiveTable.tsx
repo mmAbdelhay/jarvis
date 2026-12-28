@@ -1,7 +1,7 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { ChangeCountsView } from "@/lib/change-counts";
 import type { SessionSummary } from "@/lib/dashboard-store";
-import { activeRows } from "@/lib/home-active";
+import { activeRows, activeTitle } from "@/lib/home-active";
 import { type Language, t } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
 
@@ -36,7 +36,7 @@ export function ActiveTable(props: {
               onPress={() => row.openId !== undefined && props.onOpen(row.openId)}
               disabled={row.openId === undefined}
               accessibilityRole={row.openId === undefined ? undefined : "button"}
-              accessibilityLabel={row.openId === undefined ? undefined : row.title}
+              accessibilityLabel={row.openId === undefined ? undefined : activeTitle(row)}
               style={[styles.row, index > 0 && styles.rowDivider, row.waiting && styles.rowWaiting]}
             >
               <View
@@ -46,10 +46,10 @@ export function ActiveTable(props: {
                 ]}
               />
               <Text style={styles.rowTitle} numberOfLines={1}>
-                {row.title}
+                {activeTitle(row)}
               </Text>
               <Text style={[styles.cell, styles.project]} numberOfLines={1}>
-                {row.project ?? ""}
+                {row.folder}
               </Text>
               <Text style={[styles.cell, styles.agent]} numberOfLines={1}>
                 {row.agentId}

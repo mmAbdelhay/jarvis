@@ -7,7 +7,6 @@ import {
   mayMove,
   reportOf,
   running,
-  sessionTitle,
   sidesOf,
 } from "./where";
 
@@ -218,14 +217,6 @@ describe("the words for it", () => {
     });
     expect(sent.sessions.map((entry) => entry.state)).toEqual(["running", "waiting", "running"]);
     expect(sent.sessions[2]?.project).toBeNull();
-  });
-
-  it("names one found by the scan after its project", () => {
-    const summary = "Running outside Jarvis";
-    expect(sessionTitle(row({ origin: "external", summary }))).toBe("shop-api");
-    expect(sessionTitle(row({ origin: "external", summary, project: null }))).toBe("claude");
-    expect(sessionTitle(row({ origin: "external", summary: "Fix it" }))).toBe("Fix it");
-    expect(sessionTitle(row())).toBe("Work a");
   });
 
   it("counts what is live", () => {
