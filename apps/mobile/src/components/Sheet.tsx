@@ -122,6 +122,10 @@ const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: "flex-end" },
   backdrop: { ...StyleSheet.absoluteFill, backgroundColor: theme.colors.scrim },
   sheet: {
+    // A phone is narrower than this; on a tablet the sheet keeps a readable width.
+    width: "100%",
+    maxWidth: 640,
+    alignSelf: "center",
     backgroundColor: theme.colors.raised,
     borderTopStartRadius: theme.radius.sheet,
     borderTopEndRadius: theme.radius.sheet,

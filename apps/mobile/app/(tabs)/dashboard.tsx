@@ -456,6 +456,8 @@ export default function DashboardScreen() {
                     tools={isThisPhone(machineId) ? THIS_PHONE_TOOLS : PROJECT_TOOLS}
                     disabled={connection.state !== "open" || terminalBusy ? ["terminal"] : []}
                     onTool={(tool) => runTool(project.name, tool)}
+                    // Beside the sessions the column is narrow: the buttons would cut the name.
+                    stacked={homeSideBySide(content)}
                     {...(where === undefined ? {} : { sides: tagsOf(project.name) })}
                   />
                 ))}

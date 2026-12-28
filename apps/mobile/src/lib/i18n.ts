@@ -1632,8 +1632,8 @@ export const STRINGS = {
     ar: "العنقود",
   },
   "sidecars.lanOnly": {
-    en: "Connect over Tailscale with a real certificate to use the Editor, Database and Cluster on the phone.",
-    ar: "اتصل عبر Tailscale بشهادة حقيقية لاستخدام المحرر وقاعدة البيانات والعنقود على الهاتف.",
+    en: "Connect over Tailscale with a real certificate to use the Editor, Database and Cluster here.",
+    ar: "اتصل عبر Tailscale بشهادة حقيقية لاستخدام المحرر وقاعدة البيانات والعنقود هنا.",
   },
   "sidecars.opening": {
     en: "Opening…",
