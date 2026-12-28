@@ -12,6 +12,9 @@ import {
   usedGithubUser,
 } from "./github-account.js";
 
+// The `gh` here is a shell script.
+const onWindows = process.platform === "win32";
+
 let dir: string;
 let env: NodeJS.ProcessEnv;
 
@@ -53,7 +56,7 @@ const fill = () =>
     encoding: "utf8",
   });
 
-describe("per-repository GitHub account", () => {
+describe.skipIf(onWindows)("per-repository GitHub account", () => {
   it("answers git and gh with the chosen account, writing no token", async () => {
     const repo = join(dir, "repo");
     expect((await githubAccounts(env, repo))?.map((a) => a.login)).toEqual(["work-me", "me"]);
@@ -76,7 +79,7 @@ describe("per-repository GitHub account", () => {
   });
 });
 
-describe("the account a repository is worked on with", () => {
+describe.skipIf(onWindows)("the account a repository is worked on with", () => {
   const git = (...args: string[]) => execFileSync("git", args, { cwd: join(dir, "repo"), env });
   /** `push`: the accounts GitHub lets push to initech/app. */
   const gh = (logins: string[], push: string[] = []) => {

@@ -28,6 +28,9 @@ import { createSecretsStore, type SecretsStore } from "./phone-secrets-store.js"
 import { auditPolicyFor, isRemoteAllowed } from "./remote-policy.js";
 import { writeSettingsFile } from "./settings-io.js";
 
+// The `gh` here is a shell script, and Windows has no file modes. The phone is Linux.
+const onWindows = process.platform === "win32";
+
 const PHONE: Origin = { kind: "remote", deviceId: "d1", deviceName: "Phone" };
 const BROWSER: Origin = { kind: "remote", deviceId: "w1", deviceName: "Browser" };
 const APP: Origin = { kind: "remote", deviceId: "app", deviceName: "Jarvis app" };
@@ -277,7 +280,7 @@ describe("choices", () => {
     );
   });
 
-  it("show ignored candidate files with names only", async () => {
+  it.skipIf(onWindows)("show ignored candidate files with names only", async () => {
     const w = world();
     put(join(w.lapShop, "app.local.json"), "{}");
     put(join(w.lapShop, ".env.example"), "X=");
@@ -307,7 +310,7 @@ describe("what a phone may fetch", () => {
     expect(await w.source.read(PHONE, "file/shop/.env")).toBeNull();
   });
 
-  it("is what was ticked, with the sign-in that renews left out", async () => {
+  it.skipIf(onWindows)("is what was ticked, with the sign-in that renews left out", async () => {
     const w = world();
     await chooseAll(w);
     const manifest = await w.source.manifest(PHONE);
@@ -408,7 +411,7 @@ describe("what a phone may fetch", () => {
   });
 });
 
-describe("on the phone", () => {
+describe.skipIf(onWindows)("on the phone", () => {
   let w: World;
   beforeEach(async () => {
     w = world();

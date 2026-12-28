@@ -69,4 +69,14 @@ jobs:
       # tree that was never built.
       - run: pnpm build
 
+      # The runner's own TEMP is the short form of a name (RUNNER~1). Git and
+      # realpath answer with the long one, so the two would never compare equal.
+      - name: Use a temp folder without a short name
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/t"
+          echo "TEMP=$RUNNER_TEMP\\t" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP\\t" >> "$GITHUB_ENV"
+
       - run: pnpm test

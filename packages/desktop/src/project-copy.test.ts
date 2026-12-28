@@ -27,6 +27,9 @@ import { createTransfers } from "./copy-transfers.js";
 import { DESKTOP_ORIGIN, type Origin } from "./dispatch.js";
 import { createProjectCopy, type ProjectCopy } from "./project-copy.js";
 
+// Windows has no file modes, and the `gh` here is a shell script.
+const onWindows = process.platform === "win32";
+
 // Each copies real repositories with real git, which is slow on a busy machine.
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -470,7 +473,7 @@ describe("copy:* from the laptop to the phone and back", () => {
     await expect.poll(() => readdirSync(join(tmp, "laptop-tmp")).length).toBe(4);
     expect(files.length).toBeGreaterThanOrEqual(4);
     for (const file of readdirSync(join(tmp, "laptop-tmp"))) {
-      expect(statSync(join(tmp, "laptop-tmp", file)).mode & 0o777).toBe(0o600);
+      if (!onWindows) expect(statSync(join(tmp, "laptop-tmp", file)).mode & 0o777).toBe(0o600);
     }
     const last = offers[4]?.offerId;
     // Another device cannot read it.
@@ -966,7 +969,11 @@ describe("copy:* and the committer's identity", () => {
     writeFileSync(join(tmp, "work.conf"), "[user]\n\temail = me@work.example\n");
     writeFileSync(
       join(tmp, "gitconfig"),
-      `[user]\n\tname = T\n\temail = t@example.com\n\tsigningkey = KEY\n[includeIf "gitdir:${t.source}/.git"]\n\tpath = ${join(tmp, "work.conf")}\n`,
+      // Git's config takes forward slashes on Windows too; a backslash starts an escape there.
+      `[user]\n\tname = T\n\temail = t@example.com\n\tsigningkey = KEY\n[includeIf "gitdir:${t.source}/.git"]\n\tpath = ${join(tmp, "work.conf")}\n`.replaceAll(
+        "\\",
+        "/",
+      ),
     );
     expect(ok(await t.laptop.copy.offer(PHONE, "app")).identity).toEqual({
       name: "T",
@@ -991,7 +998,7 @@ describe("copy:* and the committer's identity", () => {
   });
 });
 
-describe("copy:* and the project's GitHub account", () => {
+describe.skipIf(onWindows)("copy:* and the project's GitHub account", () => {
   const withOrigin = () => {
     const t = pair();
     git(t.source, "remote", "add", "origin", "https://sam_work@github.com/initech/app.git");
@@ -1050,8 +1057,10 @@ describe("copy:* and the project's Claude account", () => {
     const configDir = join(home, ".config/claude-accounts/work");
     const command = join(home, ".local/bin/claude-account-work");
     expect(agentsOf(t.phone)["work"]).toEqual({ command, configDir, vendor: "anthropic" });
-    expect(statSync(command).mode & 0o777).toBe(0o755);
-    expect(statSync(configDir).mode & 0o777).toBe(0o700);
+    if (!onWindows) {
+      expect(statSync(command).mode & 0o777).toBe(0o755);
+      expect(statSync(configDir).mode & 0o777).toBe(0o700);
+    }
     expect(t.phone.config().registry.routing).toEqual([
       { match: { project: "app" }, agent: "work" },
     ]);

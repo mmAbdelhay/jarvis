@@ -981,9 +981,9 @@ describe("createSessionImporter", () => {
 
   it("reads an account added after it was made", async () => {
     const setup = world({
-      "/h/.claude-new/projects/-a/a.jsonl": {
+      [`${join("/h/.claude-new", "projects")}/-a/a.jsonl`]: {
         head: transcript({ id: "a", cwd: "/Users/u/a" }),
-        dir: "/h/.claude-new/projects",
+        dir: join("/h/.claude-new", "projects"),
       },
     });
     let agents = setup.deps.agents;
