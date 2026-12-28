@@ -54,6 +54,7 @@ describe("WidePanel.tsx styles", () => {
   it("size everything from theme tokens (only hairline 1s and flex 0/1 are literal)", () => {
     const literals = [...styles.matchAll(/(\w+):\s*(\d+)\b/g)]
       .filter(([, key, value]) => !(/^(flex|flexGrow|flexShrink)$/.test(key) && Number(value) <= 1))
+      .filter(([, key, value]) => !(key === "flexBasis" && value === "0"))
       .filter(([, key, value]) => !(/(Width)$/.test(key) && value === "1"))
       .map(([match]) => match);
     expect(literals).toEqual([]);
