@@ -371,10 +371,13 @@ export async function planSetup(deps: SetupDeps, choices: SetupChoices): Promise
     }
   }
 
-  const shown = (path: string) =>
-    path.startsWith(deps.home + sep)
-      ? `~${path.slice(deps.home.length).split(sep).join("/")}`
-      : path;
+  // Windows takes "/" and "\\" alike, and a config may mix them.
+  const slashed = (path: string) => path.split(sep).join("/");
+  const shown = (path: string) => {
+    const home = slashed(deps.home);
+    const at = slashed(path);
+    return at.startsWith(`${home}/`) ? `~${at.slice(home.length)}` : path;
+  };
   // Claude keeps the usual account's servers beside its folder, not in it.
   const toolsPath = (folder: Folder, root: string) =>
     folder.phone === ".claude"

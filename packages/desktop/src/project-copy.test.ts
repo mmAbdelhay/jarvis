@@ -29,6 +29,8 @@ import { createProjectCopy, type ProjectCopy } from "./project-copy.js";
 
 // Windows has no file modes, and the `gh` here is a shell script.
 const onWindows = process.platform === "win32";
+// Many git processes a test, each several times slower to start there.
+if (onWindows) vi.setConfig({ testTimeout: 120_000 });
 
 // Each copies real repositories with real git, which is slow on a busy machine.
 vi.setConfig({ testTimeout: 30_000 });
