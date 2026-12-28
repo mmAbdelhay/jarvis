@@ -25,6 +25,7 @@ import { machineLabel } from "./machine-switcher";
 import type { RpcClient } from "./rpc-client";
 import { type TerminalOpenOutcome, openTerminal } from "./terminal-open";
 import { type Where, createWhere } from "./where";
+import { createWithScreen } from "./with-screen";
 
 export type Laptop = { id: MachineId; name: string };
 
@@ -277,10 +278,11 @@ export function createAppTransfers(
     resume: () => queue.resume(),
     now: () => Date.now(),
   });
+  const withScreen = createWithScreen(sessions);
   const whereLine = createCoreProvider({
     ...connections,
     async prepare() {},
-    signIn: async () => "cancelled",
+    signIn: (_id, auth) => withScreen.unlock(auth),
   });
   const where = createWhere({
     laptops,
