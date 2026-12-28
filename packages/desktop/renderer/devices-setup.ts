@@ -3,6 +3,7 @@
 // is installed and signed lives in the core, so closing Settings stops nothing.
 import type { AppleDevice, ApplePlugged, AppleRun, AppleView } from "@jarvis/wire";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { fingerprintTailFromUri } from "./pairing-tail.js";
 import { button, check, el, note, warning } from "./phone-parts-ui.js";
 import { renderPhoneLinux } from "./phone-secrets.js";
 import { latestRemoteStatus, onRemoteStatusChange } from "./remote-status.js";
@@ -305,6 +306,7 @@ export async function renderDevices(host: HTMLElement): Promise<void> {
     }
     const pairing = latestRemoteStatus()?.pairing;
     const later = button(text.pairLater, leave);
+    const tail = pairing?.kind === "open" ? fingerprintTailFromUri(pairing.uri) : undefined;
     if (pairProblem !== undefined) {
       const settings = primary(text.pairSettings, () => {
         leavePairing();
@@ -315,6 +317,9 @@ export async function renderDevices(host: HTMLElement): Promise<void> {
     return [
       note(text.pairIntro),
       ...(pairing?.kind === "open" ? [qr(pairing.uri, text.pairLabel)] : []),
+      ...(tail === undefined
+        ? []
+        : [note(MESSAGES.remotePairFingerprintTail(tail, PRIMARY_LANGUAGE))]),
       actions(...(pairing?.kind === "closed" ? [primary(text.pairNew, openPairing)] : []), later),
     ];
   }
@@ -500,7 +505,7 @@ export async function renderDevices(host: HTMLElement): Promise<void> {
         wrap(...connect(text.pairedAndroid, () => go({ at: "android", step: 2 }), text.next)),
       ];
     }
-    const linux = el("div", "settings-rows");
+    const linux = el("div", "settings-rows phone-secrets");
     void renderPhoneLinux(linux);
     return [
       wrap(note(text.linuxIntro), actions(button(text.notNow, () => go({ at: "home" })))),

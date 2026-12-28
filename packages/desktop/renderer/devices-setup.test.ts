@@ -86,10 +86,11 @@ describe("phones and tablets", () => {
     view.run = { udid: ipad.udid, step: "done" };
     await press(ui.install);
     expect(jarvis.appleInstall).toHaveBeenCalledWith(ipad.udid);
-    remote.status = { devices: [], pairing: { kind: "open", uri: "jarvis://pair" } };
+    remote.status = { devices: [], pairing: { kind: "open", uri: "jarvis://pair?fp=00ab12" } };
     await press(ui.next);
     expect(jarvis.openRemotePairing).toHaveBeenCalledOnce();
     expect(host.querySelector("canvas")).not.toBeNull();
+    expect(host.textContent).toContain("ab12");
     remote.status = {
       devices: [{ id: "new", name: "iPad of Sam", connected: true }],
       pairing: { kind: "closed" },
