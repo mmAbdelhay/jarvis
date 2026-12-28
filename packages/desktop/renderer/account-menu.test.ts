@@ -563,6 +563,7 @@ describe("helpers", () => {
 
   it("githubProfileUrl accepts only GitHub logins", () => {
     expect(githubProfileUrl("alice-b")).toBe("https://github.com/alice-b");
+    expect(githubProfileUrl("sam_acme")).toBe("https://github.com/sam_acme");
     expect(githubProfileUrl("../evil")).toBeUndefined();
     expect(githubProfileUrl("a b")).toBeUndefined();
   });

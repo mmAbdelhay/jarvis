@@ -8,8 +8,9 @@ import { phoneOrigin } from "./project-copy.js";
 
 export const GITHUB_ACCOUNT_KEY = "jarvis.githubUser";
 const HELPER_KEY = "credential.https://github.com.helper";
-/** GitHub's own rule, and what makes the helper's shell text safe. */
-const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+/** GitHub's own rule, and what makes the helper's shell text safe. A company-managed account
+ *  ends in `_` and the company's short code. */
+const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})$/;
 
 type Run = { code: number; stdout: string };
 

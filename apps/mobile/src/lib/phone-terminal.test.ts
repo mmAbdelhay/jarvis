@@ -55,6 +55,12 @@ describe("the clone command", () => {
     );
   });
 
+  it("takes a company-managed account, as its name and as an owner", () => {
+    expect(cloneCommand("sam_acme/app", "", "sam_acme")).toBe(
+      "jarvis-phone project clone --account sam_acme sam_acme/app",
+    );
+  });
+
   it("names none when none is known", () => {
     expect(cloneCommand("me/app", "", undefined)).toBe("jarvis-phone project clone me/app");
   });

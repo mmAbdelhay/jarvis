@@ -51,7 +51,7 @@ const DEFAULT_SSH_USER = "git";
 // GitHub's banner; it exits 1 even on success because it offers no shell. A deploy key answers
 // as `owner/repo`, kept whole so it can never equal a profile login.
 const BANNER_PATTERN =
-  /Hi ([A-Za-z0-9-]+(?:\/[A-Za-z0-9._-]+)?)! You've successfully authenticated/u;
+  /Hi ([A-Za-z0-9_-]+(?:\/[A-Za-z0-9._-]+)?)! You've successfully authenticated/u;
 
 const EXCERPT_MAX_LENGTH = 200;
 

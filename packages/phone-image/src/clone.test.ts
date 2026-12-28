@@ -77,6 +77,10 @@ describe("a repository address", () => {
   ])("refuses %s", (text) => expect(() => parseRepo(text)).toThrow(/owner\/repo/));
 });
 
+it("takes a company-managed owner", () => {
+  expect(() => parseRepo("sam_acme/app")).not.toThrow();
+});
+
 describe("cloning a project", () => {
   it("clones under a temporary name, then adds it", async () => {
     const { log, deps } = fake();

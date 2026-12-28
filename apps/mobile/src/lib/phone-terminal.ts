@@ -35,11 +35,11 @@ export async function typeInTerminal(
 
 // The image's own rules (packages/phone-image/src/clone.mjs), which also keep the shell out.
 const REPO =
-  /^(?:https:\/\/github\.com\/)?[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!-)[A-Za-z0-9._-]{1,104}\/?$/;
+  /^(?:https:\/\/github\.com\/)?[A-Za-z0-9][A-Za-z0-9_-]{0,38}\/(?!-)[A-Za-z0-9._-]{1,104}\/?$/;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 // GitHub's own rule, as packages/platform/src/github-account.ts holds it.
-const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})$/;
 
 /** Undefined for anything the image would refuse. `account` is recorded on this repository only:
  *  the phone's active GitHub account, which other projects push as, is never touched. */

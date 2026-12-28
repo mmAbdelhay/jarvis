@@ -25,6 +25,8 @@ version and the downloads. This file is the index.
   back when it returns. Your own todos sync both ways.
 - The phone app has a Tracker tab, a reworked terminal and Claude chat, and a new bottom bar.
 - **Get beta versions:** a switch under Updates, on the laptop and on the phone, off by default.
+- Fixed: company-managed GitHub accounts, whose names contain `_`, were left out of Phone access and
+  could not be used for Reviews or the tracker.
 - Fixed: `/rename` in a Claude session did not rename a Terminal tab that was named after a pull request.
   The name you give with `/rename` now wins over the PR's, and a PR opened later leaves it alone. The PR
   is still linked in Reviews. By Mohamed Gaber.

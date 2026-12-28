@@ -239,7 +239,7 @@ export const repositoryRemoteUrl = (
     ? `https://${profile.githubLogin}@github.com/${repository.owner}/${repository.name}.git`
     : `git@${profile.sshHost}:${repository.owner}/${repository.name}.git`);
 
-const isGitHubHttps = (url: string) => /^https:\/\/[A-Za-z0-9-]+@github\.com\//u.test(url);
+const isGitHubHttps = (url: string) => /^https:\/\/[A-Za-z0-9_-]+@github\.com\//u.test(url);
 
 // Hides credentials someone put into an https override URL.
 const redactUrl = (url: string) => url.replace(/\/\/[^/@\s]*@/u, "//***@");

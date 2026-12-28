@@ -29,7 +29,7 @@ export const noSecrets = (): SecretsConfig => ({
   signins: { github: [], npm: false, composer: false, env: [] },
 });
 
-const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})$/;
 export const isGithubLogin = (value: unknown): value is string =>
   typeof value === "string" && GITHUB_LOGIN.test(value);
 

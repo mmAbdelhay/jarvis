@@ -119,7 +119,14 @@ function world() {
   put(
     join(lap.dir, "gh-status.json"),
     JSON.stringify({
-      hosts: { "github.com": [account("alice"), account("renew", { refreshable: true })] },
+      hosts: {
+        "github.com": [
+          account("alice"),
+          account("renew", { refreshable: true }),
+          // Company-managed: GitHub adds `_` and the company's short code.
+          account("alice_acme"),
+        ],
+      },
     }),
   );
   put(join(phone.dir, "gh-status.json"), "{}");
@@ -283,6 +290,7 @@ describe("choices", () => {
     expect(view.accounts).toEqual([
       { login: "alice", sendable: true },
       { login: "renew", sendable: false },
+      { login: "alice_acme", sendable: true },
     ]);
     expect(JSON.stringify(view)).not.toContain("made-up");
   });

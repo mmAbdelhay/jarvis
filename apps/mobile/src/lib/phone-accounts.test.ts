@@ -53,8 +53,8 @@ describe("signing in to everything", () => {
       agent("codex", false, false),
     ];
     const sam = [{ login: "sam", active: true }];
-    expect(names(stepsToSignIn(agents, { accounts: sam, needed: ["sam-work"] }))).toEqual([
-      "GitHub sam-work",
+    expect(names(stepsToSignIn(agents, { accounts: sam, needed: ["sam_work"] }))).toEqual([
+      "GitHub sam_work",
       "home",
       "copilot",
     ]);

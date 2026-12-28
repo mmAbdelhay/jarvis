@@ -114,6 +114,15 @@ describe("probeSshLogin", () => {
     expect(await probeSshLogin("github.com", { runner })).toEqual({ ok: true, login: "jane-work" });
   });
 
+  it("reads a company-managed login", async () => {
+    const { runner } = fakeRunner({
+      stderr:
+        "Hi sam_acme! You've successfully authenticated, but GitHub does not provide shell access.\n",
+      exitCode: 1,
+    });
+    expect(await probeSshLogin("github.com", { runner })).toEqual({ ok: true, login: "sam_acme" });
+  });
+
   it("keeps a deploy key answer whole so it never matches a login", async () => {
     const { runner } = fakeRunner({
       stderr:

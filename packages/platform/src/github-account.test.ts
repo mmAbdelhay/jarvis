@@ -103,17 +103,17 @@ esac
   it("is the only one, the one the address names, or the owner", async () => {
     gh(["sam"]);
     expect(await used(APP)).toBe("sam");
-    gh(["sam", "sam-work"]);
-    expect(await used("https://sam-work@github.com/initech/app.git")).toBe("sam-work");
-    expect(await used("https://github.com/Sam-Work/app")).toBe("sam-work");
-    git("config", "credential.https://github.com.username", "sam-work");
-    expect(await used("https://github.com/initech/app")).toBe("sam-work");
+    gh(["sam", "sam_work"]);
+    expect(await used("https://sam_work@github.com/initech/app.git")).toBe("sam_work");
+    expect(await used("https://github.com/Sam_Work/app")).toBe("sam_work");
+    git("config", "credential.https://github.com.username", "sam_work");
+    expect(await used("https://github.com/initech/app")).toBe("sam_work");
   });
 
   it("is the one that may push, the active one of several, and nobody when unsure", async () => {
-    gh(["sam", "sam-work"], ["sam-work"]);
-    expect(await used(APP)).toBe("sam-work");
-    gh(["sam", "sam-work"], ["sam", "sam-work"]);
+    gh(["sam", "sam_work"], ["sam_work"]);
+    expect(await used(APP)).toBe("sam_work");
+    gh(["sam", "sam_work"], ["sam", "sam_work"]);
     expect(await used(APP)).toBe("sam");
     gh(["sam", "a", "b"], ["a", "b"]);
     expect(await used(APP)).toBeNull();

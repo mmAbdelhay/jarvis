@@ -34,7 +34,7 @@ export const PR_SEARCH_QUERY = `query($mine: String!, $requested: String!, $revi
 }`;
 
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})$/;
 
 /** The gh arguments for one repo's listing. `-f` sends raw strings: a repo or login can never be
  *  read as a number, a boolean or a file (`-F` would). Both parts are validated first. */

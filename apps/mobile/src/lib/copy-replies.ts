@@ -181,7 +181,7 @@ export const readAccounts = reader<GithubAccounts>((raw) => ({
   needed: Array.isArray(raw.needed)
     ? raw.needed.filter(
         (login): login is string =>
-          typeof login === "string" && /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(login),
+          typeof login === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$/.test(login),
       )
     : [],
   accounts: list(raw.accounts).flatMap(({ login, active }) =>

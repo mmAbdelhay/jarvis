@@ -994,27 +994,27 @@ describe("copy:* and the committer's identity", () => {
 describe("copy:* and the project's GitHub account", () => {
   const withOrigin = () => {
     const t = pair();
-    git(t.source, "remote", "add", "origin", "https://sam-work@github.com/initech/app.git");
+    git(t.source, "remote", "add", "origin", "https://sam_work@github.com/initech/app.git");
     return t;
   };
 
   it("keeps the laptop's account, and says when it is not signed in on the phone", async () => {
     const t = withOrigin();
-    signedIn(["sam", "sam-work"]);
+    signedIn(["sam", "sam_work"]);
     await t.toPhone();
-    expect(ok(await t.phone.copy.info(APP, "app")).githubUser).toBe("sam-work");
+    expect(ok(await t.phone.copy.info(APP, "app")).githubUser).toBe("sam_work");
     expect(ok(await t.phone.copy.accounts(APP)).needed).toEqual([]);
     signedIn(["sam"]);
     expect(ok(await t.phone.copy.accounts(APP))).toMatchObject({
       accounts: [{ login: "sam", active: true }],
-      needed: ["sam-work"],
+      needed: ["sam_work"],
     });
     expect(ok(await t.phone.copy.offer(APP, "app")).githubUser).toBeNull();
   });
 
   it("leaves alone what was chosen on the phone, no account included", async () => {
     const t = withOrigin();
-    signedIn(["sam", "sam-work"]);
+    signedIn(["sam", "sam_work"]);
     await t.toPhone();
     for (const choice of ["sam", null]) {
       ok(await t.phone.copy.setAccount(APP, "app", choice));
