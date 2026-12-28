@@ -307,7 +307,13 @@ function UnlockScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: theme.colors.background },
+  container: {
+    // Not `flex: 1`: a wide screen's card overrides these (WidePanel.tsx).
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 0,
+    backgroundColor: theme.colors.background,
+  },
   content: { paddingHorizontal: theme.spacing.gutter, gap: theme.spacing.md },
   title: { color: theme.colors.text, fontSize: theme.font.size.xl, fontFamily: theme.font.bold },
   cause: { color: theme.colors.warning, fontSize: theme.font.size.md },

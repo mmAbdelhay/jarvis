@@ -867,7 +867,10 @@ function PairScreen() {
 
 const styles = StyleSheet.create({
   container: {
-    flex: 1,
+    // Not `flex: 1`: a wide screen's card overrides these (WidePanel.tsx).
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 0,
     alignItems: "center",
     justifyContent: "flex-start",
     backgroundColor: theme.colors.background,

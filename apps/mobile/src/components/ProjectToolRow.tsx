@@ -85,7 +85,15 @@ const styles = StyleSheet.create({
   head: { flexDirection: "row", alignItems: "center", gap: 6 },
   nameBox: { flex: 1, minWidth: 0 },
   buttons: { flexDirection: "row", flexWrap: "wrap", gap: 8, rowGap: 8 },
-  name: { flex: 1, minWidth: 0, ...theme.type.rowTitle, color: theme.colors.text },
+  // Not `flex: 1`: on a device that would win over nameStacked's "auto".
+  name: {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 0,
+    minWidth: 0,
+    ...theme.type.rowTitle,
+    color: theme.colors.text,
+  },
   button: {
     minHeight: 48,
     justifyContent: "center",
