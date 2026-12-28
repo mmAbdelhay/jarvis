@@ -14,7 +14,7 @@ import {
 } from "@jarvis/wire";
 import type { Handler, Origin } from "../dispatch.js";
 import { AppleError, bundleOf, copyToDevice, openOnDevice, signApp } from "./install.js";
-import { listDevices, parseTeams, type Run } from "./tools.js";
+import { listDevices, NO_ANSWER, parseTeams, type Run } from "./tools.js";
 
 export type AppleChannel =
   | "apple:view"
@@ -102,7 +102,9 @@ export function createAppleDevices(deps: {
       ms: 20_000,
     });
     if (code === 0) readyAt = now();
-    return code === 0 ? "ready" : "terms";
+    // A busy Mac can be too slow to answer. That says nothing about the terms, and a step that
+    // needs them says so itself.
+    return code === 0 || code === NO_ANSWER ? "ready" : "terms";
   }
 
   async function teams(): Promise<AppleTeam[]> {

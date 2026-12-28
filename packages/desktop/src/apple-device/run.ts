@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import type { Run } from "./tools.js";
+import { NO_ANSWER, type Run } from "./tools.js";
 
 const MOST = 2_000_000;
 
@@ -28,5 +28,5 @@ export const runTool: Run = (file, args, o = {}) =>
       done({ code, out });
     };
     child.on("error", () => end(127));
-    child.on("close", (code) => end(code ?? 1));
+    child.on("close", (code) => end(code ?? NO_ANSWER));
   });

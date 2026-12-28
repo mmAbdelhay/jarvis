@@ -6,6 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ApplePlugged, AppleProblem, AppleTeam } from "@jarvis/wire";
 
+/** The code of a tool that was stopped before it answered, as `timeout` has it. */
+export const NO_ANSWER = 124;
+
 export type RunResult = { code: number; out: string };
 /** Runs one program without a shell. `out` is stdout and stderr together. */
 export type Run = (

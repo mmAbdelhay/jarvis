@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Origin } from "../dispatch.js";
 import { AppleError } from "./install.js";
 import { type AppleChannel, createAppleDevices } from "./service.js";
-import type { Run } from "./tools.js";
+import { NO_ANSWER, type Run } from "./tools.js";
 
 const here = { kind: "desktop" } as Origin;
 const far = { kind: "remote", deviceId: "d", deviceName: "Phone" } as Origin;
@@ -31,6 +31,8 @@ function setup(over: { mac?: boolean; app?: () => Promise<string> } = {}) {
     now: START,
     plugged: true,
     signedIn: true,
+    /** What Xcode says of its first launch. */
+    xcode: 0,
     copy: { code: 0, out: "" },
     launch: { code: 0, out: "" },
     /** Runs while the service waits. */
@@ -46,6 +48,7 @@ function setup(over: { mac?: boolean; app?: () => Promise<string> } = {}) {
   const run: Run = async (file, args) => {
     calls.push([file, ...args]);
     const ok = { code: 0, out: "" };
+    if (args.includes("-checkFirstLaunchStatus")) return { code: world.xcode, out: "" };
     if (args.includes("IDEProvisioningTeamByIdentifier")) {
       const team = { teamID: "ABCDE12345", teamName: "Sam", isFreeProvisioningTeam: true };
       return world.signedIn
@@ -107,6 +110,21 @@ function setup(over: { mac?: boolean; app?: () => Promise<string> } = {}) {
   const installs = () => calls.filter((c) => c.includes("install")).length;
   return { world, calls, call, view, until, install, installs, service, remind };
 }
+
+describe("Xcode's terms", () => {
+  it("are asked for when Xcode says so", async () => {
+    const { world, view } = setup();
+    world.xcode = 69;
+    expect((await view()).xcode).toBe("terms");
+  });
+
+  it("are not blamed when a busy Mac gives no answer in time", async () => {
+    const { world, view } = setup();
+    world.xcode = NO_ANSWER;
+    const seen = await view();
+    expect([seen.xcode, seen.plugged.length, seen.teams.length]).toEqual(["ready", 1, 1]);
+  });
+});
 
 describe("iPhone and iPad", () => {
   it("answers only this Mac's own window", async () => {
