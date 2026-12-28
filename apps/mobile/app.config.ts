@@ -166,6 +166,14 @@ const config: ExpoConfig = {
   // everything under `modules/*`.
   plugins: [
     "expo-router",
+    [
+      "expo-build-properties",
+      {
+        // iOS 27 closes an app built with its own tools that still opens its window the old
+        // way. Expo 58 does this by itself; drop the plugin then.
+        ios: { enableSceneSupport: true },
+      },
+    ],
     "expo-secure-store",
     [
       "expo-local-authentication",
