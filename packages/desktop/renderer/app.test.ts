@@ -9,7 +9,7 @@
 // (#composer/#composer-send so wireComposer doesn't throw, #clock-time in
 // its .clock container so startClock has somewhere to write, #voice-state),
 // and re-imports the module fresh via vi.resetModules().
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import type { Session, SessionChanges, SessionOutput, SystemMetrics } from "@jarvis/core";
 import type { VoiceNotice } from "../src/ipc.js";
@@ -243,6 +243,22 @@ function voiceStateEl(): HTMLElement {
   if (el === null) throw new Error("Missing #voice-state");
   return el;
 }
+
+// The app never stops its own timers: it lives as long as its page. This page goes away first, and
+// a timer that fires after it fails the whole run on a slow machine.
+const realSetInterval = globalThis.setInterval;
+const timers: ReturnType<typeof setInterval>[] = [];
+beforeAll(() => {
+  globalThis.setInterval = ((...args: Parameters<typeof realSetInterval>) => {
+    const timer = realSetInterval(...args);
+    timers.push(timer);
+    return timer;
+  }) as typeof setInterval;
+});
+afterAll(() => {
+  globalThis.setInterval = realSetInterval;
+  for (const timer of timers) clearInterval(timer);
+});
 
 // The first fresh import of app.ts transforms its whole module graph, which takes seconds on a
 // loaded machine (a full-suite run). Paid once here, with its own bounded budget, so whichever

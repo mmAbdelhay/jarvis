@@ -139,14 +139,10 @@ export const REPEAT_KEYS: ReadonlySet<BarKey> = new Set([
 ]);
 
 /** Whether Send also presses Enter: always for Claude, which can be full-screen too, and for a
- *  shell on this phone. Never for another full-screen program (vim), where the text is
+ *  shell, on either machine. Never for another full-screen program (vim), where the text is
  *  keystrokes and a newline would act on its own. */
-export function sendEnters(state: {
-  onPhone: boolean;
-  fullScreen: boolean;
-  claude: boolean;
-}): boolean {
-  return state.claude || (state.onPhone && !state.fullScreen);
+export function sendEnters(state: { fullScreen: boolean; claude: boolean }): boolean {
+  return state.claude || !state.fullScreen;
 }
 
 /** A line this screen typed whose Enter did not go. `landed` false: the text

@@ -18,3 +18,4 @@ d1eaf180e95349ca384f8cf7ad5ad925d56a4806:packages/desktop/scripts/sim/sim-world.
 f62bff8af9c12f2e98b2e548e8d309ad28ea7dbe:packages/core/src/agent/redact.test.ts:github-pat:18
 f62bff8af9c12f2e98b2e548e8d309ad28ea7dbe:packages/core/src/agent/redact.test.ts:jwt:24
 f62bff8af9c12f2e98b2e548e8d309ad28ea7dbe:packages/core/src/agent/redact.test.ts:private-key:6
+0bbdf2b9b6b492c0f006bbc4ee419504d198ee3d:packages/desktop/src/apple-device/service.test.ts:generic-api-key:17

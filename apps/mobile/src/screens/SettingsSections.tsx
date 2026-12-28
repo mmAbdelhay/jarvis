@@ -174,7 +174,7 @@ export function SettingsSections(props: Props): React.JSX.Element {
 
       {shown("general") && props.platform !== "web" && props.onShowWelcome !== undefined && (
         <View style={wide ? [styles.section, SETTINGS_CARD] : styles.section}>
-          <Text style={styles.switchHint}>{t(props.language, "welcome.showHint")}</Text>
+          <Text style={styles.hint}>{t(props.language, "welcome.showHint")}</Text>
           <TouchableOpacity
             style={styles.button}
             accessibilityRole="button"
@@ -399,10 +399,10 @@ export function SettingsSections(props: Props): React.JSX.Element {
           <Text style={sectionTitle}>{t(props.language, "settings.security")}</Text>
           {IN_MACHINE_VIEW ? (
             // A Jarvis window: always signed in, no idle lock to pick.
-            <Text style={styles.switchHint}>{t(props.language, "auth.machineViewSignedIn")}</Text>
+            <Text style={styles.hint}>{t(props.language, "auth.machineViewSignedIn")}</Text>
           ) : (
             <>
-              <Text style={styles.switchHint}>{t(props.language, "settings.idleLock")}</Text>
+              <Text style={styles.hint}>{t(props.language, "settings.idleLock")}</Text>
               <View style={styles.row}>
                 {IDLE_LOCK_MINUTES.map((minutes) => (
                   <TouchableOpacity
@@ -456,7 +456,7 @@ export function SettingsSections(props: Props): React.JSX.Element {
           {passkeys.isSupported() && (
             <View {...section("passkeys")}>
               <Text style={sectionTitle}>{t(props.language, "settings.passkeys")}</Text>
-              <Text style={styles.switchHint}>{t(props.language, "settings.passkeysHint")}</Text>
+              <Text style={styles.hint}>{t(props.language, "settings.passkeysHint")}</Text>
               <PasskeyRegisterForm />
             </View>
           )}
@@ -535,6 +535,8 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: theme.spacing.sm,
   },
+  // `switchHint` is for a row; in a column its `flex: 1` would take the card's whole height.
+  hint: { color: theme.colors.textSecondary, fontSize: 14, lineHeight: 20 },
   switchHint: { flex: 1, color: theme.colors.textSecondary, fontSize: 14, lineHeight: 20 },
   card: {
     backgroundColor: theme.colors.surface,

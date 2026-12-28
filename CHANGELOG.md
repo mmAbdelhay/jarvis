@@ -11,7 +11,11 @@ version and the downloads. This file is the index.
 - **This phone:** an Android phone can be a Jarvis machine of its own, with the laptop off. A Linux
   inside the app runs terminals, Claude Code, git, databases, an editor and a browser. See
   [This phone](docs/guide/this-phone.md).
-- **Set up a phone** (Settings → Phone access): an assistant asks what you use the phone for, your
+- **Phones and tablets** (Settings): one place to put Jarvis on a phone or tablet. On a Mac, plug in
+  an iPhone or iPad and Jarvis signs the app with your own free Apple Account, installs it, shows
+  the days left and renews it every week when the device is connected. Android starts here too. See
+  [iPhone and iPad](docs/guide/ios-install.md).
+- **Set up a phone** (Settings → Phones and tablets): an assistant asks what you use the phone for, your
   laptop builds the phone's Linux from the makers' own downloads, and sends it over the charging
   cable. No Docker, no developer settings, no files to pick. See
   [This phone](docs/guide/this-phone.md#set-it-up).
@@ -25,6 +29,11 @@ version and the downloads. This file is the index.
   back when it returns. Your own todos sync both ways.
 - The phone app has a Tracker tab, a reworked terminal and Claude chat, and a new bottom bar.
 - **Get beta versions:** a switch under Updates, on the laptop and on the phone, off by default.
+- **On a tablet:** pages clear the status bar and the keyboard in both directions, terminal tabs say
+  their project, Changes opens a project without a session, and every page mirrors in Arabic.
+- **Send** in a laptop terminal on the phone now presses Enter too. Hold it to type without Enter; in
+  a full-screen program such as vim it still only types.
+- Fixed: the files beside a terminal were empty when the project folder is a link to another folder.
 - Fixed: company-managed GitHub accounts, whose names contain `_`, were left out of Phone access and
   could not be used for Reviews or the tracker.
 - Fixed: `/rename` in a Claude session did not rename a Terminal tab that was named after a pull request.

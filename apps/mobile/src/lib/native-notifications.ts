@@ -11,7 +11,12 @@
 // (e.g. from push-registration.ts's type-only usage) never reaches a
 // native module during a Vitest run.
 import { soundFor } from "./chime";
-import type { NotificationResponse, NotificationsAdapter, PushPermission } from "./notifications";
+import type {
+  NotificationResponse,
+  LocalAlerts,
+  NotificationsAdapter,
+  PushPermission,
+} from "./notifications";
 import { ANDROID_CHANNEL_ID } from "./push-registration";
 
 // Declared locally, not imported from `@types/node` — see
@@ -53,6 +58,15 @@ export type NotificationsModule = {
   // throwing") guards against an older native build that doesn't export
   // this function at all.
   getLastNotificationResponseAsync?(): Promise<NativeNotificationResponse | null | undefined>;
+  // Free-signing plan, work item 3: local scheduling for the
+  // provisioning-expiry warning. `type: "date"` is expo-notifications'
+  // SchedulableTriggerInputTypes.DATE string literal.
+  scheduleNotificationAsync(request: {
+    identifier: string;
+    content: { title: string; body: string };
+    trigger: { type: "date"; date: Date };
+  }): Promise<string>;
+  cancelScheduledNotificationAsync(identifier: string): Promise<void>;
   setNotificationHandler(handler: {
     handleNotification: (notification?: { request?: { content?: { data?: unknown } } }) => Promise<{
       shouldShowBanner: boolean;
@@ -115,7 +129,9 @@ function mapResponse(response: NativeNotificationResponse): NotificationResponse
 /** Builds the `NotificationsAdapter` over an already-obtained
  * `NativeModules` bundle — see the file header for why this is separate
  * from `createNativeNotificationsAdapter`. */
-export function buildNotificationsAdapter(getModules: () => NativeModules): NotificationsAdapter {
+export function buildNotificationsAdapter(
+  getModules: () => NativeModules,
+): NotificationsAdapter & LocalAlerts {
   return {
     async getPermission(): Promise<PushPermission> {
       const { Notifications } = getModules();
@@ -214,9 +230,23 @@ export function buildNotificationsAdapter(getModules: () => NativeModules): Noti
     platform(): "ios" | "android" {
       return getModules().Platform.OS === "ios" ? "ios" : "android";
     },
+
+    async scheduleLocal(input): Promise<void> {
+      const { Notifications } = getModules();
+      await Notifications.scheduleNotificationAsync({
+        identifier: input.identifier,
+        content: { title: input.title, body: input.body },
+        trigger: { type: "date", date: input.date },
+      });
+    },
+
+    async cancelScheduledLocal(identifier): Promise<void> {
+      const { Notifications } = getModules();
+      await Notifications.cancelScheduledNotificationAsync(identifier);
+    },
   };
 }
 
-export function createNativeNotificationsAdapter(): NotificationsAdapter {
+export function createNativeNotificationsAdapter(): NotificationsAdapter & LocalAlerts {
   return buildNotificationsAdapter(loadNativeModules);
 }

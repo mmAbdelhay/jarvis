@@ -18,6 +18,7 @@ import {
   workspaceLayout,
   workspaceRedirectFor,
   tabStatusDot,
+  tabLabel,
   workspaceTabsAll,
   workspaceTabsFrom,
   workspaceTarget,
@@ -388,6 +389,16 @@ describe("workspaceTabsAll", () => {
     ]);
   });
 
+  it("numbers tabs that would read the same", () => {
+    const same = [
+      { name: "app", tabs: ["a", "b"].map((id) => tab(id, "terminal", "app — Terminal")) },
+    ];
+    expect(workspaceTabsAll(same, [], "en").map((t) => t.label)).toEqual([
+      "app · Terminal",
+      "app · Terminal 2",
+    ]);
+  });
+
   it("keeps non-inline tabs unselectable across projects", () => {
     const tabs = workspaceTabsAll(projects, [], "en");
     expect(activeTab(tabs, "w1")).toBe("t1");
@@ -406,5 +417,13 @@ describe("tabStatusDot", () => {
     ).toBeUndefined();
     expect(tabStatusDot({ id: "t2", kind: "terminal" }, exited, "t1")).toBeUndefined();
     expect(tabStatusDot({ id: "d1", kind: "docker" }, exited, "d1")).toBeUndefined();
+  });
+});
+
+describe("tabLabel", () => {
+  it("says the project once", () => {
+    expect(tabLabel("app", "app — Terminal · app")).toBe("app · Terminal");
+    expect(tabLabel("app", "npm run dev")).toBe("app · npm run dev");
+    expect(tabLabel("app", "app")).toBe("app");
   });
 });

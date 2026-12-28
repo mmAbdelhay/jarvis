@@ -99,6 +99,25 @@ export type WorkspaceStripTab = WorkspaceTabItem & {
   label: string;
 };
 
+/** A tab's project and name, once: the laptop titles a terminal
+ *  "app — Terminal · app", which already says the project twice. */
+export function tabLabel(project: string, title: string): string {
+  let name = title;
+  if (name.startsWith(`${project} — `)) name = name.slice(project.length + 3);
+  if (name.endsWith(` · ${project}`)) name = name.slice(0, -(project.length + 3));
+  return name === "" || name === project ? project : `${project} · ${name}`;
+}
+
+/** Tabs that would read the same get a number, from the second one on. */
+function numbered(tabs: readonly WorkspaceStripTab[]): WorkspaceStripTab[] {
+  const seen = new Map<string, number>();
+  return tabs.map((tab) => {
+    const count = (seen.get(tab.label) ?? 0) + 1;
+    seen.set(tab.label, count);
+    return count === 1 ? tab : { ...tab, label: `${tab.label} ${count}` };
+  });
+}
+
 /** The wide strip, across every project: each project's tabs in the
  *  snapshot's order (projects in their own order), then the tools opened
  *  here, each labelled and routed by the project it was opened for. */
@@ -110,15 +129,15 @@ export function workspaceTabsAll(
   const all: WorkspaceStripTab[] = [];
   for (const project of projects) {
     for (const tab of workspaceTabsFrom({ tabs: project.tabs }, [], language)) {
-      all.push({ ...tab, project: project.name, label: `${project.name} · ${tab.title}` });
+      all.push({ ...tab, project: project.name, label: tabLabel(project.name, tab.title) });
     }
   }
   for (const tool of openTools) {
     for (const tab of workspaceTabsFrom({ tabs: [] }, [tool], language)) {
-      all.push({ ...tab, project: tool.project, label: `${tool.project} · ${tab.title}` });
+      all.push({ ...tab, project: tool.project, label: tabLabel(tool.project, tab.title) });
     }
   }
-  return all;
+  return numbered(all);
 }
 
 /** The dot on a strip tab: drawn only for a terminal tab whose panes have

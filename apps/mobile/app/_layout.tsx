@@ -1,3 +1,4 @@
+import "@/components/ios-text-start";
 import { THIS_PHONE_ID } from "@/lib/this-phone";
 import Constants from "expo-constants";
 import { useFonts } from "expo-font";

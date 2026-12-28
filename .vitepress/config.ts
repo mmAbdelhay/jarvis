@@ -128,6 +128,7 @@ export default defineConfig({
         text: "Phone and remote",
         items: [
           { text: "Phone app", link: "/docs/guide/phone-app" },
+          { text: "iPhone and iPad", link: "/docs/guide/ios-install" },
           { text: "Remote access", link: "/docs/guide/remote-access" },
           { text: "Phone notifications", link: "/docs/guide/phone-notifications" },
         ],

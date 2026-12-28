@@ -1,0 +1,134 @@
+name: iOS IPA
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to build
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+
+jobs:
+  # A release that already carries the app keeps it: Jarvis checks the file
+  # against the release's SHA256SUMS, so a second build would never install.
+  look:
+    runs-on: ubuntu-latest
+    outputs:
+      missing: ${{ steps.look.outputs.missing }}
+    steps:
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          names="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' || true)"
+          if echo "$names" | grep -qx "jarvis-mobile-${RELEASE_TAG#v}.ipa"; then
+            echo "missing=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "missing=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: look
+    if: needs.look.outputs.missing == 'true'
+    runs-on: macos-latest
+    # Uploads the app and its checksum to the release.
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ env.RELEASE_TAG }}
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      # No cache: another run could have put something in it, and this is what people install.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - run: npx tsc -b packages/wire
+
+      - run: npx expo prebuild --platform ios --no-install
+        working-directory: apps/mobile
+
+      - run: pod install
+        working-directory: apps/mobile/ios
+
+      - name: Archive unsigned app
+        working-directory: apps/mobile/ios
+        run: |
+          xcodebuild archive \
+            -workspace Jarvis.xcworkspace \
+            -scheme Jarvis \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath build/Jarvis.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package unsigned IPA
+        working-directory: apps/mobile/ios
+        run: |
+          VERSION="${RELEASE_TAG#v}"
+          IPA_NAME="jarvis-mobile-${VERSION}.ipa"
+          mkdir Payload
+          cp -R build/Jarvis.xcarchive/Products/Applications/Jarvis.app Payload/
+          zip -qr "$IPA_NAME" Payload
+          echo "IPA_NAME=$IPA_NAME" >> "$GITHUB_ENV"
+
+      # A tag push can land before anyone has created the release for it —
+      # fall back to a draft release carrying the IPA rather than failing;
+      # publishing the draft (or the finished release) stays a human step.
+      - name: Upload IPA to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$RELEASE_TAG" "apps/mobile/ios/$IPA_NAME" --clobber ||
+            gh release create "$RELEASE_TAG" "apps/mobile/ios/$IPA_NAME" \
+              --draft --verify-tag --title "$RELEASE_TAG" --notes "Draft — assets landing."
+
+      - name: Add the app to the release's checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$RELEASE_TAG" --pattern SHA256SUMS --dir sums || exit 0
+          (cd apps/mobile/ios && shasum -a 256 "$IPA_NAME") >> sums/SHA256SUMS
+          sort -k 2 -o sums/SHA256SUMS sums/SHA256SUMS
+          gh release upload "$RELEASE_TAG" sums/SHA256SUMS --clobber
+
+      # A manually selected older tag predates this script, so use the current
+      # default-branch copy to build the post-upload preview.
+      - name: Check out source generator
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+          path: source-generator
+          sparse-checkout: scripts/update-altstore-source.mjs
+
+      # Best-effort: the preview is informational (nothing here is pushed),
+      # so a missing script — a tag or default branch that predates it —
+      # must never fail a build whose IPA already uploaded.
+      - name: Refresh AltStore source preview
+        run: |
+          node source-generator/scripts/update-altstore-source.mjs ||
+            node scripts/update-altstore-source.mjs ||
+            echo "source preview skipped (script not present on this ref)"
+          echo '### AltStore source update required' >> "$GITHUB_STEP_SUMMARY"
+          echo '' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Regenerate `public/altstore/source.json` from the release assets and merge the change.' >> "$GITHUB_STEP_SUMMARY"

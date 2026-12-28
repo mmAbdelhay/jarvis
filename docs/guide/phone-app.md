@@ -57,7 +57,7 @@ Todos are described in [Todos](./todos.md). On the phone they work offline: chan
 
 ### Settings
 
-Settings are in two scopes, **This device** and **The laptop**. Sections: General (language, time format, chat text size, sound for chat messages, worktree option), Voice (Speak replies), Notifications, Paired computer (address, certificate tail, device ID, **Unpair this phone**), the laptop's own settings (saved with **Save to the laptop**; pairing a new device and changing the owner password stay on the laptop), Connection (**Reconnect**), Security (lock timeout, **Log out**), Updates and Remote access (the paired devices). Changing the language asks you to restart the app, because right-to-left layout is applied at startup. **Unpair this phone** only removes the phone's own pairing; remove it on the laptop (Settings → Remote access) to revoke it fully.
+Settings are in two scopes, **This device** and **The laptop**. Sections: General (language, time format, chat text size, sound for chat messages, worktree option), Voice (Speak replies), Notifications, Paired computer (address, certificate tail, device ID, **Unpair this device**), the laptop's own settings (saved with **Save to the laptop**; pairing a new device and changing the owner password stay on the laptop), Connection (**Reconnect**), Security (lock timeout, **Log out**), Updates and Remote access (the paired devices). Changing the language asks you to restart the app, because right-to-left layout is applied at startup. **Unpair this device** only removes the phone's own pairing; remove it on the laptop (Settings → Remote access) to revoke it fully.
 
 ## Notifications
 

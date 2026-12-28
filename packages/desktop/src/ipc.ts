@@ -188,6 +188,7 @@ import type {
   PartsView,
   PhonePack,
   PhonePart,
+  AppleView,
   PhoneSetupView,
   PhoneTalked,
   PhoneTalkLine,
@@ -2428,6 +2429,13 @@ export type RendererApi = {
   secretsKeep(source: string, id: string): Promise<unknown>;
   secretsNote(source: string, signInOnPhone: string[]): Promise<unknown>;
   secretsSshKey(): Promise<unknown>;
+  /** iPhone and iPad: signs Jarvis with the person's own Apple Account. This Mac's window only. */
+  appleView(): Promise<AppleView>;
+  appleOpen(what: "app-store" | "xcode"): Promise<void>;
+  appleInstall(udid: string): Promise<void>;
+  appleCancel(): Promise<void>;
+  appleForget(udid: string): Promise<void>;
+  appleAutoRenew(on: boolean): Promise<void>;
   /** "Set up a phone": builds an image here and sends it over the cable. This window only. */
   phoneSetupView(): Promise<PhoneSetupView>;
   phoneSetupBuild(packs: PhonePack[]): Promise<void>;
@@ -4121,14 +4129,29 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
    * `openFile` needs the name too, to attribute the editor tab it opens.
    */
   function projectFor(paneCwd: string): { name: string; dir: string } | undefined {
-    let found: { name: string; dir: string } | undefined;
-    for (const [name, dir] of Object.entries(deps.projects)) {
-      if (!isString(dir) || !isAbsolute(dir)) continue;
-      const within = paneCwd === dir || paneCwd.startsWith(`${dir}${sep}`);
-      if (!within) continue;
-      if (found === undefined || dir.length > found.dir.length) found = { name, dir };
-    }
-    return found;
+    const owner = (cwd: string, place: (dir: string) => string) => {
+      let found: { name: string; dir: string } | undefined;
+      for (const [name, dir] of Object.entries(deps.projects)) {
+        if (!isString(dir) || !isAbsolute(dir)) continue;
+        const at = place(dir);
+        const within = cwd === at || cwd.startsWith(`${at}${sep}`);
+        if (!within) continue;
+        if (found === undefined || dir.length > found.dir.length) found = { name, dir };
+      }
+      return found;
+    };
+    // A shell reports its directory with links resolved, and a restored tab
+    // starts there: a project configured through a link is looked for again
+    // by its real path.
+    const realPath = deps.files?.realPath;
+    const real = (path: string) => {
+      try {
+        return realPath === undefined ? path : realPath(path);
+      } catch {
+        return path;
+      }
+    };
+    return owner(paneCwd, (dir) => dir) ?? owner(real(paneCwd), real);
   }
 
   /** The directory every sidebar write is bounded by: the project of the

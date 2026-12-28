@@ -97,3 +97,30 @@ describe("src/components/WidePanel.tsx AuthCard", () => {
     expect(source).toMatch(/fillContent: \{ flex: 1 \}/);
   });
 });
+
+// On a device (Yoga) a `flex: 1` wins over a later `flexBasis: "auto"`, so a card on a tablet had
+// no height: no pairing card and no camera. A browser does not show it.
+describe("a style that is overridden with an auto basis", () => {
+  it.each([
+    ["src/components/WidePanel.tsx", "panel"],
+    ["app/pair.tsx", "container"],
+    ["app/unlock.tsx", "container"],
+    ["src/components/ProjectToolRow.tsx", "name"],
+    ["src/components/SegmentTabs.tsx", "tab"],
+  ])("%s spells out the flex of %s", (file, style) => {
+    const block =
+      read(file)
+        .split(`\n  ${style}: {`)[1]
+        ?.split(/\},?\n/)[0] ?? "";
+    expect(block).toMatch(/flexGrow: 1,\s+flexShrink: 1,\s+flexBasis: 0/);
+    expect(block).not.toMatch(/^\s*flex: /m);
+  });
+});
+
+describe("WideShell", () => {
+  it("lets its pages mirror with the language on a device", () => {
+    expect(read("src/components/WideShell.tsx")).toMatch(
+      /direction: rootDirection\(language\) \?\? "ltr"/,
+    );
+  });
+});

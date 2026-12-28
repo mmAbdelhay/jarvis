@@ -8627,6 +8627,264 @@ export const MESSAGES = {
     };
   },
   /** Settings, Phone access: "Build your phone". */
+  /** Settings → Phones and tablets (devices-setup.ts). */
+  devicesUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    const days = (n: number): string => {
+      if (!ar) return n === 1 ? "1 day" : `${n} days`;
+      return n === 1 ? "يوم واحد" : n === 2 ? "يومان" : `${n} أيام`;
+    };
+    const say = (arabic: string, english: string): string => (ar ? arabic : english);
+    return {
+      title: say("الهواتف والأجهزة اللوحية", "Phones and tablets"),
+      intro: say(
+        "ضع Jarvis على هاتفك أو جهازك اللوحي. يتحقق Jarvis مما يلزم، ويحضره، ويثبّت التطبيق عبر الكابل.",
+        "Put Jarvis on your phone or tablet. Jarvis checks what is needed, gets it, and installs the app over the cable.",
+      ),
+      loadFailed: say("تعذّرت قراءة أجهزتك.", "Your devices could not be read."),
+      failed: say("لم ينجح ذلك. حاول مرة أخرى.", "That did not work. Try again."),
+      on: say("متصل", "Connected"),
+      off: say("غير متصل", "Not connected"),
+      what: say("ماذا تريد أن تجهّز؟", "What do you want to set up?"),
+      another: say("جهّز جهازًا آخر", "Set up another"),
+      ios: say("آيفون أو آيباد", "iPhone or iPad"),
+      iosNote: say(
+        "يستخدم حساب Apple المجاني الخاص بك. يحتاج إلى جهاز Mac، ونحو ساعة في المرة الأولى معظمها تنزيل. صِله مرة في الأسبوع للتجديد.",
+        "Uses your own free Apple Account. Needs a Mac, about 1 hour the first time, most of it downloading. Plug in once a week to renew.",
+      ),
+      android: say("هاتف أو جهاز لوحي بنظام أندرويد", "Android phone or tablet"),
+      androidNote: say(
+        "امسح رمزًا لتحصل على التطبيق. لا تنتهي صلاحيته، ويمكنه أيضًا العمل وحده وهذا الحاسوب مغلق.",
+        "Scan a code to get the app. It does not expire. It can also run work by itself while this computer is off.",
+      ),
+      about: (version: string): string =>
+        say(`Jarvis ${version}، موقّع بحسابك.`, `Jarvis ${version}, signed with your account.`),
+      aboutGone: (version: string): string =>
+        say(
+          `Jarvis ${version}. لن يُفتح على الجهاز حتى تجدده.`,
+          `Jarvis ${version}. It does not open on the device until you renew it.`,
+        ),
+      aboutAndroid: say("أندرويد. لا تنتهي صلاحيته.", "Android. It does not expire."),
+      left: (n: number): string => {
+        if (n <= 0) return say("توقف", "Stopped");
+        return say(`باقٍ ${days(n)}`, `${days(n)} left`);
+      },
+      soon: say(
+        "صِل الجهاز قبل انتهاء الوقت ليستمر Jarvis في العمل.",
+        "Plug the device in before the time runs out to keep Jarvis working.",
+      ),
+      gone: say(
+        "اتصالك وإعداداتك على الجهاز محفوظة. لا تحذف التطبيق: صِل الجهاز وجدّد.",
+        "Your connection and settings on the device are safe. Do not delete the app: plug the device in and renew.",
+      ),
+      plugToRenew: say(
+        "صِل الجهاز بهذا الـMac بالكابل وافتح قفله، ثم اضغط «جدّد الآن».",
+        "Plug the device in to this Mac with the cable and unlock it, then press Renew now.",
+      ),
+      renew: say("جدّد الآن", "Renew now"),
+      renewing: say(
+        "جارٍ التجديد. أبقِ الجهاز موصولًا، نحو دقيقة.",
+        "Renewing. Keep the device connected, about 1 minute.",
+      ),
+      renewed: (n: number): string =>
+        say(
+          `جُدّد. ${days(n)} أخرى، ولم يُفقد شيء على الجهاز.`,
+          `Renewed. ${days(n)} more, and nothing on the device was lost.`,
+        ),
+      auto: say(
+        "جدّد تلقائيًا عندما يكون الجهاز متصلًا",
+        "Renew by itself when a device is connected",
+      ),
+      forget: say("أزل من هذه القائمة", "Remove from this list"),
+      linux: say("العمل بدون هذا الحاسوب", "Work without this computer"),
+      close: say("إغلاق", "Close"),
+      back: say("رجوع", "Back"),
+      next: say("متابعة", "Continue"),
+      done: say("تم", "Done"),
+      again: say("حاول مرة أخرى", "Try again"),
+      stop: say("إيقاف", "Stop"),
+      iosTitle: say("تجهيز آيفون أو آيباد", "Set up an iPhone or iPad"),
+      iosSteps: ar
+        ? ["هذا الـMac", "حساب Apple", "جهازك", "التثبيت", "الاتصال"]
+        : ["This Mac", "Apple Account", "Your device", "Install", "Connect"],
+      notMac: say(
+        "أدوات Apple تعمل على Mac فقط. بدونه، يشرح الدليل طريقة أخرى مجانية بتطبيق SideStore:",
+        "Apple's tools run only on a Mac. Without one, the guide shows another free way, with the SideStore app:",
+      ),
+      macIntro: say(
+        "يجب أن توقّع أدوات Apple التطبيق على هذا الـMac. هذا مرة واحدة فقط.",
+        "The app has to be signed by Apple's own tools on this Mac. You set this up only once.",
+      ),
+      space: say("المساحة الفارغة", "Free space"),
+      spaceNote: (gb: number, enough: boolean): string =>
+        enough
+          ? say(`${gb} جيجابايت فارغة. هذا يكفي.`, `${gb} GB free. That is enough.`)
+          : say(
+              `${gb} جيجابايت فارغة. يحتاج Xcode إلى نحو 15. أفرغ مساحة أولًا.`,
+              `${gb} GB free. Xcode needs about 15. Free some space first.`,
+            ),
+      xcode: {
+        missing: say(
+          "أداة Apple المجانية التي توقّع التطبيق. احصل عليها من App Store. تنزيل كبير، غالبًا 30 دقيقة أو أكثر.",
+          "Apple's free tool that signs the app. Get it from the App Store. A large download, often 30 minutes or more.",
+        ),
+        downloading: say(
+          "جارٍ التنزيل في App Store. يمكنك إغلاق الإعدادات ومتابعة عملك.",
+          "Downloading in the App Store. You can close Settings and keep working.",
+        ),
+        terms: say(
+          "Xcode هنا. افتحه مرة واحدة ووافق على شروط Apple. إذا عرض تنزيل iOS فلا تحتاج إليه.",
+          "Xcode is here. Open it once and agree to Apple's terms. If it offers to download iOS, you do not need that.",
+        ),
+        ready: say("جاهز.", "Ready."),
+      },
+      openStore: say("افتح App Store", "Open the App Store"),
+      openXcode: say("افتح Xcode", "Open Xcode"),
+      accountIntro: say(
+        "لا يرى Jarvis كلمة مرور Apple أبدًا. تكتبها في Xcode فقط.",
+        "Jarvis never sees your Apple password. You type it only in Xcode.",
+      ),
+      signIn: say("سجّل الدخول في Xcode", "Sign in to Xcode"),
+      signInNote: say(
+        "1. افتح Xcode، ثم من القائمة أعلى الشاشة: Xcode، ثم Settings، ثم Accounts.\n2. اضغط + واختر Apple Account.\n3. سجّل الدخول بحسابك المعتاد. الحساب المجاني يكفي. تتابع هذه الصفحة وحدها.",
+        "1. Open Xcode, then in the menu at the top of the screen: Xcode, Settings, Accounts.\n2. Press + and choose Apple Account.\n3. Sign in with your normal Apple Account. A free one works. This page notices by itself.",
+      ),
+      signedIn: (name: string): string => say(`مسجّل الدخول باسم ${name}`, `Signed in as ${name}`),
+      freeAccount: say("حساب مجاني.", "Free account."),
+      paidAccount: say("حساب مطوّر مدفوع.", "Paid developer account."),
+      limits: say(
+        "ما تسمح به Apple للحساب المجاني: يعمل التطبيق 7 أيام ثم يجدده هذا الـMac. حتى 3 تطبيقات كهذه على الجهاز الواحد. لا تنبيهات وJarvis مغلق.",
+        "What Apple allows with a free account: the app opens for 7 days, then this Mac renews it. Up to 3 apps like this on one device. No alerts while Jarvis is closed.",
+      ),
+      deviceIntro: say(
+        "استخدم كابلًا ينقل البيانات، لا الشحن فقط.",
+        "Use a cable that carries data, not only charging.",
+      ),
+      plug: say("صِل الجهاز بهذا الـMac", "Plug the device in to this Mac"),
+      plugNote: say(
+        "بانتظار آيفون أو آيباد. افتح قفله.",
+        "Waiting for an iPhone or iPad. Unlock it.",
+      ),
+      choose: say("أي جهاز؟", "Which one?"),
+      trust: say("الوثوق بهذا الحاسوب", "Trust this computer"),
+      trustNote: say(
+        "على الجهاز: اضغط «وثوق»، ثم اكتب رمز الدخول.",
+        "On the device: tap Trust, then type its passcode.",
+      ),
+      yes: say("تم.", "Done."),
+      developer: say("وضع المطوّر", "Developer Mode"),
+      developerNote: say(
+        "على الجهاز: الإعدادات، ثم الخصوصية والأمن، ثم وضع المطوّر، وشغّله. يُعاد تشغيل الجهاز؛ افتح قفله واضغط «تشغيل».",
+        "On the device: Settings, Privacy & Security, Developer Mode, turn it on. The device restarts; unlock it and tap Turn On.",
+      ),
+      installIntro: (version: string, device: string): string =>
+        say(
+          `سيوضع Jarvis ${version} على ${device}. أبقِ الجهاز موصولًا وغير مقفل.`,
+          `Jarvis ${version} goes onto ${device}. Keep the device connected and unlocked.`,
+        ),
+      install: say("ثبّت Jarvis", "Install Jarvis"),
+      getApp: say("إحضار التطبيق", "Get the app"),
+      getAppNote: say("من إصدار Jarvis، ويُفحص.", "From the Jarvis release, then checked."),
+      sign: say("توقيعه", "Sign it"),
+      signNote: say("بحساب Apple الخاص بك.", "With your Apple Account."),
+      copy: say("نسخه إلى الجهاز", "Copy it to the device"),
+      allow: say("السماح للتطبيق", "Allow the app"),
+      unlockNote: say(
+        "Jarvis على الجهاز. افتح قفله لتتابع.",
+        "Jarvis is on the device. Unlock it to go on.",
+      ),
+      allowNote: say(
+        "على الجهاز: الإعدادات، ثم عام، ثم VPN وإدارة الجهاز، واضغط حسابك في Apple ثم «وثوق». مرة واحدة فقط.",
+        "On the device: Settings, General, VPN & Device Management, tap your Apple Account, tap Trust. Once only.",
+      ),
+      problems: {
+        account: say(
+          "لم يعد Xcode مسجّل الدخول. سجّل الدخول فيه مرة أخرى، ثم حاول.",
+          "Xcode is no longer signed in. Sign in there again, then try again.",
+        ),
+        terms: say(
+          "لدى Apple شروط جديدة. افتح Xcode ووافق عليها، ثم حاول مرة أخرى.",
+          "Apple has new terms. Open Xcode and agree to them, then try again.",
+        ),
+        locked: say(
+          "الجهاز مقفل. افتح قفله وحاول مرة أخرى. لم يُفقد شيء.",
+          "The device is locked. Unlock it and try again. Nothing is lost.",
+        ),
+        gone: say(
+          "انقطع الاتصال بالجهاز. صِله بالكابل وحاول مرة أخرى. لم يُفقد شيء.",
+          "The device is not connected any more. Plug it in and try again. Nothing is lost.",
+        ),
+        "developer-mode": say(
+          "وضع المطوّر متوقف على الجهاز. شغّله من الإعدادات، ثم الخصوصية والأمن.",
+          "Developer Mode is off on the device. Turn it on in Settings, Privacy & Security.",
+        ),
+        "three-apps": say(
+          "على الجهاز 3 تطبيقات من حساب مجاني بالفعل. احذف واحدًا غير Jarvis، ثم حاول مرة أخرى.",
+          "The device already has 3 apps from a free account. Delete one that is not Jarvis, then try again.",
+        ),
+        "app-ids": say(
+          "وصل حسابك المجاني إلى حد Apple من أسماء التطبيقات هذا الأسبوع. حاول بعد بضعة أيام.",
+          "Your free account reached Apple's limit of app names for this week. Try again in a few days.",
+        ),
+        offline: say(
+          "لا يوجد اتصال بالإنترنت. حاول مرة أخرى عندما يعود.",
+          "There is no internet connection. Try again when it is back.",
+        ),
+        "no-app": say(
+          "لا يحتوي هذا الإصدار من Jarvis على تطبيق آيفون وآيباد. حدّث Jarvis على هذا الـMac.",
+          "This Jarvis version has no iPhone and iPad app. Update Jarvis on this Mac.",
+        ),
+        failed: say("توقف ذلك. حاول مرة أخرى.", "That stopped. Try again."),
+      },
+      pairIntro: say(
+        "افتح Jarvis على الجهاز، واضغط «مسح»، ووجّهه إلى هذا الرمز. سيعرض الجهاز العمل على هذا الحاسوب ويتحكم فيه.",
+        "Open Jarvis on the device, tap Scan, and point it at this code. The device then shows and controls the work on this computer.",
+      ),
+      pairLabel: say("رمز الاقتران", "Pairing code"),
+      pairNew: say("رمز جديد", "New code"),
+      pairSettings: say("افتح الوصول عن بُعد", "Open Remote access"),
+      paired: (name: string): string => say(`${name} متصل`, `${name} is connected`),
+      pairedIos: say(
+        "يجدد هذا الـMac التطبيق كل أسبوع. يصلك تذكير قبل اليوم الأخير.",
+        "This Mac renews the app every week. You get a reminder before the last day.",
+      ),
+      pairedAndroid: say(
+        "يعرض العمل على هذا الحاسوب ويتحكم فيه.",
+        "It shows and controls the work on this computer.",
+      ),
+      pairLater: say("لاحقًا", "Later"),
+      androidTitle: say(
+        "تجهيز هاتف أو جهاز لوحي بنظام أندرويد",
+        "Set up an Android phone or tablet",
+      ),
+      androidSteps: ar
+        ? ["احصل على التطبيق", "الاتصال", "العمل بدون هذا الحاسوب"]
+        : ["Get the app", "Connect", "Work without this computer"],
+      androidGet: say(
+        "امسح هذا بكاميرا الهاتف ونزّل ملف APK وافتحه. يسأل أندرويد مرة إن كان يُسمح لمتصفحك بتثبيت التطبيقات: اسمح بذلك.",
+        "Scan this with the phone's camera, download the APK and open it. Android asks once if your browser may install apps: allow it.",
+      ),
+      androidHas: say("التطبيق على الهاتف", "The app is on the phone"),
+      linuxIntro: say(
+        "اختياري. يمكن للهاتف أيضًا تشغيل Claude والطرفيات ومشاريعك وحده وهذا الحاسوب مغلق.",
+        "Optional. The phone can also run Claude, terminals and your projects by itself while this computer is off.",
+      ),
+      notNow: say("ليس الآن", "Not now"),
+      reminder: (device: string, n: number): { title: string; body: string } => ({
+        title: n <= 0 ? say("توقف Jarvis", "Jarvis stopped") : say("جدّد Jarvis", "Renew Jarvis"),
+        body:
+          n <= 0
+            ? say(
+                `لم يعد Jarvis يُفتح على ${device}. صِله بهذا الـMac للتجديد.`,
+                `Jarvis no longer opens on ${device}. Plug it in to this Mac to renew.`,
+              )
+            : say(
+                `سيتوقف Jarvis عن العمل على ${device} خلال يوم. صِله بهذا الـMac للتجديد.`,
+                `Jarvis stops opening on ${device} within a day. Plug it in to this Mac to renew.`,
+              ),
+      }),
+    };
+  },
   assistantUi: (language: "ar" | "en") => {
     const ar = language === "ar";
     return {
@@ -8735,8 +8993,8 @@ export const MESSAGES = {
         : "Nothing is lost. Plug it back in and it goes on where it stopped.",
       readyTitle: ar ? "هاتفك جاهز" : "Your phone is ready",
       readyNote: ar
-        ? "سجّل الدخول إلى Claude و Codex و Copilot على الهاتف مرة واحدة. ثم اقرنه من الأعلى ليأخذ مهاراتك وإعداداتك وذاكرتك، وحسابات GitHub التي تحددها."
-        : "Sign in to Claude, Codex and Copilot on the phone once. Then pair it above: it takes your skills, settings and memories, and the GitHub accounts you tick.",
+        ? "سجّل الدخول إلى Claude و Codex و Copilot على الهاتف مرة واحدة. ثم اقرنه بهذا الحاسوب ليأخذ مهاراتك وإعداداتك وذاكرتك، وحسابات GitHub التي تحددها."
+        : "Sign in to Claude, Codex and Copilot on the phone once. Then pair it with this computer: it takes your skills, settings and memories, and the GitHub accounts you tick.",
       change: ar ? "غيّر شيئًا" : "Change something",
       another: ar ? "جهّز هاتفًا آخر" : "Set up another phone",
       changeNote: ar ? "لا يُرسل إلا الفرق." : "Only the difference is sent.",

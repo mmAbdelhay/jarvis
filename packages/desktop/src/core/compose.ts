@@ -57,6 +57,9 @@ import { createOwnTodosHandlers, wipeSyncedTodos } from "../phone-todos.js";
 import { createPluginInstaller } from "../phone-setup-plugins.js";
 import { createCableUsb, type CableUsb } from "../phone-cable/usb.js";
 import { createImageBuilder } from "../phone-image/build.js";
+import { createAppFile } from "../apple-device/app-file.js";
+import { runTool } from "../apple-device/run.js";
+import { createAppleDevices } from "../apple-device/service.js";
 import { createPhoneSetup } from "../phone-setup-service.js";
 import { createPartsHandlers } from "../phone-parts-channels.js";
 import { createPartsChoices } from "../phone-parts-choices.js";
@@ -532,6 +535,8 @@ export type CoreDeps = {
   relayWorker?(): string;
   /** The folder with the phone image's recipes (phoneRecipesPath). Absent: none can be built. */
   phoneRecipes?(): string;
+  /** This Jarvis's version, whose iPhone and iPad app is installed. Absent: none is offered. */
+  version?(): string;
 };
 
 /** What createCore builds. The Electron host never holds this directly: it
@@ -4729,6 +4734,27 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     laptop: hostname().replace(/\.local$/, ""),
     log: (line) => console.error(line),
   });
+  const appVersion = deps.version?.() ?? "0.0.0";
+  const localIpa = process.env["JARVIS_IPA"];
+  const appleDevices = createAppleDevices({
+    mac: platform === "darwin" && !isPhone,
+    version: appVersion,
+    home: homedir(),
+    run: runTool,
+    app: createAppFile({
+      run: runTool,
+      version: appVersion,
+      folder: join(homedir(), ".cache/jarvis/apple/app"),
+      fetch: (url, init) => fetch(url, init),
+      ...(localIpa ? { local: localIpa } : {}),
+    }),
+    write: writeAtomically,
+    remind: (device, days) => {
+      const { title, body } = MESSAGES.devicesUi(PRIMARY_LANGUAGE).reminder(device, days);
+      host.showNotification(title, body);
+    },
+  });
+  appleDevices.start();
   // A new image has none of them yet.
   if (isPhone) void partsInstaller.start();
   const secretsStore = createSecretsStore({
@@ -4975,6 +5001,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     },
     people: phonePeople.handlers,
     alerts: phoneAlerts,
+    apple: appleDevices.handlers,
     phoneSetup: phoneSetup.handlers,
     parts: createPartsHandlers({ isPhone, choices: partsChoices, installer: partsInstaller }),
     ownTodos: createOwnTodosHandlers({
@@ -5606,6 +5633,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       // Live calls hang up (best effort) while their links are still open.
       calls.close();
       phoneSetup.stop();
+      appleDevices.stop();
       status.stop();
       // In-flight collab work finishes (bounded) before its database closes.
       await peopleFiles?.close();

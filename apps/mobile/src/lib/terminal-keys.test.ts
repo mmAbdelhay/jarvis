@@ -320,17 +320,14 @@ describe("a shell on this phone", () => {
     expect(line.calls).toEqual(["one\ntwo", "wipe", "wipe", "wipe", "one\ntwo", "enter"]);
   });
 
-  it("keeps laptops and full-screen programs as they were", () => {
-    expect(sendEnters({ onPhone: true, fullScreen: false, claude: false })).toBe(true);
-    expect(sendEnters({ onPhone: true, fullScreen: true, claude: false })).toBe(false);
-    expect(sendEnters({ onPhone: false, fullScreen: false, claude: false })).toBe(false);
+  it("presses Enter for a shell, never for a full-screen program", () => {
+    expect(sendEnters({ fullScreen: false, claude: false })).toBe(true);
+    expect(sendEnters({ fullScreen: true, claude: false })).toBe(false);
   });
 
-  it("presses Enter for Claude, full-screen or not, on either machine", () => {
-    for (const onPhone of [true, false]) {
-      for (const fullScreen of [true, false]) {
-        expect(sendEnters({ onPhone, fullScreen, claude: true })).toBe(true);
-      }
+  it("presses Enter for Claude, full-screen or not", () => {
+    for (const fullScreen of [true, false]) {
+      expect(sendEnters({ fullScreen, claude: true })).toBe(true);
     }
   });
 });

@@ -164,7 +164,7 @@ remote:                         # optional; absent means the bridge does not exi
   enabled: false                # nothing can reach this machine until this is true
   bindAddress: 127.0.0.1        # an IP address, never a hostname; Settings lists yours
   port: 7717                    # 0 picks a free port
-  sidecarProxy: false           # Editor, Database and Cluster on the phone; needs a real certificate
+  sidecarProxy: false           # Editor, Database and Cluster on a phone or tablet; needs a real certificate
   tls:
     certPath: ~                 # e.g. from `tailscale cert <machine>.<tailnet>.ts.net`
     keyPath: ~                  # both absent: self-signed, pinned when you pair

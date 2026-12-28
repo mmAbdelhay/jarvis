@@ -9,14 +9,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   BackHandler,
-  KeyboardAvoidingView,
-  Platform,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
+import { KeyboardRoom } from "@/components/KeyboardRoom";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { UnlockOutcome } from "@/lib/auth-session";
 import { MachineSwitcherButton } from "@/components/MachineSwitcher";
@@ -200,10 +199,7 @@ function UnlockScreen() {
   const canSubmit = locked && !working && password !== "";
 
   return (
-    <KeyboardAvoidingView
-      style={[styles.container, cardRoot]}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-    >
+    <KeyboardRoom style={[styles.container, cardRoot]}>
       <View style={[styles.content, { paddingTop: contentTop }]}>
         <Text style={styles.title}>{t(language, "auth.title")}</Text>
         {causeKey !== undefined && <Text style={styles.cause}>{t(language, causeKey)}</Text>}
@@ -302,12 +298,18 @@ function UnlockScreen() {
             that is up, must not trap them on it. */}
         <MachineSwitcherButton variant="link" />
       </View>
-    </KeyboardAvoidingView>
+    </KeyboardRoom>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: theme.colors.background },
+  container: {
+    // Not `flex: 1`: a wide screen's card overrides these (WidePanel.tsx).
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 0,
+    backgroundColor: theme.colors.background,
+  },
   content: { paddingHorizontal: theme.spacing.gutter, gap: theme.spacing.md },
   title: { color: theme.colors.text, fontSize: theme.font.size.xl, fontFamily: theme.font.bold },
   cause: { color: theme.colors.warning, fontSize: theme.font.size.md },

@@ -402,26 +402,26 @@ async function withSetup(accounts: readonly string[]): Promise<SecretsDesktopVie
   return window.jarvis.secretsSetTerminal(everything({ ...setup, agents }));
 }
 
-export async function renderPhoneSecrets(host: HTMLElement): Promise<void> {
-  const builder = el("div", "");
-  const choices = el("div", "phone-secrets");
-  host.replaceChildren(builder, choices);
-  const failed = () => choices.replaceChildren(warning(ui().loadFailed));
+/** "Set up a phone" (devices-setup.ts): the Linux a phone works with while this computer is off. */
+export async function renderPhoneLinux(host: HTMLElement): Promise<void> {
   const chosen = (accounts: readonly string[]) => {
-    void withSetup(accounts).then((view) => show(choices, view), failed);
+    void withSetup(accounts).catch(() => {
+      host.append(warning(ui().saveFailed));
+    });
   };
   // A Jarvis built from source has no recipes: it can still choose what a paired phone installs.
-  void window.jarvis
-    .phoneSetupView()
-    .then((view) =>
-      view.catalog.length === 0
-        ? renderPhoneBuilder(builder, chosen)
-        : renderPhoneAssistant(builder, view, chosen),
-    )
-    .catch(() => renderPhoneBuilder(builder, chosen));
+  const view = await window.jarvis.phoneSetupView().catch(() => undefined);
+  await (view === undefined || view.catalog.length === 0
+    ? renderPhoneBuilder(host, chosen)
+    : renderPhoneAssistant(host, view, chosen));
+}
+
+export async function renderPhoneSecrets(host: HTMLElement): Promise<void> {
+  const choices = el("div", "phone-secrets");
+  host.replaceChildren(choices);
   try {
     show(choices, await window.jarvis.secretsView());
   } catch {
-    failed();
+    choices.replaceChildren(warning(ui().loadFailed));
   }
 }

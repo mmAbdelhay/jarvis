@@ -3874,6 +3874,23 @@ describe("terminal handlers", () => {
       });
     }
 
+    it("knows a project configured through a link by the shell's real path", async () => {
+      const dirs: string[] = [];
+      const handlers = listing({
+        projects: { p: "/link" },
+        files: {
+          readDir: (path) => {
+            dirs.push(path);
+            return [{ name: "a.ts", directory: false }];
+          },
+          realPath: (path) => path.replace(/^\/link/, "/real"),
+        },
+      });
+      handlers.open("p", "/real/src");
+      await expect(handlers.listDir("tab-1", "")).resolves.toHaveLength(1);
+      expect(dirs).toEqual(["/real"]);
+    });
+
     it("lists a directory inside the project", async () => {
       const handlers = listing();
       handlers.open("p");

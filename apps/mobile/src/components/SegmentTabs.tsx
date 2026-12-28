@@ -77,8 +77,11 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.control,
     backgroundColor: theme.colors.surface,
   },
+  // Not `flex: 1`: on a device that would win over tabInline's "auto".
   tab: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 0,
     minHeight: 36,
     alignItems: "center",
     justifyContent: "center",

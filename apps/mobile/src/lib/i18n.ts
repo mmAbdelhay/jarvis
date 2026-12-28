@@ -295,12 +295,12 @@ export const STRINGS = {
     ar: "تم الاقتران في {date}",
   },
   "settings.unpair": {
-    en: "Unpair this phone",
-    ar: "إلغاء اقتران هذا الهاتف",
+    en: "Unpair this device",
+    ar: "إلغاء اقتران هذا الجهاز",
   },
   "settings.unpairConfirm": {
-    en: "Remove this pairing from this phone? You'll need to scan a new QR code to pair again. To fully revoke access, also remove this device in the computer's Settings.",
-    ar: "هل تريد إزالة هذا الاقتران من هذا الهاتف؟ ستحتاج إلى مسح رمز QR جديد للاقتران مرة أخرى. لإلغاء الوصول بالكامل، احذف هذا الجهاز أيضًا من إعدادات الكمبيوتر.",
+    en: "Remove this pairing from this device? You'll need to scan a new QR code to pair again. To fully revoke access, also remove this device in the computer's Settings.",
+    ar: "هل تريد إزالة هذا الاقتران من هذا الجهاز؟ ستحتاج إلى مسح رمز QR جديد للاقتران مرة أخرى. لإلغاء الوصول بالكامل، احذف هذا الجهاز أيضًا من إعدادات الكمبيوتر.",
   },
   "settings.connection": {
     en: "Connection",
@@ -399,8 +399,8 @@ export const STRINGS = {
     ar: "الإشعارات",
   },
   "settings.notificationsHint": {
-    en: "Tell this phone when an agent finishes or is waiting for you. Nothing from the terminal is ever sent.",
-    ar: "أخبر هذا الهاتف عندما ينتهي وكيل أو ينتظرك. لا يُرسل أي شيء من الطرفية أبدًا.",
+    en: "Tell this device when an agent finishes or is waiting for you. Nothing from the terminal is ever sent.",
+    ar: "أخبر هذا الجهاز عندما ينتهي وكيل أو ينتظرك. لا يُرسل أي شيء من الطرفية أبدًا.",
   },
   "settings.notifications.requesting": {
     en: "Requesting permission…",
@@ -442,6 +442,20 @@ export const STRINGS = {
     en: "Jarvis",
     ar: "جارفيس",
   },
+  // An iPhone or iPad app signed with a free Apple Account opens for 7 days (provisioning-expiry.ts).
+  "expiry.today": {
+    en: "Jarvis stops opening here today",
+    ar: "سيتوقف جارفيس عن العمل هنا اليوم",
+  },
+  "expiry.tomorrow": {
+    en: "Jarvis stops opening here tomorrow",
+    ar: "سيتوقف جارفيس عن العمل هنا غدًا",
+  },
+  "expiry.how": {
+    en: "Plug this device in to your Mac and renew it in Jarvis, under Settings, Phones and tablets. Nothing here is lost.",
+    ar: "وصّل هذا الجهاز بجهاز Mac وجدّده من جارفيس: الإعدادات، الهواتف والأجهزة اللوحية. لن تفقد شيئًا.",
+  },
+  "expiry.hide": { en: "Hide", ar: "إخفاء" },
   "common.retry": {
     en: "Retry",
     ar: "إعادة المحاولة",
@@ -692,6 +706,10 @@ export const STRINGS = {
   "dashboard.sessions": {
     en: "Sessions",
     ar: "الجلسات",
+  },
+  "dashboard.whenConnected": {
+    en: "Shows here once connected.",
+    ar: "تظهر هنا بعد الاتصال.",
   },
   "dashboard.noSessions": {
     en: "No sessions running.",
@@ -1601,8 +1619,8 @@ export const STRINGS = {
   "voice.notice.sentToSession": { en: "Sent to the session:", ar: "أُرسل إلى الجلسة:" },
   "settings.speakReplies": { en: "Speak replies", ar: "نطق الردود" },
   "settings.speakRepliesHint": {
-    en: "Read Jarvis's replies aloud on this phone.",
-    ar: "قراءة ردود جارفيس بصوت عالٍ على هذا الهاتف.",
+    en: "Read Jarvis's replies aloud on this device.",
+    ar: "قراءة ردود جارفيس بصوت عالٍ على هذا الجهاز.",
   },
   "sidecars.title": { en: "Editor and database", ar: "المحرر وقاعدة البيانات" },
   "sidecars.editor": {
@@ -1618,8 +1636,8 @@ export const STRINGS = {
     ar: "العنقود",
   },
   "sidecars.lanOnly": {
-    en: "Connect over Tailscale with a real certificate to use the Editor, Database and Cluster on the phone.",
-    ar: "اتصل عبر Tailscale بشهادة حقيقية لاستخدام المحرر وقاعدة البيانات والعنقود على الهاتف.",
+    en: "Connect over Tailscale with a real certificate to use the Editor, Database and Cluster here.",
+    ar: "اتصل عبر Tailscale بشهادة حقيقية لاستخدام المحرر وقاعدة البيانات والعنقود هنا.",
   },
   "sidecars.opening": {
     en: "Opening…",
@@ -1909,12 +1927,12 @@ export const STRINGS = {
   "api.upload.offline": { en: "Not connected — try again.", ar: "غير متصل — حاول مرة أخرى." },
   "api.upload.failed": { en: "Couldn't upload that file.", ar: "تعذّر رفع هذا الملف." },
   "api.warning.hooksSend": {
-    en: "Pre-request/post-response scripts and tests are skipped when sent from a phone.",
-    ar: "يتم تخطي نصوص واختبارات ما قبل الطلب وما بعد الاستجابة عند الإرسال من الهاتف.",
+    en: "Pre-request/post-response scripts and tests are skipped when sent from this device.",
+    ar: "يتم تخطي نصوص واختبارات ما قبل الطلب وما بعد الاستجابة عند الإرسال من هذا الجهاز.",
   },
   "api.warning.hooksSave": {
-    en: "Saving from a phone removes any scripts and tests this request had.",
-    ar: "الحفظ من الهاتف يزيل أي نصوص واختبارات كانت لهذا الطلب.",
+    en: "Saving from this device removes any scripts and tests this request had.",
+    ar: "الحفظ من هذا الجهاز يزيل أي نصوص واختبارات كانت لهذا الطلب.",
   },
   "api.warning.attachmentsTemporary": {
     en: "Attached files are temporary and expire after an hour.",

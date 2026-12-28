@@ -255,8 +255,8 @@ export const PHONE2_STRINGS = {
   "settings.textSize.large": { en: "Large", ar: "كبير" },
   "settings.textSize.larger": { en: "Larger", ar: "أكبر" },
   "settings.textSize.hint": {
-    en: "Makes the chat's text bigger or smaller. The rest of the app follows the phone's own font size.",
-    ar: "يكبّر نص الدردشة أو يصغّره. بقية التطبيق تتبع حجم خط الهاتف.",
+    en: "Makes the chat's text bigger or smaller. The rest of the app follows the device's own font size.",
+    ar: "يكبّر نص الدردشة أو يصغّره. بقية التطبيق تتبع حجم خط الجهاز.",
   },
   "settings.chatSound": { en: "Sound for chat messages", ar: "صوت رسائل الدردشة" },
   "settings.chatSound.hint": {

@@ -42,6 +42,7 @@ import { STRINGS, t } from "@/lib/i18n";
 import type { MessageKey } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { loadProjectChoices } from "@/lib/new-session";
+import { ExpiryCard } from "@/components/ExpiryCard";
 import { GetStarted, useStartSteps } from "@/components/PhoneEmptyProjects";
 import { loadScreenMachine } from "@/lib/machine-store-instance";
 import {
@@ -228,6 +229,7 @@ export default function DashboardScreen() {
         ? { laptop: own, phone: there }
         : { laptop: there, phone: own };
   const pill = machinePillModel(connection, laptopName);
+  const connected = connection.state === "open";
   const pillText = pill.label.kind === "name" ? pill.label.name : t(language, pill.label.key);
   const startThere = async (on: WhereHere, project: string): Promise<boolean> => {
     setTerminalError(undefined);
@@ -386,6 +388,7 @@ export default function DashboardScreen() {
             </View>
           </View>
         )}
+        <ExpiryCard />
         {wide ? (
           <View style={styles.homeTopWide}>
             <HomeTop
@@ -418,6 +421,7 @@ export default function DashboardScreen() {
                 {reviewsSection}
                 {todosSection}
                 <ActiveTable
+                  connected={connected}
                   language={language}
                   sessions={view.sessions}
                   counts={counts}
@@ -426,6 +430,7 @@ export default function DashboardScreen() {
                 />
                 {where?.other !== undefined && (
                   <ActiveList
+                    connected={connected}
                     language={language}
                     sessions={view.sessions}
                     counts={counts}
@@ -444,7 +449,9 @@ export default function DashboardScreen() {
                 <MoveWorkLink />
                 {addWork}
                 {view.projects.length === 0 && !isThisPhone(machineId) && (
-                  <Text style={styles.empty}>{t(language, "dashboard.noProjects")}</Text>
+                  <Text style={styles.empty}>
+                    {t(language, connected ? "dashboard.noProjects" : "dashboard.whenConnected")}
+                  </Text>
                 )}
                 {view.projects.map((project) => (
                   <ProjectToolRow
@@ -454,6 +461,8 @@ export default function DashboardScreen() {
                     tools={isThisPhone(machineId) ? THIS_PHONE_TOOLS : PROJECT_TOOLS}
                     disabled={connection.state !== "open" || terminalBusy ? ["terminal"] : []}
                     onTool={(tool) => runTool(project.name, tool)}
+                    // Beside the sessions the column is narrow: the buttons would cut the name.
+                    stacked={homeSideBySide(content)}
                     {...(where === undefined ? {} : { sides: tagsOf(project.name) })}
                   />
                 ))}
@@ -508,6 +517,7 @@ export default function DashboardScreen() {
             {reviewsSection}
             {todosSection}
             <ActiveList
+              connected={connected}
               language={language}
               sessions={view.sessions}
               counts={counts}
@@ -523,7 +533,9 @@ export default function DashboardScreen() {
               <MoveWorkLink />
               {addWork}
               {view.projects.length === 0 && !isThisPhone(machineId) && (
-                <Text style={styles.empty}>{t(language, "dashboard.noProjects")}</Text>
+                <Text style={styles.empty}>
+                  {t(language, connected ? "dashboard.noProjects" : "dashboard.whenConnected")}
+                </Text>
               )}
               {view.projects.map((project) => (
                 <ProjectToolRow

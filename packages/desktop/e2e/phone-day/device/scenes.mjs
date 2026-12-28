@@ -11,7 +11,7 @@ const SEND = /^(Send and press Enter|Send text|Send)$/;
 const exact = (name) =>
   new RegExp(`(^|\\s)${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\s|,|$)`, "i");
 
-async function home(d) {
+export async function home(d) {
   await d.openApp();
   // A screen left open from before is closed until the bottom bar shows.
   for (let i = 0; i < 4; i += 1) {
@@ -21,7 +21,7 @@ async function home(d) {
   await d.tap(HOME);
 }
 
-async function say(d, text) {
+export async function say(d, text) {
   await d.tap(COMPOSE, { main: true });
   await d.type(text);
   await d.tap(SEND);
@@ -33,6 +33,34 @@ async function terminal(d, project) {
   await d.tap(exact(project), { optional: true, timeout: 4000 });
   await d.seek(COMPOSE, { timeout: 30_000 });
 }
+
+/** A terminal of the machine the app shows; with several projects it asks which one. */
+export async function newTerminal(d, project) {
+  await home(d);
+  await d.tap(/^New terminal$/, { main: true });
+  if (await d.seek(/^Open a terminal in a project$/, { optional: true, timeout: 4000 })) {
+    await d.tap(new RegExp(`^${project}$`));
+  }
+  await d.seek(COMPOSE, { timeout: 60_000 });
+}
+
+/** Every main screen, and something only that screen shows. */
+export const SCREENS = [
+  ["people", (d) => d.tap(PEOPLE).then(() => d.seek(/^(Chats|Calls|Groups)(,.*)?$/))],
+  ["tracker", (d) => d.tap(TRACKER).then(() => d.seek(/Set up|Needs attention/i))],
+  [
+    "workspace",
+    (d) => d.tap(WORKSPACE).then(() => d.seek(/^(FILES|No open tabs\.|Projects on this phone)$/i)),
+  ],
+  [
+    "settings",
+    async (d) => {
+      await home(d);
+      await d.tap(/^Settings$/);
+      await d.seek(/^(Language|This device)$/);
+    },
+  ],
+];
 
 async function conversation(d, contact) {
   await d.tap(PEOPLE);

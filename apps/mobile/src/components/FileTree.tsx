@@ -160,6 +160,9 @@ export function FileTree(props: {
         </View>
       )}
       <ScrollView contentContainerStyle={styles.rows}>
+        {tree.nodes[""] !== undefined && rows.length === 0 && (
+          <Text style={[styles.note, styles.empty]}>{t(language, "files.empty")}</Text>
+        )}
         {rows.map((entry) => {
           const indent = 8 + entry.depth * 16;
           if (entry.kind === "loading" || entry.kind === "error") {
@@ -239,6 +242,7 @@ const styles = StyleSheet.create({
   file: { fontFamily: theme.font.mono, fontSize: 12, color: theme.colors.textSecondary },
   fileOn: { color: theme.colors.text },
   note: { ...theme.type.meta, color: theme.colors.textMuted, paddingVertical: 5 },
+  empty: { paddingHorizontal: 6 },
   opError: { ...theme.type.meta, color: theme.colors.danger, paddingHorizontal: 6 },
   renameBox: { paddingBottom: 6 },
 });

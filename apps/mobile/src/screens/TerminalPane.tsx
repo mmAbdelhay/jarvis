@@ -12,7 +12,6 @@ import * as ScreenOrientation from "expo-screen-orientation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AppState,
-  KeyboardAvoidingView,
   Linking,
   Platform,
   StyleSheet,
@@ -20,7 +19,9 @@ import {
   TouchableOpacity,
   View,
   ScrollView,
+  useWindowDimensions,
 } from "react-native";
+import { KeyboardRoom } from "@/components/KeyboardRoom";
 import * as Clipboard from "expo-clipboard";
 import { ComposeBar } from "@/components/ComposeBar";
 import { ActionSheet } from "@/components/ActionSheet";
@@ -77,7 +78,7 @@ import {
 } from "@/lib/session-input";
 import { sendResultText, streamStatusKey, trimmedAmount } from "@/lib/session-screen";
 import type { SessionStream, SessionStreamView } from "@/lib/session-stream";
-import { keyboardAvoidingBehavior, keyboardBottomPadding } from "@/lib/keyboard-offset";
+import { keyboardBottomPadding, keyboardIsTight } from "@/lib/keyboard-offset";
 import {
   type BarKey,
   isTextKey,
@@ -175,6 +176,7 @@ function TerminalPaneBody({
   const language = useLanguage();
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
+  const tight = keyboardIsTight(useWindowDimensions().height, keyboardHeight);
   const [phase, setPhase] = useState<ValidationPhase>("checking");
   const [exited, setExited] = useState(false);
   const [streamView, setStreamView] = useState<SessionStreamView>({
@@ -521,7 +523,7 @@ function TerminalPaneBody({
   const [fullScreen, setFullScreen] = useState(false);
   const onPhone = isOnThisPhone();
   const claudeHere = claudeView !== undefined;
-  const runsOnSend = sendEnters({ onPhone, fullScreen, claude: claudeHere });
+  const runsOnSend = sendEnters({ fullScreen, claude: claudeHere });
   // The phone's own terminal controls; the wide layout keeps the desktop's.
   const [panel, setPanel] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -888,17 +890,16 @@ function TerminalPaneBody({
   const chips = embedded ? [] : paneChips(panes, paneKey);
   const showChips = chips.length > 1;
   const terminal = (
-    // iOS: KeyboardAvoidingView's padding behavior, as before. Android: no
+    // iOS: KeyboardRoom's padding. Android: no
     // behavior (a plain View) and the screen pads itself from the measured
     // keyboard height + bottom inset — keyboard-offset.ts has the measured
     // reason the KeyboardAvoidingView came up ~75 dp short on the real phone.
-    <KeyboardAvoidingView
+    <KeyboardRoom
       style={[
         styles.container,
         embedded && styles.embeddedColumn,
         { paddingBottom: keyboardBottomPadding(Platform.OS, keyboardHeight, insets.bottom) },
       ]}
-      behavior={keyboardAvoidingBehavior(Platform.OS)}
     >
       {!embedded && (
         <ScreenHeader
@@ -1039,7 +1040,9 @@ function TerminalPaneBody({
           onFind={(text, direction) => webRef.current?.find(text, direction)}
           onCloseFind={closeFind}
           // The wide layout keeps its own row; the phone's are key bar caps.
-          {...(embedded ? { jumps: { view, onJump: (to) => webRef.current?.jump(to) } } : {})}
+          {...(embedded && !tight
+            ? { jumps: { view, onJump: (to) => webRef.current?.jump(to) } }
+            : {})}
         />
       )}
       {plansStore.state.doc !== undefined && !dockShown && (
@@ -1350,7 +1353,7 @@ function TerminalPaneBody({
         tabTitle={paneKey}
         onClose={() => setPlanVisible(false)}
       />
-    </KeyboardAvoidingView>
+    </KeyboardRoom>
   );
   if (!embedded) return terminal;
   // Wide Workspace: the Files tree and the plan dock flank the terminal. The

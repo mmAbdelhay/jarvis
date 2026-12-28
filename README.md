@@ -118,6 +118,14 @@ to Applications. Two things are worth knowing before you do:
 same releases page, install it on the phone, and pair from Settings →
 Remote access on the desktop ([how](docs/guide/remote-access.md)).
 
+**iPhone / iPad (optional)** — on a Mac, open Settings → Phones and tablets,
+plug the device in, and Jarvis installs the app with your own free Apple
+Account. Without a Mac, sideload `jarvis-mobile-<version>.ipa` from the
+releases page with AltStore or SideStore. There is no App Store or
+TestFlight build (that needs Apple's $99/year programme). Free signing
+lasts 7 days and has to be renewed, and there are no push notifications.
+Full walkthrough: **[iPhone and iPad](docs/guide/ios-install.md)**.
+
 **Linux** — grab the `.AppImage`, make it executable, and run it. There is
 nothing to install and no package manager involved:
 

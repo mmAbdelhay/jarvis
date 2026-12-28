@@ -6,6 +6,7 @@ import type { PhoneAccessLevel, ProjectAccess } from "@jarvis/wire";
 import type { ProjectAccessEntry } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import type { TodoSyncReportEntry } from "../src/todo-service.js";
+import { renderDevices } from "./devices-setup.js";
 import { renderPhonePeople, wirePeopleBanner } from "./phone-people.js";
 import { renderPhoneSecrets } from "./phone-secrets.js";
 import { openMoveWork } from "./move-work.js";
@@ -43,6 +44,10 @@ export function wirePhoneSettings(devices: () => readonly RemoteDeviceStatus[]):
     // The banner is an extra: without it Settings and the saved layout must still start.
     console.error(`people banner did not initialise: ${String(error)}`);
   }
+  const devicesTitle = MESSAGES.devicesUi(PRIMARY_LANGUAGE).title;
+  label("settings-nav-devices", devicesTitle);
+  label("settings-devices-title", devicesTitle);
+  document.getElementById("settings-nav-devices")?.addEventListener("click", openDevices);
   label("settings-nav-access", ui().accessNav);
   label("settings-nav-sync", ui().syncNav);
   label("settings-nav-phone-work", MESSAGES.phoneWorkUi(PRIMARY_LANGUAGE).title);
@@ -56,6 +61,11 @@ export function wirePhoneSettings(devices: () => readonly RemoteDeviceStatus[]):
   document
     .getElementById("settings-nav-sync")
     ?.addEventListener("click", () => void renderPhoneSync(devices()));
+}
+
+export function openDevices(): void {
+  const host = document.getElementById("settings-devices");
+  if (host !== null) void renderDevices(host);
 }
 
 export async function openPhoneAccess(): Promise<void> {

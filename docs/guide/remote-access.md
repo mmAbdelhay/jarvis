@@ -280,10 +280,12 @@ A companion phone app (`apps/mobile` in the repository) pairs with
 
 **Installing it.** Android: download `jarvis-mobile-<version>.apk` from the
 [releases page](https://github.com/mmAbdelhay/jarvis/releases), open it on
-the phone and allow the install (it is not on a store). iOS has no
-prebuilt binary — build it from source with EAS; `apps/mobile/README.md`
-has the walkthrough, which is also the path for a development build on
-either platform.
+the phone and allow the install (it is not on a store). iPhone and iPad:
+on a Mac, **Settings → Phones and tablets** installs it over the cable with
+your free Apple Account; without a Mac, sideload the
+`jarvis-mobile-<version>.ipa` from the same page with AltStore or
+SideStore. The limits and the full walkthrough are in [iPhone and iPad](ios-install.md). Development builds
+on either platform go through `apps/mobile/README.md`.
 
 <p align="center">
   <img src="../media/phone-dashboard.png" width="32%" alt="The phone app's Dashboard: CPU, memory and disk, running sessions, and per-project shortcuts.">
@@ -320,7 +322,7 @@ A project's Terminal tile on the Dashboard, and the Workspace screen's own "New 
 
 Tapping a session opens its terminal: the same output the laptop shows, rendered by the same terminal engine, with a key bar for Esc, Tab, Shift-Tab, Ctrl, Alt, arrows and Enter. Ctrl and Alt stay lit after a tap and apply to the next key or text you send: Alt then ⌫ deletes a word, Alt then ← moves back one.
 
-Typed text is sent exactly as written and never presses Enter for you; the ⏎ key is the only thing that does.
+Send types the line and presses Enter; hold Send to type it without Enter. In a full-screen program such as vim, Send only types the text, and the ⏎ key presses Enter.
 
 Nothing you type while the phone is disconnected is sent later — reconnect and type it again.
 
@@ -449,7 +451,7 @@ stored pairing on the phone itself fails
 old pairing" state with a Retry button, rather than looping back to a
 Dashboard that can no longer authenticate.
 
-Unpairing *from the phone* (Settings → Unpair this phone) only removes the
+Unpairing *from the phone* (Settings → Unpair this device) only removes the
 phone's own keychain entries; it does not revoke anything on the laptop. The
 laptop keeps the device listed, with a valid token, until it is removed
 there too — the phone's confirmation dialog says so.

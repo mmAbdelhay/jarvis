@@ -140,7 +140,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.spacing.gutter,
     paddingVertical: theme.spacing.md,
   },
-  panel: { flex: 1, width: "100%" },
+  // Spelled out for the card (cardContent's note).
+  panel: { flexGrow: 1, flexShrink: 1, flexBasis: 0, width: "100%" },
   panelFramed: {
     alignSelf: "center",
     borderWidth: 1,
@@ -185,7 +186,14 @@ const styles = StyleSheet.create({
   },
   // The phone pages have no bottom padding of their own worth keeping in
   // a card (the screen edge was their end).
-  cardContent: { flexGrow: 0, flexShrink: 1, flexBasis: "auto", paddingBottom: theme.spacing.lg },
+  // It overrides a page root that spells its `flex: 1` out: on a device, unlike in a browser, a
+  // `flex: 1` wins over an "auto" basis and the card has no height at all.
+  cardContent: {
+    flexGrow: 0,
+    flexShrink: 1,
+    flexBasis: "auto",
+    paddingBottom: theme.spacing.lg,
+  },
   // The card's body: as tall as the content, shrinking to the card (and so
   // scrolling) when the window is shorter.
   cardScroll: { flexGrow: 0, flexShrink: 1 },

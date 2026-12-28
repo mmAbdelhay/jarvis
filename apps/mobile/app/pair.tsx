@@ -701,8 +701,13 @@ function PairScreen() {
           >
             <Text style={styles.buttonText}>{t(language, "pair.openMachine")}</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.button} onPress={handleCancelConfirm}>
-            <Text style={styles.buttonText}>{t(language, "common.cancel")}</Text>
+          <TouchableOpacity
+            style={[styles.button, styles.mainButton, styles.quietButton]}
+            onPress={handleCancelConfirm}
+          >
+            <Text style={[styles.buttonText, styles.quietText]}>
+              {t(language, "common.cancel")}
+            </Text>
           </TouchableOpacity>
         </>
       )}
@@ -833,11 +838,16 @@ function PairScreen() {
           <Text style={styles.label}>
             {t(language, phase.name !== undefined ? "pair.trustSystem" : "pair.trustPinned")}
           </Text>
-          <TouchableOpacity style={styles.button} onPress={handleConfirm}>
+          <TouchableOpacity style={[styles.button, styles.mainButton]} onPress={handleConfirm}>
             <Text style={styles.buttonText}>{t(language, "pair.confirmButton")}</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.button} onPress={handleCancelConfirm}>
-            <Text style={styles.buttonText}>{t(language, "common.cancel")}</Text>
+          <TouchableOpacity
+            style={[styles.button, styles.mainButton, styles.quietButton]}
+            onPress={handleCancelConfirm}
+          >
+            <Text style={[styles.buttonText, styles.quietText]}>
+              {t(language, "common.cancel")}
+            </Text>
           </TouchableOpacity>
         </>
       )}
@@ -867,7 +877,10 @@ function PairScreen() {
 
 const styles = StyleSheet.create({
   container: {
-    flex: 1,
+    // Not `flex: 1`: a wide screen's card overrides these (WidePanel.tsx).
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 0,
     alignItems: "center",
     justifyContent: "flex-start",
     backgroundColor: theme.colors.background,
@@ -978,6 +991,9 @@ const styles = StyleSheet.create({
     fontFamily: theme.font.bold,
     textAlign: "center",
   },
+  mainButton: { alignSelf: "stretch" },
+  quietButton: { backgroundColor: "transparent", borderWidth: 1, borderColor: theme.colors.border },
+  quietText: { color: theme.colors.textSecondary },
   errorText: {
     color: theme.colors.danger,
     fontSize: theme.font.size.md,

@@ -10,7 +10,7 @@ An Android phone can be a Jarvis machine of its own: a Linux inside the app, wit
 ## Set it up
 
 1. Install the Jarvis app on the phone.
-2. On the laptop, open **Settings → Phone access → Set up a phone** and press **Look at my work**. The assistant asks a few questions and puts your image together. Press **Build my image**.
+2. On the laptop, open **Settings → Phones and tablets**, choose **Android phone or tablet**, go to **Work without this computer** and press **Look at my work**. The assistant asks a few questions and puts your image together. Press **Build my image**.
 3. Plug the phone in with its charging cable and press **Send to this phone**. Android asks once whether Jarvis may open; then press **Install** on the phone. No developer settings are needed.
 4. Pair the phone with the laptop, if it is not paired yet.
 5. In **Settings → Phone access**, every project starts as *Live only*, which means it cannot be copied. Raise the ones you want on the phone.
@@ -32,7 +32,7 @@ The laptop downloads each program from its maker's own site, checks it against t
 
 A Jarvis built from source shows this instead of **Set up a phone**, for a phone that already has its Linux.
 
-**Settings → Phone access → Build your phone** on the laptop finds what your work needs.
+**Build your phone**, in the same place on the laptop, finds what your work needs.
 
 1. Tick the accounts and projects. Press **Use suggestions**, or **Let me choose** to see each part and why it is suggested.
 2. On the phone, open **Accounts** and press **Get everything from the laptop**.

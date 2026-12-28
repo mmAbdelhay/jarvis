@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { keyboardAvoidingBehavior, keyboardBottomPadding } from "./keyboard-offset";
+import {
+  keyboardAvoidingBehavior,
+  keyboardTopOffset,
+  keyboardBottomPadding,
+  keyboardIsTight,
+} from "./keyboard-offset";
 
 describe("keyboardAvoidingBehavior", () => {
   test("iOS keeps KeyboardAvoidingView's padding behavior", () => {
@@ -29,5 +34,24 @@ describe("keyboardBottomPadding", () => {
     expect(keyboardBottomPadding("android", Number.NaN, 14.9)).toBe(0);
     expect(keyboardBottomPadding("android", 278.4, Number.NaN)).toBeCloseTo(278.4, 5);
     expect(keyboardBottomPadding("android", 278.4, -3)).toBeCloseTo(278.4, 5);
+  });
+});
+
+describe("keyboardTopOffset", () => {
+  test("is what sits above the view outside its parent: a tab strip, the status bar", () => {
+    expect(keyboardTopOffset(76, 0)).toBe(76);
+    expect(keyboardTopOffset(76, 20)).toBe(56);
+    expect(keyboardTopOffset(0, 0)).toBe(0);
+    expect(keyboardTopOffset(Number.NaN, 0)).toBe(0);
+  });
+});
+
+describe("keyboardIsTight", () => {
+  test("a tablet on its side with the keyboard up is tight; upright it is not", () => {
+    expect(keyboardIsTight(820, 420)).toBe(true);
+    expect(keyboardIsTight(1180, 340)).toBe(false);
+  });
+  test("never without a keyboard", () => {
+    expect(keyboardIsTight(400, 0)).toBe(false);
   });
 });
