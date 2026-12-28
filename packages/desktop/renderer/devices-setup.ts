@@ -137,7 +137,16 @@ export async function renderDevices(host: HTMLElement): Promise<void> {
 
     const run = view.run?.udid === device.udid ? view.run : undefined;
     if (run !== undefined && run.step !== "stopped" && run.step !== "done") {
-      card.append(bar(undefined), note(run.step === "trust" ? text.allowNote : text.renewing));
+      card.append(
+        bar(undefined),
+        note(
+          run.step === "trust"
+            ? text.allowNote
+            : run.step === "unlock"
+              ? text.unlockNote
+              : text.renewing,
+        ),
+      );
       return card;
     }
     if (device.here && asked === device.udid) asked = undefined;
@@ -414,7 +423,9 @@ export async function renderDevices(host: HTMLElement): Promise<void> {
     }
     const order = ["app", "sign", "copy", "trust", "done"] as const;
     const stopped = run.step === "stopped" ? run : undefined;
-    const at = order.indexOf(run.step === "stopped" ? run.at : run.step);
+    const at = order.indexOf(
+      run.step === "stopped" ? run.at : run.step === "unlock" ? "trust" : run.step,
+    );
     const line = (index: number, title: string, about: string) => {
       const bad = stopped !== undefined && index === at;
       const mark: Mark = index < at ? "done" : index > at ? "todo" : bad ? "bad" : "busy";
@@ -432,7 +443,11 @@ export async function renderDevices(host: HTMLElement): Promise<void> {
       line(0, text.getApp, text.getAppNote),
       line(1, text.sign, text.signNote),
       line(2, text.copy, ""),
-      line(3, text.allow, run.step === "trust" ? text.allowNote : ""),
+      line(
+        3,
+        text.allow,
+        run.step === "trust" ? text.allowNote : run.step === "unlock" ? text.unlockNote : "",
+      ),
       ...(stopped === undefined ? [] : trouble(stopped)),
       stopped === undefined
         ? actions(

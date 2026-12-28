@@ -31,7 +31,7 @@ export type AppleProblem =
 
 export type AppleRun =
   | { udid: string; step: "app"; percent?: number }
-  | { udid: string; step: "sign" | "copy" | "trust" | "done" }
+  | { udid: string; step: "sign" | "copy" | "unlock" | "trust" | "done" }
   | {
       udid: string;
       step: "stopped";

@@ -75,8 +75,8 @@ export type Permission = {
   uuid: string;
   expires: number;
   devices: string[];
-  /** SHA-1 of the certificate, which is how codesign is told which one to use. */
-  certificate: string;
+  /** SHA-1 of every certificate it allows: one per computer the account signs on. */
+  certificates: string[];
   appId: string;
 };
 
@@ -88,9 +88,20 @@ export function parsePermission(plist: string): Permission | undefined {
     new RegExp(`<key>${key}</key>\\s*<array>([\\s\\S]*?)</array>`).exec(plist)?.[1] ?? "";
   const uuid = after("UUID", "string");
   const expires = Date.parse(after("ExpirationDate", "date") ?? "");
-  const data = /<data>([\s\S]*?)<\/data>/.exec(list("DeveloperCertificates"))?.[1];
+  const certificates = [...list("DeveloperCertificates").matchAll(/<data>([\s\S]*?)<\/data>/g)].map(
+    (found) =>
+      createHash("sha1")
+        .update(Buffer.from(found[1] ?? "", "base64"))
+        .digest("hex")
+        .toUpperCase(),
+  );
   const appId = after("application-identifier", "string");
-  if (uuid === undefined || Number.isNaN(expires) || data === undefined || appId === undefined) {
+  if (
+    uuid === undefined ||
+    Number.isNaN(expires) ||
+    certificates.length === 0 ||
+    appId === undefined
+  ) {
     return undefined;
   }
   return {
@@ -99,7 +110,7 @@ export function parsePermission(plist: string): Permission | undefined {
     devices: [...list("ProvisionedDevices").matchAll(/<string>([^<]*)<\/string>/g)].map(
       (found) => found[1] ?? "",
     ),
-    certificate: createHash("sha1").update(Buffer.from(data, "base64")).digest("hex").toUpperCase(),
+    certificates,
     appId,
   };
 }

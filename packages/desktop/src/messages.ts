@@ -8789,6 +8789,10 @@ export const MESSAGES = {
       signNote: say("بحساب Apple الخاص بك.", "With your Apple Account."),
       copy: say("نسخه إلى الجهاز", "Copy it to the device"),
       allow: say("السماح للتطبيق", "Allow the app"),
+      unlockNote: say(
+        "Jarvis على الجهاز. افتح قفله لتتابع.",
+        "Jarvis is on the device. Unlock it to go on.",
+      ),
       allowNote: say(
         "على الجهاز: الإعدادات، ثم عام، ثم VPN وإدارة الجهاز، واضغط حسابك في Apple ثم «وثوق». مرة واحدة فقط.",
         "On the device: Settings, General, VPN & Device Management, tap your Apple Account, tap Trust. Once only.",

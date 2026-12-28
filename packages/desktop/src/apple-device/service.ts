@@ -149,6 +149,7 @@ export function createAppleDevices(deps: {
     for (;;) {
       const answer = await openOnDevice(deps.run, { bundle, udid, signal });
       if (answer === "open" || now() >= until || signal.aborted) return;
+      run = { udid, step: answer === "locked" ? "unlock" : "trust" };
       await sleep(TRUST_EVERY_MS);
     }
   }

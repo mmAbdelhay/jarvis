@@ -94,6 +94,14 @@ export async function signApp(
   if (!permission.devices.includes(o.udid)) {
     throw new AppleError("failed", "Apple's permission does not name this device");
   }
+  // Another Mac's certificate may be among them, and only that Mac has its key.
+  const mine = await must(
+    run("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"], { ms: 20_000 }),
+  );
+  const certificate = permission.certificates.find((sha1) => mine.includes(sha1));
+  if (certificate === undefined) {
+    throw new AppleError("failed", "This Mac has no key for the certificate from Apple");
+  }
   const plain = join(seed, "permission.plist");
   const rights = join(seed, "rights.plist");
   await must(run("/usr/bin/security", ["cms", "-D", "-i", file, "-o", plain]));
@@ -107,7 +115,7 @@ export async function signApp(
     must(
       run(
         "/usr/bin/codesign",
-        ["--force", "--sign", permission.certificate, "--timestamp=none", ...more, path],
+        ["--force", "--sign", certificate, "--timestamp=none", ...more, path],
         { signal: o.signal, ms: BUILD_MS },
       ),
     );
@@ -135,12 +143,13 @@ export async function copyToDevice(
 export async function openOnDevice(
   run: Run,
   o: { bundle: string; udid: string; signal: AbortSignal },
-): Promise<"open" | "trust" | "not-now"> {
+): Promise<"open" | "trust" | "locked" | "not-now"> {
   const { code, out } = await run(
     "/usr/bin/xcrun",
     ["devicectl", "device", "process", "launch", "--device", o.udid, o.bundle],
     { signal: o.signal, ms: 30_000 },
   );
   if (code === 0) return "open";
-  return /explicitly trusted/i.test(out) ? "trust" : "not-now";
+  if (/explicitly trusted/i.test(out)) return "trust";
+  return problemOf(out) === "locked" ? "locked" : "not-now";
 }

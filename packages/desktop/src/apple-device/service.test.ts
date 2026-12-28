@@ -13,6 +13,8 @@ const far = { kind: "remote", deviceId: "d", deviceName: "Phone" } as Origin;
 const UDID = "00001111-000A11112222333A";
 const DAY = 24 * 60 * 60 * 1000;
 const START = Date.UTC(2027, 0, 1);
+/** The certificate whose key this pretend Mac has. */
+const KEY = "AAF4C61DDCC5E8A2DABEDE0F3B482CD9AEA9434D";
 const ID = "ABCDE12345.dev.jarvis.mobile.abcde12345";
 
 let home: string;
@@ -31,9 +33,13 @@ function setup(over: { mac?: boolean; app?: () => Promise<string> } = {}) {
     signedIn: true,
     copy: { code: 0, out: "" },
     launch: { code: 0, out: "" },
+    /** Runs while the service waits. */
+    asleep: async () => {},
   };
   const calls: string[][] = [];
-  const permission = (id: string) => `<key>DeveloperCertificates</key><array><data>aGVsbG8=</data>
+  const permission = (
+    id: string,
+  ) => `<key>DeveloperCertificates</key><array><data>b3RoZXI=</data><data>aGVsbG8=</data>
     </array><key>application-identifier</key><string>${id}</string><key>ExpirationDate</key>
     <date>${new Date(world.now + 7 * DAY).toISOString()}</date><key>ProvisionedDevices</key>
     <array><string>${UDID}</string></array><key>UUID</key><string>u</string>`;
@@ -60,6 +66,7 @@ function setup(over: { mac?: boolean; app?: () => Promise<string> } = {}) {
       const kept = await readFile(args[3] ?? "", "utf8").catch(() => ID);
       return { code: 0, out: permission(kept) };
     }
+    if (args[0] === "find-identity") return { code: 0, out: `1) ${KEY} "Apple Development"` };
     if (args.includes("install")) return world.copy;
     if (args.includes("launch")) return world.launch;
     return ok;
@@ -84,6 +91,7 @@ function setup(over: { mac?: boolean; app?: () => Promise<string> } = {}) {
     remind,
     now: () => world.now,
     sleep: async () => {
+      await world.asleep();
       world.launch = { code: 0, out: "" };
     },
   });
@@ -118,7 +126,10 @@ describe("iPhone and iPad", () => {
   it("signs the frameworks first, copies the app and keeps Apple's date", async () => {
     const { install, view, calls } = setup();
     await install();
-    const signed = calls.filter(([file]) => file === "/usr/bin/codesign").map((c) => c.at(-1));
+    const signing = calls.filter(([file]) => file === "/usr/bin/codesign");
+    // The account's other certificate belongs to another Mac.
+    expect(signing.every((c) => c[c.indexOf("--sign") + 1] === KEY)).toBe(true);
+    const signed = signing.map((c) => c.at(-1));
     expect(signed.map((path) => path?.split("/").at(-1))).toEqual(["One.framework", "Jarvis.app"]);
     const [device] = (await view()).devices;
     expect(device).toMatchObject({ udid: UDID, version: "1.0.0", here: true });
@@ -142,6 +153,20 @@ describe("iPhone and iPad", () => {
     expect(launches()).toBe(2);
     await install();
     expect(launches()).toBe(2);
+  });
+
+  it("asks for the device to be unlocked before the trust", async () => {
+    const { world, call, view, until } = setup();
+    const locked = { code: 1, out: "because the device was not, or could not be, unlocked" };
+    world.launch = locked;
+    const seen: (string | undefined)[] = [];
+    world.asleep = async () => {
+      seen.push((await view()).run?.step);
+      world.launch = { code: 0, out: "" };
+    };
+    await call("apple:install", [UDID]);
+    await until("done");
+    expect(seen).toEqual(["unlock"]);
   });
 
   it("says why it stopped, and at which step", async () => {

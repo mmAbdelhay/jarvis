@@ -48,7 +48,7 @@ describe("Apple's tools", () => {
 
   it("reads the date, the devices and the certificate of a permission", () => {
     const plist = `<key>DeveloperCertificates</key><array><data>
-      aGVsbG8=</data></array><key>Entitlements</key><dict><key>application-identifier</key>
+      aGVsbG8=</data><data>b3RoZXI=</data></array><key>Entitlements</key><dict><key>application-identifier</key>
       <string>ABCDE12345.dev.jarvis.mobile.abcde12345</string></dict>
       <key>ExpirationDate</key><date>2027-01-04T12:23:23Z</date>
       <key>ProvisionedDevices</key><array><string>one</string><string>two</string></array>
@@ -57,7 +57,10 @@ describe("Apple's tools", () => {
       uuid: "u-1",
       expires: Date.UTC(2027, 0, 4, 12, 23, 23),
       devices: ["one", "two"],
-      certificate: "AAF4C61DDCC5E8A2DABEDE0F3B482CD9AEA9434D",
+      certificates: [
+        "AAF4C61DDCC5E8A2DABEDE0F3B482CD9AEA9434D",
+        "D0941E68DA8F38151FF86A61FC59F7C5CF9FCAA2",
+      ],
       appId: "ABCDE12345.dev.jarvis.mobile.abcde12345",
     });
     expect(parsePermission("<plist/>")).toBeUndefined();
