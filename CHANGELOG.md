@@ -29,6 +29,11 @@ version and the downloads. This file is the index.
   back when it returns. Your own todos sync both ways.
 - The phone app has a Tracker tab, a reworked terminal and Claude chat, and a new bottom bar.
 - **Get beta versions:** a switch under Updates, on the laptop and on the phone, off by default.
+- **On a tablet:** pages clear the status bar and the keyboard in both directions, terminal tabs say
+  their project, Changes opens a project without a session, and every page mirrors in Arabic.
+- **Send** in a laptop terminal on the phone now presses Enter too. Hold it to type without Enter; in
+  a full-screen program such as vim it still only types.
+- Fixed: the files beside a terminal were empty when the project folder is a link to another folder.
 - Fixed: company-managed GitHub accounts, whose names contain `_`, were left out of Phone access and
   could not be used for Reviews or the tracker.
 - Fixed: `/rename` in a Claude session did not rename a Terminal tab that was named after a pull request.
