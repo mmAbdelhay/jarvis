@@ -84,6 +84,23 @@ export function tabRowModel(
   };
 }
 
+/** A terminal nobody named is "shop-api — Terminal" on both machines, for each one: here they are
+ *  told apart by number. One named, by a person or after its chat, keeps that name alone. */
+export function terminalNames(
+  tabs: readonly Pick<MobileWorkspaceTab, "id" | "kind" | "title">[],
+  language: Language,
+): ReadonlyMap<string, string> {
+  const names = new Map<string, string>();
+  let n = 0;
+  for (const tab of tabs) {
+    if (tab.kind !== "terminal") continue;
+    n += 1;
+    const plain = tab.title === "" || /^(.* — )?(Terminal|الطرفية|طرفية)$/.test(tab.title);
+    names.set(tab.id, plain ? t(language, "where.terminal", { n }) : tab.title);
+  }
+  return names;
+}
+
 /** The tab whose main pane the inline file list reads through: the first
  *  terminal tab. A tab's main pane key is its own id. */
 export function filesPaneFor(

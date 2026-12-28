@@ -164,6 +164,7 @@ import type {
   WorkLanded,
   WorkLandInput,
   WorkOverview,
+  WorkThere,
   WorkPreview,
   WorkSettled,
   WorkSettleInput,
@@ -2484,6 +2485,8 @@ export type RendererApi = {
     id: string,
     result: { state: "done" | "both" | "failed"; text?: string },
   ): Promise<CopyResult<object>>;
+  /** The app says what runs on the phone; moveOverview shows it. */
+  moveReport(report: Pick<WorkThere, "sessions" | "projects">): Promise<CopyResult<object>>;
   sessionCopyList(project: string): Promise<CopyResult<{ sessions: SessionCopyRow[] }>>;
   sessionCopyOffer(
     project: string,

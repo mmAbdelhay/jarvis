@@ -6,7 +6,9 @@ import { ScrollView, StyleSheet, Text, TouchableOpacity, View, Pressable } from 
 import { Icon } from "@/components/Icon";
 import { t, type Language, type MessageKey } from "@/lib/i18n";
 import type { IconName } from "@/lib/icon-paths";
+import { MachineIcons } from "@/components/MachineTag";
 import { theme } from "@/lib/theme";
+import type { Side } from "@/lib/transfer";
 import { isLaptopTabId, type WorkspaceStripTab } from "@/lib/workspace-tabs";
 import type { WorkspaceProjectView } from "@/lib/workspace-store";
 
@@ -15,7 +17,12 @@ export function ProjectPicker(props: {
   projects: readonly WorkspaceProjectView[];
   selected: string | undefined;
   onSelect(name: string): void;
+  /** Two machines: where each project is, and the ones only the other machine has. */
+  sidesOf?: ((project: string) => readonly Side[]) | undefined;
+  elsewhere?: readonly string[];
+  onElsewhere?(name: string): void;
 }) {
+  const { sidesOf } = props;
   return (
     <View style={styles.projectRow} accessibilityRole="tablist">
       {props.projects.map((project) => (
@@ -37,6 +44,23 @@ export function ProjectPicker(props: {
           >
             {project.name}
           </Text>
+          {sidesOf !== undefined && (
+            <MachineIcons
+              sides={sidesOf(project.name)}
+              {...(project.name === props.selected ? { color: theme.colors.ground } : {})}
+            />
+          )}
+        </TouchableOpacity>
+      ))}
+      {props.elsewhere?.map((name) => (
+        <TouchableOpacity
+          key={name}
+          style={styles.projectChip}
+          onPress={() => props.onElsewhere?.(name)}
+          accessibilityRole="button"
+        >
+          <Text style={styles.projectChipText}>{name}</Text>
+          {sidesOf !== undefined && <MachineIcons sides={sidesOf(name)} />}
         </TouchableOpacity>
       ))}
     </View>
@@ -206,7 +230,10 @@ const styles = StyleSheet.create({
   projectRow: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing.sm },
   projectChip: {
     minHeight: 36,
+    flexDirection: "row",
+    alignItems: "center",
     justifyContent: "center",
+    gap: 8,
     borderRadius: theme.radius.pill,
     borderWidth: 1,
     borderColor: theme.colors.border,

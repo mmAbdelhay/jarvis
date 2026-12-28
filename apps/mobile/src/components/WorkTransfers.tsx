@@ -1,7 +1,7 @@
 // What the copies between laptop and phone need from each machine's tree: carrying on after a
 // restart or a lost connection, showing a sign-in terminal once This phone is on screen, the one
 // quiet offer, and the way into "Projects on this phone".
-import { useRouter } from "expo-router";
+import { type Href, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { NavRow } from "@/components/NavRow";
 import type { Offer } from "@/components/ThisPhoneOffer";
@@ -33,6 +33,8 @@ export function WorkTransferEffects(props: { client: RpcClient; machineId: Machi
   useEffect(() => {
     if (transfers === undefined || !open) return;
     void transfers.queue.resume();
+    const route = machineId === null ? undefined : transfers.takeRoute(machineId);
+    if (route !== undefined) router.push(route as Href);
     const pending = transfers.pendingTerminal;
     if (pending === undefined || pending.machineId !== machineId) return;
     transfers.pendingTerminal = undefined;

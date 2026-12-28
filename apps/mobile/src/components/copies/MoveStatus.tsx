@@ -12,6 +12,7 @@ import { THIS_PHONE_ID, isThisPhone } from "@/lib/this-phone";
 import { type QueueState, type QueuedMove, jobKey } from "@/lib/transfer-queue";
 import type { AppTransfers } from "@/lib/transfers-app";
 import { openWorkspaceTab, terminalTargetFromElsewhere } from "@/lib/workspace-tabs";
+import { MoveArrow } from "@/components/MachineTag";
 import { JobStatus, REASONS, failure } from "./JobStatus";
 import { Button, copyStyles as styles } from "./parts";
 
@@ -30,6 +31,7 @@ export function MoveStatus(props: { transfers: AppTransfers; state: QueueState; 
     const waits = state.waitingFor[key];
     return (
       <>
+        <MoveArrow from={job.from} laptop={job.deviceName} />
         {waits !== undefined && (
           <Text style={styles.line}>{t(language, `move.waits.${waits}`)}</Text>
         )}

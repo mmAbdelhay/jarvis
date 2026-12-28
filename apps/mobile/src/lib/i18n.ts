@@ -7,6 +7,7 @@ import { CHAT_STRINGS } from "./chat-strings";
 import type { ClientPlatform } from "./client-platform";
 import { ALWAYS_ON_STRINGS } from "./i18n-always-on";
 import { MOVE_STRINGS } from "./i18n-move";
+import { WHERE_STRINGS } from "./i18n-where";
 import { PHONE_BROWSER_STRINGS } from "./i18n-phone-browser";
 import { PHONE2_STRINGS } from "./i18n-phone2";
 import { TASK_STRINGS } from "./i18n-tasks";
@@ -2868,6 +2869,7 @@ export const STRINGS = {
   ...PHONE_BROWSER_STRINGS,
   ...ALWAYS_ON_STRINGS,
   ...MOVE_STRINGS,
+  ...WHERE_STRINGS,
   ...PEOPLE_PHONE_STRINGS,
   ...SECRETS_STRINGS,
   ...TRACKER_STRINGS,

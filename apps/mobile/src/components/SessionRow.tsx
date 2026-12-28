@@ -8,6 +8,8 @@ import type { ReactNode } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import type { RowVariant } from "@/lib/sessions-row";
 import { theme } from "@/lib/theme";
+import type { Side } from "@/lib/transfer";
+import { MachineTag } from "@/components/MachineTag";
 
 export type SessionRowProps = {
   title: string;
@@ -19,6 +21,8 @@ export type SessionRowProps = {
   /** A waiting row's question, already translated ("Asks: …"). */
   asks?: string;
   counts?: { insertions: number; deletions: number };
+  /** The machine it runs on, said only where there are two. */
+  side?: Side;
   /** An action beside the text, vertically centred (Resume). */
   trailing?: ReactNode;
   onPress?: () => void;
@@ -66,21 +70,24 @@ export function SessionRow(props: SessionRowProps) {
             <Text style={[styles.time, done && styles.timeDone]}>{props.time}</Text>
           )}
         </View>
-        <Text style={[styles.sub, done && styles.subDone]} numberOfLines={1}>
-          {props.subtitle}
-          {props.counts !== undefined && (
-            <Text style={styles.mono}>
-              {props.subtitle === "" ? "" : " · "}
-              {props.counts.insertions > 0 && (
-                <Text style={styles.added}>+{props.counts.insertions}</Text>
-              )}
-              {props.counts.insertions > 0 && props.counts.deletions > 0 ? " " : ""}
-              {props.counts.deletions > 0 && (
-                <Text style={styles.removed}>−{props.counts.deletions}</Text>
-              )}
-            </Text>
-          )}
-        </Text>
+        <View style={styles.under}>
+          <Text style={[styles.sub, styles.subFill, done && styles.subDone]} numberOfLines={1}>
+            {props.subtitle}
+            {props.counts !== undefined && (
+              <Text style={styles.mono}>
+                {props.subtitle === "" ? "" : " · "}
+                {props.counts.insertions > 0 && (
+                  <Text style={styles.added}>+{props.counts.insertions}</Text>
+                )}
+                {props.counts.insertions > 0 && props.counts.deletions > 0 ? " " : ""}
+                {props.counts.deletions > 0 && (
+                  <Text style={styles.removed}>−{props.counts.deletions}</Text>
+                )}
+              </Text>
+            )}
+          </Text>
+          {props.side !== undefined && <MachineTag side={props.side} plain />}
+        </View>
         {!compact && props.asks !== undefined && (
           <Text style={styles.asks} numberOfLines={2}>
             {props.asks}
@@ -120,6 +127,8 @@ const styles = StyleSheet.create({
   time: { ...theme.type.meta, flexShrink: 0, color: theme.colors.textMuted },
   timeDone: { color: theme.colors.textDim },
   sub: { ...theme.type.meta, color: theme.colors.textMuted },
+  under: { flexDirection: "row", alignItems: "center", gap: 8 },
+  subFill: { flex: 1, minWidth: 0 },
   subDone: { color: theme.colors.textDim },
   mono: { ...theme.type.mono },
   added: { color: theme.colors.success },

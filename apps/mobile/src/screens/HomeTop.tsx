@@ -16,6 +16,7 @@ import { countsUnknown } from "@/lib/home-active";
 import { promptLayout } from "@/lib/session-prompt";
 import { t, type Language } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
+import type { Side } from "@/lib/transfer";
 
 /** At most this many question cards: more than that and Home is all cards. */
 const MAX_WAITING_CARDS = 3;
@@ -38,6 +39,19 @@ export function homeHeadline(
       ? t(language, "home.allClear")
       : t(language, "home.waitingCount", { count: waiting });
   return { title, subtitle };
+}
+
+/** "3 on the laptop, 1 on this phone"; nothing to say when nothing runs. */
+export function whereLine(
+  language: Language,
+  counts: { laptop: number; phone: number } | undefined,
+): string | undefined {
+  if (counts === undefined || counts.laptop + counts.phone === 0) return undefined;
+  const { laptop, phone } = counts;
+  if (laptop > 0 && phone > 0) return t(language, "where.both", { laptop, phone });
+  const one = laptop + phone === 1;
+  if (phone === 0) return t(language, one ? "where.oneLaptop" : "where.allLaptop");
+  return t(language, one ? "where.onePhone" : "where.allPhone");
 }
 
 /** What only the wide Home draws: the header's actions and the tiles row. */
@@ -66,6 +80,10 @@ export function HomeTop(props: {
     digest: string | undefined,
   ): Promise<"answered" | "changed" | "offline">;
   onOpen(sessionId: string): void;
+  /** How many run on each machine; undefined where there is only one. */
+  counts?: { laptop: number; phone: number } | undefined;
+  /** The machine a question is waiting on. */
+  side?: Side | undefined;
   /** "Update available" text, or undefined when there is no update. */
   updateBanner: string | undefined;
   /** Opens Settings at its Updates section. */
@@ -107,7 +125,9 @@ export function HomeTop(props: {
       {wide === undefined ? (
         <View>
           <Text style={styles.title}>{headline.title}</Text>
-          <Text style={styles.subtitle}>{headline.subtitle}</Text>
+          <Text style={styles.subtitle}>
+            {whereLine(props.language, props.counts) ?? headline.subtitle}
+          </Text>
         </View>
       ) : (
         <View style={styles.headerWide}>
@@ -173,6 +193,7 @@ export function HomeTop(props: {
                 : promptLayout(entry.prompt.options.length)
             }
             heading={t(props.language, "home.needsYou")}
+            {...(props.side === undefined ? {} : { side: props.side })}
             context={context === "" ? undefined : context}
             onAnswer={(index, label) =>
               void answer(entry.sessionId, index, label, entry.prompt.digest)

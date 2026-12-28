@@ -6,6 +6,7 @@ import {
   requestedWorkspaceProject,
   filesPaneFor,
   tabRowModel,
+  terminalNames,
 } from "./workspace-rows";
 
 describe("tabRowModel", () => {
@@ -125,5 +126,31 @@ describe("tabRowModel on this phone", () => {
     setOnThisPhone(true);
     expect(tabRowModel(tab, "en").title).toBe("phone — Terminal");
     setOnThisPhone(false);
+  });
+});
+
+describe("terminalNames", () => {
+  it("numbers the ones nobody named and keeps every given name", () => {
+    const tab = (id: string, title: string, kind: "terminal" | "docker" = "terminal") => ({
+      id,
+      title,
+      kind,
+    });
+    const names = terminalNames(
+      [
+        tab("1", "shop-api — Terminal"),
+        tab("d", "Docker", "docker"),
+        tab("2", "Fix the checkout total"),
+        tab("3", ""),
+        tab("4", "Terminal"),
+      ],
+      "en",
+    );
+    expect([...names]).toEqual([
+      ["1", "Terminal 1"],
+      ["2", "Fix the checkout total"],
+      ["3", "Terminal 3"],
+      ["4", "Terminal 4"],
+    ]);
   });
 });

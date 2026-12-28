@@ -38,8 +38,9 @@ import { WideShell } from "@/components/WideShell";
 import { ltr } from "@/lib/bidi";
 import { t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
-import { useRpcClient } from "@/lib/rpc-context";
+import { useMachineId, useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
+import { isThisPhone } from "@/lib/this-phone";
 import { type Answer, actTracker, askTracker, failureText } from "@/lib/tracker-client";
 import { failingChecks, kindKey, stateKey } from "@/lib/tracker-view";
 import { useLayoutClass } from "@/lib/use-layout-class";
@@ -115,6 +116,7 @@ function TrackerScreen() {
   const language = useLanguage();
   const router = useRouter();
   const client = useRpcClient();
+  const onPhone = isThisPhone(useMachineId());
   const wide = useLayoutClass().kind === "wide";
   const [workspace, setWorkspace] = useState<string | undefined>(undefined);
   const [onlyAttention, setOnlyAttention] = useState(false);
@@ -202,12 +204,16 @@ function TrackerScreen() {
             {data !== undefined && data.repositories.length === 0 && (
               <Card>
                 <Text style={styles.title}>{t(language, "tracker.setup.title")}</Text>
-                <Text style={styles.body}>{t(language, "tracker.setup.lead")}</Text>
-                <Button
-                  tone="primary"
-                  label={t(language, "tracker.setup")}
-                  onPress={() => router.push("/tracker/setup")}
-                />
+                <Text style={styles.body}>
+                  {t(language, onPhone ? "tracker.setup.lead" : "tracker.setup.laptopLead")}
+                </Text>
+                {onPhone && (
+                  <Button
+                    tone="primary"
+                    label={t(language, "tracker.setup")}
+                    onPress={() => router.push("/tracker/setup")}
+                  />
+                )}
               </Card>
             )}
             {data?.asks.map(({ action, plan }) => (

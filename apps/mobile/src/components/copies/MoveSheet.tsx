@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { Icon } from "@/components/Icon";
+import { MoveArrow } from "@/components/MachineTag";
 import { Sheet } from "@/components/Sheet";
 import { ltr } from "@/lib/bidi";
 import { t } from "@/lib/i18n";
@@ -103,6 +104,7 @@ export function MoveSheet(props: {
       }
     >
       <View style={{ gap: theme.spacing.md }}>
+        <MoveArrow from={from} laptop={laptop.name} />
         {rows === undefined && !failed && (
           <View style={styles.row}>
             <ActivityIndicator color={theme.colors.accentText} />

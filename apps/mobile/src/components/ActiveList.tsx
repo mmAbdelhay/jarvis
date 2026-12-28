@@ -4,6 +4,8 @@ import type { SessionSummary } from "@/lib/dashboard-store";
 import { type ActiveRow, activeRows, activeSubtitle, activeTitle } from "@/lib/home-active";
 import { type Language, t } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
+import { type WhereHere, asOf } from "@/lib/where-context";
+import { MachineHeading } from "@/components/MachineTag";
 
 /**
  * Phone Home's "Active" section: the live sessions, waiting ones first, each
@@ -18,8 +20,13 @@ export function ActiveList(props: {
   now: number;
   onOpen(sessionId: string): void;
   onAll(): void;
+  /** Two machines: each one's sessions under its own name. */
+  where?: WhereHere | undefined;
+  /** Wide Home has this machine's in its own table. */
+  onlyThere?: boolean;
 }) {
   const rows = activeRows(props.sessions, props.counts);
+  const { where, language } = props;
   return (
     <View style={styles.section} accessibilityLabel={t(props.language, "home.active")}>
       <View style={styles.header}>
@@ -28,7 +35,44 @@ export function ActiveList(props: {
           <Text style={styles.link}>{t(props.language, "dashboard.allSessions")}</Text>
         </Pressable>
       </View>
-      {rows.length === 0 ? (
+      {where !== undefined ? (
+        (["laptop", "phone"] as const).map((side) => {
+          const here = side === where.here;
+          if (here && props.onlyThere === true) return null;
+          // Never heard from: there is nothing to say about it.
+          if (!here && where.other === undefined) return null;
+          const own = here ? rows : activeRows(where.other?.sessions ?? [], {});
+          return (
+            <View key={side} style={styles.section}>
+              <MachineHeading
+                side={side}
+                text={t(language, side === "laptop" ? "where.onLaptop" : "where.onPhone")}
+                note={here ? undefined : asOf(language, where)}
+              />
+              {own.length === 0 && <Text style={styles.empty}>{t(language, "where.nothing")}</Text>}
+              {own.map((row) => {
+                const session = here
+                  ? undefined
+                  : where.other?.sessions.find((other) => other.id === row.id);
+                const onPress =
+                  session === undefined
+                    ? openRow(row, props.onOpen)
+                    : row.openId === undefined
+                      ? undefined
+                      : () => where.open(session);
+                return (
+                  <Row
+                    key={row.id}
+                    row={row}
+                    subtitle={activeSubtitle(language, row, props.now)}
+                    onPress={onPress}
+                  />
+                );
+              })}
+            </View>
+          );
+        })
+      ) : rows.length === 0 ? (
         <Text style={styles.empty}>{t(props.language, "dashboard.noSessions")}</Text>
       ) : (
         rows.map((row) => (

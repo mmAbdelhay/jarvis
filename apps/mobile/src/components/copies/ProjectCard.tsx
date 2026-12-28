@@ -8,6 +8,7 @@ import { type ProjectRow, maySend, moveTo } from "@/lib/phone-projects";
 import { accessLineKeys } from "@/lib/project-access";
 import { type QueueState, type QueuedJob, jobKey } from "@/lib/transfer-queue";
 import type { AppTransfers, Laptop } from "@/lib/transfers-app";
+import { MachineTag } from "@/components/MachineTag";
 import { CopyDetails } from "./CopyDetails";
 import { JobStatus } from "./JobStatus";
 import { KeptWork } from "./KeptWork";
@@ -51,10 +52,13 @@ export function ProjectCard(props: {
         <Text style={styles.tag}>{t(language, accessLineKeys(row.level).label)}</Text>
       </View>
       {row.at !== undefined && !live && (
-        <Text style={styles.line}>
-          {t(language, `move.at.${row.at.side}`)}{" "}
-          {t(language, "move.since", { when: new Date(row.at.since).toLocaleString(language) })}
-        </Text>
+        <View style={styles.row}>
+          <MachineTag side={row.at.side} />
+          <Text style={[styles.line, { flexShrink: 1 }]}>
+            {t(language, `move.at.${row.at.side}`)}{" "}
+            {t(language, "move.since", { when: new Date(row.at.since).toLocaleString(language) })}
+          </Text>
+        </View>
       )}
       {row.state !== undefined && (
         <Text style={row.at === undefined ? styles.line : styles.meta}>

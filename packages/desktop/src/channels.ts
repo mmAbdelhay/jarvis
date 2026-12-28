@@ -650,6 +650,7 @@ export const INVOKE_CHANNELS = {
   moveAsked: "move:asked",
   moveTake: "move:take",
   moveFinish: "move:finish",
+  moveReport: "move:report",
   sessionCopyList: "sessionCopy:list",
   sessionCopyOffer: "sessionCopy:offer",
   sessionCopyRead: "sessionCopy:read",

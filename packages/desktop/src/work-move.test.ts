@@ -79,6 +79,7 @@ function world(name: Side) {
   const agents: WorkAgent[] = [];
   const exited: string[] = [];
   const calls: string[] = [];
+  const told: string[] = [];
   /** Asked before each call to a channel: throw to cut the line. */
   let before: (channel: string) => void = () => {};
   let after: (channel: string) => void = () => {};
@@ -121,7 +122,8 @@ function world(name: Side) {
         agents.splice(agents.indexOf(agent), 1);
         return true;
       },
-      changed: () => {},
+      name: () => `Sam's ${name}`,
+      changed: () => told.push(name),
       now: () => clock,
     });
     const table: Record<string, Handler> = {
@@ -155,6 +157,7 @@ function world(name: Side) {
     agents,
     exited,
     calls,
+    told,
     chatPath,
     dir: () => (config.projects as Record<string, string>)["shop"] as string,
     add: (project: string, dir: string) => {
@@ -513,6 +516,58 @@ describe("asked for at the laptop", () => {
     expect(await ask({ to: "laptop" })).toMatchObject({ reason: "no-access" });
     laptop.level("live");
     expect(await ask()).toMatchObject({ reason: "no-access" });
+  });
+});
+
+describe("what runs on the phone", () => {
+  const session = {
+    project: "shop",
+    title: "Write tests for coupons",
+    agent: "claude",
+    state: "running",
+    startedAt: 5,
+  };
+  const report = (sessions: unknown = [session], origin: Origin = APP) =>
+    laptop.as(origin, "move:report", { sessions, projects: ["shop"] });
+  const seen = async (at: World, origin: Origin = DESKTOP_ORIGIN) =>
+    (await at.as(origin, "move:overview")) as unknown as WorkOverview;
+
+  it("is what the app last said, for whoever is at the laptop only", async () => {
+    expect((await seen(laptop)).there).toBeNull();
+    expect(await report()).toMatchObject({ ok: true });
+    expect((await seen(laptop)).there).toEqual({
+      device: "Pixel",
+      at: clock,
+      sessions: [session],
+      projects: ["shop"],
+    });
+    expect((await seen(laptop, APP)).there).toBeNull();
+  });
+
+  it("tells the screens only when something is different", async () => {
+    await report();
+    const before = laptop.told.length;
+    clock += 30_000;
+    await report();
+    expect(laptop.told).toHaveLength(before);
+    expect((await seen(laptop)).there?.at).toBe(clock);
+    await report([{ ...session, state: "waiting" }]);
+    expect(laptop.told).toHaveLength(before + 1);
+  });
+
+  it("is refused from the window, at the phone, and when it is not a report", async () => {
+    expect(await report([session], DESKTOP_ORIGIN)).toMatchObject({ reason: "not-allowed" });
+    expect(await phone.as(APP, "move:report", { sessions: [], projects: [] })).toMatchObject({
+      reason: "not-allowed",
+    });
+    expect(await report("none")).toMatchObject({ reason: "invalid" });
+    expect(await report([{ ...session, state: "done" }])).toMatchObject({ reason: "invalid" });
+    expect((await seen(laptop)).there).toBeNull();
+  });
+
+  it("comes with the name of the machine that answers", async () => {
+    expect((await seen(laptop, APP)).name).toBe("Sam's laptop");
+    expect((await seen(phone, APP)).name).toBe("Sam's phone");
   });
 });
 

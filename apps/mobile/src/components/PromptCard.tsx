@@ -1,6 +1,8 @@
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import type { PhonePrompt } from "@/lib/session-prompt";
+import { MachineTag } from "@/components/MachineTag";
 import { theme } from "@/lib/theme";
+import type { Side } from "@/lib/transfer";
 
 /**
  * What a session is waiting on: the agent's own question, and one button per
@@ -26,6 +28,8 @@ export function PromptCard(props: {
    *  (wide Home, three options or fewer): the question and the buttons on one
    *  row. */
   layout?: "row" | "stacked" | "banner";
+  /** The machine that asks, where there are two. */
+  side?: Side;
   /** The Session screen's card has no dot before its heading. */
   hideDot?: boolean;
   /** "compact" (wide Session aside): shorter option buttons, r10. */
@@ -40,6 +44,7 @@ export function PromptCard(props: {
         <View style={styles.headingRow}>
           {props.hideDot !== true && <View style={styles.dot} />}
           <Text style={styles.heading}>{props.heading}</Text>
+          {props.side !== undefined && <MachineTag side={props.side} />}
         </View>
         {props.context !== undefined && (
           <Text style={styles.context} numberOfLines={1}>

@@ -9,6 +9,7 @@ import {
   canOpenRow,
   mergeSessions,
   recentRows,
+  withOther,
 } from "./sessions-merge";
 import type { SessionRowView } from "./sessions-store";
 
@@ -153,5 +154,43 @@ describe("recentRows", () => {
     ];
     expect(recentRows(rows, "shop", now).map((r) => r.id)).toEqual(["run", "new"]);
     expect(recentRows(rows, "other", now)).toEqual([]);
+  });
+});
+
+describe("both machines' sessions", () => {
+  const at = (id: string, state: string, lastActivityAt: number, patch: object = {}) =>
+    ({
+      id,
+      label: "shop-api",
+      summary: id,
+      state,
+      agentId: "claude",
+      project: "shop-api",
+      projectPath: "/p",
+      startedAt: 0,
+      lastActivityAt,
+      ...patch,
+    }) as never;
+
+  it("is one list in the usual order, each row with its machine", () => {
+    const own = mergeSessions([at("a", "running", 1), at("b", "done", 9)], []);
+    const rows = withOther(own, [at("c", "waiting", 0), at("d", "done", 10)], "laptop");
+    expect(rows.map((row) => [row.id, row.side, row.elsewhere === true])).toEqual([
+      ["c", "phone", true],
+      ["a", "laptop", false],
+      ["d", "phone", true],
+      ["b", "laptop", false],
+    ]);
+  });
+
+  it("shows a chat that moved once, on the machine where it runs", () => {
+    const ended = mergeSessions([at("a", "done", 1)], []);
+    expect(withOther(ended, [at("a", "running", 2)], "laptop")).toMatchObject([
+      { id: "a", side: "phone", state: "running" },
+    ]);
+    const live = mergeSessions([at("a", "running", 1)], []);
+    expect(withOther(live, [at("a", "done", 2)], "phone")).toMatchObject([
+      { id: "a", side: "phone", state: "running" },
+    ]);
   });
 });

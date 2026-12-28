@@ -754,6 +754,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     moveAsked: vi.fn(),
     moveTake: vi.fn(),
     moveFinish: vi.fn(),
+    moveReport: vi.fn(),
     ownTodosList: vi.fn(),
     ownTodosRead: vi.fn(),
     ownTodosWrite: vi.fn(),

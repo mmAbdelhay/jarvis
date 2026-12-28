@@ -46,6 +46,7 @@ import {
   loadPairingAt,
   loadRecordAt,
   savePairingAt,
+  saveRecordAt,
 } from "./pairing-record";
 import { type MachineFlags, type PrefsStore, loadPrefs, savePrefs } from "./prefs";
 import type { Credential } from "./rpc-client";
@@ -76,6 +77,8 @@ export type MachineStore = {
   >;
   add(record: PairingRecord, credential: Credential): Promise<MachineId>;
   setActive(id: MachineId): Promise<void>;
+  /** Remembers what a laptop calls itself. */
+  rename(id: MachineId, laptopName: string): Promise<void>;
   remove(id: MachineId): Promise<void>;
   nextAfter(id: MachineId): MachineId | undefined;
   findByDeviceId(deviceId: string): Promise<MachineId | undefined>;
@@ -476,6 +479,16 @@ export function createMachineStore(deps: {
         // A failed write is logged, and memory follows: the switch goes on,
         // and only the next launch starts on the machine before it.
         if (index.active !== id) await adoptIndex({ ...index, active: id });
+      });
+    },
+    rename(id, laptopName) {
+      return enqueue(async () => {
+        assertOpen();
+        if (!index.ids.includes(id) || laptopName.trim() === "") return;
+        const keys = machineKeys(id, index);
+        const record = await loadRecordAt(secure, keys);
+        if (record === undefined || record.laptopName === laptopName) return;
+        await saveRecordAt(secure, keys, { ...record, laptopName });
       });
     },
     remove(id) {

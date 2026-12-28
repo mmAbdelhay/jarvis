@@ -71,6 +71,7 @@ import { createProjectCopy } from "../project-copy.js";
 import { createSessionCopy } from "../session-copy.js";
 import { createWorkHandlers, type WorkAgent } from "../work-move.js";
 import { createWorkStore } from "../work-store.js";
+import { machineName as readMachineName, plainName } from "../machine-name.js";
 import { createBroadcaster, type Broadcaster, type PushSink } from "../broadcast.js";
 import { createHostLink, type DesktopHost } from "./host-link.js";
 import { faviconIntake, type FaviconIntake } from "./favicon-intake.js";
@@ -4703,6 +4704,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     home: homedir(),
     ledgerPath: join(homedir(), ".config/jarvis/secrets-sent.json"),
   });
+  let machineName = plainName();
+  void readMachineName().then((name) => {
+    machineName = name;
+  });
   let cableUsb: CableUsb | undefined;
   // A test app answers to another name than the released one (apps/mobile/app.config.ts).
   const cableModel = process.env["JARVIS_CABLE_MODEL"];
@@ -5019,6 +5024,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       chats: (origin, project) => sessionCopy.list(origin, project),
       agents: workAgents,
       exit: exitWorkAgent,
+      name: () => machineName,
       changed: () => broadcast.send("move:changed", null),
     }),
     projectCopy: createProjectCopy({

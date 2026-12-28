@@ -6,6 +6,7 @@ import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 import { MoveSheet } from "@/components/copies/MoveSheet";
 import { ProjectCard, projectJob } from "@/components/copies/ProjectCard";
 import { Button, copyStyles as styles } from "@/components/copies/parts";
+import { MoveArrow } from "@/components/MachineTag";
 import { ScreenHeader } from "@/components/ScreenHeader";
 import { SecretsSection } from "@/components/SecretsSection";
 import { WidePanel } from "@/components/WidePanel";
@@ -106,6 +107,7 @@ function Body({ transfers }: { transfers: AppTransfers }) {
 
   return (
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      {laptop !== undefined && <MoveArrow from="laptop" laptop={laptop.name} />}
       <Text style={styles.meta}>{t(language, "copies.background")}</Text>
       {laptops?.length === 0 && <Text style={styles.line}>{t(language, "copies.needLaptop")}</Text>}
       {laptops !== undefined && laptops.length > 1 && (

@@ -19,6 +19,9 @@ export const theme = {
     primary: "#5CA3FF",
     accentSoft: "#14203A",
     accentText: "#8CBEFF",
+    // This phone, wherever a machine is named; the laptop is the accent.
+    phoneSoft: "#3D2C1C",
+    phoneText: "#F2BD8C",
     // First-run welcome (design/collab/beta2/welcome-wizard.html): the violet end of the accent
     // gradient and its pale start.
     violet: "#B38CFF",

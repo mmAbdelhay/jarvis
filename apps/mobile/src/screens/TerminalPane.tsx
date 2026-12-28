@@ -107,6 +107,7 @@ import { createTerminalFit, type TerminalSize } from "@/lib/terminal-fit";
 import { createTerminalInput } from "@/lib/terminal-input";
 import { createTerminalStream, watchTerminalExit } from "@/lib/terminal-stream";
 import { theme } from "@/lib/theme";
+import { WhereRow } from "@/components/WhereRow";
 import { useKeyboardHeight } from "@/lib/use-keyboard-height";
 import { useLayoutClass } from "@/lib/use-layout-class";
 import { createPlansStore } from "@/lib/plans-store";
@@ -912,6 +913,7 @@ function TerminalPaneBody({
           bordered={!showChips}
         />
       )}
+      {!embedded && keyboardHeight === 0 && <WhereRow project={tab?.project} />}
       {showChips && (
         <View style={styles.chips}>
           {chips.map((chip) => (

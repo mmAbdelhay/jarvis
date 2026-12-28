@@ -7,6 +7,7 @@ import type { MachineId } from "./machine-index";
 import type { MachineOnline } from "./machine-probe";
 import type { SwitchOutcome } from "./machine-sessions";
 import type { MachineEntry } from "./machine-store";
+import { JOINED_FINGERPRINT } from "./pairing";
 import type { PairingRecord } from "./pairing-record";
 import { THIS_PHONE_ID, isThisPhone } from "./this-phone";
 import { DEFAULT_BRIDGE_PORT } from "./machine-address";
@@ -51,6 +52,31 @@ export function machineLabel(record: PairingRecord): string {
   return record.laptopName ?? record.name?.split(".")[0] ?? record.host;
 }
 
+/** One laptop paired at several addresses (home, tailnet, an old one) shows once: the pairing on
+ *  screen, else one that answers, else the newest. They share the laptop's own certificate. */
+export function distinctMachines(
+  entries: readonly MachineEntry[],
+  activeId: MachineId | undefined,
+  online: ReadonlyMap<MachineId, MachineOnline> = new Map(),
+): MachineEntry[] {
+  const rank = ({ id }: MachineEntry): number =>
+    id === activeId ? 2 : online.get(id) === "online" ? 1 : 0;
+  const best = new Map<string, MachineEntry>();
+  for (const entry of entries) {
+    // Paired by name alone, a laptop's certificate is not known: its address stands for it.
+    const unknown = entry.record.fingerprint === JOINED_FINGERPRINT;
+    const key = isThisPhone(entry.id) || unknown ? entry.id : entry.record.fingerprint;
+    const held = best.get(key);
+    const better =
+      held === undefined ||
+      rank(entry) > rank(held) ||
+      (rank(entry) === rank(held) && entry.record.pairedAt > held.record.pairedAt);
+    // Set again keeps the place of the first.
+    if (better) best.set(key, entry);
+  }
+  return [...best.values()];
+}
+
 /** The active machine reads its own connection: `locked` has reached it. */
 function activeOnline(connection: ConnectionView): MachineOnline {
   return connection.state === "open" || connection.state === "locked" ? "online" : "offline";
@@ -85,7 +111,9 @@ export function switcherRows(input: {
             online: onlineOf(THIS_PHONE_ID),
           },
         ];
-  const laptops = input.entries.filter((entry) => !isThisPhone(entry.id));
+  const laptops = distinctMachines(input.entries, input.activeId, input.online).filter(
+    (entry) => !isThisPhone(entry.id),
+  );
   const held = laptops.map(({ id, record }): SwitcherRow => {
     const active = id === input.activeId;
     return {

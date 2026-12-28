@@ -107,7 +107,30 @@ export type WorkAsk = {
   text?: string;
 };
 
+/** One agent running on the phone, as the phone app says it. */
+export type WorkThereSession = {
+  project: string | null;
+  title: string;
+  agent: string;
+  state: "running" | "waiting";
+  startedAt: number;
+};
+
+/** What runs on the phone. The laptop cannot ask: the app reports it while it is open. */
+export type WorkThere = {
+  device: string;
+  /** When the app last said so, on this machine's clock. */
+  at: number;
+  sessions: WorkThereSession[];
+  /** The projects the phone holds. */
+  projects: string[];
+};
+
 export type WorkOverview = {
+  /** What this machine is called. */
+  name: string;
+  /** Only for whoever is at the laptop; null when no phone has reported. */
+  there: WorkThere | null;
   projects: {
     project: string;
     place: WorkPlace | null;

@@ -60,6 +60,9 @@ import type { PhoneUpdateView } from "@/lib/phone-update-types";
 import { openSession, sessionTarget } from "@/lib/session-nav";
 import { answerPrompt } from "@/lib/session-prompt";
 import { theme } from "@/lib/theme";
+import type { Side } from "@/lib/transfer";
+import { running } from "@/lib/where";
+import { type WhereHere, useWhere } from "@/lib/where-context";
 import { updateBannerText } from "@/lib/update-view";
 import { useLayoutClass } from "@/lib/use-layout-class";
 import { contentWidth, homeSideBySide } from "@/lib/wide-breakpoints";
@@ -216,8 +219,26 @@ export default function DashboardScreen() {
     },
     [store, router, language],
   );
+  const where = useWhere();
+  const there = running(where?.other?.sessions ?? []).length;
+  const countsOf = (own: number) =>
+    where?.other === undefined
+      ? undefined
+      : where.here === "laptop"
+        ? { laptop: own, phone: there }
+        : { laptop: there, phone: own };
   const pill = machinePillModel(connection, laptopName);
   const pillText = pill.label.kind === "name" ? pill.label.name : t(language, pill.label.key);
+  const startThere = async (on: WhereHere, project: string): Promise<boolean> => {
+    setTerminalError(undefined);
+    setTerminalBusy(true);
+    const outcome = await on.start(project);
+    setTerminalBusy(false);
+    if (!outcome.ok) {
+      setTerminalError(isMessageKey(outcome.text) ? t(language, outcome.text) : outcome.text);
+    }
+    return outcome.ok;
+  };
   const now = Date.now();
   const openSheet = useCallback(
     (mode: "session" | "terminal") => {
@@ -237,7 +258,7 @@ export default function DashboardScreen() {
   // One project: New terminal skips the sheet and opens straight into it.
   const newTerminal = () => {
     const only = view.projects.length === 1 ? view.projects[0] : undefined;
-    if (only !== undefined) void openProjectTerminal(only.name);
+    if (only !== undefined && where?.other === undefined) void openProjectTerminal(only.name);
     else openSheet("terminal");
   };
   const runTool = (project: string, tool: ProjectTool) => {
@@ -320,6 +341,11 @@ export default function DashboardScreen() {
         <SyncRow />
       </>
     ) : null;
+  const tagsOf = (project: string): Side[] => {
+    const sides = where?.sidesOf(project) ?? [];
+    // It is listed here, so it is here, heard back or not.
+    return where === undefined || sides.includes(where.here) ? sides : [where.here, ...sides];
+  };
   const topInsets = homeTopInsets(wide, insets.top);
   return (
     <View style={styles.container}>
@@ -367,6 +393,7 @@ export default function DashboardScreen() {
               home={home}
               sessions={view.sessions}
               liveCount={liveIds.length}
+              side={where?.here}
               now={now}
               wide={{
                 connection:
@@ -397,6 +424,18 @@ export default function DashboardScreen() {
                   onOpen={openById}
                   onAll={() => router.push("/sessions")}
                 />
+                {where?.other !== undefined && (
+                  <ActiveList
+                    language={language}
+                    sessions={view.sessions}
+                    counts={counts}
+                    now={now}
+                    onOpen={openById}
+                    onAll={() => router.push("/sessions")}
+                    where={where}
+                    onlyThere
+                  />
+                )}
               </View>
               <View style={[styles.projectsCol, homeSideBySide(content) && styles.projectsColRow]}>
                 <Text style={styles.sectionTitle}>
@@ -415,6 +454,7 @@ export default function DashboardScreen() {
                     tools={isThisPhone(machineId) ? THIS_PHONE_TOOLS : PROJECT_TOOLS}
                     disabled={connection.state !== "open" || terminalBusy ? ["terminal"] : []}
                     onTool={(tool) => runTool(project.name, tool)}
+                    {...(where === undefined ? {} : { sides: tagsOf(project.name) })}
                   />
                 ))}
                 {terminalError !== undefined && sheet === undefined && (
@@ -431,7 +471,9 @@ export default function DashboardScreen() {
               language={language}
               home={home}
               sessions={view.sessions}
-              liveCount={workingCount(view.sessions)}
+              liveCount={workingCount(view.sessions) + there}
+              counts={countsOf(workingCount(view.sessions))}
+              side={where?.here}
               now={now}
               wide={undefined}
               onAnswer={answer}
@@ -472,6 +514,7 @@ export default function DashboardScreen() {
               now={now}
               onOpen={openById}
               onAll={() => router.push("/sessions")}
+              where={where}
             />
             <View style={styles.projectsCol}>
               <Text style={styles.sectionTitle}>
@@ -490,6 +533,7 @@ export default function DashboardScreen() {
                   tools={isThisPhone(machineId) ? THIS_PHONE_TOOLS : PROJECT_TOOLS}
                   disabled={connection.state !== "open" || terminalBusy ? ["terminal"] : []}
                   onTool={(tool) => runTool(project.name, tool)}
+                  {...(where === undefined ? {} : { sides: tagsOf(project.name) })}
                   stacked
                 />
               ))}
@@ -509,8 +553,13 @@ export default function DashboardScreen() {
           projects={choices}
           busy={terminalBusy}
           error={terminalError}
-          onPick={(name) =>
-            void openProjectTerminal(name).then((ok) => {
+          where={where?.other === undefined ? undefined : where}
+          onPick={(name, side) =>
+            void (
+              where !== undefined && side === where.there
+                ? startThere(where, name)
+                : openProjectTerminal(name)
+            ).then((ok) => {
               if (ok) setSheet(undefined);
             })
           }

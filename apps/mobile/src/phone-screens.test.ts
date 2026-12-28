@@ -176,3 +176,24 @@ describe("review thread replies", () => {
     expect(source).toMatch(/collapsedBody\(reply\.comment\.body/);
   });
 });
+
+describe("which machine work runs on", () => {
+  it("is said on Home, Sessions, Workspace, a chat and a terminal", () => {
+    expect(read("app", "(tabs)", "dashboard.tsx")).toMatch(/where=\{where\}/);
+    expect(read("app", "(tabs)", "sessions.tsx")).toMatch(/side: row\.side/);
+    expect(read("app", "(tabs)", "workspace.tsx")).toMatch(/<MachineHeading/);
+    for (const screen of ["SessionDetail.tsx", "TerminalPane.tsx"]) {
+      expect(read("src", "screens", screen)).toMatch(/<WhereRow project=/);
+    }
+  });
+  it("stays out of the way of the keyboard", () => {
+    for (const screen of ["SessionDetail.tsx", "TerminalPane.tsx"]) {
+      expect(read("src", "screens", screen)).toMatch(/keyboardHeight === 0 && <WhereRow/);
+    }
+  });
+  it("is chosen when a session starts", () => {
+    const sheet = read("src", "components", "NewSessionSheet.tsx");
+    expect(sheet).toMatch(/where\.runsOn"/);
+    expect(sheet).toMatch(/accessibilityRole="radiogroup"/);
+  });
+});

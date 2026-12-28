@@ -6,6 +6,7 @@ import type { MachineEntry } from "./machine-store";
 import {
   type SwitcherRow,
   addMachineRowVisible,
+  distinctMachines,
   machineLabel,
   otherMachinesLinkVisible,
   shouldProbe,
@@ -13,7 +14,9 @@ import {
   tapSwitcherRow,
   webSwitcherRows,
 } from "./machine-switcher";
+import { JOINED_FINGERPRINT } from "./pairing";
 import type { PairingRecord } from "./pairing-record";
+import { THIS_PHONE_ID } from "./this-phone";
 
 const OPEN: ConnectionView = { state: "open", stale: false };
 
@@ -30,8 +33,11 @@ function record(overrides: Partial<PairingRecord> = {}): PairingRecord {
 
 const ENTRIES: MachineEntry[] = [
   { id: "a_1", record: record({ laptopName: "Studio" }) },
-  { id: "b_1", record: record({ host: "0.0.0.0", name: "mac.tail.ts.net", port: 7717 }) },
-  { id: "c_1", record: record({ host: "10.0.0.9", port: 4318 }) },
+  {
+    id: "b_1",
+    record: record({ host: "0.0.0.0", name: "mac.tail.ts.net", port: 7717, fingerprint: "b" }),
+  },
+  { id: "c_1", record: record({ host: "10.0.0.9", port: 4318, fingerprint: "c" }) },
 ];
 
 function allRows(
@@ -54,6 +60,35 @@ function rows(input: Partial<Parameters<typeof switcherRows>[0]> = {}): Switcher
 function found(name: string, port = 7717, label = name.split(".")[0] as string) {
   return { name, label, port, webPort: 7718 };
 }
+
+describe("one laptop paired at several addresses", () => {
+  const home = { id: "home", record: record({ pairedAt: 1 }) };
+  const tailnet = { id: "tail", record: record({ host: "100.64.0.2", pairedAt: 3 }) };
+  const old = { id: "old", record: record({ host: "10.0.0.3", pairedAt: 2 }) };
+  const ids = (entries: MachineEntry[]) => entries.map((entry) => entry.id);
+
+  it("shows once: the newest pairing, or one that answers, or the one on screen", () => {
+    const all = [home, tailnet, old];
+    expect(ids(distinctMachines(all, undefined))).toEqual(["tail"]);
+    expect(ids(distinctMachines(all, undefined, new Map([["old", "online"]])))).toEqual(["old"]);
+    expect(ids(distinctMachines(all, "home", new Map([["old", "online"]])))).toEqual(["home"]);
+  });
+
+  it("never takes two laptops paired by name for one", () => {
+    const named = (id: string, name: string) => ({
+      id,
+      record: record({ name, fingerprint: JOINED_FINGERPRINT }),
+    });
+    const list = [named("a", "mac.tail.ts.net"), named("b", "studio.tail.ts.net")];
+    expect(ids(distinctMachines(list, "a"))).toEqual(["a", "b"]);
+  });
+
+  it("keeps other laptops, their order, and this phone", () => {
+    const phone = { id: THIS_PHONE_ID, record: record() };
+    const list = [home, { id: "b", record: record({ fingerprint: "b" }) }, tailnet, phone];
+    expect(ids(distinctMachines(list, undefined))).toEqual(["tail", "b", THIS_PHONE_ID]);
+  });
+});
 
 describe("machineLabel", () => {
   it("falls back from laptopName to the first DNS label to host", () => {

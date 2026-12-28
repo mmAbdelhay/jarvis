@@ -3,6 +3,7 @@
 // so the merge, the ordering and the flags are unit tested.
 import type { Session, SessionState } from "@jarvis/core";
 import type { SessionRowView } from "./sessions-store";
+import type { Side } from "./transfer";
 import { sessionLabelOf } from "./sessions-store";
 
 export type MergedRow = SessionRowView & {
@@ -10,6 +11,10 @@ export type MergedRow = SessionRowView & {
   source: "live" | "history";
   /** Brought in from an agent's own transcript rather than run in Jarvis. */
   imported: boolean;
+  /** Said where there are two machines. */
+  side?: Side;
+  /** On the machine that is not on screen: opening it switches there. */
+  elsewhere?: true;
 };
 
 const LIVE_STATES = new Set<SessionState>(["starting", "running", "waiting"]);
@@ -80,7 +85,10 @@ export function mergeSessions(
     if (session.transcriptPath !== undefined && running.has(session.transcriptPath)) continue;
     byId.set(session.id, flag(historyRow(session), "history"));
   }
-  const rows = [...byId.values()];
+  return inOrder([...byId.values()]);
+}
+
+function inOrder(rows: readonly MergedRow[]): MergedRow[] {
   const active = rows
     .filter(isActiveRow)
     .sort(
@@ -90,6 +98,26 @@ export function mergeSessions(
     );
   const rest = rows.filter((row) => !isActiveRow(row)).sort((a, b) => rowMoment(b) - rowMoment(a));
   return [...active, ...rest];
+}
+
+/** Both machines' sessions as one list. A chat that moved is on both: it shows where it runs. */
+export function withOther(
+  own: readonly MergedRow[],
+  other: readonly SessionRowView[],
+  here: Side,
+): MergedRow[] {
+  const there: Side = here === "phone" ? "laptop" : "phone";
+  const mine = new Map(own.map((row) => [row.id, row]));
+  const theirs = other
+    .map((row): MergedRow => ({ ...flag(row, "live"), side: there, elsewhere: true }))
+    .filter((row) => {
+      const same = mine.get(row.id);
+      if (same === undefined) return true;
+      if (!isActiveRow(row) || isActiveRow(same)) return false;
+      mine.delete(row.id);
+      return true;
+    });
+  return inOrder([...[...mine.values()].map((row) => ({ ...row, side: here })), ...theirs]);
 }
 
 /** The merged row for an id, so a selection is "present" when it is live or

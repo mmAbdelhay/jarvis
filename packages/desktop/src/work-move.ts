@@ -40,6 +40,8 @@ import type {
   WorkOverview,
   WorkPreview,
   WorkSettled,
+  WorkThere,
+  WorkThereSession,
 } from "@jarvis/wire";
 import {
   answer,
@@ -65,6 +67,7 @@ const MAX_LANDED = 200;
 const MAX_CHATS = 50;
 const MAX_PREVIEW_FILES = 500;
 const MAX_WORKTREES = 20;
+const MAX_REPORTED = 50;
 
 export type WorkChannel =
   | "move:preview"
@@ -78,7 +81,8 @@ export type WorkChannel =
   | "move:cancelAsk"
   | "move:asked"
   | "move:take"
-  | "move:finish";
+  | "move:finish"
+  | "move:report";
 
 export type WorkAgent = {
   /** Absent for one running outside Jarvis, which it cannot close. */
@@ -97,6 +101,8 @@ export type WorkMoveDeps = CopyContext & {
   agents(project: string): Promise<WorkAgent[]>;
   /** Ends an idle agent, leaving its terminal open. False when it could not. */
   exit(agent: WorkAgent): Promise<boolean>;
+  /** What this machine is called. */
+  name(): string;
   /** Something the screens show is different. */
   changed(): void;
   now?(): number;
@@ -108,6 +114,8 @@ const own = <T>(map: Record<string, T>, key: string): T | undefined =>
 export function createWorkHandlers(deps: WorkMoveDeps): Record<WorkChannel, Handler> {
   const now = deps.now ?? Date.now;
   const { store, exclusive } = deps;
+  /** The phone's last word on what runs there. Not kept: a restart waits for the next one. */
+  let there: WorkThere | undefined;
 
   async function open(project: string): Promise<SafeGit> {
     const path = projectPath(deps, project) ?? refuse("no-project");
@@ -482,6 +490,8 @@ export function createWorkHandlers(deps: WorkMoveDeps): Record<WorkChannel, Hand
           projectAccess(deps.config(), project).phone !== "live",
       );
       return {
+        name: deps.name(),
+        there: !deps.isPhone && origin.kind !== "remote" ? (there ?? null) : null,
         projects: projects.map((project) => {
           const ask = state.asks.find((entry) => entry.project === project);
           const { device: _device, ...shown } = ask ?? { device: undefined };
@@ -627,5 +637,40 @@ export function createWorkHandlers(deps: WorkMoveDeps): Record<WorkChannel, Hand
       });
       return {};
     }),
+
+    /** What runs on the phone, for the laptop's own screens. */
+    "move:report": handler(async (origin, [reportArg]): Promise<object> => {
+      laptopOnly(origin, "app");
+      if (origin.kind !== "remote") refuse("not-allowed");
+      const { sessions, projects } = record(reportArg);
+      if (!Array.isArray(sessions) || !Array.isArray(projects)) refuse("invalid");
+      const next: WorkThere = {
+        device: origin.deviceName,
+        at: now(),
+        sessions: sessions.slice(0, MAX_REPORTED).map(reported),
+        projects: projects.slice(0, 500).map(projectName),
+      };
+      const shown = (report: WorkThere | undefined) =>
+        JSON.stringify(report === undefined ? null : { ...report, at: 0 });
+      const same = shown(there) === shown(next);
+      there = next;
+      if (!same) deps.changed();
+      return {};
+    }),
+  };
+}
+
+function reported(value: unknown): WorkThereSession {
+  const raw = record(value);
+  const { project, state, startedAt } = raw;
+  if (state !== "running" && state !== "waiting") refuse("invalid");
+  const words = (input: unknown, max: number) =>
+    typeof input === "string" ? input.slice(0, max) : "";
+  return {
+    project: project === null ? null : projectName(project),
+    title: words(raw["title"], 200),
+    agent: words(raw["agent"], 80),
+    state,
+    startedAt: typeof startedAt === "number" && Number.isFinite(startedAt) ? startedAt : 0,
   };
 }

@@ -105,7 +105,9 @@ export const readPreview = reader<Preview>((raw) => ({
 
 export type OverviewRow = { project: string; place: Place | null; kept: Kept[] };
 
-export const readOverview = reader<{ projects: OverviewRow[] }>((raw) => ({
+/** `name`: what the machine calls itself; empty from an older Jarvis. */
+export const readOverview = reader<{ name: string; projects: OverviewRow[] }>((raw) => ({
+  name: string(raw.name).trim(),
   projects: list(raw.projects).flatMap((row) =>
     typeof row.project === "string"
       ? [{ project: row.project, place: place(row.place), kept: kept(row.kept) }]

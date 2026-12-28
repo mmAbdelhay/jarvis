@@ -19,10 +19,22 @@ import { type SecretsController, createSecretsController } from "./secrets-contr
 import { expoSecureStore } from "./secure-store";
 import { THIS_PHONE_ID, isThisPhone } from "./this-phone";
 import type { ThisPhoneController } from "./this-phone-controller";
-import { type TransferDeps, TransferFailed, runTransfer } from "./transfer";
+import { type Side, type TransferDeps, TransferFailed, runTransfer } from "./transfer";
 import { type QueuedMove, type TransferQueue, createTransferQueue } from "./transfer-queue";
+import { machineLabel } from "./machine-switcher";
+import type { RpcClient } from "./rpc-client";
+import { type TerminalOpenOutcome, openTerminal } from "./terminal-open";
+import { type Where, createWhere } from "./where";
 
 export type Laptop = { id: MachineId; name: string };
+
+type PendingRoute = {
+  machineId: MachineId;
+  href: string | { pathname: string; params: Record<string, string> };
+  at: number;
+};
+/** Long enough for the fingerprint. */
+const ROUTE_WAITS_MS = 2 * 60_000;
 
 export type AppTransfers = {
   queue: TransferQueue;
@@ -48,6 +60,18 @@ export type AppTransfers = {
   glance(laptopId: MachineId): Promise<ProjectRow[] | undefined>;
   /** A terminal to show once This phone is on screen. */
   pendingTerminal: { machineId: MachineId; tabId: string } | undefined;
+  /** What runs on both machines (where.ts). */
+  where: Where;
+  /** The machine on that side; undefined with no laptop. */
+  machineOn(side: Side): MachineId | undefined;
+  /** Opens a terminal in a project on that machine, whichever is on screen. */
+  openTerminalOn(side: Side, project: string): Promise<TerminalOpenOutcome>;
+  /** For small requests to that machine; "offline" when it cannot be reached. */
+  clientOn(side: Side): Pick<RpcClient, "call">;
+  /** Shows something of the other machine: a switch to it, then the screen. */
+  openThere(machineId: MachineId, href: PendingRoute["href"]): Promise<void>;
+  /** The screen that asked for, once that machine answers. Asked for long ago, it is not. */
+  takeRoute(machineId: MachineId): PendingRoute["href"] | undefined;
 };
 
 const sleep = (ms: number) => new Promise<void>((resolve) => realClock.setTimeout(resolve, ms));
@@ -187,7 +211,7 @@ export function createAppTransfers(
     await openMachineStore();
     return (await machineStore.listReadable())
       .filter((entry) => !isThisPhone(entry.id))
-      .map((entry) => ({ id: entry.id, name: entry.record.laptopName ?? entry.id }));
+      .map((entry) => ({ id: entry.id, name: machineLabel(entry.record) }));
   };
   async function syncSecrets(laptopId?: MachineId): Promise<void> {
     await phone.load();
@@ -253,6 +277,36 @@ export function createAppTransfers(
     resume: () => queue.resume(),
     now: () => Date.now(),
   });
+  const whereLine = createCoreProvider({
+    ...connections,
+    async prepare() {},
+    signIn: async () => "cancelled",
+  });
+  const where = createWhere({
+    laptops,
+    onScreen() {
+      const id = sessions.current().id;
+      return id === null || isThisPhone(id) ? undefined : id;
+    },
+    running: () => phone.isRunning(),
+    sides: (laptopId) => sides(whereLine, laptopId as MachineId),
+    release: () => whereLine.release(),
+    named: (laptopId, name) => machineStore.rename(laptopId as MachineId, name),
+    now: () => Date.now(),
+  });
+  let route: PendingRoute | undefined;
+  const clientOn = (side: Side): Pick<RpcClient, "call"> => ({
+    async call(channel, args, options) {
+      const laptopId = where.get().laptop?.id;
+      try {
+        if (laptopId === undefined) return { ok: false, error: { kind: "offline" } };
+        const core = await sides(whereLine, laptopId as MachineId).core(side);
+        return await core.call(channel, args, options);
+      } catch {
+        return { ok: false, error: { kind: "offline" } };
+      }
+    },
+  });
   // The phone can only take over with what it last had, so keep it recent while the app is up.
   let active = true;
   const keeping = setInterval(() => {
@@ -264,13 +318,18 @@ export function createAppTransfers(
     void watch.tick();
     void asks.tick();
     void resuming.tick();
+    where.tick();
   }, 10_000);
   (listening as { unref?(): void }).unref?.();
   const idle = () => queue.get().running === undefined;
   // Android may have stopped a copy while the app was away.
   sessions.subscribeAppActive((next) => {
     active = next;
-    if (!next) return;
+    if (!next) {
+      where.rest();
+      return;
+    }
+    void where.look();
     watch.reset();
     void queue.resume();
     void asks.look();
@@ -304,5 +363,28 @@ export function createAppTransfers(
       }
     },
     pendingTerminal: undefined,
+    where,
+    machineOn: (side) =>
+      side === "phone" ? THIS_PHONE_ID : (where.get().laptop?.id as MachineId | undefined),
+    async openTerminalOn(side, project) {
+      const outcome = await openTerminal(clientOn(side), project);
+      if (!outcome.ok && outcome.text === "common.loadFailed") {
+        return { ok: false, text: "where.notReached" };
+      }
+      return outcome;
+    },
+    clientOn,
+    async openThere(machineId, href) {
+      route = { machineId, href, at: Date.now() };
+      if ((await sessions.switchTo(machineId)) === "unknown") route = undefined;
+    },
+    takeRoute(machineId) {
+      if (route === undefined) return undefined;
+      const { href, at } = route;
+      if (Date.now() - at > ROUTE_WAITS_MS) route = undefined;
+      if (route?.machineId !== machineId) return undefined;
+      route = undefined;
+      return href;
+    },
   };
 }

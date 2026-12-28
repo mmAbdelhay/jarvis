@@ -16,6 +16,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon } from "@/components/Icon";
 import { NewSessionSheet } from "@/components/NewSessionSheet";
+import { MachineIcons } from "@/components/MachineTag";
 import { ResumeButton } from "@/components/ResumeButton";
 import { SessionRow } from "@/components/SessionRow";
 import { type ChangeCountsView, createChangeCountsStore } from "@/lib/change-counts";
@@ -45,6 +46,7 @@ import {
   type MergedRow,
   canOpenRow,
   mergeSessions,
+  withOther,
   selectedRow,
 } from "@/lib/sessions-merge";
 import { resumable, rowCounts, rowSubtitle, rowTimeLabel, rowVariant } from "@/lib/sessions-row";
@@ -53,6 +55,8 @@ import type { SessionsView } from "@/lib/sessions-store";
 import { createSessionsStore } from "@/lib/sessions-store";
 import { openTerminal } from "@/lib/terminal-open";
 import { theme } from "@/lib/theme";
+import type { Side } from "@/lib/transfer";
+import { useWhere } from "@/lib/where-context";
 import { useLayoutClass } from "@/lib/use-layout-class";
 import { contentWidth, sessionsListWidth } from "@/lib/wide-breakpoints";
 import { SessionDetail } from "@/screens/SessionDetail";
@@ -115,6 +119,8 @@ export default function SessionsScreen() {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<StatusFilter>("all");
   const [project, setProject] = useState<string | undefined>(undefined);
+  const [side, setSide] = useState<Side | undefined>(undefined);
+  const where = useWhere();
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [resumeErrors, setResumeErrors] = useState<Record<string, string | undefined>>({});
   const [newOpen, setNewOpen] = useState(false);
@@ -254,13 +260,17 @@ export default function SessionsScreen() {
 
   const selectSession = useCallback(
     (row: MergedRow) => {
+      if (row.elsewhere === true) {
+        where?.open(row);
+        return;
+      }
       if (row.origin === "external") {
         if (row.terminalPaneKey !== undefined) router.push(paneRoute(row.terminalPaneKey));
         return;
       }
       openSession(router, sessionTarget(kind, row.id, "sessions", row.source));
     },
-    [router, kind],
+    [router, kind, where],
   );
 
   const openNew = useCallback(() => {
@@ -273,32 +283,38 @@ export default function SessionsScreen() {
   }, [client]);
 
   const pickProject = useCallback(
-    async (name: string) => {
+    async (name: string, on?: Side) => {
       setNewError(undefined);
       setNewBusy(true);
-      const outcome = await openTerminal(client, name);
+      const there = where !== undefined && on === where.there;
+      const outcome = there ? await where.start(name) : await openTerminal(client, name);
       setNewBusy(false);
       if (!outcome.ok) {
         setNewError(isMessageKey(outcome.text) ? t(language, outcome.text) : outcome.text);
         return;
       }
       setNewOpen(false);
+      if (there) return;
       router.push({
         pathname: "/terminal/[paneKey]",
         params: { paneKey: outcome.tabId, tabId: outcome.tabId },
       });
     },
-    [client, router, language],
+    [client, router, language, where],
   );
 
   const now = Date.now();
-  const projects = projectsOf(rows);
-  const chipCounts = statusCounts(rows, query, project);
-  const shown = filterRows(rows, query, status, project);
+  const all = where === undefined ? rows : withOther(rows, where.other?.sessions ?? [], where.here);
+  const sided = side === undefined ? all : all.filter((row) => row.side === side);
+  const projects = projectsOf(sided);
+  const chipCounts = statusCounts(sided, query, project);
+  const shown = filterRows(sided, query, status, project);
   const groups = useMemo(() => groupByDay(shown, now), [shown, now]);
 
   // Wide opens on the first row (waiting first) rather than an empty pane.
-  const firstId = firstOpenableRow(groups.flatMap((group) => group.rows))?.id;
+  const firstId = firstOpenableRow(
+    groups.flatMap((group) => group.rows).filter((row) => row.elsewhere !== true),
+  )?.id;
   useEffect(() => {
     if (!focused || !wide || selectedId !== undefined || firstId === undefined) return;
     router.setParams({ id: firstId });
@@ -307,25 +323,26 @@ export default function SessionsScreen() {
   const renderRow = (row: MergedRow) => {
     const variant = rowVariant(row);
     const question =
-      variant === "waiting" && !wide
+      variant === "waiting" && row.elsewhere !== true && !wide
         ? home.waiting.find((entry) => entry.sessionId === row.id)?.prompt.question
         : undefined;
     const resumeError = resumeErrors[row.id];
     return (
-      <View key={row.id} style={styles.rowBox}>
+      <View key={`${row.side ?? ""}${row.id}`} style={styles.rowBox}>
         <SessionRow
           title={row.summary}
           subtitle={rowSubtitle(language, row)}
           time={rowTimeLabel(row, now)}
           variant={variant}
+          {...(row.side === undefined ? {} : { side: row.side })}
           {...(question === undefined ? {} : { asks: t(language, "sessions.asks", { question }) })}
           {...(rowCounts(row, counts) === undefined ? {} : { counts: rowCounts(row, counts) })}
           // A row outside Jarvis has no pty behind it — never navigate
           // into a terminal nothing is attached to.
           {...(canOpenRow(row) ? { onPress: () => selectSession(row) } : {})}
-          selected={wide && row.id === selectedId}
+          selected={wide && row.elsewhere !== true && row.id === selectedId}
           {...(wide ? { density: "compact" as const } : {})}
-          {...(resumable(row) && !wide
+          {...(resumable(row) && row.elsewhere !== true && !wide
             ? {
                 trailing: (
                   <ResumeButton
@@ -444,6 +461,35 @@ export default function SessionsScreen() {
               </TouchableOpacity>
             );
           })}
+          {where?.other !== undefined &&
+            (["laptop", "phone"] as const).map((option) => (
+              <TouchableOpacity
+                key={option}
+                onPress={() => setSide(side === option ? undefined : option)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: side === option }}
+                style={[
+                  styles.chip,
+                  styles.chipMachine,
+                  wide && styles.chipWide,
+                  side === option && styles.chipOn,
+                ]}
+              >
+                <MachineIcons
+                  sides={[option]}
+                  {...(side === option ? { color: theme.colors.ground } : {})}
+                />
+                <Text
+                  style={[
+                    styles.chipText,
+                    side === option && styles.chipTextOn,
+                    wide && styles.chipTextWide,
+                  ]}
+                >
+                  {t(language, option === "phone" ? "thisPhone.title" : "where.laptop")}
+                </Text>
+              </TouchableOpacity>
+            ))}
           {!wide && (projects.length > 0 || project !== undefined) && (
             <TouchableOpacity
               onPress={() => setProjectsOpen((open) => !open)}
@@ -489,7 +535,7 @@ export default function SessionsScreen() {
           </ScrollView>
         )}
       </View>
-      {rows.length === 0 ? (
+      {all.length === 0 ? (
         <Text style={styles.empty}>
           {t(language, view.loading || history.loading ? "history.loading" : "sessions.none")}
         </Text>
@@ -572,7 +618,8 @@ export default function SessionsScreen() {
         projects={choices}
         busy={newBusy}
         error={newError}
-        onPick={(name) => void pickProject(name)}
+        where={where?.other === undefined ? undefined : where}
+        onPick={(name, on) => void pickProject(name, on)}
         onAskJarvis={() => {
           setNewOpen(false);
           router.push("/voice");
@@ -651,6 +698,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.colors.border,
   },
+  chipMachine: { flexDirection: "row", alignItems: "center", gap: 6 },
   chipWithIcon: { flexDirection: "row", alignItems: "center", gap: 4 },
   chipWaiting: {
     borderColor: theme.colors.warningBorder,
