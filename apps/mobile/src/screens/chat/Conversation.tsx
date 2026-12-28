@@ -21,6 +21,7 @@ import {
   type TextInput,
   View,
 } from "react-native";
+import { KeyboardRoom } from "@/components/KeyboardRoom";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AttachmentCard } from "@/components/chat/AttachmentCard";
 import { ChatHeader } from "@/components/chat/ChatHeader";
@@ -77,7 +78,7 @@ import { dialogs } from "@/lib/dialog";
 import type { PickedFile } from "@/lib/document-picker";
 import { t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
-import { keyboardAvoidingBehavior, keyboardBottomPadding } from "@/lib/keyboard-offset";
+import { keyboardBottomPadding } from "@/lib/keyboard-offset";
 import { nativeRecordingFiles } from "@/lib/native-recording-files";
 import { theme } from "@/lib/theme";
 import { oooBanner } from "@/lib/status-model";
@@ -85,7 +86,6 @@ import { useContactStatus } from "@/lib/use-status";
 import { useKeyboardHeight } from "@/lib/use-keyboard-height";
 import { useReduceMotion } from "@/lib/use-reduce-motion";
 import { plainText } from "@/lib/chat-markup";
-import { KeyboardAvoidingView } from "react-native";
 import type { useChatStores } from "./use-chat-stores";
 
 type Stores = ReturnType<typeof useChatStores>;
@@ -729,8 +729,7 @@ export function Conversation(
   };
 
   const body = (
-    <KeyboardAvoidingView
-      behavior={keyboardAvoidingBehavior(Platform.OS)}
+    <KeyboardRoom
       style={[
         styles.container,
         props.wide ? undefined : { paddingTop: insets.top },
@@ -1126,7 +1125,7 @@ export function Conversation(
           onClose={() => setProfile(false)}
         />
       )}
-    </KeyboardAvoidingView>
+    </KeyboardRoom>
   );
   return body;
 }

@@ -12,7 +12,6 @@ import * as ScreenOrientation from "expo-screen-orientation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AppState,
-  KeyboardAvoidingView,
   Linking,
   Platform,
   StyleSheet,
@@ -21,6 +20,7 @@ import {
   View,
   ScrollView,
 } from "react-native";
+import { KeyboardRoom } from "@/components/KeyboardRoom";
 import * as Clipboard from "expo-clipboard";
 import { ComposeBar } from "@/components/ComposeBar";
 import { ActionSheet } from "@/components/ActionSheet";
@@ -77,7 +77,7 @@ import {
 } from "@/lib/session-input";
 import { sendResultText, streamStatusKey, trimmedAmount } from "@/lib/session-screen";
 import type { SessionStream, SessionStreamView } from "@/lib/session-stream";
-import { keyboardAvoidingBehavior, keyboardBottomPadding } from "@/lib/keyboard-offset";
+import { keyboardBottomPadding } from "@/lib/keyboard-offset";
 import {
   type BarKey,
   isTextKey,
@@ -888,17 +888,16 @@ function TerminalPaneBody({
   const chips = embedded ? [] : paneChips(panes, paneKey);
   const showChips = chips.length > 1;
   const terminal = (
-    // iOS: KeyboardAvoidingView's padding behavior, as before. Android: no
+    // iOS: KeyboardRoom's padding. Android: no
     // behavior (a plain View) and the screen pads itself from the measured
     // keyboard height + bottom inset — keyboard-offset.ts has the measured
     // reason the KeyboardAvoidingView came up ~75 dp short on the real phone.
-    <KeyboardAvoidingView
+    <KeyboardRoom
       style={[
         styles.container,
         embedded && styles.embeddedColumn,
         { paddingBottom: keyboardBottomPadding(Platform.OS, keyboardHeight, insets.bottom) },
       ]}
-      behavior={keyboardAvoidingBehavior(Platform.OS)}
     >
       {!embedded && (
         <ScreenHeader
@@ -1350,7 +1349,7 @@ function TerminalPaneBody({
         tabTitle={paneKey}
         onClose={() => setPlanVisible(false)}
       />
-    </KeyboardAvoidingView>
+    </KeyboardRoom>
   );
   if (!embedded) return terminal;
   // Wide Workspace: the Files tree and the plan dock flank the terminal. The

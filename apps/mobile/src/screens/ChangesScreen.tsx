@@ -1,7 +1,6 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  KeyboardAvoidingView,
   Platform,
   RefreshControl,
   ScrollView,
@@ -10,6 +9,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { KeyboardRoom } from "@/components/KeyboardRoom";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BranchCard } from "@/components/changes/BranchCard";
 import { BranchSheet } from "@/components/changes/BranchSheet";
@@ -25,6 +25,7 @@ import {
   defaultChangesSession,
   failedText,
   noticeText,
+  isProjectGitId,
   projectGitId,
   projectNames,
   sessionIdToReopen,
@@ -34,7 +35,7 @@ import { loadDiffMode, setDiffMode, type DiffMode } from "@/lib/prefs";
 import { filePrefsStore } from "@/lib/prefs-file";
 import { createChangesStore, ENDED_SESSION_NOTICE, type ChangesState } from "@/lib/changes-store";
 import { t } from "@/lib/i18n";
-import { keyboardAvoidingBehavior, keyboardBottomPadding } from "@/lib/keyboard-offset";
+import { keyboardBottomPadding } from "@/lib/keyboard-offset";
 import { GithubSignInAgain } from "@/components/PhoneEmptyProjects";
 import { useLanguage } from "@/lib/language-context";
 import { isOnThisPhone } from "@/lib/on-this-phone";
@@ -99,11 +100,17 @@ export function ChangesScreen(props: {
     setDiffMode(filePrefsStore, locale, mode).catch(() => undefined);
   }
 
+  // Only sessions the laptop's own list holds: git:changes resolves a
+  // session through that list, so a History-only or imported session would
+  // answer "I don't know a session with that id".
+  const merged = useMemo(() => mergeSessions(changesSessions(sessions), []), [sessions]);
   // A project's own changes, since the work is often done in a terminal: always
-  // on This phone, and in Workspace when the project has no session to show. A
-  // link that names a session still opens that session.
+  // on This phone, in Workspace when the project has no session to show, and
+  // wherever there is no session at all. A link that names a session still
+  // opens that session.
   const byProject =
-    routeSessionId === undefined && (isOnThisPhone() || props.project !== undefined);
+    routeSessionId === undefined &&
+    (isOnThisPhone() || props.project !== undefined || (!sessions.loading && merged.length === 0));
   const [projects, setProjects] = useState<string[]>([]);
   const [listing, setListing] = useState<"loading" | "ready" | "failed">("loading");
   const [listAttempt, setListAttempt] = useState(0);
@@ -160,10 +167,6 @@ export function ChangesScreen(props: {
     }, [sessionsStore, changesStore, client, routeSessionId]),
   );
 
-  // Only sessions the laptop's own list holds: git:changes resolves a
-  // session through that list, so a History-only or imported session would
-  // answer "I don't know a session with that id".
-  const merged = useMemo(() => mergeSessions(changesSessions(sessions), []), [sessions]);
   const defaultId = useMemo(
     () =>
       defaultChangesSession(
@@ -175,7 +178,9 @@ export function ChangesScreen(props: {
   // No route id and nothing chosen yet: open the default session as soon as
   // the lists land, so the screen never sits on an empty picker.
   useEffect(() => {
-    if (!byProject && changes.sessionId === undefined && defaultId !== undefined) {
+    // A project shown only because no session was listed yet gives way to one.
+    const unchosen = changes.sessionId === undefined || isProjectGitId(changes.sessionId);
+    if (!byProject && unchosen && defaultId !== undefined) {
       changesStore.open(defaultId);
     }
   }, [byProject, changes.sessionId, defaultId, changesStore]);
@@ -333,10 +338,7 @@ export function ChangesScreen(props: {
   if (split) {
     const openFile = diff && selectedFiles.find((file) => file.path === diff.path);
     return (
-      <KeyboardAvoidingView
-        style={[screenStyle, styles.splitRow]}
-        behavior={keyboardAvoidingBehavior(Platform.OS)}
-      >
+      <KeyboardRoom style={[screenStyle, styles.splitRow]}>
         <View style={styles.filesColumn}>
           <ScrollView
             style={styles.container}
@@ -415,12 +417,12 @@ export function ChangesScreen(props: {
           )}
         </View>
         {sheets}
-      </KeyboardAvoidingView>
+      </KeyboardRoom>
     );
   }
 
   return (
-    <KeyboardAvoidingView style={screenStyle} behavior={keyboardAvoidingBehavior(Platform.OS)}>
+    <KeyboardRoom style={screenStyle}>
       {phoneHeader && (
         <ScreenHeader
           title={t(language, "changes.title")}
@@ -482,7 +484,7 @@ export function ChangesScreen(props: {
         />
       )}
       {sheets}
-    </KeyboardAvoidingView>
+    </KeyboardRoom>
   );
 }
 

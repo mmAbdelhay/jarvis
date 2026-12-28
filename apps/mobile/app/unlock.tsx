@@ -9,14 +9,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   BackHandler,
-  KeyboardAvoidingView,
-  Platform,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
+import { KeyboardRoom } from "@/components/KeyboardRoom";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { UnlockOutcome } from "@/lib/auth-session";
 import { MachineSwitcherButton } from "@/components/MachineSwitcher";
@@ -200,10 +199,7 @@ function UnlockScreen() {
   const canSubmit = locked && !working && password !== "";
 
   return (
-    <KeyboardAvoidingView
-      style={[styles.container, cardRoot]}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-    >
+    <KeyboardRoom style={[styles.container, cardRoot]}>
       <View style={[styles.content, { paddingTop: contentTop }]}>
         <Text style={styles.title}>{t(language, "auth.title")}</Text>
         {causeKey !== undefined && <Text style={styles.cause}>{t(language, causeKey)}</Text>}
@@ -302,7 +298,7 @@ function UnlockScreen() {
             that is up, must not trap them on it. */}
         <MachineSwitcherButton variant="link" />
       </View>
-    </KeyboardAvoidingView>
+    </KeyboardRoom>
   );
 }
 

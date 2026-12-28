@@ -4129,14 +4129,29 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
    * `openFile` needs the name too, to attribute the editor tab it opens.
    */
   function projectFor(paneCwd: string): { name: string; dir: string } | undefined {
-    let found: { name: string; dir: string } | undefined;
-    for (const [name, dir] of Object.entries(deps.projects)) {
-      if (!isString(dir) || !isAbsolute(dir)) continue;
-      const within = paneCwd === dir || paneCwd.startsWith(`${dir}${sep}`);
-      if (!within) continue;
-      if (found === undefined || dir.length > found.dir.length) found = { name, dir };
-    }
-    return found;
+    const owner = (cwd: string, place: (dir: string) => string) => {
+      let found: { name: string; dir: string } | undefined;
+      for (const [name, dir] of Object.entries(deps.projects)) {
+        if (!isString(dir) || !isAbsolute(dir)) continue;
+        const at = place(dir);
+        const within = cwd === at || cwd.startsWith(`${at}${sep}`);
+        if (!within) continue;
+        if (found === undefined || dir.length > found.dir.length) found = { name, dir };
+      }
+      return found;
+    };
+    // A shell reports its directory with links resolved, and a restored tab
+    // starts there: a project configured through a link is looked for again
+    // by its real path.
+    const realPath = deps.files?.realPath;
+    const real = (path: string) => {
+      try {
+        return realPath === undefined ? path : realPath(path);
+      } catch {
+        return path;
+      }
+    };
+    return owner(paneCwd, (dir) => dir) ?? owner(real(paneCwd), real);
   }
 
   /** The directory every sidebar write is bounded by: the project of the

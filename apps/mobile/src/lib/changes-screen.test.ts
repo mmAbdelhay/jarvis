@@ -14,6 +14,7 @@ import {
   stageAllTargets,
   trackingParts,
   changesProject,
+  isProjectGitId,
   projectGitId,
   projectNames,
 } from "./changes-screen";
@@ -255,17 +256,26 @@ describe("diffRows", () => {
 
 describe("changesSessions", () => {
   it("offers the laptop's live and ended sessions, never History-only ones", () => {
-    expect(changesSessions({ active: [{ id: "a" }], ended: [{ id: "b" }] })).toEqual([
+    const row = (id: string): { id: string; origin?: "jarvis" | "external" } => ({ id });
+    expect(changesSessions({ active: [row("a")], ended: [row("b")] })).toEqual([
       { id: "a" },
       { id: "b" },
     ]);
     expect(changesSessions({ active: [], ended: [] })).toEqual([]);
+  });
+
+  it("leaves out an agent running outside Jarvis: the laptop cannot look its id up", () => {
+    const outside = { id: "ext-1", origin: "external" as const };
+    const own = { id: "a", origin: "jarvis" as const };
+    expect(changesSessions({ active: [outside, own], ended: [] })).toEqual([own]);
   });
 });
 
 describe("this phone's project changes", () => {
   it("names a project to the git channels and picks one", () => {
     expect(projectGitId("app")).toBe("project:app");
+    expect(isProjectGitId(projectGitId("app"))).toBe(true);
+    expect(isProjectGitId("ext-1")).toBe(false);
     // What `projects:list` answers (dispatch.ts): the names themselves.
     expect(projectNames(["app", "", 3, null])).toEqual(["app"]);
     expect(projectNames("no")).toEqual([]);

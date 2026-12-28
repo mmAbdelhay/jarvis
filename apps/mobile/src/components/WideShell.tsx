@@ -9,9 +9,9 @@
 
 import { usePathname, useRouter } from "expo-router";
 import type React from "react";
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon } from "@/components/Icon";
 import { MachineSwitcherButton } from "@/components/MachineSwitcher";
 import { t } from "@/lib/i18n";
@@ -37,21 +37,35 @@ import {
   wideNavItems,
 } from "@/lib/wide-shell-model";
 
+/** Set inside a shell: a tab that draws its own (Tracker) would show a second sidebar. */
+const InShell = createContext(false);
+
 export function WideShell(props: { children: React.ReactNode }): React.JSX.Element {
   const layout = useLayoutClass();
   const language = useLanguage();
   const insets = useSafeAreaInsets();
   const wide = layout.kind === "wide";
   const offlineTodosUnlocked = useOfflineTodosUnlocked();
+  const nested = useContext(InShell);
+  // The shell clears the status bar for every wide page, so a page that adds
+  // the inset itself must find none left.
+  const top = wide ? insets.top : 0;
+  const inner = useMemo(() => ({ ...insets, top: insets.top - top }), [insets, top]);
   return (
     // A row in the reading direction: the sidebar is at the start, so on
     // the right in Arabic. The tree is the same on a phone (no sidebar),
     // so crossing the breakpoint never remounts the screens underneath.
     <View style={[styles.root, wide && { direction: textDirection(language) }]}>
-      {showWideSidebar({ wide, offlineTodosUnlocked }) && (
+      {!nested && showWideSidebar({ wide, offlineTodosUnlocked }) && (
         <Sidebar compact={layout.compact} topInset={insets.top} bottomInset={insets.bottom} />
       )}
-      <View style={[styles.content, wide && { direction: "ltr" }]}>{props.children}</View>
+      <View style={[styles.content, { paddingTop: top }, wide && { direction: "ltr" }]}>
+        <InShell.Provider value={true}>
+          <SafeAreaInsetsContext.Provider value={inner}>
+            {props.children}
+          </SafeAreaInsetsContext.Provider>
+        </InShell.Provider>
+      </View>
     </View>
   );
 }

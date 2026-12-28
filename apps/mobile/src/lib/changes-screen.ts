@@ -213,13 +213,14 @@ export function diffRows(diff: Pick<GitFileDiff, "path" | "hunks">): DiffRow[] {
 /**
  * The sessions Changes can show: the laptop's own sessions list, live and
  * ended. git:changes looks a session up there, so History-only and
- * imported sessions are left out rather than offered and then refused.
+ * imported sessions are left out rather than offered and then refused, and so
+ * is an agent running outside Jarvis, whose id is only the process's.
  */
-export function changesSessions<Row>(view: {
+export function changesSessions<Row extends { origin?: "jarvis" | "external" }>(view: {
   active: readonly Row[];
   ended: readonly Row[];
 }): Row[] {
-  return [...view.active, ...view.ended];
+  return [...view.active, ...view.ended].filter((row) => row.origin !== "external");
 }
 
 /** The changed files split into the two lists wide Changes shows. Order
@@ -350,6 +351,7 @@ export function splitDiffRows(diff: Pick<GitFileDiff, "path" | "hunks">): SplitD
 
 /** The id that names a project's own directory to the git channels of this phone's core. */
 export const projectGitId = (project: string): string => `project:${project}`;
+export const isProjectGitId = (id: string): boolean => id.startsWith("project:");
 
 /** The names in a `projects:list` reply. */
 export function projectNames(value: unknown): string[] {

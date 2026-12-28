@@ -53,3 +53,10 @@ export function keyboardBottomPadding(
   const inset = Number.isFinite(bottomInset) ? Math.max(0, bottomInset) : 0;
   return height + inset;
 }
+
+/** What is above a view besides its own place in its parent (iOS): `inWindow`
+ * and `inParent` are its top edge in the window and in the parent. */
+export function keyboardTopOffset(inWindow: number, inParent: number): number {
+  const above = inWindow - inParent;
+  return Number.isFinite(above) ? Math.max(0, above) : 0;
+}

@@ -9,7 +9,6 @@ import * as ScreenOrientation from "expo-screen-orientation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AppState,
-  KeyboardAvoidingView,
   Linking,
   Platform,
   StyleSheet,
@@ -17,6 +16,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { KeyboardRoom } from "@/components/KeyboardRoom";
 import { ActionSheet } from "@/components/ActionSheet";
 import { ComposeBar } from "@/components/ComposeBar";
 import { IconButton } from "@/components/IconButton";
@@ -33,7 +33,7 @@ import { deviceOrientationPolicy } from "@/lib/app-orientation";
 import { realClock } from "@/lib/clock";
 import { clientPlatformFor } from "@/lib/client-platform";
 import { isApplePlatform, platformKey, sendHintText, t } from "@/lib/i18n";
-import { keyboardAvoidingBehavior, keyboardBottomPadding } from "@/lib/keyboard-offset";
+import { keyboardBottomPadding } from "@/lib/keyboard-offset";
 import { useLanguage } from "@/lib/language-context";
 import { createPlansStore } from "@/lib/plans-store";
 import { useRpcClient } from "@/lib/rpc-context";
@@ -497,17 +497,16 @@ export function SessionDetail(props: {
     </>
   );
   return (
-    // iOS: KeyboardAvoidingView's padding behavior, as before. Android: no
+    // iOS: KeyboardRoom's padding. Android: no
     // behavior (a plain View) and the screen pads itself from the measured
     // keyboard height + bottom inset — keyboard-offset.ts has the measured
     // reason the KeyboardAvoidingView came up ~75 dp short on the real phone.
-    <KeyboardAvoidingView
+    <KeyboardRoom
       style={[
         styles.container,
         wide && styles.wideContainer,
         { paddingBottom: keyboardBottomPadding(Platform.OS, keyboardHeight, insets.bottom) },
       ]}
-      behavior={keyboardAvoidingBehavior(Platform.OS)}
     >
       {wide ? (
         <View style={styles.wideHeader}>
@@ -708,7 +707,7 @@ export function SessionDetail(props: {
           </View>
         )}
       </View>
-    </KeyboardAvoidingView>
+    </KeyboardRoom>
   );
 }
 
