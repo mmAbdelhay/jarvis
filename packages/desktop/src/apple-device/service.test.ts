@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { AppleView } from "@jarvis/wire";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Origin } from "../dispatch.js";
@@ -148,7 +148,7 @@ describe("iPhone and iPad", () => {
     // The account's other certificate belongs to another Mac.
     expect(signing.every((c) => c[c.indexOf("--sign") + 1] === KEY)).toBe(true);
     const signed = signing.map((c) => c.at(-1));
-    expect(signed.map((path) => path?.split("/").at(-1))).toEqual(["One.framework", "Jarvis.app"]);
+    expect(signed.map((path) => path && basename(path))).toEqual(["One.framework", "Jarvis.app"]);
     const [device] = (await view()).devices;
     expect(device).toMatchObject({ udid: UDID, version: "1.0.0", here: true });
     expect(device?.expires).toBe(START + 7 * DAY);
