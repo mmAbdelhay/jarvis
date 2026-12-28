@@ -376,7 +376,10 @@ export async function worktrees(git: SafeGit): Promise<{ path: string; branch: s
   const text = await git.out(["worktree", "list", "--porcelain", "-z"]);
   const found: { path: string; branch: string | null }[] = [];
   for (const field of text.split("\0")) {
-    if (field.startsWith("worktree ")) found.push({ path: field.slice(9), branch: null });
+    if (field.startsWith("worktree ")) {
+      // git writes "/" on Windows too: resolved, so that it compares with `root`.
+      found.push({ path: resolve(field.slice(9)), branch: null });
+    }
     const last = found.at(-1);
     if (last !== undefined && field.startsWith("branch refs/heads/")) last.branch = field.slice(18);
   }

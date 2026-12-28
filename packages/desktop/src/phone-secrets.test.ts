@@ -73,7 +73,7 @@ function home(name: string) {
   chmodSync(join(dir, "bin/gh"), 0o755);
   const env: NodeJS.ProcessEnv = {
     HOME: dir,
-    PATH: `${join(dir, "bin")}:/usr/bin:/bin`,
+    PATH: onWindows ? (process.env["PATH"] ?? "") : `${join(dir, "bin")}:/usr/bin:/bin`,
     SHELL: "/bin/sh",
     GIT_CONFIG_NOSYSTEM: "1",
   };

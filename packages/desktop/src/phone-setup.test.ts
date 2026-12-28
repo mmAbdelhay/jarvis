@@ -116,7 +116,7 @@ function setup(name: string) {
   put(join(phone, ".bashrc"), "# mine\n");
   const env: NodeJS.ProcessEnv = {
     HOME: from,
-    PATH: "/usr/bin:/bin",
+    PATH: onWindows ? (process.env["PATH"] ?? "") : "/usr/bin:/bin",
     SHELL: "/bin/bash",
     GIT_CONFIG_NOSYSTEM: "1",
   };
@@ -325,7 +325,7 @@ describe("terminal setup: laptop to phone", () => {
     expect(git).not.toMatch(/helper|signingkey|insteadOf/);
     expect(read(join(phone, ".config/jarvis/jarvis.yaml"))).toContain("claude-account-acme");
     expect(read(join(phone, ".local/bin/claude-account-globex"))).toContain(
-      `CLAUDE_CONFIG_DIR='${phone}/.config/claude-accounts/globex'`,
+      `CLAUDE_CONFIG_DIR='${join(phone, ".config/claude-accounts/globex")}'`,
     );
     expect(read(join(phone, ".config/jarvis/terminal-setup/plugins/globex.sh"))).toContain(
       "claude plugin install 'tidy@market'",

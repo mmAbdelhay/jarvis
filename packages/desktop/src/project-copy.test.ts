@@ -29,6 +29,8 @@ import { createProjectCopy, type ProjectCopy } from "./project-copy.js";
 
 // Windows has no file modes, and the `gh` here is a shell script.
 const onWindows = process.platform === "win32";
+// Many git processes a test, each several times slower to start there.
+if (onWindows) vi.setConfig({ testTimeout: 120_000 });
 
 // Each copies real repositories with real git, which is slow on a busy machine.
 vi.setConfig({ testTimeout: 30_000 });
@@ -1068,11 +1070,14 @@ describe("copy:* and the project's Claude account", () => {
     // The script runs `claude` in that folder, arguments kept.
     writeFileSync(join(tmp, "claude"), '#!/bin/sh\necho "$CLAUDE_CONFIG_DIR $*"\n');
     chmodSync(join(tmp, "claude"), 0o755);
-    const run = execFileSync(command, ["--resume", "a b"], {
-      env: { PATH: `${tmp}:/usr/bin:/bin` },
-      encoding: "utf8",
-    });
-    expect(run).toBe(`${configDir} --resume a b\n`);
+    // Only on a phone, so never on Windows.
+    if (!onWindows) {
+      const run = execFileSync(command, ["--resume", "a b"], {
+        env: { PATH: `${tmp}:/usr/bin:/bin` },
+        encoding: "utf8",
+      });
+      expect(run).toBe(`${configDir} --resume a b\n`);
+    }
 
     expect(ok(await t.phone.copy.agents(APP)).agents).toEqual([
       { id: "claude", name: "claude", command: "claude", signedIn: false },

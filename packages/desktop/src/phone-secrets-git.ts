@@ -33,7 +33,10 @@ export async function readProjectSecret(
   }
   const git = await openSafeGit(dirname(real), env);
   if (git === undefined) return { ok: false, problem: "not-ignored" };
-  const inRepo = relative(await realpath(git.root), real);
+  // git takes "/" on Windows too: a "\\" in a pathspec would not match the tracked file.
+  const inRepo = relative(await realpath(git.root), real)
+    .split(sep)
+    .join("/");
   const tracked = await git.run(["ls-files", "--error-unmatch", "--", `:(literal)${inRepo}`]);
   if (tracked.code === 0) return { ok: false, problem: "tracked" };
   const ignored = await git.run(["check-ignore", "-q", "--", inRepo]);
