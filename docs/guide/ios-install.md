@@ -40,8 +40,8 @@ Mac, use SideStore below.
 6. **Connect:** scan the code with the app.
 
 The page then shows the days left. With 3 days or less, Jarvis renews the
-app by itself when the device is connected; you can switch that off, and
-**Renew now** always works. The Mac reminds you on the last day. A renewal
+app by itself when the device is connected, by cable or on the same Wi-Fi as
+the Mac; you can switch that off, and **Renew now** always works. The Mac reminds you on the last day. A renewal
 also installs the app of the Jarvis version on your Mac, and keeps your
 pairing and settings.
 
