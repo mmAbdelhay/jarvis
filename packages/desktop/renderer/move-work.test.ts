@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MESSAGES } from "../src/messages.js";
 import { openMoveWork, wireMoveWork } from "./move-work.js";
+import { noteDevices, resetWhere } from "./where.js";
 
 vi.mock("./views.js", () => ({ setHostedOverlay: vi.fn() }));
 let devices: object[] = [];
@@ -25,9 +26,10 @@ const row = (project: string, patch: object = {}) => ({
 });
 
 let rows: object[];
+let there: object | null = null;
 let changed: () => void;
 const jarvis = {
-  moveOverview: vi.fn(async () => ({ ok: true, projects: rows })),
+  moveOverview: vi.fn(async () => ({ ok: true, name: "Mac", there, projects: rows })),
   listProjectAccess: vi.fn(async () => [
     { project: "shop", phone: "edit" },
     { project: "site", phone: "full" },
@@ -46,6 +48,8 @@ const jarvis = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetWhere();
+  there = null;
   devices = [{ id: "d1", name: "Pixel" }];
   rows = [row("shop")];
   document.body.innerHTML = `<button id="workspace-move-work" hidden></button>
@@ -69,7 +73,7 @@ beforeEach(() => {
 describe("moving work from the laptop", () => {
   it("shows what will move, then asks the phone for it", async () => {
     await openMoveWork();
-    button(ui.toPhone).click();
+    button(ui.toPhone()).click();
     await flush();
     const text = host().textContent;
     for (const part of ["feat/x", "a.ts", ".env", "fix it", ui.agent("busy")]) {
@@ -85,10 +89,33 @@ describe("moving work from the laptop", () => {
     rows = [row("docs"), row("bank")];
     await openMoveWork();
     const [docs, bank] = [...host().querySelectorAll(".phone-card")] as [Element, Element];
-    expect(button(ui.toPhone, docs)).toBeDefined();
+    expect(button(ui.toPhone(), docs)).toBeDefined();
     expect(button(ui.toLaptop, docs)).toBeUndefined();
     expect(bank.querySelector("button")).toBeNull();
     expect(bank.textContent).toContain(ui.live);
+  });
+
+  it("marks where each project is, and offers the way back only from there", async () => {
+    noteDevices([{ name: "Pixel", connected: true }]);
+    rows = [row("site", { place: { here: false, device: "Pixel", at: 1 } }), row("shop")];
+    await openMoveWork();
+    const [site, shop] = [...host().querySelectorAll(".phone-card")] as [Element, Element];
+    expect(site.querySelector(".machine-tag--phone")?.textContent).toBe("Pixel");
+    expect(site.textContent).toContain(ui.there("Pixel"));
+    expect(button(ui.toLaptop, site)).toBeDefined();
+    expect(button(ui.toPhone("Pixel"), site)).toBeUndefined();
+    expect(shop.querySelector(".machine-tag--laptop")).not.toBeNull();
+    expect(button(ui.toPhone("Pixel"), shop)).toBeDefined();
+  });
+
+  it("does not offer to bring back what the phone says it does not hold", async () => {
+    noteDevices([{ name: "Pixel", connected: true }]);
+    there = { device: "Pixel", at: Date.now(), sessions: [], projects: ["site"] };
+    rows = [row("site"), row("shop")];
+    await openMoveWork();
+    const [site, shop] = [...host().querySelectorAll(".phone-card")] as [Element, Element];
+    expect(button(ui.toLaptop, site)).toBeDefined();
+    expect(button(ui.toLaptop, shop)).toBeUndefined();
   });
 
   it("says that it waits, and takes the ask back", async () => {
@@ -164,8 +191,9 @@ describe("the Workspace button", () => {
     press().click();
     await flush();
     const dialog = document.querySelector('[role="dialog"]')!;
-    expect(dialog.textContent).toContain("shop");
-    expect(dialog.textContent).not.toContain("site");
+    // Every project, the one on screen first.
+    const names = [...dialog.querySelectorAll(".phone-card-name")].map((n) => n.textContent);
+    expect(names).toEqual(["shop", "site"]);
     rows = [row("shop", { ask: { state: "moving", to: "phone" } })];
     changed();
     await flush();

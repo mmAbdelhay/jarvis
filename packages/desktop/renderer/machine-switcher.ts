@@ -2,6 +2,15 @@ import type { TailnetMachine, TailnetPeers } from "@jarvis/wire";
 import type { RendererApi } from "../src/ipc.js";
 import type { MachineViewState } from "../src/machine-views.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import {
+  machineIcon,
+  onWhereChange,
+  phone,
+  phoneFresh,
+  phoneSessions,
+  runningHere,
+  whereUi,
+} from "./where.js";
 
 // The topbar's machine switcher: the other Jarvis machines on this user's
 // tailnet (tailnet-peers.ts), one of which can be opened full-window under
@@ -24,6 +33,8 @@ export type MachineSwitcherApi = Pick<
   hideWorkspace(): void;
   /** Brings them back once this machine is shown again. */
   restoreWorkspace(): void;
+  /** The list of what runs on the phone. */
+  showPhone(): void;
 };
 
 /**
@@ -130,9 +141,31 @@ export async function initMachineSwitcher(
   };
 
   const renderMenu = (): void => {
-    const rows: HTMLElement[] = [
-      item(MESSAGES.machineThisMachine(en), () => void chooseLocal(), active === undefined),
-    ];
+    const local = item(
+      MESSAGES.machineThisMachine(en),
+      () => void chooseLocal(),
+      active === undefined,
+    );
+    const rows: HTMLElement[] = [local];
+    const paired = phone();
+    if (paired !== undefined) {
+      const fill = (row: HTMLElement, side: "laptop" | "phone", name: string, count?: number) => {
+        const label = doc.createElement("bdi");
+        label.className = "machine-menu-label";
+        label.textContent = name;
+        row.classList.add("machine-menu-item--side");
+        row.replaceChildren(machineIcon(side), label);
+        if (count === undefined) return;
+        const says = doc.createElement("span");
+        says.className = "machine-menu-count mono";
+        says.textContent = whereUi().running(count);
+        row.append(says);
+      };
+      fill(local, "laptop", MESSAGES.machineThisMachine(en), runningHere());
+      const away = item("", () => void chooseLocal().then(() => api.showPhone()), false);
+      fill(away, "phone", paired.name, phoneFresh() ? phoneSessions().length : undefined);
+      rows.push(away, note(paired.connected ? whereUi().both : whereUi().away));
+    }
     const found = peers?.machines ?? [];
     // A machine opened earlier but missing from this round (gone offline)
     // is still listed, so its view can be closed.
@@ -171,7 +204,9 @@ export async function initMachineSwitcher(
     if (peers === undefined) rows.push(note(MESSAGES.machineLooking(en)));
     else if (peers.state === "no-cli") rows.push(note(MESSAGES.machineNoCli(en)));
     else if (peers.state === "not-running") rows.push(note(MESSAGES.machineNotRunning(en)));
-    else if (found.length === 0) rows.push(note(MESSAGES.machineNoneFound(en)));
+    // A listed phone is another machine already.
+    else if (found.length === 0 && paired === undefined)
+      rows.push(note(MESSAGES.machineNoneFound(en)));
     menu.replaceChildren(...rows);
   };
 
@@ -376,6 +411,9 @@ export async function initMachineSwitcher(
     if (active !== undefined) reportBounds();
   });
 
+  onWhereChange(() => {
+    if (!menu.hidden) renderMenu();
+  });
   button.setAttribute("aria-expanded", "false");
   renderButton();
 }

@@ -1,4 +1,18 @@
-import { wireMoveWork } from "./move-work.js";
+import { openMoveWorkFor, wireMoveWork } from "./move-work.js";
+import {
+  initWhere,
+  isOnPhone,
+  machineIcon,
+  machineName,
+  machineTag,
+  noteRunning,
+  onWhereChange,
+  phone,
+  phoneFresh,
+  phoneSessions,
+  sidesOf,
+  whereUi,
+} from "./where.js";
 import { initSetup } from "./setup.js";
 import { initWelcome, openWelcomeOrSetup } from "./welcome.js";
 import { hostPlatform, keyLabel, setVoiceHotkeys } from "./keys.js";
@@ -121,6 +135,7 @@ import {
   setKnownAgents,
   setKnownProjects,
   setTerminalPaneFocuser,
+  showPhoneSessions,
   updateSessionHeader,
   wireSessionsRefresh,
   wireSessionView,
@@ -178,6 +193,7 @@ type ProjectNode = {
   count: HTMLElement;
   status: HTMLElement;
   room: HTMLButtonElement;
+  sides: HTMLElement;
 };
 const projectNodes = new Map<string, ProjectNode>();
 
@@ -877,6 +893,12 @@ function wireNav(): void {
     console.error(`background settings did not initialise: ${String(error)}`);
   }
   try {
+    onWhereChange(() => renderSessions(latestSessions));
+    initWhere(window.jarvis);
+  } catch (error) {
+    console.error(`what runs where did not initialise: ${String(error)}`);
+  }
+  try {
     wireMoveWork(selectedProject);
   } catch (error) {
     console.error(`move work did not initialise: ${String(error)}`);
@@ -1028,6 +1050,10 @@ function wireNav(): void {
     restoreWorkspace: () => {
       setMachineShown(false);
       restoreWorkspaceViews();
+    },
+    showPhone: () => {
+      showView("session");
+      void renderSessionTable().then(showPhoneSessions);
     },
   }).catch(() => undefined);
   void initBattery(navigator as Parameters<typeof initBattery>[0]).catch(() => undefined);
@@ -1232,6 +1258,7 @@ function renderRunningPill(sessions: Session[]): void {
 
   pill.classList.toggle("pill--idle", live.length === 0);
   $("running-count").textContent = `${live.length} running`;
+  noteRunning(live.length);
 
   // One orb per session so two read as two without parsing a number, each
   // breathing on its own offset — in step they would look like one wide
@@ -1288,22 +1315,27 @@ function renderSessions(sessions: Session[]): void {
     (session) => LIVE_STATES.has(session.state) && session.state !== "waiting",
   );
   const waiting = sessions.filter((session) => session.state === "waiting");
+  // The phone's come after what is live here, before what has finished.
+  const away: Session[] = phoneSessions();
+  const ended = sessions.findIndex((session) => !LIVE_STATES.has(session.state));
+  const cut = ended === -1 ? sessions.length : ended;
   const summary = document.getElementById("sessions-summary");
   if (summary !== null) {
-    summary.textContent = MESSAGES.dashboardRunningWaiting(
-      live.length,
-      waiting.length,
-      PRIMARY_LANGUAGE,
-    );
+    summary.textContent =
+      phone() === undefined
+        ? MESSAGES.dashboardRunningWaiting(live.length, waiting.length, PRIMARY_LANGUAGE)
+        : whereUi().counts(live.length + waiting.length, phoneFresh() ? away.length : 0);
   }
 
-  if (sessions.length === 0) {
+  if (sessions.length + away.length === 0) {
     const empty = document.createElement("div");
     empty.className = "sessions-empty";
     empty.textContent = MESSAGES.dashboardNoSessions(PRIMARY_LANGUAGE);
     body.replaceChildren(empty);
   } else {
-    body.replaceChildren(...sessions.map(buildSessionRow));
+    body.replaceChildren(
+      ...[...sessions.slice(0, cut), ...away, ...sessions.slice(cut)].map(buildSessionRow),
+    );
   }
 
   renderProjectGrid();
@@ -1494,6 +1526,12 @@ function buildNode(project: string): ProjectNode {
     showView("workspace");
   });
   head.append(room);
+
+  // Where it is being worked on; there once a phone is paired.
+  const sides = document.createElement("span");
+  sides.className = "node__sides";
+  sides.setAttribute("role", "img");
+  head.append(sides);
   el.append(head);
 
   const status = document.createElement("div");
@@ -1518,7 +1556,7 @@ function buildNode(project: string): ProjectNode {
   }
   el.append(actions);
 
-  return { el, count, status, room };
+  return { el, count, status, room, sides };
 }
 
 /** The "Room · N" chip: N is the unread count, else the message count, else no number. */
@@ -1535,6 +1573,11 @@ function updateRoomChip(node: ProjectNode, project: string): void {
 
 function updateNode(node: ProjectNode, project: string): void {
   updateRoomChip(node, project);
+  const on = sidesOf(project, latestSessions);
+  node.sides.hidden = on.length === 0;
+  node.sides.replaceChildren(...on.map((side) => machineIcon(side, 15)));
+  node.sides.title = on.map(machineName).join(", ");
+  node.sides.setAttribute("aria-label", node.sides.title);
   const status = projectStatus(project);
   node.el.className = `node ${status}`;
 
@@ -1702,6 +1745,8 @@ function buildSessionRow(session: Session): HTMLElement {
   if (projectLanguage === "ar") project.classList.add("arabic");
   project.textContent = label;
   head.append(project);
+  const away = isOnPhone(session);
+  if (phone() !== undefined) head.append(machineTag(away ? "phone" : "laptop"));
 
   const spacer = document.createElement("div");
   spacer.style.flexGrow = "1";
@@ -1723,7 +1768,10 @@ function buildSessionRow(session: Session): HTMLElement {
 
   const state = document.createElement("span");
   state.className = "session__state mono";
-  state.textContent = session.state;
+  state.textContent =
+    away && !phoneFresh()
+      ? whereUi().seen(formatAgo(session.lastActivityAt, Date.now(), PRIMARY_LANGUAGE))
+      : session.state;
   head.append(state);
 
   const summaryText = session.summary === "" ? summaryFallback(session.state) : session.summary;
@@ -1739,6 +1787,14 @@ function buildSessionRow(session: Session): HTMLElement {
   meta.textContent = [session.agentId, session.model].filter(Boolean).join(" · ");
 
   row.append(head, summary, meta);
+  if (away) {
+    // Its terminal is on the phone; what can be done from here is to move the work.
+    const known = session.project;
+    if (known !== null && knownProjects.includes(known)) {
+      row.addEventListener("click", () => openMoveWorkFor(known));
+    } else row.classList.add("session--still");
+    return row;
+  }
   // What the agent is asking, with its own options as buttons — answerable
   // from here without opening the terminal. Only while it is live.
   if (LIVE_STATES.has(session.state)) {

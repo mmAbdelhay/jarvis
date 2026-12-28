@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TailnetMachine, TailnetPeers } from "@jarvis/wire";
 import type { MachineViewState } from "../src/machine-views.js";
+import { noteDevices, noteOverview, noteRunning, resetWhere } from "./where.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import {
   MACHINE_POLL_MS,
@@ -53,6 +54,7 @@ function fakeApi(peers: TailnetPeers) {
     }),
     hideWorkspace: vi.fn(),
     restoreWorkspace: vi.fn(),
+    showPhone: vi.fn(),
   };
   return { api, push: (state: MachineViewState) => push?.(state) };
 }
@@ -114,6 +116,36 @@ describe("the topbar machine switcher", () => {
     expect(rows[1]?.textContent).toContain("studio.tail1234.ts.net");
     expect(rows[2]?.textContent).toContain("Attic");
     expect(rows[2]?.textContent).toContain("attic.tail1234.ts.net");
+  });
+
+  it("lists the paired phone with what runs on each, and opens the phone's list", async () => {
+    noteDevices([{ name: "Pixel", connected: true }]);
+    noteRunning(3);
+    noteOverview({
+      there: {
+        device: "Pixel",
+        at: Date.now(),
+        sessions: [
+          { project: "shop", title: "Tests", agent: "claude", state: "running", startedAt: 1 },
+        ],
+        projects: ["shop"],
+      },
+      projects: [],
+    });
+    const { api } = fakeApi({ state: "ok", machines: [] });
+    await initMachineSwitcher(api);
+    await openMenu();
+    expect(items().map((row) => row.textContent)).toEqual([
+      `${MESSAGES.machineThisMachine(en)}3 running`,
+      "Pixel1 running",
+    ]);
+    expect(menu().textContent).toContain(MESSAGES.whereUi(en, true).both);
+    expect(menu().textContent).not.toContain(MESSAGES.machineNoneFound(en));
+    items()[1]?.click();
+    await flush();
+    expect(menu().hidden).toBe(true);
+    expect(api.showPhone).toHaveBeenCalledTimes(1);
+    resetWhere();
   });
 
   it.each([

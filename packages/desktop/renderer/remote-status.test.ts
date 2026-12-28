@@ -11,6 +11,7 @@ import {
 } from "./remote-status.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { showView } from "./views.js";
+import { noteDevices, resetWhere } from "./where.js";
 
 function closedStatus(): RemoteStatus {
   return {
@@ -77,6 +78,24 @@ describe("renderRemoteIndicator", () => {
     expect(document.getElementById("remote-pill-text")?.textContent).toBe("127.0.0.1:7717");
     expect(pill.title).toBe(MESSAGES.remoteIndicator("127.0.0.1", 7717, false, PRIMARY_LANGUAGE));
     expect(pill.querySelector(".remote-glyph")?.classList).toContain("remote-glyph--good");
+  });
+
+  it("names the paired phone and whether it is connected, with the address in the title", () => {
+    const listening = {
+      host: "127.0.0.1",
+      port: 7717,
+      fingerprint: "ab",
+      certificate: { source: "self-signed" as const, hostname: undefined },
+    };
+    const text = () => document.getElementById("remote-pill-text")?.textContent;
+    noteDevices([{ name: "Pixel", connected: true }]);
+    renderRemoteIndicator({ ...closedStatus(), listening });
+    expect(text()).toBe("Pixel · connected");
+    expect(document.getElementById("remote-pill")?.title).toContain("7717");
+    noteDevices([{ name: "Pixel", connected: false }]);
+    renderRemoteIndicator({ ...closedStatus(), listening });
+    expect(text()).toBe("Pixel · not connected");
+    resetWhere();
   });
 
   it("uses an amber dot and idle deadline sentence while auto-disable is armed", () => {

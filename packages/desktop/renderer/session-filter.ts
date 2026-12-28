@@ -1,5 +1,6 @@
 import type { Session } from "@jarvis/core";
 import { projectLabel } from "./format.js";
+import { isOnPhone } from "./where.js";
 
 /**
  * The project filter's value for "belongs to no configured project".
@@ -20,6 +21,8 @@ export type SessionCriteria = {
   project: string;
   /** An agent id, or "" for any. */
   agent: string;
+  /** Which machine it runs on, or "" for any. */
+  machine?: string;
 };
 
 export type SessionSortColumn = "project" | "agent" | "state" | "lastActivityAt";
@@ -42,6 +45,8 @@ export function filterSessions(sessions: Session[], criteria: SessionCriteria): 
       return false;
     }
     if (criteria.agent !== "" && session.agentId !== criteria.agent) return false;
+    const { machine = "" } = criteria;
+    if (machine !== "" && isOnPhone(session) !== (machine === "phone")) return false;
     if (query === "") return true;
     return haystack(session).includes(query);
   });

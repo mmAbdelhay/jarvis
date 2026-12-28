@@ -2,6 +2,16 @@ import type { Session, SessionOutput, SessionState } from "@jarvis/core";
 import type { TranscriptEntry } from "@jarvis/platform";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { currentView, showView } from "./views.js";
+import { openMoveWorkFor } from "./move-work.js";
+import {
+  isOnPhone,
+  machineName,
+  machineTag,
+  onWhereChange,
+  phone,
+  phoneSessions,
+  whereUi,
+} from "./where.js";
 import {
   detectLanguage,
   dominantLanguage,
@@ -429,7 +439,13 @@ function fillFilterOptions(): void {
   const projectSelect = $("session-filter-project") as HTMLSelectElement | null;
   if (projectSelect !== null) {
     const chosen = projectSelect.value;
-    const names = [...new Set(loaded.map((s) => s.project).filter((p): p is string => p !== null))];
+    const names = [
+      ...new Set(
+        everySession()
+          .map((s) => s.project)
+          .filter((p): p is string => p !== null),
+      ),
+    ];
     names.sort((a, b) => a.localeCompare(b));
     const options = [option("", "All projects"), ...names.map((n) => option(n, n))];
     if (loaded.some((s) => s.project === null)) options.push(option(NO_PROJECT, "No project"));
@@ -442,11 +458,36 @@ function fillFilterOptions(): void {
     const chosen = agentSelect.value;
     agentSelect.replaceChildren(
       option("", "All agents"),
-      ...agentOptions(loaded, knownAgents).map((id) => option(id, id)),
+      ...agentOptions(everySession(), knownAgents).map((id) => option(id, id)),
     );
     agentSelect.value = chosen;
   }
+
+  const machineSelect = $("session-filter-machine") as HTMLSelectElement | null;
+  if (machineSelect !== null) {
+    const chosen = machineSelect.value;
+    machineSelect.replaceChildren(
+      option("", whereUi().allMachines),
+      option("laptop", machineName("laptop")),
+      option("phone", machineName("phone")),
+    );
+    // With no phone the select is hidden, and must not filter unseen.
+    machineSelect.value = phone() === undefined ? "" : chosen;
+  }
+  const heading = $("session-th-machine");
+  if (heading !== null) heading.textContent = whereUi().machine;
 }
+
+/** The Session page with only the phone's sessions, from the machine menu. */
+export function showPhoneSessions(): void {
+  const select = $("session-filter-machine") as HTMLSelectElement | null;
+  if (select === null) return;
+  select.value = "phone";
+  drawRows();
+}
+
+/** This computer's sessions, and what the phone last said runs on it. */
+const everySession = (): Session[] => [...loaded, ...phoneSessions()];
 
 function option(value: string, label: string): HTMLOptionElement {
   const element = document.createElement("option");
@@ -462,11 +503,13 @@ function drawRows(): void {
   const body = $("session-table-body");
   if (table === null || body === null) return;
 
+  const all = everySession();
   const shown = sortSessions(
-    filterSessions(loaded, {
+    filterSessions(all, {
       query: ($("session-search") as HTMLInputElement | null)?.value ?? "",
       project: ($("session-filter-project") as HTMLSelectElement | null)?.value ?? "",
       agent: ($("session-filter-agent") as HTMLSelectElement | null)?.value ?? "",
+      machine: ($("session-filter-machine") as HTMLSelectElement | null)?.value ?? "",
     }),
     sortColumn,
     sortDirection,
@@ -477,9 +520,7 @@ function drawRows(): void {
     // "12 of 96" only while something is narrowing: a bare total is what the
     // reader wants when nothing is filtered, and the comparison is noise.
     count.textContent =
-      shown.length === loaded.length
-        ? `${loaded.length} sessions`
-        : `${shown.length} of ${loaded.length}`;
+      shown.length === all.length ? `${all.length} sessions` : `${shown.length} of ${all.length}`;
   }
 
   markSortedColumn();
@@ -490,7 +531,7 @@ function drawRows(): void {
     const empty = document.createElement("div");
     empty.className = "session-table-empty";
     empty.textContent =
-      loaded.length === 0 ? "No sessions recorded yet." : "No sessions match these filters.";
+      all.length === 0 ? "No sessions recorded yet." : "No sessions match these filters.";
     body.replaceChildren();
     table.append(empty);
     return;
@@ -543,7 +584,8 @@ function buildSessionTableRow(session: Session): HTMLElement {
   const label = document.createElement("span");
   label.className = "session-chip";
   label.textContent = projectLabel(session);
-  meta.append(label, detail(session.projectPath));
+  meta.append(label);
+  if (session.projectPath !== "") meta.append(detail(session.projectPath));
   if (session.branch !== undefined && session.branch !== "") meta.append(detail(session.branch));
 
   main.append(summary, meta);
@@ -557,6 +599,11 @@ function buildSessionTableRow(session: Session): HTMLElement {
   // you ask for it and is noise on all 96 rows at once.
   if (session.model !== undefined) agentChip.title = session.model;
   agent.append(agentChip);
+
+  const away = isOnPhone(session);
+  const machine = document.createElement("td");
+  machine.className = "session-cell-machine only-phone";
+  machine.append(machineTag(away ? "phone" : "laptop"));
 
   const state = document.createElement("td");
   state.className = "session-cell-state mono";
@@ -600,7 +647,20 @@ function buildSessionTableRow(session: Session): HTMLElement {
 
   const actions = document.createElement("td");
   actions.className = "session-cell-actions";
-  if (!external) {
+  if (away) {
+    const { project } = session;
+    if (project !== null && knownProjects.includes(project)) {
+      const move = document.createElement("button");
+      move.type = "button";
+      move.className = "session-table-resume";
+      move.textContent = whereUi().moveHere;
+      move.addEventListener("click", (event) => {
+        event.stopPropagation();
+        openMoveWorkFor(project);
+      });
+      actions.append(move);
+    }
+  } else if (!external) {
     // A flex row of its own (not display:flex on the <td> itself — see the
     // state cell's own comment above on why that breaks a row's shared
     // height and border) so Resume and the edit button sit on one line
@@ -642,8 +702,10 @@ function buildSessionTableRow(session: Session): HTMLElement {
     actions.append(rowActions);
   }
 
-  row.append(main, agent, state, when, actions);
-  row.addEventListener("click", () => void openSession(session));
+  row.append(main, agent, machine, state, when, actions);
+  // The phone's terminals are on the phone: its rows only say what runs there.
+  if (away) row.classList.add("session-table-row--phone");
+  else row.addEventListener("click", () => void openSession(session));
   return row;
 }
 
@@ -686,10 +748,10 @@ function buildEditRow(session: Session): HTMLElement {
   tr.className = "session-edit-row";
   const td = document.createElement("td");
   td.className = "session-edit-cell";
-  // One cell spanning every column — main/agent/state/when/actions — so
-  // the form reads as this row's own full-width drawer, not a fifth
+  // One cell spanning every column — main/agent/machine/state/when/actions — so
+  // the form reads as this row's own full-width drawer, not one more
   // narrow column squeezed beside the others.
-  td.colSpan = 5;
+  td.colSpan = 6;
 
   const summaryInput = document.createElement("input");
   summaryInput.type = "text";
@@ -1123,6 +1185,13 @@ export function wireSessionView(): void {
   $("session-search")?.addEventListener("input", () => drawRows());
   $("session-filter-project")?.addEventListener("change", () => drawRows());
   $("session-filter-agent")?.addEventListener("change", () => drawRows());
+  $("session-filter-machine")?.addEventListener("change", () => drawRows());
+  onWhereChange(() => {
+    // An open edit form holds typed words; the next draw catches up.
+    if ($("session-table")?.hidden !== false || editingId !== undefined) return;
+    fillFilterOptions();
+    drawRows();
+  });
 
   for (const th of document.querySelectorAll<HTMLElement>("#session-table th[data-sort]")) {
     th.addEventListener("click", () => {

@@ -41,6 +41,9 @@
   --violet: #b48cff;
   --violet-quiet: #2a1f45;
   --accent-text: #8cbeff;
+  --laptop-soft: #14203a;
+  --phone-soft: #3d2c1c;
+  --phone-text: #f2bd8c;
   --user-bubble: #1b2740;
   /* The core stage's resting border (design/DashboardBrain.dc.html's
      .brain-core) — a quieter, darker blue than --accent itself, which is
@@ -11300,3 +11303,27 @@ button.todos-tw:hover { color: var(--text); }
 .people-banner[hidden] { display: none; }
 .people-banner .phone-level { border: 1px solid var(--border); }
 .phone-people .settings-add, .phone-people .collab-control { align-self: flex-start; justify-self: start; }
+
+/* Which machine something runs on: this computer is blue, the phone amber (where.ts). */
+.machine-ico { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.machine-ico--laptop { color: var(--accent-text); }
+.machine-ico--phone { color: var(--phone-text); }
+.machine-tag { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; padding: 3px 9px; border-radius: 999px; font: 600 11px/16px var(--font-ui); white-space: nowrap; }
+.machine-tag > bdi { overflow: hidden; text-overflow: ellipsis; }
+.machine-tag--laptop { background: var(--laptop-soft); color: var(--accent-text); }
+.machine-tag--phone { background: var(--phone-soft); color: var(--phone-text); }
+body:not(.has-phone) .only-phone { display: none; }
+.workspace-tab-machine { display: inline-flex; flex: none; }
+.node__sides { display: inline-flex; gap: 7px; flex: none; }
+.node__sides[hidden] { display: none; }
+.session--still, .session-table-row--phone { cursor: default; }
+.where-strip { display: flex; flex: none; align-items: center; gap: 10px; min-height: 38px; padding: 0 12px; border-block-end: 1px solid var(--hairline-soft); background: var(--surface); font-size: 12px; color: var(--text-muted); }
+.where-strip[hidden] { display: none; }
+body.page-fullscreen .where-strip { display: none; }
+.where-strip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.where-strip-there { display: flex; align-items: center; gap: 10px; min-width: 0; margin-inline-start: auto; }
+.where-strip-move { flex: none; padding: 4px 0; border: 0; background: none; color: var(--accent-text); font: 600 12px var(--font-ui); cursor: pointer; }
+.where-strip-move:hover { text-decoration: underline; }
+.where-strip-move:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.machine-menu-item--side { flex-direction: row; align-items: center; gap: 8px; }
+.machine-menu-count { margin-inline-start: auto; padding-inline-start: 16px; font-size: 11px; }

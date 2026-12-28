@@ -24,7 +24,7 @@
     <!-- Other Jarvis machines on the tailnet (machine-switcher.ts). Not in
          topbar-fit.ts's collapse order: it is the only way back from a
          machine shown full-window, so it never hides. -->
-    <button id="machine-button" class="machine-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="machine-menu"><span id="machine-button-label">This machine</span><span class="machine-btn-caret" aria-hidden="true">&#9662;</span></button>
+    <button id="machine-button" class="machine-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="machine-menu"><svg class="machine-ico machine-ico--laptop" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14a1 1 0 0 1 1 1v10H4V6a1 1 0 0 1 1-1Z"></path><path d="M2 19.5h20"></path></svg><span id="machine-button-label">This machine</span><span class="machine-btn-caret" aria-hidden="true">&#9662;</span></button>
     <div class="nav">
       <!-- Icon tiles (design/collab/beta2/nav-icons.html, option C): an icon over
            a small label. changes.ts fills each label, aria-label and title from
@@ -622,6 +622,7 @@
         <input id="session-search" class="session-search" type="search" placeholder="Search sessions" />
         <select id="session-filter-project" class="session-filter"></select>
         <select id="session-filter-agent" class="session-filter"></select>
+        <select id="session-filter-machine" class="session-filter only-phone"></select>
         <div class="spacer"></div>
         <div id="session-count" class="session-count mono"></div>
         <button id="session-refresh" class="icon-btn" type="button" aria-label="Refresh sessions">
@@ -634,6 +635,7 @@
           <tr>
             <th data-sort="project" class="session-th--sortable">Session</th>
             <th data-sort="agent" class="session-th--sortable">Agent</th>
+            <th id="session-th-machine" class="only-phone"></th>
             <th data-sort="state" class="session-th--sortable">State</th>
             <th data-sort="lastActivityAt" class="session-th--sortable">Last active</th>
             <th></th>
@@ -712,6 +714,8 @@
       <div id="workspace-tabs" class="workspace-tabs">
         <button id="workspace-new-tab" class="workspace-nav workspace-new-tab" type="button" title="New tab">+</button>
       </div>
+      <!-- This project runs here, and what runs on the phone (where-strip.ts). -->
+      <div id="where-strip" class="where-strip" hidden></div>
       <div id="workspace-bar" class="workspace-bar">
         <button id="workspace-back" class="workspace-nav" type="button" title="Back">‹</button>
         <button id="workspace-forward" class="workspace-nav" type="button" title="Forward">›</button>
@@ -1538,7 +1542,7 @@
          idle-armed / grey off). -->
     <button id="remote-pill" class="pill pill--remote" type="button" hidden>
       <svg class="remote-glyph" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"></path><path d="M1.42 9a16 16 0 0 1 21.16 0"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><line x1="12" y1="20" x2="12.01" y2="20"></line></svg>
-      <span id="remote-pill-text" dir="ltr"></span>
+      <span id="remote-pill-text" dir="auto"></span>
     </button>
     <!-- What is running, from wherever you are. Always here, dimmed while
          nothing is running: hiding it at zero made "nothing is running" look

@@ -5,6 +5,7 @@ import type { WorkspaceTab } from "@jarvis/core";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { isPopped } from "./popped.js";
 import { colorFor, projectLabel } from "./project-look.js";
+import { machineIcon } from "./where.js";
 
 /** The tab's name as the strip shows it. A debug tab is marked, because
  *  something outside Jarvis may be driving it. */
@@ -26,11 +27,25 @@ export function tabNameInProject(tab: WorkspaceTab): string {
   return name;
 }
 
+/** The same, telling two of a name apart: "Terminal", "Terminal 2". */
+export function tabNameAmong(tab: WorkspaceTab, tabs: readonly WorkspaceTab[]): string {
+  const name = tabNameInProject(tab);
+  if (tab.kind === "web" || tab.customTitle !== undefined) return name;
+  const same = tabs.filter(
+    (other) =>
+      other.project === tab.project && other.kind === tab.kind && tabNameInProject(other) === name,
+  );
+  const at = same.findIndex((other) => other.id === tab.id);
+  return at > 0 ? `${name} ${at + 1}` : name;
+}
+
 export type TabChipActions = {
   /** Which way tabs run, so a drop knows its "after" half. Asked at each
    *  drop: a chip outlives a change of layout. */
   axis(): "x" | "y";
   open(tab: WorkspaceTab): void;
+  /** Every open tab, to number those that share a name. */
+  tabs(): readonly WorkspaceTab[];
 };
 
 /** One tab chip's live DOM identity plus the means to catch it up to a new
@@ -108,9 +123,9 @@ export function createTabChip(
   const title = document.createElement("span");
   title.className = "workspace-tab-title";
 
-  // The tree's rows, and only they, are drawn under their project.
-  const inTree = (): boolean => actions.axis() === "y";
-  const currentTitle = (): string => (inTree() ? tabNameInProject(tab) : tabName(tab));
+  // The strip shows one project's tabs and the tree draws each under its project, so neither
+  // says the project again.
+  const currentTitle = (): string => tabNameAmong(tab, actions.tabs());
 
   // Shared by the double-click below and the menu's own Rename item, so
   // there is exactly one way an inline rename actually starts.
@@ -132,8 +147,8 @@ export function createTabChip(
       if (done) return;
       done = true;
       // Left as it was, the whole title would be saved as the user's own name
-      // and the tree's short label would grow back into it.
-      const untouched = inTree() && input.value === initial;
+      // and the short label would grow back into it.
+      const untouched = input.value === initial;
       if (save && !untouched) void window.jarvis.renameTab(tab.id, input.value);
       input.replaceWith(title);
       element.draggable = true;
@@ -191,7 +206,11 @@ export function createTabChip(
   windowMark.setAttribute("aria-label", MESSAGES.popoutTabMark(PRIMARY_LANGUAGE));
   windowMark.hidden = true;
 
-  element.append(title, windowMark, close);
+  const machine = document.createElement("span");
+  machine.className = "workspace-tab-machine only-phone";
+  machine.append(machineIcon("laptop", 12));
+
+  element.append(machine, title, windowMark, close);
 
   const update = (
     nextTab: WorkspaceTab,

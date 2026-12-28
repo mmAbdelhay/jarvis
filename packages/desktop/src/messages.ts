@@ -8349,6 +8349,53 @@ export const MESSAGES = {
   remoteRevoke: (language: "ar" | "en"): string => (language === "ar" ? "إلغاء الإقران" : "Revoke"),
   // Settings → Phone access, Sync, and removing a paired phone. The removal
   // words state the limits: a phone out of reach cannot be wiped.
+  /** What runs on this computer and what runs on the phone. */
+  whereUi: (language: "ar" | "en", mac: boolean) => {
+    const ar = language === "ar";
+    return {
+      here: mac ? (ar ? "هذا الماك" : "This Mac") : ar ? "هذا الحاسوب" : "This computer",
+      phone: ar ? "الهاتف" : "The phone",
+      counts: (here: number, there: number): string => {
+        const machine = mac
+          ? ar
+            ? "على هذا الماك"
+            : "on this Mac"
+          : ar
+            ? "على هذا الحاسوب"
+            : "on this computer";
+        return ar
+          ? `${here} ${machine} · ${there} على الهاتف`
+          : `${here} ${machine} · ${there} on the phone`;
+      },
+      running: (count: number): string => (ar ? `${count} قيد التشغيل` : `${count} running`),
+      both: ar ? "متصل. ينقل العمل في الاتجاهين." : "Connected. Moves work both ways.",
+      away: ar ? "غير متصل. افتح Jarvis على الهاتف." : "Not connected. Open Jarvis on the phone.",
+      status: (name: string, connected: boolean): string =>
+        connected
+          ? ar
+            ? `${name} · متصل`
+            : `${name} · connected`
+          : ar
+            ? `${name} · غير متصل`
+            : `${name} · not connected`,
+      allMachines: ar ? "كل الأجهزة" : "All machines",
+      machine: ar ? "الجهاز" : "Machine",
+      moveHere: ar ? "انقل إلى هنا" : "Move here",
+      seen: (ago: string): string => (ar ? `آخر اتصال ${ago}` : `seen ${ago}`),
+      runsHere: (project: string): string =>
+        ar ? `يعمل ${project} هنا.` : `${project} runs here.`,
+      runsThere: (title: string): string =>
+        ar ? `«${title}» يعمل هناك.` : `${title} is running there.`,
+      ranThere: (title: string): string =>
+        ar
+          ? `كان «${title}» يعمل هناك عند آخر اتصال.`
+          : `${title} was running there when it last connected.`,
+      manyThere: (count: number): string =>
+        ar ? `الوكلاء العاملون هناك: ${count}.` : `${count} agents are running there.`,
+      movedThere: (project: string, name: string): string =>
+        ar ? `العمل على ${project} جارٍ على ${name}.` : `You are working on ${project} on ${name}.`,
+    };
+  },
   moveWorkUi: (language: "ar" | "en") => {
     const ar = language === "ar";
     return {
@@ -8358,16 +8405,24 @@ export const MESSAGES = {
         ? "ينقل الفرع والملفات غير المكتملة ومحادثات Claude بين هذا الحاسوب وهاتفك. الهاتف هو من يحملها: افتح Jarvis عليه."
         : "Moves the branch, unfinished files and Claude chats between this computer and your phone. The phone carries them: open Jarvis on it.",
       none: ar ? "لا توجد مشاريع." : "There are no projects.",
-      here: ar ? "تعمل عليه هنا" : "Working on it here",
-      there: (device: string): string => (ar ? `على ${device}` : `On ${device}`),
+      here: ar ? "تعمل عليه على هذا الحاسوب." : "You are working on it on this computer.",
+      there: (device: string): string =>
+        ar ? `تعمل عليه على ${device}.` : `You are working on it on ${device}.`,
       since: (when: string): string => (ar ? `منذ ${when}` : `Since ${when}`),
       live: ar
         ? "هذا المشروع «مباشر فقط»، لذا لا ينتقل. غيّره في «وصول الهاتف»."
         : "This project is Live only, so it does not move. Change that under Phone access.",
-      toPhone: ar ? "انقل إلى الهاتف" : "Move to the phone",
-      toLaptop: ar ? "أعده من الهاتف" : "Bring back from the phone",
+      toPhone: (name?: string): string =>
+        name === undefined
+          ? ar
+            ? "انقل إلى الهاتف"
+            : "Move to the phone"
+          : ar
+            ? `انقل إلى ${name}`
+            : `Move to ${name}`,
+      toLaptop: ar ? "انقل إلى هنا" : "Move here",
       allToPhone: ar ? "انقل كل شيء إلى الهاتف" : "Move everything to the phone",
-      allToLaptop: ar ? "أعد كل شيء من الهاتف" : "Bring everything back",
+      allToLaptop: ar ? "انقل كل شيء إلى هنا" : "Move everything here",
       allSure: (count: number): string =>
         ar ? `اضغط مرة أخرى لنقل ${count} مشاريع` : `Press again to move ${count} projects`,
       waiting: ar

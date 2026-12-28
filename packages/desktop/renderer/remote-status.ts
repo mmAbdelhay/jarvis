@@ -2,6 +2,7 @@ import type { RemoteStatus } from "@jarvis/remote";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { currentView } from "./views.js";
+import { noteDevices, onWhereChange, phone, whereUi } from "./where.js";
 
 // The renderer-wide picture of the remote bridge: one cached RemoteStatus,
 // pushed here from main (onRemoteStatus) and pulled once at startup
@@ -89,6 +90,9 @@ export function initRemoteStatus(
       console.error(`remote-status: rendering a pushed status failed: ${String(error)}`);
     }
   });
+  onWhereChange(() => {
+    if (latest !== undefined) renderRemoteIndicator(latest);
+  });
   api
     .remoteStatus()
     .then((status) => handleStatus(status))
@@ -99,6 +103,7 @@ export function initRemoteStatus(
 
 function handleStatus(status: RemoteStatus): void {
   latest = status;
+  noteDevices(status.devices);
   renderRemoteIndicator(status);
   renderPairingConfirmation(status);
   for (const listener of [...listeners]) listener(status);
@@ -155,7 +160,9 @@ export function renderRemoteIndicator(status: RemoteStatus): void {
   lastListeningAddress = { host, port };
   pill.hidden = false;
   const pairingOpen = status.pairing.kind !== "closed";
-  $("remote-pill-text").textContent = `${host}:${port}`;
+  const paired = phone();
+  $("remote-pill-text").textContent =
+    paired === undefined ? `${host}:${port}` : whereUi().status(paired.name, paired.connected);
   if (status.idle?.kind === "armed") {
     glyph?.classList.add("remote-glyph--warn");
     pill.title = MESSAGES.remoteIndicatorIdleAt(status.idle.disableAt, PRIMARY_LANGUAGE);

@@ -6,6 +6,7 @@ import type { ProjectAccessEntry } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { createModal, type Modal } from "./collab-modal.js";
 import { latestRemoteStatus, onRemoteStatusChange } from "./remote-status.js";
+import { machineTag, noteOverview, phone, phoneHolds } from "./where.js";
 
 type Row = WorkOverview["projects"][number];
 
@@ -47,6 +48,7 @@ async function read(): Promise<Found> {
     window.jarvis.listProjectAccess(),
   ]);
   if (!overview.ok) throw new Error(overview.reason);
+  noteOverview(overview);
   return {
     rows: overview.projects,
     levels: new Map(access.map((entry) => [entry.project, entry.phone])),
@@ -63,15 +65,17 @@ function card(row: Row, level: string | undefined, again: (failure?: string) => 
   const node = el("div", "phone-card");
   const head = el("div", "phone-card-head");
   head.append(el("bdi", "phone-card-name", project));
-  if (place !== null) {
-    head.append(el("span", "phone-tag", place.here ? text.here : text.there(place.device)));
-  }
+  const away = place?.here === false;
+  if (phone() !== undefined) head.append(machineTag(away ? "phone" : "laptop"));
   node.append(head);
   if (level === "live" || level === undefined) {
     node.append(note(text.live));
     return node;
   }
-  if (place !== null) node.append(note(text.since(when(place.at))));
+  if (place !== null) {
+    const where = place.here ? text.here : text.there(place.device);
+    node.append(note(`${where} ${text.since(when(place.at))}.`));
+  }
 
   const act = (work: () => Promise<{ ok: boolean; text?: string }>): void => {
     for (const control of node.querySelectorAll<HTMLButtonElement>("button")) {
@@ -99,21 +103,25 @@ function card(row: Row, level: string | undefined, again: (failure?: string) => 
   } else {
     if (ask?.state === "failed") node.append(warning(ask.text || text.failed));
     const details = el("div", "move-work-details");
-    const toPhone = button(
-      text.toPhone,
-      () => {
-        if (details.childElementCount > 0) details.replaceChildren();
-        else void preview(project, details, act);
-      },
-      place?.here !== false,
-    );
-    actions.append(toPhone);
-    if (mayGo(level, "laptop")) {
+    if (!away) {
+      actions.append(
+        button(
+          text.toPhone(phone()?.name),
+          () => {
+            if (details.childElementCount > 0) details.replaceChildren();
+            else void preview(project, details, act);
+          },
+          true,
+        ),
+      );
+    }
+    // Work begun on the phone was never moved, so it is offered wherever the phone may hold it.
+    if (mayGo(level, "laptop") && (away || phoneHolds(project) !== false)) {
       actions.append(
         button(
           text.toLaptop,
           () => act(() => window.jarvis.moveAsk([{ project, to: "laptop" }])),
-          place?.here === false,
+          away,
         ),
       );
     }
@@ -225,7 +233,8 @@ async function preview(
 /** Bumped by each draw, so a slow answer never draws over a later one. */
 const draws = new WeakMap<HTMLElement, number>();
 
-async function draw(host: HTMLElement, only?: string, failure?: string): Promise<void> {
+/** `first`: the project the dialog was opened from, over the others. */
+async function draw(host: HTMLElement, first?: string, failure?: string): Promise<void> {
   const text = ui();
   const turn = (draws.get(host) ?? 0) + 1;
   draws.set(host, turn);
@@ -237,10 +246,12 @@ async function draw(host: HTMLElement, only?: string, failure?: string): Promise
     return;
   }
   if (draws.get(host) !== turn) return;
-  const again = (next?: string): void => void draw(host, only, next);
-  const rows = found.rows.filter((row) => only === undefined || row.project === only);
+  const again = (next?: string): void => void draw(host, first, next);
+  const rows = [...found.rows].sort(
+    (a, b) => Number(b.project === first) - Number(a.project === first),
+  );
   const all = el("div", "phone-work-actions");
-  if (only === undefined) {
+  if (first === undefined) {
     for (const to of ["phone", "laptop"] as const) {
       const items = rows.filter(
         ({ project, place, ask }) =>
@@ -283,7 +294,7 @@ export async function openMoveWork(): Promise<void> {
 let modal: { shown: Modal; body: HTMLElement; title: HTMLElement } | undefined;
 let modalProject: string | undefined;
 
-function dialogFor(project: string): void {
+export function openMoveWorkFor(project: string): void {
   if (modal === undefined) {
     const host = el("div", "move-work-scrim");
     host.hidden = true;
@@ -329,7 +340,7 @@ export function wireMoveWork(selectedProject: () => string): void {
   show();
   onRemoteStatusChange(show);
   press.addEventListener("click", () => {
-    if (selectedProject() !== "") dialogFor(selectedProject());
+    if (selectedProject() !== "") openMoveWorkFor(selectedProject());
   });
   window.jarvis.onMoveChanged(() => {
     if (modal !== undefined && modalProject !== undefined) void draw(modal.body, modalProject);
