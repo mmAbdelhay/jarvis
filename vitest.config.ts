@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
   resolve: {
@@ -37,6 +37,11 @@ export default defineConfig({
       "packages/*/src/**/*.test.ts",
       "packages/*/renderer/**/*.test.ts",
       "scripts/**/*.test.ts",
+    ],
+    // The programs inside the phone's Linux: unix sockets, file modes and paths. Never on Windows.
+    exclude: [
+      ...configDefaults.exclude,
+      ...(process.platform === "win32" ? ["packages/phone-image/**"] : []),
     ],
     environment: "node",
     // Many tests run git, sqlite or real files: on the Windows runner, or on a machine whose

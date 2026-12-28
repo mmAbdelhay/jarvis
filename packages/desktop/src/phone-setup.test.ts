@@ -28,6 +28,9 @@ import { looksSecret } from "./phone-setup-screen.js";
 import { parseShell } from "./phone-setup-shell.js";
 import { isRemoteAllowed } from "./remote-policy.js";
 
+// The `claude` here is a shell script.
+const onWindows = process.platform === "win32";
+
 const PHONE: Origin = { kind: "remote", deviceId: "d1", deviceName: "Phone" };
 const TOKEN = `ghp_${"madeUp0123456789".repeat(2)}`;
 
@@ -378,7 +381,7 @@ describe("terminal setup: laptop to phone", () => {
     expect(read(join(phone, ".config/jarvis/jarvis.yaml"))).not.toContain("globex");
   });
 
-  it("asks each CLI's own status command and no file", async () => {
+  it.skipIf(onWindows)("asks each CLI's own status command and no file", async () => {
     const home = join(top, "accounts");
     put(
       join(home, "bin/claude"),

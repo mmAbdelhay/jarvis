@@ -16,6 +16,9 @@ import {
 } from "./phone-browser.js";
 import { auditPolicyFor, isRemoteAllowed } from "./remote-policy.js";
 
+// The phone's browser runs on Linux: file modes and unix sockets.
+const onWindows = process.platform === "win32";
+
 type Sent = { id: number; method: string; params: Record<string, unknown>; sessionId?: string };
 
 /** A DevTools peer: answers every call, keeps what it was told, and speaks when a test asks. */
@@ -168,7 +171,7 @@ describe("addresses", () => {
 });
 
 describe("starting", () => {
-  it("speaks over a pipe only, with a private profile per project", async () => {
+  it.skipIf(onWindows)("speaks over a pipe only, with a private profile per project", async () => {
     const { browser, peer } = await opened();
     expect(peer.args).toContain("--remote-debugging-pipe");
     expect(peer.args.join(" ")).not.toMatch(/remote-debugging-port|ignore-certificate/);
@@ -455,39 +458,42 @@ describe("lending a profile to a script", () => {
       },
     );
 
-  it("closes the browser, lends the profile, and takes it back when the script is gone", async () => {
-    const { browser, peer } = await opened();
-    // A short path: a unix socket's name has a small limit.
-    const folder = join(dir, "s");
-    const server = await listenForScripts(browser, folder);
-    expect((await stat(join(folder, "control.sock"))).mode & 0o777).toBe(0o600);
-    await mkdir(join(project, "tests"));
-    const { socket, answer } = await ask(join(folder, "control.sock"), {
-      op: "acquire",
-      cwd: join(project, "tests"),
-    });
-    expect(peer.of("Browser.close")).toHaveLength(1);
-    expect(answer).toMatchObject({
-      ok: true,
-      project: "demo",
-      profile: join(dir, "state/profiles", profileKey("demo")),
-      options: { executablePath: "/usr/bin/chromium", headless: true },
-    });
-    expect((answer["options"] as { args: string[] }).args).toContain("--restore-last-session");
-    expect(await browser.open("demo", VIEW)).toEqual({ ok: false, reason: "in-use" });
-    expect(await browser.clear("demo")).toEqual({ ok: false, reason: "in-use" });
-    const second = await ask(join(folder, "control.sock"), { op: "acquire", project: "demo" });
-    expect(second.answer).toEqual({ ok: false, reason: "in-use" });
-    socket.destroy();
-    await settle();
-    expect(await browser.open("demo", VIEW)).toMatchObject({ ok: true });
-    server.close();
-    await browser.dispose();
-  });
+  it.skipIf(onWindows)(
+    "closes the browser, lends the profile, and takes it back when the script is gone",
+    async () => {
+      const { browser, peer } = await opened();
+      // A short path: a unix socket's name has a small limit.
+      const folder = join(dir, "s");
+      const server = await listenForScripts(browser, folder);
+      expect((await stat(join(folder, "control.sock"))).mode & 0o777).toBe(0o600);
+      await mkdir(join(project, "tests"));
+      const { socket, answer } = await ask(join(folder, "control.sock"), {
+        op: "acquire",
+        cwd: join(project, "tests"),
+      });
+      expect(peer.of("Browser.close")).toHaveLength(1);
+      expect(answer).toMatchObject({
+        ok: true,
+        project: "demo",
+        profile: join(dir, "state/profiles", profileKey("demo")),
+        options: { executablePath: "/usr/bin/chromium", headless: true },
+      });
+      expect((answer["options"] as { args: string[] }).args).toContain("--restore-last-session");
+      expect(await browser.open("demo", VIEW)).toEqual({ ok: false, reason: "in-use" });
+      expect(await browser.clear("demo")).toEqual({ ok: false, reason: "in-use" });
+      const second = await ask(join(folder, "control.sock"), { op: "acquire", project: "demo" });
+      expect(second.answer).toEqual({ ok: false, reason: "in-use" });
+      socket.destroy();
+      await settle();
+      expect(await browser.open("demo", VIEW)).toMatchObject({ ok: true });
+      server.close();
+      await browser.dispose();
+    },
+  );
 });
 
 describe("what a program asks of the phone app", () => {
-  it("hands a link and a text on, and refuses other requests", async () => {
+  it.skipIf(onWindows)("hands a link and a text on, and refuses other requests", async () => {
     const { browser } = await opened();
     const folder = join(dir, "o");
     const seen: unknown[] = [];

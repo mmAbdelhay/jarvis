@@ -8,6 +8,9 @@ import type { CallEvent } from "./core/collab-calls.js";
 import { createPhoneAlerts, type PhoneAlerts, type PhoneAlertsDeps } from "./phone-alerts.js";
 import { CHANNEL_POLICY } from "./remote-policy.js";
 
+// Windows has no file modes.
+const onWindows = process.platform === "win32";
+
 let dir: string;
 const open: PhoneAlerts[] = [];
 const declined: string[] = [];
@@ -96,15 +99,18 @@ describe("This phone's alerts", () => {
     await expect(stat(join(dir, "phone-alerts.json"))).rejects.toThrow();
   });
 
-  it("keeps the key in a 0600 file and works again after a restart on the same port", async () => {
-    const first = make();
-    const grant = await grantFor(first);
-    expect((await stat(join(dir, "phone-alerts.json"))).mode & 0o777).toBe(0o600);
-    await first.close();
-    const second = make();
-    await second.ready;
-    expect((await connect(grant)).ready).toBe(true);
-  });
+  it.skipIf(onWindows)(
+    "keeps the key in a 0600 file and works again after a restart on the same port",
+    async () => {
+      const first = make();
+      const grant = await grantFor(first);
+      expect((await stat(join(dir, "phone-alerts.json"))).mode & 0o777).toBe(0o600);
+      await first.close();
+      const second = make();
+      await second.ready;
+      expect((await connect(grant)).ready).toBe(true);
+    },
+  );
 
   it("rings, replays a ringing call to a new connection, and takes a decline", async () => {
     const alerts = make();
