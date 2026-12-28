@@ -48,6 +48,19 @@ spinner without words, a main action more than one scroll away. Waits are measur
 dumps, so they are good to a second or two. The report and screenshots go to a temporary folder,
 or `--out`, never into the repository: they show what is on your phone.
 
+### Smoke test
+
+Before a release, or after a new phone image: is this phone all right?
+
+```bash
+node packages/desktop/e2e/phone-day/device/smoke.mjs <serial> <app id>
+```
+
+It opens every main screen, types one line into a terminal of the phone itself and sends it, and has
+the phone's Linux start each of its programs once: git, node, Claude, the databases, the editor, the
+browser. A program of a pack that is not on the phone is skipped. Choose **This phone** in the app
+first, and keep the phone unlocked until it is done.
+
 Its own logic is tested against saved screen dumps:
 
 ```bash

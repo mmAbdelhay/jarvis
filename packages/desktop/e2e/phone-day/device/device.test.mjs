@@ -5,6 +5,7 @@ import test from "node:test";
 import { inputText } from "./adb.mjs";
 import { createDriver, report } from "./driver.mjs";
 import { insideRepo, parseArgs } from "./run.mjs";
+import { programResults } from "./smoke.mjs";
 import { center, find, labelOf, parse, screenFlags } from "./ui.mjs";
 
 const home = readFileSync(new URL("./fixtures/home.xml", import.meta.url), "utf8");
@@ -92,4 +93,10 @@ test("the phone and the app must be named, and nothing is written into the repos
   assert.equal(insideRepo("packages/desktop"), true);
   assert.equal(insideRepo("/tmp/out"), false);
   assert.equal(inputText("it's a b"), "'it'\\''s%sa%sb'");
+});
+
+test("the smoke test fails on a failed program and on silence, not on a missing pack", () => {
+  assert.equal(programResults("PASS git (1s): x\nSKIP go: not on this phone\n").ok, true);
+  assert.equal(programResults("PASS git (1s): x\nFAIL php exit=1: y\n").ok, false);
+  assert.equal(programResults("").ok, false);
 });
