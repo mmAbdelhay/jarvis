@@ -15,6 +15,8 @@ import { MachineHeading } from "@/components/MachineTag";
  */
 export function ActiveList(props: {
   language: Language;
+  /** Without a connection an empty list says nothing about the computer. */
+  connected: boolean;
   sessions: readonly SessionSummary[];
   counts: ChangeCountsView;
   now: number;
@@ -73,7 +75,9 @@ export function ActiveList(props: {
           );
         })
       ) : rows.length === 0 ? (
-        <Text style={styles.empty}>{t(props.language, "dashboard.noSessions")}</Text>
+        <Text style={styles.empty}>
+          {t(props.language, props.connected ? "dashboard.noSessions" : "dashboard.whenConnected")}
+        </Text>
       ) : (
         rows.map((row) => (
           <Row

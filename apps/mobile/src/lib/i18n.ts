@@ -707,6 +707,10 @@ export const STRINGS = {
     en: "Sessions",
     ar: "الجلسات",
   },
+  "dashboard.whenConnected": {
+    en: "Shows here once connected.",
+    ar: "تظهر هنا بعد الاتصال.",
+  },
   "dashboard.noSessions": {
     en: "No sessions running.",
     ar: "لا توجد جلسات قيد التشغيل.",

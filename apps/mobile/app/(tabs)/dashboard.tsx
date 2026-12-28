@@ -229,6 +229,7 @@ export default function DashboardScreen() {
         ? { laptop: own, phone: there }
         : { laptop: there, phone: own };
   const pill = machinePillModel(connection, laptopName);
+  const connected = connection.state === "open";
   const pillText = pill.label.kind === "name" ? pill.label.name : t(language, pill.label.key);
   const startThere = async (on: WhereHere, project: string): Promise<boolean> => {
     setTerminalError(undefined);
@@ -420,6 +421,7 @@ export default function DashboardScreen() {
                 {reviewsSection}
                 {todosSection}
                 <ActiveTable
+                  connected={connected}
                   language={language}
                   sessions={view.sessions}
                   counts={counts}
@@ -428,6 +430,7 @@ export default function DashboardScreen() {
                 />
                 {where?.other !== undefined && (
                   <ActiveList
+                    connected={connected}
                     language={language}
                     sessions={view.sessions}
                     counts={counts}
@@ -446,7 +449,9 @@ export default function DashboardScreen() {
                 <MoveWorkLink />
                 {addWork}
                 {view.projects.length === 0 && !isThisPhone(machineId) && (
-                  <Text style={styles.empty}>{t(language, "dashboard.noProjects")}</Text>
+                  <Text style={styles.empty}>
+                    {t(language, connected ? "dashboard.noProjects" : "dashboard.whenConnected")}
+                  </Text>
                 )}
                 {view.projects.map((project) => (
                   <ProjectToolRow
@@ -512,6 +517,7 @@ export default function DashboardScreen() {
             {reviewsSection}
             {todosSection}
             <ActiveList
+              connected={connected}
               language={language}
               sessions={view.sessions}
               counts={counts}
@@ -527,7 +533,9 @@ export default function DashboardScreen() {
               <MoveWorkLink />
               {addWork}
               {view.projects.length === 0 && !isThisPhone(machineId) && (
-                <Text style={styles.empty}>{t(language, "dashboard.noProjects")}</Text>
+                <Text style={styles.empty}>
+                  {t(language, connected ? "dashboard.noProjects" : "dashboard.whenConnected")}
+                </Text>
               )}
               {view.projects.map((project) => (
                 <ProjectToolRow

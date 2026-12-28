@@ -12,6 +12,8 @@ import { theme } from "@/lib/theme";
  */
 export function ActiveTable(props: {
   language: Language;
+  /** Without a connection an empty list says nothing about the computer. */
+  connected: boolean;
   sessions: readonly SessionSummary[];
   counts: ChangeCountsView;
   onOpen(sessionId: string): void;
@@ -28,7 +30,12 @@ export function ActiveTable(props: {
       </View>
       <View style={styles.table}>
         {rows.length === 0 ? (
-          <Text style={styles.empty}>{t(props.language, "dashboard.noSessions")}</Text>
+          <Text style={styles.empty}>
+            {t(
+              props.language,
+              props.connected ? "dashboard.noSessions" : "dashboard.whenConnected",
+            )}
+          </Text>
         ) : (
           rows.map((row, index) => (
             <Pressable
