@@ -42,6 +42,7 @@ import { STRINGS, t } from "@/lib/i18n";
 import type { MessageKey } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { loadProjectChoices } from "@/lib/new-session";
+import { ExpiryCard } from "@/components/ExpiryCard";
 import { GetStarted, useStartSteps } from "@/components/PhoneEmptyProjects";
 import { loadScreenMachine } from "@/lib/machine-store-instance";
 import {
@@ -386,6 +387,7 @@ export default function DashboardScreen() {
             </View>
           </View>
         )}
+        <ExpiryCard />
         {wide ? (
           <View style={styles.homeTopWide}>
             <HomeTop

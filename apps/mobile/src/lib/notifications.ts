@@ -46,3 +46,15 @@ export type NotificationsAdapter = {
    *  after every successful token fetch. */
   setAutoServerRegistrationEnabled(enabled: boolean): Promise<void>;
 };
+
+/** Alerts the device shows by itself. They need no push permission from Apple, so they also work in
+ *  an app signed with a free account. The same identifier replaces the earlier one. */
+export type LocalAlerts = {
+  scheduleLocal(input: {
+    identifier: string;
+    title: string;
+    body: string;
+    date: Date;
+  }): Promise<void>;
+  cancelScheduledLocal(identifier: string): Promise<void>;
+};

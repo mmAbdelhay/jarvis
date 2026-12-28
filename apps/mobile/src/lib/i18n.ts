@@ -442,6 +442,20 @@ export const STRINGS = {
     en: "Jarvis",
     ar: "جارفيس",
   },
+  // An iPhone or iPad app signed with a free Apple Account opens for 7 days (provisioning-expiry.ts).
+  "expiry.today": {
+    en: "Jarvis stops opening here today",
+    ar: "سيتوقف جارفيس عن العمل هنا اليوم",
+  },
+  "expiry.tomorrow": {
+    en: "Jarvis stops opening here tomorrow",
+    ar: "سيتوقف جارفيس عن العمل هنا غدًا",
+  },
+  "expiry.how": {
+    en: "Plug this device in to your Mac and renew it in Jarvis, under Settings, Phones and tablets. Nothing here is lost.",
+    ar: "وصّل هذا الجهاز بجهاز Mac وجدّده من جارفيس: الإعدادات، الهواتف والأجهزة اللوحية. لن تفقد شيئًا.",
+  },
+  "expiry.hide": { en: "Hide", ar: "إخفاء" },
   "common.retry": {
     en: "Retry",
     ar: "إعادة المحاولة",
