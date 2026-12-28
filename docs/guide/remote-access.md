@@ -281,9 +281,10 @@ A companion phone app (`apps/mobile` in the repository) pairs with
 **Installing it.** Android: download `jarvis-mobile-<version>.apk` from the
 [releases page](https://github.com/mmAbdelhay/jarvis/releases), open it on
 the phone and allow the install (it is not on a store). iPhone and iPad:
-sideload the `jarvis-mobile-<version>.ipa` from the same page with
-AltStore or SideStore and a free Apple ID — the limits and the full
-walkthrough are in [iPhone and iPad](ios-install.md). Development builds
+on a Mac, **Settings → Phones and tablets** installs it over the cable with
+your free Apple Account; without a Mac, sideload the
+`jarvis-mobile-<version>.ipa` from the same page with AltStore or
+SideStore. The limits and the full walkthrough are in [iPhone and iPad](ios-install.md). Development builds
 on either platform go through `apps/mobile/README.md`.
 
 <p align="center">
