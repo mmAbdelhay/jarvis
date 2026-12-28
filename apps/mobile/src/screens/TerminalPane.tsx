@@ -518,7 +518,9 @@ function TerminalPaneBody({
   }
   const disabled = exited || phase !== "ok" || connection !== "open";
   const [fullScreen, setFullScreen] = useState(false);
-  const runsOnSend = sendEnters({ onPhone: isOnThisPhone(), fullScreen });
+  const onPhone = isOnThisPhone();
+  const claudeHere = claudeView !== undefined;
+  const runsOnSend = sendEnters({ onPhone, fullScreen, claude: claudeHere });
   // The phone's own terminal controls; the wide layout keeps the desktop's.
   const [panel, setPanel] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -634,7 +636,8 @@ function TerminalPaneBody({
     const input = inputRef.current;
     if (input === undefined) return { kind: "offline" };
     if ((await look()) === "asking") return typeOnly(text);
-    return typeLine(input, text);
+    // Claude may have left for another full-screen program since: checked again.
+    return typeLine(input, text, claudeHere ? "claude" : undefined);
   }
 
   // A line typed and entered, for chips, slash commands and cards.
@@ -867,7 +870,7 @@ function TerminalPaneBody({
         setFound(undefined);
       },
     },
-    ...(fitOn || (ptySize !== undefined && !disabled)
+    ...(!onPhone && (fitOn || (ptySize !== undefined && !disabled))
       ? [{ key: "fit", label: t(language, "terminal.fit"), onPress: toggleFit }]
       : []),
   ];
@@ -999,7 +1002,8 @@ function TerminalPaneBody({
               setFullScreen(modes.alternate === true);
             }}
             onNeedsReplay={() => streamRef.current?.restart(sink)}
-            fixedSize={fitOn ? undefined : ptySize}
+            // This phone's own terminals have no other screen to keep a size for.
+            fixedSize={fitOn || onPhone ? undefined : ptySize}
             onWheel={(direction) => {
               void inputRef.current?.sendText(sgrWheelSequence(direction));
             }}
