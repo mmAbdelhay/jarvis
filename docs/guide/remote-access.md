@@ -322,7 +322,7 @@ A project's Terminal tile on the Dashboard, and the Workspace screen's own "New 
 
 Tapping a session opens its terminal: the same output the laptop shows, rendered by the same terminal engine, with a key bar for Esc, Tab, Shift-Tab, Ctrl, Alt, arrows and Enter. Ctrl and Alt stay lit after a tap and apply to the next key or text you send: Alt then ⌫ deletes a word, Alt then ← moves back one.
 
-Typed text is sent exactly as written and never presses Enter for you; the ⏎ key is the only thing that does.
+Send types the line and presses Enter; hold Send to type it without Enter. In a full-screen program such as vim, Send only types the text, and the ⏎ key presses Enter.
 
 Nothing you type while the phone is disconnected is sent later — reconnect and type it again.
 
