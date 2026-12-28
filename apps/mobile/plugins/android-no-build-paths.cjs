@@ -15,7 +15,14 @@ subprojects { p ->
 }
 `;
 
-const addNoBuildPaths = (gradle) => (gradle.includes(MARK) ? gradle : `${gradle}\n${BLOCK}`);
+// Before the first `apply plugin`: React Native's root plugin sets the app module up right there,
+// and what comes after it reaches the libraries only.
+function addNoBuildPaths(gradle) {
+  if (gradle.includes(MARK)) return gradle;
+  const at = gradle.search(/^apply plugin:/m);
+  if (at === -1) throw new Error("android-no-build-paths: no `apply plugin` in build.gradle");
+  return `${gradle.slice(0, at)}${BLOCK}\n${gradle.slice(at)}`;
+}
 
 module.exports = (config) =>
   withProjectBuildGradle(config, (c) => {
