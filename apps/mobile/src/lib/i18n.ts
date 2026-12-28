@@ -295,12 +295,12 @@ export const STRINGS = {
     ar: "تم الاقتران في {date}",
   },
   "settings.unpair": {
-    en: "Unpair this phone",
-    ar: "إلغاء اقتران هذا الهاتف",
+    en: "Unpair this device",
+    ar: "إلغاء اقتران هذا الجهاز",
   },
   "settings.unpairConfirm": {
-    en: "Remove this pairing from this phone? You'll need to scan a new QR code to pair again. To fully revoke access, also remove this device in the computer's Settings.",
-    ar: "هل تريد إزالة هذا الاقتران من هذا الهاتف؟ ستحتاج إلى مسح رمز QR جديد للاقتران مرة أخرى. لإلغاء الوصول بالكامل، احذف هذا الجهاز أيضًا من إعدادات الكمبيوتر.",
+    en: "Remove this pairing from this device? You'll need to scan a new QR code to pair again. To fully revoke access, also remove this device in the computer's Settings.",
+    ar: "هل تريد إزالة هذا الاقتران من هذا الجهاز؟ ستحتاج إلى مسح رمز QR جديد للاقتران مرة أخرى. لإلغاء الوصول بالكامل، احذف هذا الجهاز أيضًا من إعدادات الكمبيوتر.",
   },
   "settings.connection": {
     en: "Connection",
@@ -399,8 +399,8 @@ export const STRINGS = {
     ar: "الإشعارات",
   },
   "settings.notificationsHint": {
-    en: "Tell this phone when an agent finishes or is waiting for you. Nothing from the terminal is ever sent.",
-    ar: "أخبر هذا الهاتف عندما ينتهي وكيل أو ينتظرك. لا يُرسل أي شيء من الطرفية أبدًا.",
+    en: "Tell this device when an agent finishes or is waiting for you. Nothing from the terminal is ever sent.",
+    ar: "أخبر هذا الجهاز عندما ينتهي وكيل أو ينتظرك. لا يُرسل أي شيء من الطرفية أبدًا.",
   },
   "settings.notifications.requesting": {
     en: "Requesting permission…",
@@ -1615,8 +1615,8 @@ export const STRINGS = {
   "voice.notice.sentToSession": { en: "Sent to the session:", ar: "أُرسل إلى الجلسة:" },
   "settings.speakReplies": { en: "Speak replies", ar: "نطق الردود" },
   "settings.speakRepliesHint": {
-    en: "Read Jarvis's replies aloud on this phone.",
-    ar: "قراءة ردود جارفيس بصوت عالٍ على هذا الهاتف.",
+    en: "Read Jarvis's replies aloud on this device.",
+    ar: "قراءة ردود جارفيس بصوت عالٍ على هذا الجهاز.",
   },
   "sidecars.title": { en: "Editor and database", ar: "المحرر وقاعدة البيانات" },
   "sidecars.editor": {

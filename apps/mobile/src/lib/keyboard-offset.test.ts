@@ -3,6 +3,7 @@ import {
   keyboardAvoidingBehavior,
   keyboardTopOffset,
   keyboardBottomPadding,
+  keyboardIsTight,
 } from "./keyboard-offset";
 
 describe("keyboardAvoidingBehavior", () => {
@@ -42,5 +43,15 @@ describe("keyboardTopOffset", () => {
     expect(keyboardTopOffset(76, 20)).toBe(56);
     expect(keyboardTopOffset(0, 0)).toBe(0);
     expect(keyboardTopOffset(Number.NaN, 0)).toBe(0);
+  });
+});
+
+describe("keyboardIsTight", () => {
+  test("a tablet on its side with the keyboard up is tight; upright it is not", () => {
+    expect(keyboardIsTight(820, 420)).toBe(true);
+    expect(keyboardIsTight(1180, 340)).toBe(false);
+  });
+  test("never without a keyboard", () => {
+    expect(keyboardIsTight(400, 0)).toBe(false);
   });
 });

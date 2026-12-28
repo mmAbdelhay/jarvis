@@ -451,7 +451,7 @@ stored pairing on the phone itself fails
 old pairing" state with a Retry button, rather than looping back to a
 Dashboard that can no longer authenticate.
 
-Unpairing *from the phone* (Settings → Unpair this phone) only removes the
+Unpairing *from the phone* (Settings → Unpair this device) only removes the
 phone's own keychain entries; it does not revoke anything on the laptop. The
 laptop keeps the device listed, with a valid token, until it is removed
 there too — the phone's confirmation dialog says so.

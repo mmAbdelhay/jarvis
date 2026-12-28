@@ -19,6 +19,7 @@ import {
   TouchableOpacity,
   View,
   ScrollView,
+  useWindowDimensions,
 } from "react-native";
 import { KeyboardRoom } from "@/components/KeyboardRoom";
 import * as Clipboard from "expo-clipboard";
@@ -77,7 +78,7 @@ import {
 } from "@/lib/session-input";
 import { sendResultText, streamStatusKey, trimmedAmount } from "@/lib/session-screen";
 import type { SessionStream, SessionStreamView } from "@/lib/session-stream";
-import { keyboardBottomPadding } from "@/lib/keyboard-offset";
+import { keyboardBottomPadding, keyboardIsTight } from "@/lib/keyboard-offset";
 import {
   type BarKey,
   isTextKey,
@@ -175,6 +176,7 @@ function TerminalPaneBody({
   const language = useLanguage();
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
+  const tight = keyboardIsTight(useWindowDimensions().height, keyboardHeight);
   const [phase, setPhase] = useState<ValidationPhase>("checking");
   const [exited, setExited] = useState(false);
   const [streamView, setStreamView] = useState<SessionStreamView>({
@@ -1038,7 +1040,9 @@ function TerminalPaneBody({
           onFind={(text, direction) => webRef.current?.find(text, direction)}
           onCloseFind={closeFind}
           // The wide layout keeps its own row; the phone's are key bar caps.
-          {...(embedded ? { jumps: { view, onJump: (to) => webRef.current?.jump(to) } } : {})}
+          {...(embedded && !tight
+            ? { jumps: { view, onJump: (to) => webRef.current?.jump(to) } }
+            : {})}
         />
       )}
       {plansStore.state.doc !== undefined && !dockShown && (

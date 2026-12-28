@@ -22,6 +22,7 @@ import { useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
 import type { TopBarView } from "@/lib/top-bar-store";
 import { topBarStoreFor } from "@/lib/top-bar-store";
+import { rootDirection } from "@/lib/platform-rtl";
 import { useLayoutClass } from "@/lib/use-layout-class";
 import { useOfflineTodosUnlocked } from "@/lib/use-offline-todos-unlocked";
 import { textDirection } from "@/lib/voice-screen";
@@ -59,7 +60,14 @@ export function WideShell(props: { children: React.ReactNode }): React.JSX.Eleme
       {!nested && showWideSidebar({ wide, offlineTodosUnlocked }) && (
         <Sidebar compact={layout.compact} topInset={insets.top} bottomInset={insets.bottom} />
       )}
-      <View style={[styles.content, { paddingTop: top }, wide && { direction: "ltr" }]}>
+      {/* Pages mirror with the language as on a phone; the web build mirrors through each page. */}
+      <View
+        style={[
+          styles.content,
+          { paddingTop: top },
+          wide && { direction: rootDirection(language) ?? "ltr" },
+        ]}
+      >
         <InShell.Provider value={true}>
           <SafeAreaInsetsContext.Provider value={inner}>
             {props.children}

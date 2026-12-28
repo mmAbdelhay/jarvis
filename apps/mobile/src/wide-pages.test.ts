@@ -116,3 +116,11 @@ describe("a style that is overridden with an auto basis", () => {
     expect(block).not.toMatch(/^\s*flex: /m);
   });
 });
+
+describe("WideShell", () => {
+  it("lets its pages mirror with the language on a device", () => {
+    expect(read("src/components/WideShell.tsx")).toMatch(
+      /direction: rootDirection\(language\) \?\? "ltr"/,
+    );
+  });
+});
