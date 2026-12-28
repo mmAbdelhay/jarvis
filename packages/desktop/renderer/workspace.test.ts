@@ -4268,7 +4268,11 @@ describe("the vertical layout", () => {
       const again = (id: string, over = {}) =>
         tab({ id, kind: "terminal", title: "acme — Terminal", ...over });
       renderWorkspace({
-        tabs: [again("tab-1"), again("tab-2"), again("tab-3", { customTitle: "Terminal" })],
+        tabs: [
+          again("tab-1"),
+          again("tab-2", { title: "acme — Terminal · acme" }),
+          again("tab-3", { customTitle: "Terminal" }),
+        ],
         activeTabId: "tab-1",
       });
       const names = ["tab-1", "tab-2", "tab-3"].map(

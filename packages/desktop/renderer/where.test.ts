@@ -142,6 +142,7 @@ describe("the line under the Workspace's tabs", () => {
     drawWhereStrip(host, "shop", resized);
     noteDevices([pixel]);
     drawWhereStrip(host, "", resized);
+    drawWhereStrip(host, "__personal__", resized);
     expect(host.hidden).toBe(true);
     expect(resized).not.toHaveBeenCalled();
   });

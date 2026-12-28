@@ -167,7 +167,9 @@ export function renderRemoteIndicator(status: RemoteStatus): void {
     glyph?.classList.add("remote-glyph--warn");
     pill.title = MESSAGES.remoteIndicatorIdleAt(status.idle.disableAt, PRIMARY_LANGUAGE);
   } else {
-    glyph?.classList.add("remote-glyph--good");
+    // Green is for the phone the text names, once one is paired.
+    const away = paired !== undefined && !paired.connected;
+    glyph?.classList.add(away ? "remote-glyph--off" : "remote-glyph--good");
     pill.title = MESSAGES.remoteIndicator(host, port, pairingOpen, PRIMARY_LANGUAGE);
   }
 }

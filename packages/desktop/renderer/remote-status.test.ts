@@ -95,6 +95,7 @@ describe("renderRemoteIndicator", () => {
     noteDevices([{ name: "Pixel", connected: false }]);
     renderRemoteIndicator({ ...closedStatus(), listening });
     expect(text()).toBe("Pixel · not connected");
+    expect(document.querySelector(".remote-glyph")?.classList).toContain("remote-glyph--off");
     resetWhere();
   });
 

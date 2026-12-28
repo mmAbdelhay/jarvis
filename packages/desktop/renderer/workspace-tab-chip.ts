@@ -22,7 +22,11 @@ export function tabNameInProject(tab: WorkspaceTab): string {
   if (tab.kind === "web" || tab.customTitle !== undefined) return name;
   for (const project of [tab.project, projectLabel(tab.project)]) {
     const prefix = `${project} — `;
-    if (name.startsWith(prefix) && name.length > prefix.length) return name.slice(prefix.length);
+    if (!name.startsWith(prefix) || name.length === prefix.length) continue;
+    const rest = name.slice(prefix.length);
+    // A Terminal also names its folder, which is often called what the project is.
+    const folder = ` · ${project}`;
+    return rest.endsWith(folder) ? rest.slice(0, -folder.length) : rest;
   }
   return name;
 }

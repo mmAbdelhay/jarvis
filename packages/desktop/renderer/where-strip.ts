@@ -1,4 +1,5 @@
 // The line under the Workspace's tabs: this project runs here, and what runs on the phone.
+import { isPersonalProject } from "../src/personal.js";
 import { openMoveWorkFor } from "./move-work.js";
 import {
   machineName,
@@ -22,7 +23,8 @@ function line(text: string): HTMLElement {
 export function drawWhereStrip(host: HTMLElement, project: string, resized: () => void): void {
   const was = host.hidden;
   const ui = whereUi();
-  if (project === "" || phone() === undefined) {
+  // The personal browser is not a project, and stays on this computer.
+  if (project === "" || isPersonalProject(project) || phone() === undefined) {
     host.hidden = true;
     host.replaceChildren();
   } else {
