@@ -18,7 +18,7 @@ export const plainName = (host: string = hostname()): string =>
 
 /** What the person calls this machine: the name in macOS's settings, else the network's. */
 export function machineName(
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform,
   ask: () => Promise<string> = computerName,
   host: string = hostname(),
 ): Promise<string> {

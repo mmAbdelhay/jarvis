@@ -4705,7 +4705,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     ledgerPath: join(homedir(), ".config/jarvis/secrets-sent.json"),
   });
   let machineName = plainName();
-  void readMachineName().then((name) => {
+  void readMachineName(platform).then((name) => {
     machineName = name;
   });
   let cableUsb: CableUsb | undefined;
