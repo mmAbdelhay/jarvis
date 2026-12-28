@@ -11317,14 +11317,15 @@ button.todos-tw:hover { color: var(--text); }
 .device-days { display: flex; align-items: center; gap: 16px; padding-block: 4px; }
 .device-days-bars { display: flex; gap: 5px; }
 .device-days-bars span { width: 26px; height: 8px; border-radius: 4px; background: var(--surface-raised); }
-.device-days-left { font-size: 13px; font-weight: 700; color: var(--device-tone); }
-.device-days-bars .on { background: var(--device-tone); }
-.device-card--good { --device-tone: var(--good); }
-.device-card--warn { --device-tone: var(--warn); }
-.device-card--bad { --device-tone: var(--bad); }
+.device-days-left { font-size: 13px; font-weight: 700; }
+.device-card--good .device-days-bars .on { background: var(--good); }
+.device-card--warn .device-days-bars .on { background: var(--warn); }
+.device-card--good .device-days-left { color: var(--good); }
+.device-card--warn .device-days-left { color: var(--warn); }
+.device-card--bad .device-days-left { color: var(--bad); }
 .phone-card .device-good { color: var(--good); }
-.device-qr { align-self: flex-start; padding: 6px; border-radius: var(--r-control); background: #fff; }
-.device-qr canvas { display: block; }
+.device-qr { align-self: flex-start; }
+.device-qr canvas { display: block; border-radius: 6px; }
 #settings-section-devices .settings-note--warning { color: var(--warn); }
 @keyframes device-turn { to { transform: rotate(1turn); } }
 @keyframes device-slide { to { margin-inline-start: 65%; } }
