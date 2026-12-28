@@ -1927,12 +1927,12 @@ export const STRINGS = {
   "api.upload.offline": { en: "Not connected — try again.", ar: "غير متصل — حاول مرة أخرى." },
   "api.upload.failed": { en: "Couldn't upload that file.", ar: "تعذّر رفع هذا الملف." },
   "api.warning.hooksSend": {
-    en: "Pre-request/post-response scripts and tests are skipped when sent from a phone.",
-    ar: "يتم تخطي نصوص واختبارات ما قبل الطلب وما بعد الاستجابة عند الإرسال من الهاتف.",
+    en: "Pre-request/post-response scripts and tests are skipped when sent from this device.",
+    ar: "يتم تخطي نصوص واختبارات ما قبل الطلب وما بعد الاستجابة عند الإرسال من هذا الجهاز.",
   },
   "api.warning.hooksSave": {
-    en: "Saving from a phone removes any scripts and tests this request had.",
-    ar: "الحفظ من الهاتف يزيل أي نصوص واختبارات كانت لهذا الطلب.",
+    en: "Saving from this device removes any scripts and tests this request had.",
+    ar: "الحفظ من هذا الجهاز يزيل أي نصوص واختبارات كانت لهذا الطلب.",
   },
   "api.warning.attachmentsTemporary": {
     en: "Attached files are temporary and expire after an hour.",
