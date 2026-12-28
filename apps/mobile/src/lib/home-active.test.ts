@@ -74,7 +74,14 @@ describe("activeSubtitle", () => {
   });
 
   it("leaves the project out of an external row's sub line: it is the title", () => {
-    const row = only(session({ project: "video-streaming", agentId: "codex", origin: "external" }));
+    const row = only(
+      session({
+        project: "video-streaming",
+        agentId: "codex",
+        summary: "Running outside Jarvis",
+        origin: "external",
+      }),
+    );
     expect(activeSubtitle("en", row, now)).toBe("codex · outside Jarvis");
   });
 });
@@ -92,6 +99,14 @@ describe("activeTitle", () => {
     expect(
       activeTitle(only(session({ project: null, agentId: "codex", summary, origin: "external" }))),
     ).toBe("codex");
+  });
+});
+
+describe("an external row once its transcript is matched", () => {
+  it("is titled by its work, with the project under it", () => {
+    const row = only(session({ summary: "Fix the total", origin: "external" }));
+    expect(activeTitle(row)).toBe("Fix the total");
+    expect(activeSubtitle("en", row, 0)).toContain("api · claude-main");
   });
 });
 

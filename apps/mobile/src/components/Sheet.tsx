@@ -46,7 +46,7 @@ export function Sheet(props: {
     keyboard > 0
       ? keyboard + (Platform.OS === "android" ? navigationBar : 0) + 12
       : // A Modal's safe-area insets can read 0 on Android: keep a floor above the nav bar.
-        Math.max(insets.bottom, Platform.OS === "android" ? 16 : 0) + 12;
+        Math.max(navigationBar, Platform.OS === "android" ? 16 : 0) + 12;
   const drag = useRef(new Animated.Value(0)).current;
   const close = useRef(props.onClose);
   close.current = props.onClose;

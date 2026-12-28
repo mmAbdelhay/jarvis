@@ -207,10 +207,10 @@ describe("the words for it", () => {
   });
 
   it("names one found by the scan after its project", () => {
-    expect(sessionTitle(row({ origin: "external", summary: "claude, running outside" }))).toBe(
-      "shop-api",
-    );
-    expect(sessionTitle(row({ origin: "external", project: null }))).toBe("claude");
+    const summary = "Running outside Jarvis";
+    expect(sessionTitle(row({ origin: "external", summary }))).toBe("shop-api");
+    expect(sessionTitle(row({ origin: "external", summary, project: null }))).toBe("claude");
+    expect(sessionTitle(row({ origin: "external", summary: "Fix it" }))).toBe("Fix it");
     expect(sessionTitle(row())).toBe("Work a");
   });
 

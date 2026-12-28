@@ -1119,7 +1119,12 @@ const styles = StyleSheet.create({
   status: { color: theme.colors.warning, padding: theme.spacing.sm },
   container: { flex: 1, backgroundColor: theme.colors.background },
   content: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 20, gap: 14 },
-  titleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  titleRow: {
+    gap: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
   title: { ...theme.type.display, color: theme.colors.text },
   addTab: {
     minHeight: 44,

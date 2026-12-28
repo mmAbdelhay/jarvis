@@ -139,7 +139,7 @@ describe("device-test polish (part 2)", () => {
   it("the shared Sheet scrolls a tall body and keeps a bottom floor above the nav bar", () => {
     const sheet = read("src", "components", "Sheet.tsx");
     expect(sheet).toMatch(/<ScrollView/);
-    expect(sheet).toMatch(/Math\.max\(insets\.bottom, Platform\.OS === "android" \? 16 : 0\)/);
+    expect(sheet).toMatch(/Math\.max\(navigationBar, Platform\.OS === "android" \? 16 : 0\)/);
   });
   it("the copy pill is skipped on Android 13+ (the system shows its own) and floats above controls", () => {
     const c = read("src", "screens", "chat", "Conversation.tsx");

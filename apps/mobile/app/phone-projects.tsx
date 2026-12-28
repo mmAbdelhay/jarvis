@@ -78,7 +78,10 @@ function Body({ transfers }: { transfers: AppTransfers }) {
   }, [transfers]);
 
   const onScreen = machineId !== null && !isThisPhone(machineId) ? machineId : undefined;
-  const laptop = laptops?.find((entry) => entry.id === (chosen ?? onScreen)) ?? laptops?.[0];
+  // The one that answers, when this phone is paired with several.
+  const [answering] = useState(() => transfers.where.get().laptop?.id);
+  const laptop =
+    laptops?.find((entry) => entry.id === (chosen ?? onScreen ?? answering)) ?? laptops?.[0];
   // Counts what has finished: both sides have changed by then.
   const settled = Object.keys(state.outcomes).length;
 

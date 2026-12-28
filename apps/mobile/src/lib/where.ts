@@ -4,6 +4,7 @@
 
 import type { MobileWorkspaceTab, PhoneAccessLevel } from "@jarvis/wire";
 import { parseProjects } from "./dashboard-store";
+import { isGenericSummary } from "./home-active";
 import { type Place, readOverview } from "./move-replies";
 import { maySend, placeOf } from "./phone-projects";
 import { readAccessList } from "./project-access";
@@ -222,10 +223,8 @@ export const running = <T extends Pick<SessionRowView, "state">>(rows: readonly 
   rows.filter((row) => isLiveState(row.state));
 
 /** One the process scan found says the same line for every row: its project says more. */
-export function sessionTitle(
-  row: Pick<SessionRowView, "origin" | "summary" | "project" | "agentId">,
-): string {
-  if (row.origin !== "external" && row.summary !== "") return row.summary;
+export function sessionTitle(row: Pick<SessionRowView, "summary" | "project" | "agentId">): string {
+  if (!isGenericSummary(row.summary)) return row.summary;
   return row.project !== null && row.project !== "" ? row.project : row.agentId;
 }
 

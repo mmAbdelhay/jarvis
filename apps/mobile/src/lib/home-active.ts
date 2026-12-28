@@ -68,23 +68,35 @@ export function workingCount(sessions: readonly SessionSummary[]): number {
     .length;
 }
 
-/** Phone row title: a session's summary, or for one found outside Jarvis
- *  (whose summary is the same generic line for every row) its project, else
- *  its agent. */
+/** What the laptop's process scan says of a session before its transcript is matched
+ *  (packages/desktop/src/messages.ts): the same line for every row, in the laptop's language. */
+const GENERIC = new Set([
+  "",
+  "Running outside Jarvis",
+  "Running in a Jarvis terminal",
+  "قيد التشغيل خارج جارفيس",
+  "قيد التشغيل في طرفية جارفيس",
+]);
+export const isGenericSummary = (summary: string): boolean => GENERIC.has(summary);
+
+const saysItsWork = (row: ActiveRow): boolean => !row.external || !isGenericSummary(row.title);
+
+/** Phone row title: a session's summary, or for one found by the scan and not matched yet its
+ *  project, else its agent. */
 export function activeTitle(row: ActiveRow): string {
-  if (!row.external) return row.title;
+  if (saysItsWork(row)) return row.title;
   return row.project !== null && row.project !== "" ? row.project : row.agentId;
 }
 
 /** "project · agent · waiting" or "project · agent · running 14m"; an
- *  external row drops the project, which is already its title. */
+ *  row titled by its project does not say it twice. */
 export function activeSubtitle(language: Language, row: ActiveRow, now: number): string {
   const status = row.external
     ? t(language, row.openId === undefined ? "sessions.external" : "sessions.inJarvisTerminal")
     : row.waiting
       ? t(language, "home.waiting")
       : t(language, "home.running", { time: formatSessionElapsed(now - row.startedAt) });
-  return [row.external ? null : row.project, row.agentId, status]
+  return [saysItsWork(row) ? row.project : null, row.agentId, status]
     .filter((part): part is string => part !== null && part !== "")
     .join(" · ");
 }
