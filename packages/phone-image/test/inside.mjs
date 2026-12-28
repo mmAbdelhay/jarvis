@@ -1,13 +1,6 @@
 // Runs inside the container (container.mjs): the phone's first day, from setup to a browser page.
 import { execFileSync, spawn } from "node:child_process";
-import {
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 
