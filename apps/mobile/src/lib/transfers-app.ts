@@ -210,8 +210,10 @@ export function createAppTransfers(
   };
   const laptops = async (): Promise<Laptop[]> => {
     await openMachineStore();
+    // The newest pairing first: an old one is often a laptop that is no longer used.
     return (await machineStore.listReadable())
       .filter((entry) => !isThisPhone(entry.id))
+      .sort((a, b) => b.record.pairedAt - a.record.pairedAt)
       .map((entry) => ({ id: entry.id, name: machineLabel(entry.record) }));
   };
   async function syncSecrets(laptopId?: MachineId): Promise<void> {
@@ -283,6 +285,8 @@ export function createAppTransfers(
     ...connections,
     async prepare() {},
     signIn: (_id, auth) => withScreen.unlock(auth),
+    // One that is off must not hold up the next.
+    openLimitMs: 12_000,
   });
   const where = createWhere({
     laptops,

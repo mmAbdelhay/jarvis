@@ -387,7 +387,7 @@ export function MachineSwitcher(props: { visible: boolean; onClose(): void }) {
                     onPress={openThisPhone}
                     style={styles.addLinkButton}
                   >
-                    <Text style={styles.current}>{t(language, "thisPhone.manage")}</Text>
+                    <Text style={styles.addLinkButtonText}>{t(language, "thisPhone.manage")}</Text>
                   </Pressable>
                 )}
               </View>

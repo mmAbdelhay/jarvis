@@ -20,7 +20,7 @@ function machine(state: ClientState) {
   return box;
 }
 
-function world(other: ClientState) {
+function world(other: ClientState, more: Partial<CoreProviderDeps> = {}) {
   const laptop = machine("open");
   const phone = machine(other);
   let time = 0;
@@ -49,8 +49,9 @@ function world(other: ClientState) {
     sleep: async (ms) => {
       time += ms;
     },
+    ...more,
   };
-  return { provider: createCoreProvider(deps), laptop, phone, signIns, answers };
+  return { now: () => time, provider: createCoreProvider(deps), laptop, phone, signIns, answers };
 }
 
 describe("a signed-in connection to each side", () => {
@@ -88,5 +89,12 @@ describe("a signed-in connection to each side", () => {
   it("gives up on a machine that does not answer", async () => {
     const w = world("reconnecting");
     await expect(w.provider.core("phone")).rejects.toMatchObject({ reason: "interrupted" });
+    expect(w.now()).toBeGreaterThanOrEqual(30_000);
+  });
+
+  it("gives up sooner when told to", async () => {
+    const w = world("reconnecting", { openLimitMs: 12_000 });
+    await expect(w.provider.core("phone")).rejects.toMatchObject({ reason: "interrupted" });
+    expect(w.now()).toBe(12_000);
   });
 });

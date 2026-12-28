@@ -23,11 +23,14 @@ export type CoreProviderDeps = {
   signIn(id: MachineId, auth: AuthSession): Promise<UnlockOutcome>;
   now(): number;
   sleep(ms: number): Promise<void>;
+  /** How long a machine may take to answer, when nobody waits on the result. */
+  openLimitMs?: number;
 };
 
 export type CoreProvider = ReturnType<typeof createCoreProvider>;
 
 export function createCoreProvider(deps: CoreProviderDeps) {
+  const openLimitMs = deps.openLimitMs ?? OPEN_LIMIT_MS;
   const borrowed = new Map<MachineId, Borrowed>();
 
   function release(): void {
@@ -70,7 +73,7 @@ export function createCoreProvider(deps: CoreProviderDeps) {
         }
         continue;
       }
-      if (deps.now() - start >= OPEN_LIMIT_MS) throw new TransferFailed("interrupted");
+      if (deps.now() - start >= openLimitMs) throw new TransferFailed("interrupted");
       await deps.sleep(STEP_MS);
     }
     // In use, so its idle window does not close under a long copy; the screen's own still rules.
