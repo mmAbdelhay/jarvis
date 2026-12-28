@@ -4,14 +4,20 @@
 import type { AuthSession, UnlockOutcome } from "./auth-session";
 import type { ClientState } from "./rpc-client";
 
-type Scope = { client: { state(): ClientState }; authSession: AuthSession };
+type Scope = {
+  client: { state(): ClientState; onState(listener: () => void): () => void };
+  authSession: AuthSession;
+};
 
 export function createWithScreen(sessions: {
   current(): Scope;
   subscribe(listener: () => void): () => void;
+  /** The machine on screen just became unlocked. */
+  onUnlocked?(): void;
 }) {
   const opened = new Set<AuthSession>();
   let unwatch = (): void => {};
+  let wasUnlocked = false;
 
   const unlocked = (): boolean => {
     const { client, authSession } = sessions.current();
@@ -25,15 +31,27 @@ export function createWithScreen(sessions: {
     opened.clear();
   }
 
+  function changed(): void {
+    lockOthers();
+    const before = wasUnlocked;
+    wasUnlocked = unlocked();
+    if (wasUnlocked && !before) sessions.onUnlocked?.();
+  }
+
   function watch(): void {
     unwatch();
-    unwatch = sessions.current().authSession.subscribe(lockOthers);
-    lockOthers();
+    const { client, authSession } = sessions.current();
+    const stops = [authSession.subscribe(changed), client.onState(changed)];
+    unwatch = () => {
+      for (const stop of stops) stop();
+    };
+    changed();
   }
   sessions.subscribe(watch);
   watch();
 
   return {
+    unlocked,
     async unlock(auth: AuthSession): Promise<UnlockOutcome> {
       if (!unlocked()) return "cancelled";
       opened.add(auth);

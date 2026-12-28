@@ -40,7 +40,7 @@ function setup(options: { onScreen?: string; laptops?: { id: string; name: strin
     laptop: machine([session("a"), session("b", { state: "waiting" })], ["shop-api"], "Sam's Mac"),
     phone: machine([session("c")], ["shop-api", "scripts"]),
   };
-  const state = { running: true, onScreen: options.onScreen };
+  const state = { running: true, unlocked: true, onScreen: options.onScreen };
   const laptops = options.laptops ?? [{ id: "laptop", name: "10.0.0.2" }];
   const named = vi.fn(async () => {});
   const release = vi.fn();
@@ -48,6 +48,7 @@ function setup(options: { onScreen?: string; laptops?: { id: string; name: strin
     laptops: async () => laptops,
     onScreen: () => state.onScreen,
     running: () => state.running,
+    unlocked: () => state.unlocked,
     sides: (laptopId) => ({
       async core(side) {
         const id = side === "phone" ? "phone" : laptopId;
@@ -83,6 +84,19 @@ function setup(options: { onScreen?: string; laptops?: { id: string; name: strin
 }
 
 describe("what runs where", () => {
+  it("asks a laptop again right after the unlock, when the lock had refused it", async () => {
+    const it = setup();
+    const laptop = it.answers.laptop;
+    it.answers.laptop = undefined;
+    it.state.unlocked = false;
+    const before = it.where.look();
+    it.answers.laptop = laptop;
+    it.state.unlocked = true;
+    it.where.unlockedNow();
+    await before;
+    await vi.waitFor(() => expect(it.where.get().sides.laptop?.reachable).toBe(true));
+  });
+
   it("reads both machines, and tells the laptop what runs on the phone", async () => {
     const it = setup();
     await it.where.look();

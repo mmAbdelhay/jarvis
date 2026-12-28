@@ -50,6 +50,8 @@ export function createWhere(deps: {
   /** The laptop on screen; undefined while this phone is. */
   onScreen(): string | undefined;
   running(): boolean;
+  /** The app's lock is open; before that a laptop's silence says nothing about it. */
+  unlocked(): boolean;
   sides(laptopId: string): Pick<TransferDeps, "core">;
   release(): void;
   /** What a laptop calls itself, to be remembered. */
@@ -61,6 +63,7 @@ export function createWhere(deps: {
   let view: WhereView = { sides: {} };
   let last = Number.NEGATIVE_INFINITY;
   let looking: Promise<void> | undefined;
+  let again = false;
 
   const show = (next: WhereView): void => {
     view = next;
@@ -148,6 +151,7 @@ export function createWhere(deps: {
   }
 
   async function lookNow(): Promise<void> {
+    const unlocked = deps.unlocked();
     const laptops = await deps.laptops();
     const onScreen = deps.onScreen();
     const wanted = onScreen ?? view.laptop?.id;
@@ -164,6 +168,8 @@ export function createWhere(deps: {
         awayUntil.delete(laptop.id);
         return;
       }
+      // Refused because of the lock, not away: the look after the unlock asks it again.
+      if (!unlocked) break;
       awayUntil.set(laptop.id, deps.now() + AWAY_MS);
     }
     put("laptop", undefined, order[0]);
@@ -175,9 +181,18 @@ export function createWhere(deps: {
       .finally(() => {
         last = deps.now();
         looking = undefined;
-        if (listeners.size === 0) deps.release();
+        if (again) {
+          again = false;
+          void look();
+        } else if (listeners.size === 0) deps.release();
       });
     return looking;
+  }
+
+  /** The app was just unlocked: a look begun before that found too little. */
+  function unlockedNow(): void {
+    if (looking === undefined) void look();
+    else again = true;
   }
 
   return {
@@ -192,6 +207,7 @@ export function createWhere(deps: {
       };
     },
     look,
+    unlockedNow,
     /** The app went away: no connection is held for it. */
     rest(): void {
       if (looking === undefined) deps.release();

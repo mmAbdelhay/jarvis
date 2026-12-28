@@ -280,7 +280,12 @@ export function createAppTransfers(
     resume: () => queue.resume(),
     now: () => Date.now(),
   });
-  const withScreen = createWithScreen(sessions);
+  const withScreen = createWithScreen({
+    current: () => sessions.current(),
+    subscribe: (listener) => sessions.subscribe(listener),
+    // Called only once `where` below exists: a start is never unlocked yet.
+    onUnlocked: () => setTimeout(() => where.unlockedNow(), 0),
+  });
   const whereLine = createCoreProvider({
     ...connections,
     async prepare() {},
@@ -295,6 +300,7 @@ export function createAppTransfers(
       return id === null || isThisPhone(id) ? undefined : id;
     },
     running: () => phone.isRunning(),
+    unlocked: withScreen.unlocked,
     sides: (laptopId) => sides(whereLine, laptopId as MachineId),
     release: () => whereLine.release(),
     named: (laptopId, name) => machineStore.rename(laptopId as MachineId, name),

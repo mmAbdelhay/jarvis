@@ -25,9 +25,20 @@ const as = (box: ReturnType<typeof session>) => box as unknown as AuthSession;
 function world() {
   const phone = session();
   const laptop = session();
-  const screen = { on: phone, state: "open" as "open" | "locked", moved: () => {} };
+  const screen = {
+    on: phone,
+    state: "open" as "open" | "locked",
+    moved: () => {},
+    said: () => {},
+    unlocked: vi.fn(),
+  };
+  const onState = (listener: () => void) => {
+    screen.said = listener;
+    return () => {};
+  };
   const together = createWithScreen({
-    current: () => ({ client: { state: () => screen.state }, authSession: as(screen.on) }),
+    onUnlocked: screen.unlocked,
+    current: () => ({ client: { state: () => screen.state, onState }, authSession: as(screen.on) }),
     subscribe(listener) {
       screen.moved = listener;
       return () => {};
@@ -37,6 +48,18 @@ function world() {
 }
 
 describe("one check for both machines", () => {
+  it("says once when the screen becomes unlocked", () => {
+    const { screen } = world();
+    screen.unlocked.mockClear();
+    screen.state = "locked";
+    screen.said();
+    expect(screen.unlocked).not.toHaveBeenCalled();
+    screen.state = "open";
+    screen.said();
+    screen.said();
+    expect(screen.unlocked).toHaveBeenCalledTimes(1);
+  });
+
   it("opens the other with its saved login while the screen is unlocked", async () => {
     const { laptop, together } = world();
     expect(await together.unlock(as(laptop))).toBe("unlocked");
