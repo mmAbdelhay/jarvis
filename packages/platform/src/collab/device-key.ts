@@ -101,6 +101,11 @@ function toDeviceKey(privateKey: KeyObject): DeviceKey {
   };
 }
 
+/** A key that is never written anywhere (the relay probe's own mailbox). */
+export function createEphemeralDeviceKey(): DeviceKey {
+  return toDeviceKey(generateKeyPairSync("ed25519").privateKey);
+}
+
 export async function loadOrCreateDeviceKey(dir: string): Promise<DeviceKey> {
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await chmod(dir, 0o700).catch(() => undefined);

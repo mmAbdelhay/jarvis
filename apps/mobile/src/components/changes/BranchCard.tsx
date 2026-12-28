@@ -1,5 +1,6 @@
 import { Linking, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Icon } from "@/components/Icon";
+import { dialogs } from "@/lib/dialog";
 import { doneText, pushLabel, trackingParts } from "@/lib/changes-screen";
 import type { ChangesState, ChangesStore } from "@/lib/changes-store";
 import { type Language, t } from "@/lib/i18n";
@@ -24,6 +25,18 @@ export function BranchCard(props: {
   const tracking = trackingParts(state);
   const worktree = state.worktree;
   const branchName = changes.detached ? "HEAD" : changes.branch;
+  // A pull request holds commits only.
+  const uncommitted = changes.files.length;
+  const openPr = () => {
+    if (uncommitted === 0) return void store.pullRequest();
+    dialogs.confirm({
+      title: t(language, "changes.prUncommittedTitle"),
+      message: t(language, "changes.prUncommitted", { count: uncommitted }),
+      cancelText: t(language, "common.cancel"),
+      confirmText: t(language, "changes.prAnyway"),
+      onConfirm: () => void store.pullRequest(),
+    });
+  };
   const buttons = [
     { key: "pull", label: t(language, "changes.pull"), run: () => store.pull(), primary: false },
     {
@@ -35,7 +48,7 @@ export function BranchCard(props: {
     {
       key: "pr",
       label: t(language, "changes.openPr"),
-      run: () => store.pullRequest(),
+      run: openPr,
       primary: true,
     },
   ];

@@ -622,6 +622,18 @@ describe("auth-session: stored refresh (biometric) unlock", () => {
     expect(double.rpc.state()).toBe("open");
   });
 
+  it("does not ask again when the check was passed for the machine on screen, and locks on request", async () => {
+    const { double, session, device, seed } = setup();
+    seed(token());
+    expect(await session.unlockWithStoredRefresh({ checked: true })).toBe("unlocked");
+    expect(device.state.prompts).toBe(0);
+    session.lock();
+    expect(session.get().lockedLocally).toBe(true);
+    expect(double.rpc.state()).toBe("locked");
+    expect(await session.unlockWithStoredRefresh()).toBe("unlocked");
+    expect(device.state.prompts).toBe(1);
+  });
+
   it("answers no-stored-token when nothing is stored", async () => {
     const { double, session } = setup();
     expect(await session.unlockWithStoredRefresh()).toBe("no-stored-token");

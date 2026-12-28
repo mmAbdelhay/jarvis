@@ -21,7 +21,7 @@ describe("tabs", () => {
 describe("beta 6 phone bar", () => {
   it("has four tabs, two each side, with the mic exactly in the middle", async () => {
     const { PHONE_BAR_ORDER } = await import("./tab-model");
-    expect(PHONE_BAR_ORDER).toEqual(["dashboard", "people", "voice", "sessions", "workspace"]);
+    expect(PHONE_BAR_ORDER).toEqual(["dashboard", "people", "voice", "tracker", "workspace"]);
     expect(PHONE_BAR_ORDER.indexOf("voice")).toBe((PHONE_BAR_ORDER.length - 1) / 2);
   });
 

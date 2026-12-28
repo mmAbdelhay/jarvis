@@ -32,8 +32,14 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// What git and gh say over HTTPS when the token no longer works. Not "publickey": signing in
+// to gh does not fix an SSH key.
+const SIGNED_OUT =
+  /HTTP 401|Bad credentials|Authentication failed|could not read (Username|Password)|Invalid username or (password|token)|terminal prompts disabled|gh auth login|not logged in/i;
+
 function failure(code: GitFailure["code"], detail: string): GitOutcome<never> {
-  return { ok: false, error: { code, detail } };
+  const signedOut = (code === "failed" || code === "no-gh") && SIGNED_OUT.test(detail);
+  return { ok: false, error: { code: signedOut ? "signed-out" : code, detail } };
 }
 
 const LETTERS: readonly GitStatusLetter[] = ["M", "A", "D", "R", "C", "U", "?"];
@@ -537,6 +543,8 @@ export type GitRemoteOptions = {
   env?: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv);
   /** Runs `gh` in a directory. Injected so tests never reach GitHub. */
   gh?: GhRunner;
+  /** More environment for `gh` in one directory: that project's GitHub account. */
+  ghEnv?: (cwd: string) => Promise<NodeJS.ProcessEnv>;
 };
 
 /**
@@ -567,10 +575,19 @@ async function validBranchName(git: SimpleGit, name: string): Promise<boolean> {
   }
 }
 
-function defaultGh(env: () => NodeJS.ProcessEnv, timeoutMs: number): GhRunner {
-  return (args, cwd) =>
-    new Promise((resolve, reject) => {
-      const child = spawn("gh", args, { cwd, env: env(), stdio: ["ignore", "pipe", "pipe"] });
+function defaultGh(
+  env: () => NodeJS.ProcessEnv,
+  timeoutMs: number,
+  ghEnv: GitRemoteOptions["ghEnv"],
+): GhRunner {
+  return async (args, cwd) => {
+    const extra = await ghEnv?.(cwd);
+    return new Promise((resolve, reject) => {
+      const child = spawn("gh", args, {
+        cwd,
+        env: { ...env(), ...extra },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
       let stdout = "";
       let stderr = "";
       const timer = setTimeout(() => {
@@ -592,6 +609,7 @@ function defaultGh(env: () => NodeJS.ProcessEnv, timeoutMs: number): GhRunner {
         resolve({ code: code ?? 1, stdout, stderr });
       });
     });
+  };
 }
 
 /** The last https:// URL gh printed — `gh pr create` ends with the new
@@ -607,7 +625,7 @@ export function createGitRemoteOps(options: GitRemoteOptions = {}): GitRemoteOps
     const base = typeof options.env === "function" ? options.env() : options.env;
     return { ...(base ?? process.env), ...NON_INTERACTIVE };
   };
-  const gh = options.gh ?? defaultGh(env, timeoutMs);
+  const gh = options.gh ?? defaultGh(env, timeoutMs, options.ghEnv);
 
   async function open(repoPath: string): Promise<GitOutcome<SimpleGit>> {
     try {

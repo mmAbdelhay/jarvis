@@ -101,6 +101,7 @@ const CLOSED_STATUS: RemoteStatus = {
 export function remoteRequestHandler(
   table: () => DispatchTable,
   blobs: () => BlobTable,
+  isPhone = false,
 ): RequestHandler {
   return async (channel, args, device: AuthenticatedDevice, blob?: Uint8Array) => {
     const remoteOrigin = { kind: "remote" as const, deviceId: device.id, deviceName: device.name };
@@ -123,7 +124,7 @@ export function remoteRequestHandler(
 
     if (Object.hasOwn(blobTable, channel)) return { kind: "forbidden" as const };
 
-    if (!isRemoteAllowed(channel)) {
+    if (!isRemoteAllowed(channel, isPhone)) {
       return Object.hasOwn(CHANNEL_POLICY, channel)
         ? { kind: "forbidden" as const }
         : { kind: "unknown-channel" as const };
@@ -139,6 +140,8 @@ export function remoteRequestHandler(
 }
 
 export type RemoteAccessDeps = {
+  /** The core is this phone's own Linux: its app is the owner (PHONE_CHANNEL_POLICY). */
+  isPhone?: boolean;
   table(): DispatchTable;
   blobs(): BlobTable;
   broadcast: Pick<Broadcaster, "addSink" | "local">;
@@ -169,6 +172,7 @@ export type RemoteAccessDeps = {
   onDeviceDisconnected(deviceId: string): void;
   /** B2: one of the device's bridge connections locked (its socket may stay open). */
   onDeviceLocked?(deviceId: string): void;
+  onSignedOut?(deviceId?: string): void;
   // M9 Task 3: fired only after `revoke()` below has actually revoked the
   // device (never on a plain disconnect, which is what onDeviceDisconnected
   // above is for) — file-upload.ts's UploadStore.revoke reclaims that
@@ -212,7 +216,7 @@ export function fcmKindOf(data: Record<string, string>, extras?: PushExtras): Fc
 
 /** A conversation or a call replaces itself by its id; every other push gets an id of its own. */
 function distinctId(kind: FcmKind, data: Record<string, string>): string {
-  const own = data["sessionId"] ?? data["pr"] ?? data["call"] ?? data["login"];
+  const own = data["sessionId"] ?? data["pane"] ?? data["pr"] ?? data["call"] ?? data["login"];
   return `jarvis-${kind}-${own !== undefined && own !== "" ? own.slice(0, 64) : randomBytes(4).toString("hex")}`;
 }
 
@@ -402,7 +406,7 @@ export function createRemoteAccess(deps: RemoteAccessDeps): RemoteAccess {
       creating = deps
         .createBridge({
           ...deps.io,
-          handle: remoteRequestHandler(deps.table, deps.blobs),
+          handle: remoteRequestHandler(deps.table, deps.blobs, deps.isPhone === true),
           policies: remotePushPolicies(),
           authorizeKey: remoteKeyAuthorizer(deps.streams),
           blobLimit: (channel) => blobLimitOf(deps.blobs(), channel),
@@ -421,6 +425,7 @@ export function createRemoteAccess(deps: RemoteAccessDeps): RemoteAccess {
           onStatus,
           onDeviceDisconnected: deps.onDeviceDisconnected,
           ...(deps.onDeviceLocked === undefined ? {} : { onDeviceLocked: deps.onDeviceLocked }),
+          ...(deps.onSignedOut === undefined ? {} : { onSignedOut: deps.onSignedOut }),
           onIdleDisabled: deps.onIdleDisabled,
           notifyDesktop: (kind, deviceName) => {
             const { title, body } = MESSAGES.remoteSecurityNotice(kind, deps.language, deviceName);

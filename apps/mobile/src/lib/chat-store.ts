@@ -103,6 +103,7 @@ export type PrInfo = {
   author?: string;
   github?: "ok" | "unavailable" | "unknown";
   checkedAt?: number;
+  checks?: "passing" | "failing" | "running";
   events?: PrEventInfo[];
   /** This PR's fix room, as the laptop describes it (own side only for the waiting push). */
   fixRoom?: FixRoomInfo;
@@ -494,6 +495,9 @@ export function parsePr(v: unknown): PrInfo | undefined {
       ? { github: v.github }
       : {}),
     ...(isCount(v.checkedAt) ? { checkedAt: v.checkedAt } : {}),
+    ...(v.checks === "passing" || v.checks === "failing" || v.checks === "running"
+      ? { checks: v.checks }
+      : {}),
     ...(events === undefined ? {} : { events }),
     ...(v.canOpenFixRoom === false ? { canOpenFixRoom: false as const } : {}),
     ...(v.canReopen === true ? { canReopen: true as const } : {}),

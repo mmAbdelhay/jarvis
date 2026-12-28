@@ -384,6 +384,10 @@ export const createTrackerHandlers = (
     // Calls GitHub read-only and runs git ls-remote; a failed check is a value, not an error.
     checkRepositoryAccess: (id) =>
       answer(() => service.checkRepositoryAccess(parse(entityIdSchema, id, "id"))),
+    failingChecks: (id, number) =>
+      answer(() => service.failingChecks(parse(entityIdSchema, id, "id"), Number(number))),
+    rerunFailedChecks: (id, number) =>
+      answer(() => service.rerunFailedChecks(parse(entityIdSchema, id, "id"), Number(number))),
     getRepositoryAccessCheck: (id) =>
       answer(() => service.getRepositoryAccessCheck(parse(entityIdSchema, id, "id"))),
     disableRepository: (id) =>

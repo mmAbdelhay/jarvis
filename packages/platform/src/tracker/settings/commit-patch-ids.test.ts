@@ -288,6 +288,12 @@ describe("commit patch ids store", () => {
     const total = VARIABLE_LIMIT + 8_000;
     const shas = Array.from({ length: total }, (_unused, i) => shaOf(i));
 
+    // Newer Node builds SQLite with a higher limit, and lets a connection lower it.
+    beforeEach(() => {
+      const { limits } = store.database as { limits?: { variableNumber: number } };
+      if (limits) limits.variableNumber = VARIABLE_LIMIT;
+    });
+
     it("the premise: one statement cannot take this many variables", () => {
       const marks = shas.map(() => "?").join(", ");
       expect(() =>

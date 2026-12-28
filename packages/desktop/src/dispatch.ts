@@ -15,6 +15,8 @@
 // This file imports nothing from electron and reads nothing from
 // process.platform (platform-convention.test.ts). Whatever needs either is
 // built in main.ts and handed in through DispatchDeps.
+import type { PhoneAlerts } from "./phone-alerts.js";
+import { type ClaudeSessionDeps, createClaudeSession } from "./claude-session.js";
 import {
   isCallId,
   anchorComments,
@@ -45,10 +47,11 @@ import {
   type Turn,
 } from "@jarvis/core";
 import type { DockerConfig, PlanCommentStore, PlanFiles, SnippetLanguage } from "@jarvis/platform";
-import type { TodoService } from "./todo-service.js";
+import { TODO_LIMITS, type TodoService } from "./todo-service.js";
 import type { TrackerHandle } from "./tracker-service.js";
 import type { TrackerAiFill } from "./tracker-ai-fill.js";
 import { createTrackerHandlers } from "./tracker-ipc.js";
+import { exportDefinitions, importDefinitions, remoteTrackerCalls } from "./tracker-remote.js";
 import { isWithin } from "@jarvis/platform";
 import { randomInt } from "node:crypto";
 import type { AgentAttachResult } from "./agent-attach.js";
@@ -79,16 +82,24 @@ import {
   type AttachUploadResult,
   type ClaudeAnswerResult,
   type ClaudeView,
+  type PaneAttention,
+  DEFAULT_PROJECT_ACCESS,
   type FcmRegistration,
   GITHUB_LOGIN_PATTERN,
   isFileId,
+  isPhoneAccessLevel,
   isPrKey,
+  isRunnerAccessLevel,
   isSubscriptionKey,
   parseFcmRegistration,
   parsePushRegistration,
+  parseSyncBatch,
+  MAX_SYNC_BATCH,
+  MAX_SYNC_BATCH_BYTES,
   type PushFirebaseOffer,
   type PushRegisterResult,
   type PushRegistration,
+  type ProjectAccess,
   type TerminalPaneInfo,
 } from "@jarvis/wire";
 import {
@@ -108,6 +119,17 @@ import type { IpLocateResult } from "./ip-locate.js";
 import type { TabHost } from "./core/tab-host.js";
 import type { UsageHistory } from "./usage-history.js";
 import type { JarvisConfig } from "./config.js";
+import type { PeopleChannel } from "./phone-people.js";
+import type { MemoriesChannel } from "./phone-memories.js";
+import type { OwnTodosChannel } from "./phone-todos.js";
+import type { PartsChannel } from "./phone-parts-channels.js";
+import type { PhoneSetupChannel } from "./phone-setup-service.js";
+import type { SecretsChannel } from "./phone-secrets-channels.js";
+import { projectAccess } from "./project-access.js";
+import type { ProjectCopy } from "./project-copy.js";
+import type { PhoneBrowser } from "./phone-browser.js";
+import type { SessionCopy } from "./session-copy.js";
+import type { WorkChannel } from "./work-move.js";
 import {
   DESKTOP_OWNER,
   REMOTE_FOLLOW_TAB_PATTERN,
@@ -133,6 +155,7 @@ import {
   type TerminalHandlers,
   type TerminalLayoutChange,
   hasControlCharacter,
+  type ProjectAccessEntry,
 } from "./ipc.js";
 import { checkPostText, ROOM_ID } from "./core/rooms-api.js";
 import { errorMessage, MESSAGES } from "./messages.js";
@@ -289,6 +312,7 @@ export type ElectronBoundChannel =
   | "update:cancel"
   | "update:counts"
   | "update:install"
+  | "update:setBetas"
   // Task 23: where the core runs is the host's to decide — these start,
   // stop and replace the core itself (daemon/mode.ts).
   | "background:status"
@@ -649,6 +673,7 @@ export type DispatchDeps = {
     | "updatePoint"
     | "deletePoint"
     | "addComment"
+    | "sync"
     | "editComment"
     | "deleteComment"
     | "link"
@@ -660,6 +685,7 @@ export type DispatchDeps = {
     | "unshare"
     | "fromMessage"
     | "shareTargets"
+    | "syncReport"
   >;
   // Tracker (Task 9): tracker-service.ts's openTrackerService handle, built
   // once in compose.ts. Narrowed to the service and the scheduler's refresh —
@@ -673,11 +699,56 @@ export type DispatchDeps = {
   // Tailnet machines: tailnet-peers.ts's createTailnetPeers, built once in
   // compose.ts. Never throws; failures are its `state`.
   tailnetPeers: Pick<TailnetPeersFinder, "list">;
+  // The browser in the phone's own Linux; absent on every other machine.
+  phoneBrowser?: Pick<
+    PhoneBrowser,
+    | "open"
+    | "frame"
+    | "navigate"
+    | "history"
+    | "tab"
+    | "tap"
+    | "scroll"
+    | "text"
+    | "key"
+    | "dialog"
+    | "files"
+    | "upload"
+    | "keep"
+    | "stop"
+    | "clear"
+  >;
+  // Copying projects and conversations between the two cores (built in compose.ts).
+  projectCopy: ProjectCopy;
+  sessionCopy: SessionCopy;
+  /** The `people:*` channels (phone-people.ts). */
+  people: Record<PeopleChannel, Handler>;
+  /** Alerts for This phone's app while it is locked (phone-alerts.ts). */
+  alerts?: Pick<PhoneAlerts, "issue" | "revoke">;
+  /** The `secrets:*` channels (phone-secrets-channels.ts). */
+  secrets: Record<SecretsChannel, Handler>;
+  /** The `memories:*` channels (phone-memories.ts). */
+  memories: Record<MemoriesChannel, Handler>;
+  /** The `ownTodos:*` channels (phone-todos.ts). */
+  ownTodos: Record<OwnTodosChannel, Handler>;
+  /** The `move:*` channels (work-move.ts). */
+  move: Record<WorkChannel, Handler>;
+  /** The `parts:*` channels (phone-parts-channels.ts). */
+  parts: Record<PartsChannel, Handler>;
+  /** The `phoneSetup:*` channels (phone-setup-service.ts). */
+  phoneSetup: Record<PhoneSetupChannel, Handler>;
+  // The live `access:` section: a saved change shows on the next access:list.
+  accessConfig: () => JarvisConfig["access"];
+  /** Copying Tracker workspace definitions to the phone's own core. Absent: refused. */
+  trackerCopy?: { isPhone: boolean; originOf: (path: string) => Promise<string | undefined> };
+  /** "Fix with Claude": everything but the terminal it may open. */
+  claudeSession?: Omit<ClaudeSessionDeps, "open">;
   // The phone's chat view of a pane (claude-view.ts's handlers, built in
   // compose.ts). Both validate their own arguments.
+  paneAttention: { list(): PaneAttention[] };
   claudeView: {
     view(paneKey: unknown): Promise<ClaudeView>;
-    answer(paneKey: unknown, index: unknown, label: unknown): ClaudeAnswerResult;
+    answer(paneKey: unknown, index: unknown, label: unknown, digest?: unknown): ClaudeAnswerResult;
   };
   // The desktop's Chat view of a pane running any agent (agent-view.ts's
   // handlers, built in compose.ts). Desktop-only channels; each validates
@@ -727,6 +798,20 @@ export type DispatchDeps = {
   // `terminal:layout` push.
   terminalLayout: { announce(change: TerminalLayoutChange): void };
 };
+
+/** access:set's second argument: `phone` and/or `runner`, nothing else. */
+function accessPatch(value: unknown): Partial<ProjectAccess> {
+  const invalid = () => new Error("access:set: invalid values");
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw invalid();
+  const patch: Partial<ProjectAccess> = {};
+  for (const [key, level] of Object.entries(value)) {
+    if (key === "phone" && isPhoneAccessLevel(level)) patch.phone = level;
+    else if (key === "runner" && isRunnerAccessLevel(level)) patch.runner = level;
+    else throw invalid();
+  }
+  if (Object.keys(patch).length === 0) throw invalid();
+  return patch;
+}
 
 /** awake:set's argument: an object with `mode` and/or `simulateInput` and
  *  nothing else. Anything else — idleSeconds included, which only Settings'
@@ -946,12 +1031,12 @@ const MAX_PLAN_SOURCE_BYTES = 1024 * 1024;
 
 /** Caps on the todos:* arguments — the same ones core's validators apply,
  *  checked here first so a refusal names the argument. */
-const TODO_ID_MAX = 128;
-const TODO_TITLE_MAX = 500;
+const TODO_ID_MAX = TODO_LIMITS.id;
+const TODO_TITLE_MAX = TODO_LIMITS.title;
 const TODO_NOTES_MAX = 20_000;
-const TODO_COMMENT_MAX = 5_000;
+const TODO_COMMENT_MAX = TODO_LIMITS.comment;
 const TODO_LIST_NAME_MAX = 80;
-const TODO_QUICK_ADD_MAX = 1_000;
+const TODO_QUICK_ADD_MAX = TODO_LIMITS.quickAdd;
 
 /** A todos:* argument that is a non-empty string (after trim) of at most
  *  `max` characters; `empty` lets it be blank (notes). */
@@ -1090,6 +1175,19 @@ function todoPatch(channel: string, value: unknown): Record<string, unknown> {
   return patch;
 }
 
+/** todos:sync's batch. The events stay unread here: the sync planner judges each one. */
+function todoSyncBatch(value: unknown): { log: string; events: unknown[] } {
+  const batch = parseSyncBatch(value);
+  if (batch === undefined) throw new Error("todos:sync: invalid batch");
+  if (
+    batch.events.length > MAX_SYNC_BATCH ||
+    Buffer.byteLength(JSON.stringify(batch)) > MAX_SYNC_BATCH_BYTES
+  ) {
+    throw new Error("todos:sync: batch too large");
+  }
+  return batch;
+}
+
 /** Who wrote a comment: this laptop's user ("me"), or the paired phone's name. */
 function todoAuthor(origin: Origin): string {
   return origin.kind === "remote" ? origin.deviceName : "me";
@@ -1171,10 +1269,41 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     return pane.paneKey;
   }
 
+  /** Every configured project with its effective access, read live. */
+  function accessList(): ProjectAccessEntry[] {
+    const access = deps.accessConfig();
+    return Object.keys(deps.projects).map((project) => ({
+      project,
+      ...projectAccess({ access }, project),
+    }));
+  }
+
+  // Only the app paired with the phone's own core: never this machine's window, and a laptop
+  // has no such browser to lend a phone. The service checks every argument.
+  const phoneBrowser =
+    (name: keyof NonNullable<DispatchDeps["phoneBrowser"]>): Handler =>
+    (args, origin) => {
+      const service = deps.phoneBrowser;
+      if (service === undefined || origin.kind !== "remote") {
+        return { ok: false, reason: "not-available" };
+      }
+      const call = service[name] as (...values: readonly unknown[]) => unknown;
+      return call(...args);
+    };
+
   // Tracker: every tracker:* argument is parsed with the core zod schemas in
   // tracker-ipc.ts, and every answer is a TrackerResult — a refusal is data,
   // never a throw. Each entry below passes on exactly its own arguments.
   const tracker = createTrackerHandlers(deps.tracker, deps.trackerAiFill);
+  const phoneTracker = remoteTrackerCalls(tracker);
+  const trackerResult = async <T>(work: () => Promise<T>) => {
+    try {
+      return { ok: true as const, value: await work() };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { ok: false as const, error: { kind: "other" as const, message } };
+    }
+  };
 
   const tailnetSwitch = createTailnetSwitch({
     language: deps.language,
@@ -1826,8 +1955,10 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     // The phone's chat view of a pane running Claude Code, and its
     // prompt answers — read again from the screen at the moment of the
     // tap, never trusted from the call (session:answer's rule).
+    "terminal:attention": () => deps.paneAttention.list(),
     "terminal:claudeView": ([paneKey]) => deps.claudeView.view(paneKey),
-    "terminal:answer": ([paneKey, index, label]) => deps.claudeView.answer(paneKey, index, label),
+    "terminal:answer": ([paneKey, index, label, ...digest]) =>
+      deps.claudeView.answer(paneKey, index, label, ...digest.slice(0, 1)),
     "terminal:agentView": ([paneKey]) => deps.agentView.view(paneKey),
     "terminal:agentAnswer": ([paneKey, index, label]) =>
       deps.agentView.answer(paneKey, index, label),
@@ -2819,9 +2950,13 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
           language: deps.language,
         };
       }
+      const { problem } = deps.remote.status();
       return {
         ok: false,
-        text: MESSAGES.remotePairingUnavailable(deps.language),
+        text:
+          problem === undefined
+            ? MESSAGES.remotePairingUnavailable(deps.language)
+            : MESSAGES.remoteProblem(problem, deps.language),
         language: deps.language,
       };
     },
@@ -3454,7 +3589,8 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "tracker:updateSettings": ([partial]) => tracker.updateSettings(partial),
     "tracker:listAccountProfiles": () => tracker.listAccountProfiles(),
     "tracker:findAccountProfile": ([label]) => tracker.findAccountProfile(label),
-    "tracker:addAccountProfile": ([input]) => tracker.addAccountProfile(input),
+    "tracker:addAccountProfile": ([input], origin) =>
+      (origin.kind === "remote" ? phoneTracker : tracker).addAccountProfile(input),
     "tracker:updateAccountProfile": ([id, changes]) => tracker.updateAccountProfile(id, changes),
     "tracker:removeAccountProfile": ([id]) => tracker.removeAccountProfile(id),
     "tracker:listGhAccounts": () => tracker.listGhAccounts(),
@@ -3463,6 +3599,19 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "tracker:hasProfileToken": ([id]) => tracker.hasProfileToken(id),
     "tracker:checkRepositoryAccess": ([id]) => tracker.checkRepositoryAccess(id),
     "tracker:getRepositoryAccessCheck": ([id]) => tracker.getRepositoryAccessCheck(id),
+    "tracker:failingChecks": ([id, number]) => tracker.failingChecks(id, number),
+    "tracker:rerunFailedChecks": ([id, number]) => tracker.rerunFailedChecks(id, number),
+    "claudeSession:open": ([repository]) => {
+      if (deps.claudeSession === undefined) return { ok: false, reason: "failed" };
+      return createClaudeSession({
+        ...deps.claudeSession,
+        open: async (project) => {
+          const opened = await terminal.open(project);
+          if (!opened.ok) throw new Error(opened.text);
+          return opened.value;
+        },
+      })(repository);
+    },
     "tracker:disableRepository": ([id]) => tracker.disableRepository(id),
     "tracker:listRepositories": () => tracker.listRepositories(),
     "tracker:findRepository": ([reference]) => tracker.findRepository(reference),
@@ -3492,6 +3641,26 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "tracker:aiFillRevise": ([input]) => tracker.aiFillRevise(input),
     "tracker:aiFillCancel": ([flowId]) => tracker.aiFillCancel(flowId),
     "tracker:ghStatus": () => tracker.ghStatus(),
+    "tracker:exportDefinitions": () =>
+      trackerResult(async () => {
+        const copy = deps.trackerCopy;
+        if (copy === undefined || copy.isPhone) throw new Error("Copy from the laptop.");
+        return exportDefinitions({
+          service: deps.tracker.service,
+          config: () => ({
+            projects: deps.projects as Record<string, string>,
+            access: deps.accessConfig(),
+          }),
+          originOf: copy.originOf,
+        });
+      }),
+    "tracker:importDefinitions": ([definitions], origin) =>
+      trackerResult(async () => {
+        if (deps.trackerCopy?.isPhone !== true || origin.kind !== "remote") {
+          throw new Error("Only this phone's own Jarvis takes a copy.");
+        }
+        return importDefinitions(deps.tracker.service, definitions, deps.language);
+      }),
     "tracker:resolveWorkspace": ([scope]) => tracker.resolveWorkspace(scope),
     "tracker:listEnvironments": ([workspaceId]) => tracker.listEnvironments(workspaceId),
     "tracker:updateEnvironments": ([list, workspaceId]) =>
@@ -3534,8 +3703,12 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "tracker:listActions": ([state]) => tracker.listActions(state),
     "tracker:getAction": ([actionId]) => tracker.getAction(actionId),
     "tracker:getPlan": ([planId]) => tracker.getPlan(planId),
-    "tracker:planAction": ([kind, target]) => tracker.planAction(kind, target),
-    "tracker:confirmPlan": ([planId, count]) => tracker.confirmPlan(planId, count),
+    "tracker:planAction": ([kind, target], origin) =>
+      (origin.kind === "remote" ? phoneTracker : tracker).planAction(kind, target),
+    "tracker:confirmPlan": ([planId, count], origin) =>
+      origin.kind === "remote"
+        ? phoneTracker.confirmPlan(planId)
+        : tracker.confirmPlan(planId, count),
     "tracker:approveAction": ([actionId]) => tracker.approveAction(actionId),
     "tracker:overrideGuard": ([actionId]) => tracker.overrideGuard(actionId),
     "tracker:rejectAction": ([actionId]) => tracker.rejectAction(actionId),
@@ -3604,6 +3777,18 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       ),
     "todos:deleteComment": ([idArg]) =>
       deps.todos.deleteComment(todoId("todos:deleteComment", "id", idArg)),
+    "todos:syncReport": (_args, origin) => {
+      if (origin.kind === "remote") throw new Error("todos:syncReport: only on this machine");
+      return deps.todos.syncReport();
+    },
+    "todos:sync": ([batchArg], origin) => {
+      // The device is whoever signed in; nothing in the batch can name another.
+      if (origin.kind !== "remote") throw new Error("todos:sync: only from a paired phone");
+      return deps.todos.sync(
+        { id: origin.deviceId, name: origin.deviceName },
+        todoSyncBatch(batchArg),
+      );
+    },
     "todos:link": ([inputArg]) => {
       const input = todoRecord("todos:link", "input", inputArg);
       const vendor = todoVendor("todos:link", "vendor", input.vendor);
@@ -3687,5 +3872,99 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "awake:set": async ([patchArg]) => deps.awake.set(awakePatch(patchArg)),
 
     "tailnet:peers": () => deps.tailnetPeers.list(),
+
+    "phoneBrowser:open": phoneBrowser("open"),
+    "phoneBrowser:frame": phoneBrowser("frame"),
+    "phoneBrowser:navigate": phoneBrowser("navigate"),
+    "phoneBrowser:history": phoneBrowser("history"),
+    "phoneBrowser:tab": phoneBrowser("tab"),
+    "phoneBrowser:tap": phoneBrowser("tap"),
+    "phoneBrowser:scroll": phoneBrowser("scroll"),
+    "phoneBrowser:text": phoneBrowser("text"),
+    "phoneBrowser:key": phoneBrowser("key"),
+    "phoneBrowser:dialog": phoneBrowser("dialog"),
+    "phoneBrowser:files": phoneBrowser("files"),
+    "phoneBrowser:upload": phoneBrowser("upload"),
+    "phoneBrowser:keep": phoneBrowser("keep"),
+    "phoneBrowser:stop": phoneBrowser("stop"),
+    "phoneBrowser:clear": phoneBrowser("clear"),
+
+    ...deps.people,
+    // Only the signed-in app over the bridge: the grant is bound to that paired device.
+    "alerts:issue": async (_args, origin) =>
+      origin.kind === "remote" && deps.alerts
+        ? deps.alerts.issue(origin.deviceId)
+        : { ok: false, error: "not-this-phone" },
+    "alerts:revoke": async (_args, origin) => {
+      if (origin.kind === "remote") await deps.alerts?.revoke(origin.deviceId);
+    },
+    ...deps.secrets,
+    ...deps.memories,
+    ...deps.ownTodos,
+    ...deps.move,
+    ...deps.parts,
+    ...deps.phoneSetup,
+    "access:list": () => accessList(),
+    // Desktop-only (remote-policy.ts), refused here again, belt and braces.
+    "access:set": async ([projectArg, valuesArg], origin) => {
+      if (origin.kind === "remote") throw new Error("access:set: only on this machine");
+      if (typeof projectArg !== "string" || !Object.hasOwn(deps.projects, projectArg)) {
+        throw new Error("access:set: invalid project");
+      }
+      const patch = accessPatch(valuesArg);
+      const write = await deps.writeConfig((current) => {
+        const next = { ...projectAccess(current, projectArg), ...patch };
+        const others = Object.entries(current.access ?? {}).filter(([name]) => name !== projectArg);
+        // An entry saying only the defaults is left out of the file.
+        const isDefaultEntry =
+          next.phone === DEFAULT_PROJECT_ACCESS.phone &&
+          next.runner === DEFAULT_PROJECT_ACCESS.runner;
+        return {
+          ...current,
+          access: Object.fromEntries(isDefaultEntry ? others : [...others, [projectArg, next]]),
+        };
+      });
+      if (!write.ok) throw new Error(`access:set: save failed: ${write.detail}`);
+      return accessList();
+    },
+
+    // Every argument is checked in the service; refusals come back as data.
+    "copy:info": ([project], origin) => deps.projectCopy.info(origin, project),
+    "copy:offer": ([project, options], origin) => deps.projectCopy.offer(origin, project, options),
+    "copy:read": ([offerId, offset], origin) => deps.projectCopy.read(origin, offerId, offset),
+    "copy:close": ([offerId], origin) => deps.projectCopy.close(origin, offerId),
+    "copy:receiveBegin": ([input], origin) => deps.projectCopy.receiveBegin(origin, input),
+    "copy:receiveAppend": ([receiveId, offset, data], origin) =>
+      deps.projectCopy.receiveAppend(origin, receiveId, offset, data),
+    "copy:receiveFinish": ([receiveId], origin) =>
+      deps.projectCopy.receiveFinish(origin, receiveId),
+    "copy:receiveCancel": ([receiveId], origin) =>
+      deps.projectCopy.receiveCancel(origin, receiveId),
+    "copy:arrived": ([project], origin) => deps.projectCopy.arrived(origin, project),
+    "copy:fileDiff": ([project, from, branch, path], origin) =>
+      deps.projectCopy.fileDiff(origin, project, from, branch, path),
+    "copy:take": ([project, input], origin) => deps.projectCopy.take(origin, project, input),
+    "copy:discard": ([project, from, branch], origin) =>
+      deps.projectCopy.discard(origin, project, from, branch),
+    "copy:confirm": ([project, shas], origin) => deps.projectCopy.confirm(origin, project, shas),
+    "copy:remove": ([project, confirm], origin) =>
+      deps.projectCopy.remove(origin, project, confirm),
+    "copy:agents": (_args, origin) => deps.projectCopy.agents(origin),
+    "copy:accounts": (_args, origin) => deps.projectCopy.accounts(origin),
+    "copy:setAccount": ([project, login], origin) =>
+      deps.projectCopy.setAccount(origin, project, login),
+    "sessionCopy:list": ([project], origin) => deps.sessionCopy.list(origin, project),
+    "sessionCopy:offer": ([project, sessionId, options], origin) =>
+      deps.sessionCopy.offer(origin, project, sessionId, options),
+    "sessionCopy:read": ([offerId, offset], origin) =>
+      deps.sessionCopy.read(origin, offerId, offset),
+    "sessionCopy:close": ([offerId], origin) => deps.sessionCopy.close(origin, offerId),
+    "sessionCopy:receiveBegin": ([input], origin) => deps.sessionCopy.receiveBegin(origin, input),
+    "sessionCopy:receiveAppend": ([receiveId, offset, data], origin) =>
+      deps.sessionCopy.receiveAppend(origin, receiveId, offset, data),
+    "sessionCopy:receiveFinish": ([receiveId], origin) =>
+      deps.sessionCopy.receiveFinish(origin, receiveId),
+    "sessionCopy:receiveCancel": ([receiveId], origin) =>
+      deps.sessionCopy.receiveCancel(origin, receiveId),
   } satisfies Record<TableChannel, Handler>;
 }

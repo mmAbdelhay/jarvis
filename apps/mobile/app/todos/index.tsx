@@ -1,3 +1,4 @@
+import { PhoneTodoAdmin } from "@/components/PhoneTodoAdmin";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import {
@@ -13,8 +14,10 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon } from "@/components/Icon";
+import { OfflineGate } from "@/components/OfflineGate";
 import { ScreenHeader } from "@/components/ScreenHeader";
 import { Sheet } from "@/components/Sheet";
+import { SyncRow } from "@/components/SyncRow";
 import { OfflineLine, PendingRow, SyncDroppedLine, TodoRow } from "@/components/TodoParts";
 import { WidePanel } from "@/components/WidePanel";
 import { WideShell } from "@/components/WideShell";
@@ -45,6 +48,7 @@ const SECTION_COPY = {
   doing: "todos.section.doing",
   blocked: "todos.section.blocked",
   upcoming: "todos.section.upcoming",
+  noDate: "todos.section.noDate",
 } as const satisfies Record<TodoSectionKey, string>;
 
 const GROUP_COPY = {
@@ -57,6 +61,15 @@ const GROUP_COPY = {
 // flat list while a project pill or a search is active. A row opens the
 // point; the + button is the quick add.
 export default function TodosRoute() {
+  const language = useLanguage();
+  return (
+    <OfflineGate title={t(language, "todos.title")}>
+      <TodosScreen />
+    </OfflineGate>
+  );
+}
+
+function TodosScreen() {
   const language = useLanguage();
   const router = useRouter();
   const client = useRpcClient();
@@ -151,6 +164,7 @@ export default function TodosRoute() {
     snapshot === undefined || unavailable ? null : (
       <View style={styles.header}>
         {state.offline === true && <OfflineLine language={language} />}
+        <SyncRow />
         {state.notice !== undefined && (
           <SyncDroppedLine
             language={language}
@@ -174,6 +188,7 @@ export default function TodosRoute() {
             ))}
           </View>
         )}
+        <PhoneTodoAdmin lists={snapshot.lists} onChanged={() => void store.load()} />
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}

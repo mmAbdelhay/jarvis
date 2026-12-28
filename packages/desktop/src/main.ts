@@ -61,7 +61,12 @@ import { nodeDaemonModeDeps } from "./daemon/mode-node.js";
 import { answerDbGateChallenge } from "./dbgate-login.js";
 import { ELECTRON_BOUND_CHANNELS, registerDesktopOnly } from "./desktop-only.js";
 import { createFileHandles, rendererArgs } from "./file-handles.js";
-import { coeditExtensionPath, partylineBundlePath, relayWorkerPath } from "./partyline-bundle.js";
+import {
+  coeditExtensionPath,
+  partylineBundlePath,
+  phoneRecipesPath,
+  relayWorkerPath,
+} from "./partyline-bundle.js";
 import { createPowerBlocker } from "./keep-awake.js";
 import { createElectronScreenshots } from "./electron-screenshot.js";
 import {
@@ -917,6 +922,12 @@ app.whenReady().then(async () => {
           }),
         relayWorker: () =>
           relayWorkerPath({
+            packaged: app.isPackaged,
+            resourcesPath: process.resourcesPath,
+            devRoot: fileURLToPath(new URL("../../../../", import.meta.url)),
+          }),
+        phoneRecipes: () =>
+          phoneRecipesPath({
             packaged: app.isPackaged,
             resourcesPath: process.resourcesPath,
             devRoot: fileURLToPath(new URL("../../../../", import.meta.url)),

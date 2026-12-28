@@ -1144,6 +1144,48 @@ describe("the Dashboard's centre", () => {
     expect(document.querySelectorAll(".node")).toHaveLength(2);
   });
 
+  it("marks each session and project with its machine once a phone is paired", async () => {
+    const { onSessions } = await loadApp();
+    onSessions?.([makeSession({ id: "s1", project: "acme" })]);
+    await settle();
+    expect(document.querySelector(".machine-tag, .node__sides svg")).toBeNull();
+
+    const { noteDevices, noteOverview, resetWhere } = await import("./where.js");
+    noteDevices([{ name: "Pixel", connected: true }]);
+    noteOverview({
+      there: {
+        device: "Pixel",
+        at: Date.now(),
+        sessions: [
+          {
+            project: "acme",
+            title: "Write tests",
+            agent: "claude",
+            state: "running",
+            startedAt: 1,
+          },
+        ],
+        projects: ["acme"],
+      },
+      projects: [
+        {
+          project: "storefront",
+          place: { here: false, device: "Pixel", at: 1 },
+          kept: [],
+          ask: null,
+        },
+      ],
+    });
+    const tags = [...document.querySelectorAll("#centre-body .session .machine-tag")];
+    expect(tags.map((tag) => tag.textContent)).toEqual(["This Mac", "Pixel"]);
+    expect(document.getElementById("sessions-summary")?.textContent).toBe(
+      "1 on this Mac · 1 on the phone",
+    );
+    const sides = [...document.querySelectorAll<HTMLElement>(".node__sides")].map((n) => n.title);
+    expect(sides).toEqual(["This Mac, Pixel", "Pixel"]);
+    resetWhere();
+  });
+
   it("sorts the projects grid running, then waiting, then idle, each alphabetically", async () => {
     const { onSessions } = await loadApp();
     // "storefront" alone would already sort before "acme"; making it the one
@@ -1625,6 +1667,7 @@ describe("the Workspace's layout and marks", () => {
         onTerminalLayout: vi.fn(),
         onTabPlans: vi.fn(),
         onPlansChanged: vi.fn(),
+        onPhoneOpenRequest: vi.fn(),
         onTabRename: vi.fn(),
         onNewTabChosen: vi.fn(),
         onDevToolsDockChosen: vi.fn(),

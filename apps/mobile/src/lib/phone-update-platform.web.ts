@@ -33,6 +33,8 @@ export function createPhoneUpdateDeps(): PhoneUpdateDeps {
       });
       return () => subscription.remove();
     },
+    loadBetas: async () => false,
+    saveBetas: async () => {},
     log: (token) => console.log(`[phone-update] ${token}`),
   };
 }

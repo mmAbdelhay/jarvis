@@ -188,7 +188,11 @@ export function machinesHarness(
     ids?: MachineId[];
     active?: MachineId;
     singleSlot?: boolean;
-    onForgotten?: (id: MachineId) => void;
+    onForgotten?: (id: MachineId, how?: { keepData: boolean }) => void;
+    onKeeping?: (id: MachineId, record: PairingRecord) => void;
+    onPaired?: (id: MachineId, record: PairingRecord) => void;
+    onForgetting?: (id: MachineId) => void;
+    onForgetKept?: (id: MachineId) => void;
   } = {},
 ) {
   const { secure, refresh, prefs } = seedPhone(options.ids, options.active);
@@ -289,6 +293,10 @@ export function machinesHarness(
       events.push("abandoned");
     },
     ...(options.onForgotten !== undefined ? { onForgotten: options.onForgotten } : {}),
+    ...(options.onKeeping !== undefined ? { onKeeping: options.onKeeping } : {}),
+    ...(options.onPaired !== undefined ? { onPaired: options.onPaired } : {}),
+    ...(options.onForgetting !== undefined ? { onForgetting: options.onForgetting } : {}),
+    ...(options.onForgetKept !== undefined ? { onForgetKept: options.onForgetKept } : {}),
     log,
   });
   const published: MachineScope[] = [];

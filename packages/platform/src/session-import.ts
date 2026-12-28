@@ -149,7 +149,12 @@ export function claudeSessionPaths(
 /** What Claude Code's `<configDir>/sessions/<pid>.json` says about the
  *  process: the session it is in and, once it has one, that session's
  *  current name (Claude's own topic name or one set with `/rename`). */
-export type ClaudePidRecord = { sessionId: string; name?: string };
+export type ClaudePidRecord = {
+  sessionId: string;
+  name?: string;
+  /** Set when the user gave the name (`/rename`), not Claude. */
+  nameByUser?: true;
+};
 
 /**
  * Parses a pid file. Null when the text is not (yet) whole JSON — Claude
@@ -164,11 +169,14 @@ export function parseClaudePidRecord(text: string, pid: number): ClaudePidRecord
     return null;
   }
   if (typeof record !== "object" || record === null) return null;
-  const { pid: recordPid, sessionId, name } = record as Record<string, unknown>;
+  const { pid: recordPid, sessionId, name, nameSource } = record as Record<string, unknown>;
   if (recordPid !== pid || typeof sessionId !== "string") return null;
-  return typeof name === "string" && name.trim() !== ""
-    ? { sessionId, name: name.trim() }
-    : { sessionId };
+  if (typeof name !== "string" || name.trim() === "") return { sessionId };
+  return {
+    sessionId,
+    name: name.trim(),
+    ...(nameSource === "user" ? { nameByUser: true as const } : {}),
+  };
 }
 
 /**
@@ -583,7 +591,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * `transcriptDirs` names. Nothing here polls.
  */
 export function createSessionImporter(deps: SessionImporterDeps): SessionImporter {
-  const dirs = transcriptDirs(deps.agents, deps.home);
+  // Asked each time: an account can be added while this runs (a project copied
+  // to the phone brings one). `deps.agents` may be a getter for that reason.
+  const dirs = () => transcriptDirs(deps.agents, deps.home);
   const watchers: ImportWatcher[] = [];
   // Set by stop(). start() watches only after its backfill, so a stop that
   // lands mid-backfill must keep start() from opening watches nobody closes.
@@ -659,7 +669,7 @@ export function createSessionImporter(deps: SessionImporterDeps): SessionImporte
     const oldest = deps.now() - deps.importWindowDays * DAY_MS;
     let imported = 0;
 
-    for (const { agentId, dir, format } of dirs) {
+    for (const { agentId, dir, format } of dirs()) {
       let files: TranscriptFile[];
       try {
         files = await deps.listFiles(dir, format);
@@ -686,7 +696,7 @@ export function createSessionImporter(deps: SessionImporterDeps): SessionImporte
       const imported = await backfill();
       if (stopped) return imported;
 
-      for (const { agentId, dir, format } of dirs) {
+      for (const { agentId, dir, format } of dirs()) {
         try {
           watchers.push(
             deps.watch(dir, (file) => {
@@ -716,7 +726,7 @@ export function createSessionImporter(deps: SessionImporterDeps): SessionImporte
     },
 
     async latestTranscriptFor(agentId, cwd, excludeIds) {
-      const entry = dirs.find((candidate) => candidate.agentId === agentId);
+      const entry = dirs().find((candidate) => candidate.agentId === agentId);
       if (entry === undefined) return null;
 
       let files: TranscriptFile[];
@@ -850,8 +860,22 @@ export const MAX_CHAT_TURNS = 200;
  */
 export const CHAT_TAIL_BYTES = 2 * 1024 * 1024;
 
-/** A tool call as the chat view shows it: what it ran on, and how much it changed. */
-export type ChatTool = { name: string; target?: string; added?: number; removed?: number };
+/** A tool call as the chat view shows it: what it ran on, and how much it changed.
+ *  The optional details are filled only when asked for (`details`). */
+export type ChatTool = {
+  name: string;
+  target?: string;
+  added?: number;
+  removed?: number;
+  command?: string;
+  diff?: { sign: "+" | "-"; text: string }[];
+  diffCut?: boolean;
+  result?: string;
+  failed?: boolean;
+  running?: boolean;
+  /** The files a command changed, by name; their lines are in `diff`. */
+  changed?: string;
+};
 
 /** One turn of the chat view: a TranscriptEntry whose tools carry their target. */
 export type ChatTurn = { role: "user" | "assistant"; text: string; tools: ChatTool[] };
@@ -868,10 +892,169 @@ export type ChatTurn = { role: "user" | "assistant"; text: string; tools: ChatTo
 export function parseChatTranscript(
   text: string,
   maxTurns = MAX_CHAT_TURNS,
-): { turns: ChatTurn[]; model?: string } {
+  details = false,
+): { turns: ChatTurn[]; model?: string; contextTokens?: number } {
   const { turns, model } = readTurns(text, chatTool);
   const kept = turns.slice(Math.max(0, turns.length - maxTurns));
-  return model === undefined ? { turns: kept } : { turns: kept, model };
+  const contextTokens = details ? addToolDetails(text, kept) : undefined;
+  return {
+    turns: kept,
+    ...(model === undefined ? {} : { model }),
+    ...(contextTokens === undefined ? {} : { contextTokens }),
+  };
+}
+
+/** How many of the newest tools carry details, and how much of each: the view
+ *  is re-sent on every change, so it has to stay small. */
+const DETAIL_TOOLS = 20;
+const DETAIL_DIFF_LINES = 40;
+const DETAIL_LINE_CHARS = 200;
+const DETAIL_COMMAND_CHARS = 2000;
+const DETAIL_RESULT_CHARS = 2000;
+const DETAIL_RESULT_LINES = 40;
+
+/** Fills the newest tools' command, diff and result, matching the transcript's
+ *  calls to `turns`' tools from the end (a cut tail loses the oldest ones).
+ *  Returns the tokens the last request held, when the transcript records them. */
+function addToolDetails(text: string, turns: ChatTurn[]): number | undefined {
+  const calls: { id: unknown; name: string; input: Record<string, unknown> }[] = [];
+  const results = new Map<unknown, { failed: boolean; text: string; extra: unknown }>();
+  let contextTokens: number | undefined;
+  for (const line of text.split("\n")) {
+    if (line.trim() === "") continue;
+    let record: unknown;
+    try {
+      record = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const found = claudeConversationRecord(record);
+    if (found === undefined) continue;
+    const usage = found.body["usage"];
+    if (found.role === "assistant" && typeof usage === "object" && usage !== null) {
+      const counts = usage as Record<string, unknown>;
+      const total = [
+        "input_tokens",
+        "cache_read_input_tokens",
+        "cache_creation_input_tokens",
+      ].reduce((sum, key) => sum + (typeof counts[key] === "number" ? counts[key] : 0), 0);
+      if (total > 0) contextTokens = total;
+    }
+    const content = found.body["content"];
+    if (!Array.isArray(content)) continue;
+    for (const block of content) {
+      if (typeof block !== "object" || block === null) continue;
+      const part = block as Record<string, unknown>;
+      if (found.role === "assistant" && part["type"] === "tool_use") {
+        if (typeof part["name"] !== "string") continue;
+        const input =
+          typeof part["input"] === "object" && part["input"] !== null ? part["input"] : {};
+        calls.push({ id: part["id"], name: part["name"], input: input as Record<string, unknown> });
+      } else if (found.role === "user" && part["type"] === "tool_result") {
+        results.set(part["tool_use_id"], {
+          failed: part["is_error"] === true,
+          text: resultText(part["content"]),
+          extra: found.fields["toolUseResult"],
+        });
+      }
+    }
+  }
+  const tools = turns.flatMap((turn) => turn.tools);
+  for (let back = 1; back <= Math.min(DETAIL_TOOLS, tools.length, calls.length); back++) {
+    const tool = tools[tools.length - back];
+    const call = calls[calls.length - back];
+    if (tool === undefined || call === undefined || tool.name !== call.name) break;
+    const command = call.input["command"];
+    if (typeof command === "string" && command !== "") {
+      tool.command = command.slice(0, DETAIL_COMMAND_CHARS);
+    }
+    const result = results.get(call.id);
+    let diff = toolDiff(call.name, call.input);
+    const edited = bashEdits(result?.extra);
+    if (edited !== undefined) {
+      diff = edited.diff;
+      tool.changed = edited.names;
+      tool.added = diff.filter((row) => row.sign === "+").length;
+      tool.removed = diff.length - tool.added;
+    }
+    if (diff.length > 0) tool.diff = diff.slice(0, DETAIL_DIFF_LINES);
+    if (diff.length > DETAIL_DIFF_LINES) tool.diffCut = true;
+    if (result === undefined) {
+      tool.running = true;
+      continue;
+    }
+    tool.failed = result.failed;
+    if (result.text !== "") tool.result = result.text;
+  }
+  return contextTokens;
+}
+
+function toolDiff(name: string, input: Record<string, unknown>): NonNullable<ChatTool["diff"]> {
+  const out: NonNullable<ChatTool["diff"]> = [];
+  const push = (sign: "+" | "-", value: unknown): void => {
+    if (typeof value !== "string" || value === "") return;
+    const rows = value.split("\n");
+    if (rows.at(-1) === "") rows.pop();
+    for (const row of rows) out.push({ sign, text: row.slice(0, DETAIL_LINE_CHARS) });
+  };
+  const change = (edit: unknown): void => {
+    if (typeof edit !== "object" || edit === null) return;
+    const fields = edit as Record<string, unknown>;
+    push("-", fields["old_string"]);
+    push("+", fields["new_string"]);
+  };
+  if (name === "Edit") change(input);
+  else if (name === "MultiEdit" && Array.isArray(input["edits"])) input["edits"].forEach(change);
+  else if (name === "Write") push("+", input["content"]);
+  return out;
+}
+
+/** The lines a command changed, as the CLI records them beside its result. */
+function bashEdits(
+  extra: unknown,
+): { names: string; diff: NonNullable<ChatTool["diff"]> } | undefined {
+  const record = extra as { bashEditDiff?: { files?: unknown } } | null | undefined;
+  const files = record?.bashEditDiff?.files;
+  if (!Array.isArray(files)) return undefined;
+  const names: string[] = [];
+  const diff: NonNullable<ChatTool["diff"]> = [];
+  for (const file of files as { filePath?: unknown; hunks?: unknown }[]) {
+    if (typeof file?.filePath !== "string" || !Array.isArray(file.hunks)) continue;
+    names.push(basename(file.filePath));
+    for (const hunk of file.hunks as { lines?: unknown }[]) {
+      if (!Array.isArray(hunk?.lines)) continue;
+      for (const row of hunk.lines) {
+        if (typeof row !== "string" || (row[0] !== "+" && row[0] !== "-")) continue;
+        diff.push({ sign: row[0], text: row.slice(1, 1 + DETAIL_LINE_CHARS) });
+      }
+    }
+  }
+  return names.length === 0 ? undefined : { names: names.slice(0, 5).join(", "), diff };
+}
+
+/** A result's text, bounded and without terminal colours. */
+function resultText(content: unknown): string {
+  const text = Array.isArray(content)
+    ? content
+        .map((part) =>
+          typeof part === "object" && part !== null && typeof part.text === "string"
+            ? part.text
+            : "",
+        )
+        .join("\n")
+    : typeof content === "string"
+      ? content
+      : "";
+  return (
+    text
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping terminal colours is the point.
+      .replaceAll(/\x1b\[[0-9;?]*[a-zA-Z]|[\x00-\x08\x0b-\x1f\x7f]/g, "")
+      .trim()
+      .split("\n")
+      .slice(0, DETAIL_RESULT_LINES)
+      .join("\n")
+      .slice(0, DETAIL_RESULT_CHARS)
+  );
 }
 
 /** The longest command line a chat tool shows before cutting it. */
@@ -975,6 +1158,45 @@ export function claudeRecordModel(
     : undefined;
 }
 
+type ConversationRecord = NonNullable<ReturnType<typeof claudeConversationRecord>>;
+
+/**
+ * A message the person sent while the agent worked. The CLI records it as a
+ * `queued_command` attachment and never as a user turn, so without this it
+ * is missing from the conversation it steered.
+ */
+function queuedPrompt(record: unknown): ConversationRecord | undefined {
+  if (typeof record !== "object" || record === null) return undefined;
+  const fields = record as Record<string, unknown>;
+  if (fields["type"] !== "attachment" || fields["isSidechain"] === true) return undefined;
+  const attachment = fields["attachment"];
+  if (typeof attachment !== "object" || attachment === null) return undefined;
+  const queued = attachment as Record<string, unknown>;
+  if (queued["type"] !== "queued_command" || queued["commandMode"] !== "prompt") return undefined;
+  return {
+    role: "user",
+    fields: { origin: queued["origin"] },
+    body: { content: queued["prompt"] },
+  };
+}
+
+/** Openings of "user" text the CLI writes itself. */
+const CLI_OPENINGS = ["<task-notification>", "[Request interrupted by user"];
+
+/** A "user" record nobody typed: a background task's end, an interruption, another agent's report. */
+function isAgentNote({ role, fields, body }: ConversationRecord): boolean {
+  if (role !== "user") return false;
+  const kind = (fields["origin"] as { kind?: unknown } | null | undefined)?.kind;
+  if (kind === "task-notification" || kind === "peer") return true;
+  const content = body["content"];
+  const first = Array.isArray(content)
+    ? (content[0] as { text?: unknown } | null | undefined)?.text
+    : content;
+  if (typeof first !== "string") return false;
+  const text = first.trimStart();
+  return CLI_OPENINGS.some((opening) => text.startsWith(opening));
+}
+
 /**
  * The conversation in a Claude transcript, with each tool call shaped by
  * `toTool` — the reading both parseTranscript and parseChatTranscript share,
@@ -995,8 +1217,8 @@ function readTurns<T>(
       // One unreadable line is not a reason to lose the other thousand.
       continue;
     }
-    const found = claudeConversationRecord(record);
-    if (found === undefined) continue;
+    const found = queuedPrompt(record) ?? claudeConversationRecord(record);
+    if (found === undefined || isAgentNote(found)) continue;
     const { role, body } = found;
     const next = claudeRecordModel(role, body);
     if (next !== undefined) model = next;

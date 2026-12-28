@@ -325,6 +325,7 @@ describe("shared points", () => {
       onMessage: vi.fn(),
       forConv: vi.fn(),
       list: vi.fn(),
+      reload: vi.fn(),
       dispose: vi.fn(),
     };
     const sharing: TodoSharing = {

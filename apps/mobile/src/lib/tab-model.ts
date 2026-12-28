@@ -3,7 +3,15 @@
 
 import type { IconName } from "./icon-paths";
 
-export const TAB_NAMES = ["dashboard", "people", "sessions", "voice", "workspace"] as const;
+export const TAB_NAMES = [
+  "dashboard",
+  "people",
+  "voice",
+  "tracker",
+  "workspace",
+  // Not on the bar: Workspace leads to it, and links to /sessions keep working.
+  "sessions",
+] as const;
 
 export type TabName = (typeof TAB_NAMES)[number];
 
@@ -13,7 +21,7 @@ export const PHONE_BAR_ORDER: readonly TabName[] = [
   "dashboard",
   "people",
   "voice",
-  "sessions",
+  "tracker",
   "workspace",
 ];
 
@@ -23,6 +31,7 @@ export const TAB_ICONS: Record<TabName, IconName> = {
   people: "people",
   sessions: "sessions",
   voice: "mic",
+  tracker: "track",
   workspace: "workspace",
 };
 

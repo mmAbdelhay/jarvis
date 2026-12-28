@@ -59,8 +59,16 @@ export type MachinePillModel = {
 export function machinePillModel(
   view: ConnectionView,
   laptopName: string | undefined,
+  /** This phone's own reason for not answering yet (`linuxWaitKey`). */
+  linuxWait?: MessageKey,
 ): MachinePillModel {
   const pill = connectionPillModel(view);
+  if (
+    linuxWait !== undefined &&
+    (pill.key === "conn.connecting" || pill.key === "conn.reconnecting")
+  ) {
+    return { label: { kind: "key", key: linuxWait }, tone: pill.tone };
+  }
   if (pill.key === "conn.connected" && laptopName !== undefined && laptopName.trim() !== "") {
     return { label: { kind: "name", name: laptopName.trim() }, tone: pill.tone };
   }

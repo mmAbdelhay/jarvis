@@ -1,3 +1,4 @@
+import { THIS_PHONE_ID } from "@/lib/this-phone";
 import Constants from "expo-constants";
 import { useFonts } from "expo-font";
 import { Stack, useNavigationContainerRef, usePathname, useRouter } from "expo-router";
@@ -15,6 +16,8 @@ import type React from "react";
 import { AppState, I18nManager, Platform, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { NavBarInset } from "@/components/NavBarInset";
+import { OpenRequestCard } from "@/components/OpenRequestCard";
+import { RemovedContext } from "@/components/RemovedCard";
 import { TopBanners } from "@/components/TopBanners";
 import { APP_FONTS } from "@/lib/app-fonts";
 import { appActivityFor } from "@/lib/app-lifecycle";
@@ -41,8 +44,22 @@ import {
   unpairedHandlerFor,
 } from "@/lib/machine-sessions";
 import { machineStore, openMachineStore } from "@/lib/machine-store-instance";
+import { SecretsSync } from "@/components/SecretsSync";
 import { TodosSync } from "@/components/TodosSync";
-import { clearTodosCache } from "@/lib/todos-shared";
+import { createSecretsWipe } from "@/lib/secrets-wipe";
+import { expoSecureStore } from "@/lib/secure-store";
+import { useThisPhoneOffer } from "@/components/ThisPhoneOffer";
+import { isThisPhone } from "@/lib/this-phone";
+import { setOnThisPhone } from "@/lib/on-this-phone";
+import { createAppCableSetup, createAppThisPhone } from "@/lib/this-phone-app";
+import type { CableSetup } from "@/lib/cable-setup";
+import { CableSetupContext, useCableSetup } from "@/lib/cable-setup-context";
+import { WorkTransferEffects, useWorkOffer } from "@/components/WorkTransfers";
+import { type AppTransfers, createAppTransfers } from "@/lib/transfers-app";
+import { TransfersContext } from "@/lib/transfers-context";
+import { ThisPhoneContext, useThisPhone } from "@/lib/this-phone-context";
+import type { ThisPhoneController } from "@/lib/this-phone-controller";
+import { clearTodosCache, dropSharedTodos } from "@/lib/todos-shared";
 import { createNativeNotificationsAdapter } from "@/lib/native-notifications";
 import { nativeTransport } from "@/lib/native-transport";
 import { NotificationTapHost } from "@/lib/notification-tap-host";
@@ -52,11 +69,14 @@ import { PhoneUpdateProvider } from "@/lib/phone-update-context";
 import { DEFAULT_IDLE_LOCK_MINUTES, loadPrefs, loadWelcomeSeen } from "@/lib/prefs";
 import { releasePushIfOwner } from "@/lib/firebase-push";
 import { PushProvider } from "@/lib/push-context";
+import { forgetThisPhoneAlerts } from "@/lib/this-phone-alerts-host";
 import { pushNative } from "@/lib/push-native";
 import { coldStartMachine } from "@/lib/push-context-support";
 import { createDeviceAuth } from "@/lib/device-auth";
 import { offlineTodosUnlock } from "@/lib/offline-todos-unlock";
 import { useOfflineTodosUnlocked } from "@/lib/use-offline-todos-unlocked";
+import { phoneVault } from "@/lib/todos-cache-file";
+import { pairAgainCause } from "@/lib/banner-model";
 import { refreshLock } from "@/lib/refresh-lock";
 import { refreshStore } from "@/lib/refresh-store";
 import { takeRevokedSignal } from "@/lib/revoked-signal";
@@ -96,86 +116,188 @@ const transport = createAppTransport(PLATFORM, {
 
 const log = (line: string): void => console.log(line);
 
+// This phone's controller is built in the component; the wipe asks for it when it runs.
+let wipeThisPhone: (source: string) => Promise<boolean> = async () => false;
+const secretsWipe = createSecretsWipe({
+  store: expoSecureStore,
+  wipe: (source) => wipeThisPhone(source),
+  log,
+});
+// And what "People on phone" brought from it: the identity, contacts and chats.
+let wipeThisPhonePeople: (source: string) => Promise<boolean> = async () => false;
+const peopleWipe = createSecretsWipe({
+  store: expoSecureStore,
+  key: "jarvis.people.wipe",
+  wipe: (source) => wipeThisPhonePeople(source),
+  log,
+});
+
+let settleWipes: (id: MachineId) => Promise<void> = async () => {};
+
 const loadRecord = async (id: MachineId) => (await machineStore.load(id))?.record;
+
+/** Built once for the app's process, not for a mount: the Linux service keeps the process, and so
+ *  this JavaScript, alive when the app is swiped away, and opening it again mounts a new layout. A
+ *  second set would sync, connect and refresh the same logins beside the first. Each machine's
+ *  client, connection store and auth session live in its scope, and nowhere here. */
+type AppParts = {
+  /** What the mounted layout keeps up to date for the rest to read. */
+  language: { current: Language | null };
+  router: { current: ReturnType<typeof useRouter> };
+  navigation: { current: ReturnType<typeof useNavigationContainerRef> | undefined };
+  /** From prepareSwitch until the next scope is published: the tree on screen
+   *  belongs to the machine being left, and raises no unlock screen of its own. */
+  switching: { current: boolean };
+  /** A route can be waiting across a remount. */
+  gate: NavigatorGate;
+  sessions: MachineSessions;
+  thisPhone: ThisPhoneController | undefined;
+  transfers: AppTransfers | undefined;
+  cable: CableSetup | undefined;
+  /** `start` has connected a machine once already. */
+  started: boolean;
+};
+
+let appParts: AppParts | undefined;
+
+function useAppParts(): AppParts {
+  const router = useRouter();
+  // The ref outlives a fast refresh, which empties the module's own variable.
+  const ref = useRef<AppParts | undefined>(undefined);
+  ref.current ??= appParts ?? buildAppParts(router);
+  appParts = ref.current;
+  return ref.current;
+}
+
+function buildAppParts(firstRouter: ReturnType<typeof useRouter>): AppParts {
+  const language: AppParts["language"] = { current: null };
+  const router: AppParts["router"] = { current: firstRouter };
+  const navigation: AppParts["navigation"] = { current: undefined };
+  const switching = { current: false };
+  // `isReady` is the check the router itself makes before it throws (expo-router's
+  // global-state/store.js, `assertIsReady`).
+  const gate = createNavigatorGate(() => navigation.current?.isReady() ?? false);
+
+  const store = { ...machineStore, open: openMachineStore };
+  const sessions: MachineSessions = createMachineSessions({
+    store,
+    buildScope: createMachineScopeBuilder({
+      store,
+      refreshStore,
+      transport,
+      clock: realClock,
+      random: Math.random,
+      client: CLIENT_STRING,
+      deviceAuth: createDeviceAuth(() => t(language.current ?? "en", "auth.biometricPrompt")),
+      // Browser: the stored token only signs in at page load; an idle lock
+      // needs a passkey or the password.
+      storedUnlockAtLaunchOnly: PLATFORM === "web",
+      // Browser: tabs share the stored token, so rotations take turns.
+      refreshLock,
+      // Browser: keep-signed-in off and logout lock every other tab too.
+      authChannel,
+      // A Jarvis window (machine view) has no idle lock.
+      idleMs: idleLockMs(IN_MACHINE_VIEW, DEFAULT_IDLE_LOCK_MINUTES * 60_000),
+      onUnpaired: (id) =>
+        unpairedHandlerFor({
+          id,
+          cause: "revoked",
+          sessions,
+          loadRecord,
+          gate,
+          navigateToPair: () => router.current.replace("/pair"),
+          noticeRemoved: (name) =>
+            dialogs.notice(t(language.current ?? "en", "machines.removedNotice", { name })),
+          log: (line) => console.warn(line),
+        })(),
+      log,
+    }),
+    onForgotten: async (id, how) => {
+      if (id === THIS_PHONE_ID) await forgetThisPhoneAlerts();
+      // What that laptop sent to This phone goes too; retried until it has.
+      if (how?.keepData !== true) void secretsWipe.flush();
+      if (how?.keepData !== true) void peopleWipe.flush();
+      if (how?.keepData !== true) await clearTodosCache(id);
+      await releasePushIfOwner(pushNative, id, log);
+    },
+    onKeeping: (id, record) => phoneVault.keepFor(id, record),
+    onPaired: async (id, record) => {
+      // Before it can sync: a removal noted when it was last unpaired must not reach what it
+      // sends now.
+      await settleWipes(id);
+      await phoneVault.adopt(id, record, () => dropSharedTodos(id));
+    },
+    onForgetting: async (id) => {
+      await secretsWipe.mark(id);
+      await peopleWipe.mark(id);
+      await phoneVault.markForWipe(id);
+    },
+    onForgetKept: async (id) => {
+      await secretsWipe.cancel(id);
+      await peopleWipe.cancel(id);
+      await phoneVault.cancelWipe(id);
+    },
+    prepareSwitch: () => {
+      // Before the next tree renders: it must never read a stale `true`.
+      offlineTodosUnlock.clear();
+      switching.current = true;
+      prepareSwitchRoute(router.current, gate, log);
+    },
+    switchAbandoned: () => {
+      switching.current = false;
+    },
+    log,
+  });
+
+  // Here, not in the layout: a switch can end while none is mounted, and the next one would
+  // never raise an unlock screen.
+  sessions.subscribe(() => {
+    switching.current = false;
+  });
+
+  // Above the machines' trees: a setup that ends by switching must outlive the switch.
+  const thisPhone = createAppThisPhone(sessions, () =>
+    t(language.current ?? "en", "auth.biometricPrompt"),
+  );
+  const cable = thisPhone === undefined ? undefined : createAppCableSetup(thisPhone);
+  wipeThisPhone = async (source) => (await thisPhone?.wipeSecrets(source)) ?? false;
+  // Above the trees too: a copy goes on across a machine switch.
+  const transfers = thisPhone === undefined ? undefined : createAppTransfers(sessions, thisPhone);
+  wipeThisPhonePeople = async (source) => (await transfers?.wipePeople(source)) ?? false;
+  settleWipes = async (id) => {
+    if (isThisPhone(id)) return;
+    await secretsWipe.settle(id);
+    // Pairing does not wait for Linux to start.
+    if (thisPhone?.isRunning()) await peopleWipe.settle(id);
+    else await peopleWipe.cancel(id);
+  };
+
+  return {
+    language,
+    router,
+    navigation,
+    switching,
+    gate,
+    sessions,
+    thisPhone,
+    transfers,
+    cable,
+    started: false,
+  };
+}
 
 export default function RootLayout() {
   const [fontsLoaded] = useFonts(APP_FONTS);
   const [language, setLanguage] = useState<Language | null>(null);
   const router = useRouter();
 
+  const parts = useAppParts();
   // The biometric prompt reads the language when it is shown, so it is right
   // even though prefs load after the sessions are built.
-  const languageRef = useRef<Language | null>(null);
-  languageRef.current = language;
-  const routerRef = useRef(router);
-  routerRef.current = router;
-  // From prepareSwitch until the next scope is published: the tree on screen
-  // belongs to the machine being left, and raises no unlock screen of its own.
-  const switchingRef = useRef(false);
-  // Above the key, as a route can be waiting across a remount. `isReady` is the
-  // check the router itself makes before it throws (expo-router's
-  // global-state/store.js, `assertIsReady`).
-  const navigationRef = useNavigationContainerRef();
-  const gateRef = useRef<NavigatorGate | undefined>(undefined);
-  gateRef.current ??= createNavigatorGate(() => navigationRef.isReady());
-  const gate = gateRef.current;
-
-  // Built exactly once, for the app's whole lifetime. Each machine's client,
-  // connection store and auth session live in its scope, and nowhere here.
-  const sessionsRef = useRef<MachineSessions | undefined>(undefined);
-  if (sessionsRef.current === undefined) {
-    const store = { ...machineStore, open: openMachineStore };
-    const sessions: MachineSessions = createMachineSessions({
-      store,
-      buildScope: createMachineScopeBuilder({
-        store,
-        refreshStore,
-        transport,
-        clock: realClock,
-        random: Math.random,
-        client: CLIENT_STRING,
-        deviceAuth: createDeviceAuth(() => t(languageRef.current ?? "en", "auth.biometricPrompt")),
-        // Browser: the stored token only signs in at page load; an idle lock
-        // needs a passkey or the password.
-        storedUnlockAtLaunchOnly: PLATFORM === "web",
-        // Browser: tabs share the stored token, so rotations take turns.
-        refreshLock,
-        // Browser: keep-signed-in off and logout lock every other tab too.
-        authChannel,
-        // A Jarvis window (machine view) has no idle lock.
-        idleMs: idleLockMs(IN_MACHINE_VIEW, DEFAULT_IDLE_LOCK_MINUTES * 60_000),
-        onUnpaired: (id) =>
-          unpairedHandlerFor({
-            id,
-            cause: "revoked",
-            sessions,
-            loadRecord,
-            gate,
-            navigateToPair: () => routerRef.current.replace("/pair"),
-            noticeRemoved: (name) =>
-              dialogs.notice(t(languageRef.current ?? "en", "machines.removedNotice", { name })),
-            log: (line) => console.warn(line),
-          })(),
-        log,
-      }),
-      onForgotten: async (id) => {
-        clearTodosCache(id);
-        await releasePushIfOwner(pushNative, id, log);
-      },
-      prepareSwitch: () => {
-        // Before the next tree renders: it must never read a stale `true`.
-        offlineTodosUnlock.clear();
-        switchingRef.current = true;
-        prepareSwitchRoute(routerRef.current, gate, log);
-      },
-      switchAbandoned: () => {
-        switchingRef.current = false;
-      },
-      log,
-    });
-    sessionsRef.current = sessions;
-  }
-  const sessions = sessionsRef.current;
+  if (language !== null) parts.language.current = language;
+  parts.router.current = router;
+  parts.navigation.current = useNavigationContainerRef();
+  const { sessions, thisPhone, transfers, cable, gate, switching: switchingRef } = parts;
 
   const [scope, setScope] = useState<MachineScope>(sessions.current());
   // Lives as long as the tree its publish brought: /pair may be routed to twice
@@ -184,7 +306,6 @@ export default function RootLayout() {
   useEffect(() => {
     setScope(sessions.current());
     return sessions.subscribe((next) => {
-      switchingRef.current = false;
       // The key below changes, so the tree on screen is on its way out from
       // here: a route asked for now waits for the next one to mount.
       gate.setMounted(false);
@@ -207,18 +328,28 @@ export default function RootLayout() {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
+      // A wipe the app died in is finished before anything can read the cache.
+      await phoneVault.resumeWipes();
       await openMachineStore();
-      const preferred = await coldStartMachine({
-        lastResponse: () => notifications.lastResponse(),
-        findByDeviceId: machineStore.findByDeviceId,
-      });
+      // Opened again in the same process, it goes on where it was: the last tap may be an old one.
+      const preferred = parts.started
+        ? undefined
+        : await coldStartMachine({
+            lastResponse: () => notifications.lastResponse(),
+            findByDeviceId: machineStore.findByDeviceId,
+          });
       await sessions.start(preferred, () => shouldConnectOnRoute(launchPathname, false));
+      parts.started = true;
       if (!cancelled) setStarted(true);
+      // Not awaited: the app opens while the phone's own Linux comes up.
+      void thisPhone?.resumeOnOpen().catch(() => log("this phone: starting again failed"));
+      void secretsWipe.flush();
+      void peopleWipe.flush();
     })();
     return () => {
       cancelled = true;
     };
-  }, [sessions, launchPathname]);
+  }, [parts, sessions, thisPhone, launchPathname]);
 
   // M12 Task 5 (M10 ruling d): the app's one `AppState` listener, mapped
   // through `appActivityFor` onto the active machine (the sessions apply it to
@@ -229,9 +360,9 @@ export default function RootLayout() {
   // already backgrounded (e.g. a background push delivery) suspends at
   // once, before the first `change` event ever fires.
   useEffect(() => {
-    if (appActivityFor(AppState.currentState) === "suspend") {
-      sessions.setAppActive(false);
-    }
+    // Not left as it was: the layout before this one ended it as suspended.
+    const active = appActivityFor(AppState.currentState) !== "suspend";
+    if (active !== sessions.isAppActive()) sessions.setAppActive(active);
     const subscription = AppState.addEventListener("change", (next) => {
       // The OS clock format may have changed while we were away.
       if (next === "active") refreshSystemClock();
@@ -244,6 +375,8 @@ export default function RootLayout() {
     });
     return () => {
       subscription.remove();
+      // Swiped away with Linux still running: with no layout there is no one to sync for.
+      sessions.setAppActive(false);
     };
   }, [sessions]);
 
@@ -309,19 +442,25 @@ export default function RootLayout() {
         <View style={{ flex: 1, direction: rootDirection(language) }}>
           <MachinesContext.Provider value={sessions}>
             <NavigatorGateContext.Provider value={gate}>
-              <PhoneUpdateProvider store={phoneUpdateStore}>
-                <NotificationTapHost adapter={notifications} />
-                <Fragment key={scope.generation}>
-                  <ScopedTree
-                    scope={scope}
-                    sessions={sessions}
-                    language={language}
-                    switchingRef={switchingRef}
-                    gate={gate}
-                    revoked={revoked}
-                  />
-                </Fragment>
-              </PhoneUpdateProvider>
+              <ThisPhoneContext.Provider value={thisPhone}>
+                <TransfersContext.Provider value={transfers}>
+                  <CableSetupContext.Provider value={cable}>
+                    <PhoneUpdateProvider store={phoneUpdateStore}>
+                      <NotificationTapHost adapter={notifications} />
+                      <Fragment key={scope.generation}>
+                        <ScopedTree
+                          scope={scope}
+                          sessions={sessions}
+                          language={language}
+                          switchingRef={switchingRef}
+                          gate={gate}
+                          revoked={revoked}
+                        />
+                      </Fragment>
+                    </PhoneUpdateProvider>
+                  </CableSetupContext.Provider>
+                </TransfersContext.Provider>
+              </ThisPhoneContext.Provider>
             </NavigatorGateContext.Provider>
           </MachinesContext.Provider>
         </View>
@@ -349,6 +488,19 @@ function ScopedTree(props: {
   pathnameRef.current = pathname;
   const layout = useLayoutClass();
   const wide = layout.kind === "wide";
+  const thisPhone = useThisPhone();
+  const onThisPhone = isThisPhone(scope.id);
+  // Before anything below renders: the tree is keyed by machine, so it reads one answer.
+  setOnThisPhone(onThisPhone);
+  const offer = useThisPhoneOffer({ store: connectionStore, machineId: scope.id, sessions });
+  const workOffer = useWorkOffer(client, scope.id);
+
+  // A laptop on the cable wants something: its screen is the one to be on.
+  const { state: cabled } = useCableSetup();
+  const laptopWaits = cabled.step === "asking";
+  useEffect(() => {
+    if (laptopWaits && pathnameRef.current !== "/this-phone") router.push("/this-phone");
+  }, [laptopWaits, router]);
 
   // M11 rule 5: the banner's "Pair again" button, confirmed there, ends up
   // here. Unlike the automatic path (whose socket the server has already
@@ -357,17 +509,25 @@ function ScopedTree(props: {
   // reusing the exact same clear-and-navigate function: one clearer, two
   // callers, never a third copy of "clear + navigate".
   const handlePairAgain = useCallback(() => {
+    // Its own setup pairs it, keeping the work: /pair has no code to scan for it.
+    if (onThisPhone && thisPhone !== undefined) {
+      router.push("/this-phone");
+      void thisPhone.repair();
+      return;
+    }
+    // Read before the disconnect, which forgets why the client was refused.
+    const cause = pairAgainCause(connectionStore.get());
     client.disconnect();
     void unpairedHandlerFor({
       id: scope.id,
-      cause: "pair-again",
+      cause,
       sessions,
       loadRecord,
       gate,
       navigateToPair: () => router.replace("/pair"),
       log: (line) => console.warn(line),
     })();
-  }, [client, scope.id, sessions, router, gate]);
+  }, [client, connectionStore, scope.id, sessions, router, gate, onThisPhone, thisPhone]);
 
   // Connects from whatever pairing is on disk — the same path Settings'
   // reconnect() uses — or routes to /pair when the read failed or found
@@ -386,7 +546,8 @@ function ScopedTree(props: {
         // Nothing paired: the first-launch welcome while it has not been seen (and never on top of
         // itself), else the pairing screen.
         navigateToPair: () => {
-          if (pathnameRef.current === "/welcome") return;
+          // This phone's screen is where a phone with no machine sets one up.
+          if (pathnameRef.current === "/welcome" || pathnameRef.current === "/this-phone") return;
           void (async () => {
             let welcomeSeen = true;
             try {
@@ -420,267 +581,279 @@ function ScopedTree(props: {
 
   return (
     <RpcContext.Provider value={rpcContextValue}>
-      <PushProvider>
-        <VoiceProvider>
-          <SafeAreaProvider>
-            {/* Every touch anywhere restarts the idle-lock window. */}
-            <View style={{ flex: 1 }} onTouchStart={() => authSession.touch()}>
-              <NavBarInset>
-                <TopBanners
-                  store={connectionStore}
-                  onRetry={() => {
-                    void reconnect();
-                  }}
-                  onPairAgain={handlePairAgain}
-                  revoked={revoked}
-                >
-                  <Stack screenOptions={{ headerShown: false }}>
-                    <Stack.Screen name="(tabs)" />
-                    {/* First-launch welcome: no swipe back (its own back button steps back). */}
-                    <Stack.Screen name="welcome" options={{ gestureEnabled: false }} />
-                    {/* Wide layout: Settings draws the same shell as the tabs,
+      <RemovedContext.Provider value={revoked}>
+        <PushProvider>
+          <VoiceProvider>
+            <SafeAreaProvider>
+              {/* Every touch anywhere restarts the idle-lock window. */}
+              <View style={{ flex: 1 }} onTouchStart={() => authSession.touch()}>
+                <NavBarInset>
+                  <TopBanners
+                    store={connectionStore}
+                    onRetry={() => {
+                      // Nothing to reconnect to while its Linux is stopped.
+                      if (onThisPhone && !thisPhone?.isRunning()) {
+                        router.push("/this-phone");
+                        return;
+                      }
+                      void reconnect();
+                    }}
+                    thisPhone={onThisPhone}
+                    offer={offer ?? workOffer}
+                    onPairAgain={handlePairAgain}
+                    revoked={revoked}
+                  >
+                    <Stack screenOptions={{ headerShown: false }}>
+                      <Stack.Screen name="(tabs)" />
+                      {/* First-launch welcome: no swipe back (its own back button steps back). */}
+                      <Stack.Screen name="welcome" options={{ gestureEnabled: false }} />
+                      {/* Wide layout: Settings draws the same shell as the tabs,
                     so it swaps in place rather than sliding over them. */}
-                    <Stack.Screen
-                      name="settings"
-                      options={{ animation: layout.kind === "wide" ? "none" : "default" }}
-                    />
-                    <Stack.Screen
-                      name="session/[id]"
-                      options={{
-                        // The screen draws its own ScreenHeader on a phone; wide
-                        // only redirects to the sessions split.
-                        headerShown: false,
-                        animation: layout.kind === "wide" ? "none" : "default",
-                        // Fix round 1 (Important 1): `title`, not `headerTitle` — the
-                        // screen's own `<Stack.Screen options={{ title: row.summary }} />`
-                        // merges into this component's options via
-                        // `navigation.setOptions`, and native-stack prefers a string
-                        // `headerTitle` over `title` after that merge. Using `title`
-                        // here lets the screen's `row.summary` win once the row is
-                        // known, while this stays the header until then.
-                        title: t(language, "sessions.title"),
-                        headerStyle: { backgroundColor: theme.colors.background },
-                        headerTintColor: theme.colors.text,
-                      }}
-                    />
-                    <Stack.Screen
-                      name="changes"
-                      options={{
-                        // Phone: ScreenHeader inside the screen. Wide: the shell's
-                        // panel header.
-                        headerShown: false,
-                        animation: wide ? "none" : "default",
-                        headerTitle: t(language, "changes.title"),
-                        headerStyle: { backgroundColor: theme.colors.background },
-                        headerTintColor: theme.colors.text,
-                      }}
-                    />
-                    <Stack.Screen
-                      name="history"
-                      options={{
-                        // Wide: drawn inside the shell with its own panel header.
-                        headerShown: !wide,
-                        animation: wide ? "none" : "default",
-                        headerTitle: t(language, "history.title"),
-                        headerStyle: { backgroundColor: theme.colors.background },
-                        headerTintColor: theme.colors.text,
-                      }}
-                    />
-                    <Stack.Screen
-                      name="collab"
-                      options={{
-                        // Wide: drawn inside the shell with its own panel header.
-                        headerShown: !wide,
-                        animation: wide ? "none" : "default",
-                        headerTitle: t(language, "collab.title"),
-                        headerStyle: { backgroundColor: theme.colors.background },
-                        headerTintColor: theme.colors.text,
-                      }}
-                    />
-                    <Stack.Screen
-                      name="chat"
-                      options={{
-                        // The chat draws its own header (Phone-Chat board); wide: its panel's.
-                        headerShown: false,
-                        animation: wide ? "none" : "default",
-                        headerTitle: t(language, "chat.title"),
-                        headerStyle: { backgroundColor: theme.colors.background },
-                        headerTintColor: theme.colors.text,
-                      }}
-                    />
-                    <Stack.Screen
-                      name="thread"
-                      options={{
-                        // A thread draws its own header and composer; wide: its panel's.
-                        headerShown: false,
-                        animation: wide ? "none" : "default",
-                        headerTitle: t(language, "chat.thread.title"),
-                        headerStyle: { backgroundColor: theme.colors.background },
-                        headerTintColor: theme.colors.text,
-                      }}
-                    />
-                    <Stack.Screen
-                      name="inbox"
-                      options={{
-                        // Draws its own header (Phone boards) with a back button; wide: its panel's.
-                        headerShown: false,
-                        animation: wide ? "none" : "default",
-                        headerTitle: t(language, "inbox.title"),
-                        headerStyle: { backgroundColor: theme.colors.background },
-                        headerTintColor: theme.colors.text,
-                      }}
-                    />
-                    <Stack.Screen
-                      name="rooms"
-                      options={{
-                        // Draws its own header (Phone boards) with a back button; wide: its panel's.
-                        headerShown: false,
-                        animation: wide ? "none" : "default",
-                        headerTitle: t(language, "rooms.title"),
-                        headerStyle: { backgroundColor: theme.colors.background },
-                        headerTintColor: theme.colors.text,
-                      }}
-                    />
-                    <Stack.Screen
-                      name="call"
-                      options={{
-                        // Wide: drawn inside the shell with its own panel header.
-                        headerShown: !wide,
-                        animation: wide ? "none" : "default",
-                        headerTitle: t(language, "call.title"),
-                        headerStyle: { backgroundColor: theme.colors.background },
-                        headerTintColor: theme.colors.text,
-                      }}
-                    />
-                    <Stack.Screen
-                      name="work"
-                      options={{
-                        // Wide: drawn inside the shell with its own panel header.
-                        headerShown: !wide,
-                        animation: wide ? "none" : "default",
-                        headerTitle: t(language, "work.title"),
-                        headerStyle: { backgroundColor: theme.colors.background },
-                        headerTintColor: theme.colors.text,
-                      }}
-                    />
-                    <Stack.Screen
-                      name="transcript/[id]"
-                      options={{
-                        // Wide: drawn inside the shell with its own panel header.
-                        headerShown: !wide,
-                        animation: wide ? "none" : "default",
-                        title: t(language, "history.transcript"),
-                        headerStyle: { backgroundColor: theme.colors.background },
-                        headerTintColor: theme.colors.text,
-                      }}
-                    />
-                    <Stack.Screen
-                      name="sidecars/[project]"
-                      options={{
-                        // Wide: drawn inside the shell with its own panel header.
-                        headerShown: !wide,
-                        animation: wide ? "none" : "default",
-                        headerTitle: t(language, "sidecars.title"),
-                        headerStyle: { backgroundColor: theme.colors.background },
-                        headerTintColor: theme.colors.text,
-                      }}
-                    />
-                    <Stack.Screen
-                      name="sidecar-view"
-                      // Slim-header fix: this screen now draws its own single-row
-                      // header (back + title + zoom controls + desktop-site
-                      // toggle, all in one 44px row) instead of the native
-                      // header this used to configure — the native header's
-                      // title/right-button layout is what produced the old
-                      // two-line header (a long title plus a below-it toggle
-                      // pill). `headerShown: false` here hands the whole header
-                      // to the screen; see app/sidecar-view.tsx.
-                      options={{ headerShown: false }}
-                    />
-                    <Stack.Screen
-                      name="docker/[project]"
-                      options={{
-                        // Wide: drawn inside the shell with its own panel header.
-                        headerShown: !wide,
-                        animation: wide ? "none" : "default",
-                        // The screen's own `<Stack.Screen options={{ title }} />`
-                        // merges the project name in once known (session/[id].tsx's
-                        // same convention) — this is only the default shown first.
-                        title: t(language, "docker.title"),
-                        headerStyle: { backgroundColor: theme.colors.background },
-                        headerTintColor: theme.colors.text,
-                      }}
-                    />
-                    <Stack.Screen
-                      name="terminal/[paneKey]"
-                      options={{
-                        // The screen draws its own ScreenHeader on a phone; wide
-                        // only redirects to the Workspace tab.
-                        headerShown: false,
-                        animation: layout.kind === "wide" ? "none" : "default",
-                        // The screen's own `<Stack.Screen options={{ title }} />`
-                        // sets the pane key once mounted (docker/[project].tsx's
-                        // same convention) — this is only the default shown first.
-                        title: t(language, "workspace.terminal"),
-                        headerStyle: { backgroundColor: theme.colors.background },
-                        headerTintColor: theme.colors.text,
-                      }}
-                    />
-                    <Stack.Screen
-                      name="reviews/index"
-                      options={{
-                        // Phone: ScreenHeader inside the screen. Wide: the shell's
-                        // panel header.
-                        headerShown: false,
-                        animation: wide ? "none" : "default",
-                        title: t(language, "reviews.title"),
-                      }}
-                    />
-                    <Stack.Screen
-                      name="reviews/[pr]"
-                      options={{
-                        headerShown: false,
-                        animation: wide ? "none" : "default",
-                        title: t(language, "reviews.title"),
-                      }}
-                    />
-                    <Stack.Screen
-                      name="todos/index"
-                      options={{
-                        headerShown: false,
-                        animation: wide ? "none" : "default",
-                        title: t(language, "todos.title"),
-                      }}
-                    />
-                    <Stack.Screen
-                      name="todos/[id]"
-                      options={{
-                        headerShown: false,
-                        animation: wide ? "none" : "default",
-                        title: t(language, "todos.title"),
-                      }}
-                    />
-                    <Stack.Screen
-                      name="unlock"
-                      // No swipe back past the lock: it closes itself once unlocked.
-                      options={{ headerShown: false, gestureEnabled: false }}
-                    />
-                  </Stack>
-                </TopBanners>
-                <TodosSync client={client} machineId={scope.id} />
-                {/* After `Stack`, on purpose: see ScopeRouteEffects. */}
-                <ScopeRouteEffects
-                  connectionStore={connectionStore}
-                  authSession={authSession}
-                  reconnect={reconnect}
-                  switchingRef={switchingRef}
-                  gate={gate}
-                />
-              </NavBarInset>
-            </View>
-          </SafeAreaProvider>
-        </VoiceProvider>
-      </PushProvider>
+                      <Stack.Screen
+                        name="settings"
+                        options={{ animation: layout.kind === "wide" ? "none" : "default" }}
+                      />
+                      <Stack.Screen
+                        name="session/[id]"
+                        options={{
+                          // The screen draws its own ScreenHeader on a phone; wide
+                          // only redirects to the sessions split.
+                          headerShown: false,
+                          animation: layout.kind === "wide" ? "none" : "default",
+                          // Fix round 1 (Important 1): `title`, not `headerTitle` — the
+                          // screen's own `<Stack.Screen options={{ title: row.summary }} />`
+                          // merges into this component's options via
+                          // `navigation.setOptions`, and native-stack prefers a string
+                          // `headerTitle` over `title` after that merge. Using `title`
+                          // here lets the screen's `row.summary` win once the row is
+                          // known, while this stays the header until then.
+                          title: t(language, "sessions.title"),
+                          headerStyle: { backgroundColor: theme.colors.background },
+                          headerTintColor: theme.colors.text,
+                        }}
+                      />
+                      <Stack.Screen
+                        name="changes"
+                        options={{
+                          // Phone: ScreenHeader inside the screen. Wide: the shell's
+                          // panel header.
+                          headerShown: false,
+                          animation: wide ? "none" : "default",
+                          headerTitle: t(language, "changes.title"),
+                          headerStyle: { backgroundColor: theme.colors.background },
+                          headerTintColor: theme.colors.text,
+                        }}
+                      />
+                      <Stack.Screen
+                        name="history"
+                        options={{
+                          // Wide: drawn inside the shell with its own panel header.
+                          headerShown: !wide,
+                          animation: wide ? "none" : "default",
+                          headerTitle: t(language, "history.title"),
+                          headerStyle: { backgroundColor: theme.colors.background },
+                          headerTintColor: theme.colors.text,
+                        }}
+                      />
+                      <Stack.Screen
+                        name="collab"
+                        options={{
+                          // Wide: drawn inside the shell with its own panel header.
+                          headerShown: !wide,
+                          animation: wide ? "none" : "default",
+                          headerTitle: t(language, "collab.title"),
+                          headerStyle: { backgroundColor: theme.colors.background },
+                          headerTintColor: theme.colors.text,
+                        }}
+                      />
+                      <Stack.Screen
+                        name="chat"
+                        options={{
+                          // The chat draws its own header (Phone-Chat board); wide: its panel's.
+                          headerShown: false,
+                          animation: wide ? "none" : "default",
+                          headerTitle: t(language, "chat.title"),
+                          headerStyle: { backgroundColor: theme.colors.background },
+                          headerTintColor: theme.colors.text,
+                        }}
+                      />
+                      <Stack.Screen
+                        name="thread"
+                        options={{
+                          // A thread draws its own header and composer; wide: its panel's.
+                          headerShown: false,
+                          animation: wide ? "none" : "default",
+                          headerTitle: t(language, "chat.thread.title"),
+                          headerStyle: { backgroundColor: theme.colors.background },
+                          headerTintColor: theme.colors.text,
+                        }}
+                      />
+                      <Stack.Screen
+                        name="inbox"
+                        options={{
+                          // Draws its own header (Phone boards) with a back button; wide: its panel's.
+                          headerShown: false,
+                          animation: wide ? "none" : "default",
+                          headerTitle: t(language, "inbox.title"),
+                          headerStyle: { backgroundColor: theme.colors.background },
+                          headerTintColor: theme.colors.text,
+                        }}
+                      />
+                      <Stack.Screen
+                        name="rooms"
+                        options={{
+                          // Draws its own header (Phone boards) with a back button; wide: its panel's.
+                          headerShown: false,
+                          animation: wide ? "none" : "default",
+                          headerTitle: t(language, "rooms.title"),
+                          headerStyle: { backgroundColor: theme.colors.background },
+                          headerTintColor: theme.colors.text,
+                        }}
+                      />
+                      <Stack.Screen
+                        name="call"
+                        options={{
+                          // Wide: drawn inside the shell with its own panel header.
+                          headerShown: !wide,
+                          animation: wide ? "none" : "default",
+                          headerTitle: t(language, "call.title"),
+                          headerStyle: { backgroundColor: theme.colors.background },
+                          headerTintColor: theme.colors.text,
+                        }}
+                      />
+                      <Stack.Screen
+                        name="work"
+                        options={{
+                          // Wide: drawn inside the shell with its own panel header.
+                          headerShown: !wide,
+                          animation: wide ? "none" : "default",
+                          headerTitle: t(language, "work.title"),
+                          headerStyle: { backgroundColor: theme.colors.background },
+                          headerTintColor: theme.colors.text,
+                        }}
+                      />
+                      <Stack.Screen
+                        name="transcript/[id]"
+                        options={{
+                          // Wide: drawn inside the shell with its own panel header.
+                          headerShown: !wide,
+                          animation: wide ? "none" : "default",
+                          title: t(language, "history.transcript"),
+                          headerStyle: { backgroundColor: theme.colors.background },
+                          headerTintColor: theme.colors.text,
+                        }}
+                      />
+                      <Stack.Screen
+                        name="sidecars/[project]"
+                        options={{
+                          // Each screen draws its own header (ScreenHeader, or the wide panel's).
+                          headerShown: false,
+                          animation: wide ? "none" : "default",
+                        }}
+                      />
+                      <Stack.Screen
+                        name="phone-browser/[project]"
+                        // Draws its own header: the page needs every row it can get.
+                        options={{ headerShown: false }}
+                      />
+                      <Stack.Screen
+                        name="sidecar-view"
+                        // Slim-header fix: this screen now draws its own single-row
+                        // header (back + title + zoom controls + desktop-site
+                        // toggle, all in one 44px row) instead of the native
+                        // header this used to configure — the native header's
+                        // title/right-button layout is what produced the old
+                        // two-line header (a long title plus a below-it toggle
+                        // pill). `headerShown: false` here hands the whole header
+                        // to the screen; see app/sidecar-view.tsx.
+                        options={{ headerShown: false }}
+                      />
+                      <Stack.Screen
+                        name="docker/[project]"
+                        options={{
+                          // Each screen draws its own header (ScreenHeader, or the wide panel's).
+                          headerShown: false,
+                          animation: wide ? "none" : "default",
+                        }}
+                      />
+                      <Stack.Screen
+                        name="terminal/[paneKey]"
+                        options={{
+                          // The screen draws its own ScreenHeader on a phone; wide
+                          // only redirects to the Workspace tab.
+                          headerShown: false,
+                          animation: layout.kind === "wide" ? "none" : "default",
+                          // The screen's own `<Stack.Screen options={{ title }} />`
+                          // sets the pane key once mounted (docker/[project].tsx's
+                          // same convention) — this is only the default shown first.
+                          title: t(language, "workspace.terminal"),
+                          headerStyle: { backgroundColor: theme.colors.background },
+                          headerTintColor: theme.colors.text,
+                        }}
+                      />
+                      <Stack.Screen
+                        name="reviews/index"
+                        options={{
+                          // Phone: ScreenHeader inside the screen. Wide: the shell's
+                          // panel header.
+                          headerShown: false,
+                          animation: wide ? "none" : "default",
+                          title: t(language, "reviews.title"),
+                        }}
+                      />
+                      <Stack.Screen
+                        name="reviews/[pr]"
+                        options={{
+                          headerShown: false,
+                          animation: wide ? "none" : "default",
+                          title: t(language, "reviews.title"),
+                        }}
+                      />
+                      <Stack.Screen
+                        name="todos/index"
+                        options={{
+                          headerShown: false,
+                          animation: wide ? "none" : "default",
+                          title: t(language, "todos.title"),
+                        }}
+                      />
+                      <Stack.Screen
+                        name="todos/[id]"
+                        options={{
+                          headerShown: false,
+                          animation: wide ? "none" : "default",
+                          title: t(language, "todos.title"),
+                        }}
+                      />
+                      <Stack.Screen name="this-phone" options={{ headerShown: false }} />
+                      <Stack.Screen name="phone-projects" options={{ headerShown: false }} />
+                      <Stack.Screen name="accounts" options={{ headerShown: false }} />
+                      <Stack.Screen name="add-github" options={{ headerShown: false }} />
+                      <Stack.Screen
+                        name="unlock"
+                        // No swipe back past the lock: it closes itself once unlocked.
+                        options={{ headerShown: false, gestureEnabled: false }}
+                      />
+                    </Stack>
+                  </TopBanners>
+                  <TodosSync client={client} machineId={scope.id} />
+                  <SecretsSync client={client} machineId={scope.id} />
+                  {onThisPhone && <OpenRequestCard client={client} />}
+                  {/* After `Stack`, on purpose: see ScopeRouteEffects. */}
+                  <ScopeRouteEffects
+                    connectionStore={connectionStore}
+                    authSession={authSession}
+                    reconnect={reconnect}
+                    switchingRef={switchingRef}
+                    gate={gate}
+                  />
+                  <WorkTransferEffects client={client} machineId={scope.id} />
+                </NavBarInset>
+              </View>
+            </SafeAreaProvider>
+          </VoiceProvider>
+        </PushProvider>
+      </RemovedContext.Provider>
     </RpcContext.Provider>
   );
 }

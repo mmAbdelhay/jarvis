@@ -88,6 +88,33 @@ describe("buildSections", () => {
     });
     expect(buildSections(s).map((x) => x.key)).toEqual(["overdue", "doing", "blocked", "upcoming"]);
   });
+  it("puts open todos no group holds under No date, not done, archived or sub-task ones", () => {
+    const list = {
+      id: "l1",
+      name: "One",
+      kind: "project" as const,
+      owner: "me" as const,
+      archived: false,
+      order: 0,
+      createdAt: 1,
+    };
+    const s = snapshot({
+      lists: [list, { ...list, id: "sh", kind: "shared" as const }],
+      points: [
+        point("a"),
+        point("b", { due: "2026-12-10" }),
+        point("c", { status: "done" }),
+        point("d", { parentId: "a" }),
+        point("e", { listId: "archived" }),
+        point("f", { listId: "sh" }),
+      ],
+      upcoming: [point("b", { due: "2026-12-10" })],
+    });
+    expect(buildSections(s).map((x) => [x.key, x.points.map((p) => p.id)])).toEqual([
+      ["upcoming", ["b"]],
+      ["noDate", ["a"]],
+    ]);
+  });
 });
 
 describe("filteredList", () => {

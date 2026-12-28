@@ -20,8 +20,10 @@ vi.mock("./todos-cache-file", () => ({
 import {
   clearTodosCache,
   createAppTodosStore,
+  dropSharedTodos,
   hasCachedTodos,
   setSharedTodosOfflineForTests,
+  setTodosDeviceReader,
   sharedTodosOffline,
   startTodosSync,
 } from "./todos-shared";
@@ -203,5 +205,79 @@ describe("todos background sync", () => {
     startTodosSync(a.fake, "A");
     await settle();
     expect(a.calls).toEqual([["todos:quickAdd", ["for A"]]]);
+  });
+});
+
+describe("contact while connected", () => {
+  const answering = (state: ClientState) => {
+    const c = client(state, () => ok({ lastSeq: 0, refused: [] }));
+    const handlers = new Set<Parameters<RpcClient["onState"]>[0]>();
+    c.fake.onState = (h) => {
+      handlers.add(h);
+      return () => handlers.delete(h);
+    };
+    return {
+      ...c,
+      to(next: ClientState) {
+        c.set(next);
+        for (const h of [...handlers]) h(next, {});
+      },
+    };
+  };
+
+  it("is made on each open connection and every ten minutes after", async () => {
+    vi.useFakeTimers();
+    setTodosDeviceReader(async () => "dev1");
+    try {
+      const c = answering("closed");
+      const stop = startTodosSync(c.fake, "A");
+      await vi.advanceTimersByTimeAsync(20 * 60_000);
+      expect(c.calls).toHaveLength(0);
+      c.to("open");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(c.calls.map(([channel]) => channel)).toEqual(["todos:sync"]);
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(c.calls).toHaveLength(2);
+      c.to("closed");
+      await vi.advanceTimersByTimeAsync(20 * 60_000);
+      expect(c.calls).toHaveLength(2);
+      c.to("open");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(c.calls).toHaveLength(3);
+      stop();
+      await vi.advanceTimersByTimeAsync(20 * 60_000);
+      expect(c.calls).toHaveLength(3);
+    } finally {
+      setTodosDeviceReader(undefined);
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("dropSharedTodos", () => {
+  it("lets go of the queue in memory and leaves the file", async () => {
+    const a = client("closed", () => ok({}));
+    await createAppTodosStore(a.fake, "A").quickAdd("a task");
+    const stored = files.get("A");
+    await dropSharedTodos("A");
+    expect(files.get("A")).toBe(stored);
+    expect(sharedTodosOffline("A").queue()).toHaveLength(0);
+  });
+});
+
+describe("the app's queue", () => {
+  it("goes over todos:sync under the paired device id of its machine", async () => {
+    setTodosDeviceReader(async (id) => `dev-${id}`);
+    await sharedTodosOffline("A").enqueue({ kind: "quickAdd", text: "x" });
+    const c = client("open", (_channel, args) => {
+      const { events } = args[0] as { events: { seq: number }[] };
+      return ok({ lastSeq: events.at(-1)?.seq ?? 0, refused: [] });
+    });
+    startTodosSync(c.fake, "A");
+    await settle();
+    setTodosDeviceReader(undefined);
+    expect(c.calls.map(([channel]) => channel)).toEqual(["todos:sync", "todos:sync"]);
+    expect(c.calls[1]?.[1]).toMatchObject([{ events: [{ device: "dev-A", seq: 1 }] }]);
+    expect(sharedTodosOffline("A").queue()).toHaveLength(0);
   });
 });

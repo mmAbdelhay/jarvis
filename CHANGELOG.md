@@ -6,9 +6,32 @@ Each released version has its own page on the
 [releases](https://github.com/mmAbdelhay/jarvis/releases), with the long
 version and the downloads. This file is the index.
 
-## [Unreleased]
+## [0.6.0] — 2026-12-28
 
+- **This phone:** an Android phone can be a Jarvis machine of its own, with the laptop off. A Linux
+  inside the app runs terminals, Claude Code, git, databases, an editor and a browser. See
+  [This phone](docs/guide/this-phone.md).
+- **Set up a phone** (Settings → Phone access): an assistant asks what you use the phone for, your
+  laptop builds the phone's Linux from the makers' own downloads, and sends it over the charging
+  cable. No Docker, no developer settings, no files to pick. See
+  [This phone](docs/guide/this-phone.md#set-it-up).
+- **Move work:** one press takes a project from the laptop to the phone or back: branch, commits,
+  unfinished files and Claude chats. A move that is cut goes on by itself.
+- **Accounts on the phone:** skills, settings, tools, memories and shell shortcuts come along, and
+  chosen secrets too, with the GitHub accounts you tick. Each project keeps the GitHub account it has
+  on the laptop. Claude, Codex and Copilot are signed in on the phone once: **Sign in to all** goes
+  through them one after another. Each project starts as Live only.
+- **People on phone:** chats, shared todos and calls move to the phone when the laptop goes off, and
+  back when it returns. Your own todos sync both ways.
+- The phone app has a Tracker tab, a reworked terminal and Claude chat, and a new bottom bar.
+- **Get beta versions:** a switch under Updates, on the laptop and on the phone, off by default.
+- Fixed: company-managed GitHub accounts, whose names contain `_`, were left out of Phone access and
+  could not be used for Reviews or the tracker.
+- Fixed: `/rename` in a Claude session did not rename a Terminal tab that was named after a pull request.
+  The name you give with `/rename` now wins over the PR's, and a PR opened later leaves it alone. The PR
+  is still linked in Reviews. By Mohamed Gaber.
 - Fixed: a PR thread marked merged or closed by hand went back to approved at the next GitHub check while the PR was still open there. The mark now stays until there is a new commit or review, and **Reopen** in the thread's ⋯ menu undoes it.
+- Fixed: words typed in a co-edited file could be lost when an editor froze for a long time.
 
 ## [0.5.1] — 2026-12-24
 
@@ -276,7 +299,7 @@ By Mohamed Gaber:
 ## [0.1.13] — 2026-11-01
 
 - Phone: the Claude chat view now works for every Claude account, not only
-  the default one (e.g. a `claude-saudisale` wrapper with its own
+  the default one (e.g. a `claude-acme` wrapper with its own
   `CLAUDE_CONFIG_DIR`). The session row also gets that account's transcript.
 - Terminal: a file sidebar button at the left of the band above the panes,
   beside the existing ⌘P action; pressed while the sidebar is open.

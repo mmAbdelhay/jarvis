@@ -6,7 +6,10 @@
 // layout, native picker wiring and the two-step (upload -> confirm)
 // import flow that api-store.ts deliberately doesn't own (remote:
 // uploadFile/readJsonUpload are not `api:*` channels).
-import { Stack, useFocusEffect } from "expo-router";
+import { useMachineId } from "@/lib/rpc-context";
+import { PhoneApiSettings } from "@/components/PhoneApiSettings";
+import { isThisPhone } from "@/lib/this-phone";
+import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -122,12 +125,12 @@ function countPostmanRequests(collection: unknown): number {
 }
 
 /** A project's API client: the full-screen `/api/[project]` route on a
- *  phone, or an inline Workspace tab on a wide screen (`embedded`: no
- *  stack header, the tab strip already names it). */
-export function ApiScreen({ project, embedded }: { project: string; embedded: boolean }) {
+ *  phone, or an inline Workspace tab on a wide screen. */
+export function ApiScreen({ project }: { project: string }) {
   const language = useLanguage();
   const client = useRpcClient();
   const projectName = project;
+  const onPhone = isThisPhone(useMachineId());
 
   const store = useMemo(() => createApiStore({ client }), [client]);
   const uploadController = useMemo(
@@ -425,6 +428,7 @@ export function ApiScreen({ project, embedded }: { project: string; embedded: bo
   return (
     <ScrollView
       style={styles.container}
+      keyboardShouldPersistTaps="handled"
       contentContainerStyle={styles.content}
       refreshControl={
         <RefreshControl
@@ -434,8 +438,6 @@ export function ApiScreen({ project, embedded }: { project: string; embedded: bo
         />
       }
     >
-      {!embedded && <Stack.Screen options={{ title: projectName || t(language, "api.title") }} />}
-
       {view.phase === "loading" && (
         <View style={styles.center}>
           <ActivityIndicator color={theme.colors.primary} />
@@ -453,7 +455,11 @@ export function ApiScreen({ project, embedded }: { project: string; embedded: bo
       {view.collections.length === 0 && view.phase === "ready" && (
         <Text style={styles.empty}>{t(language, "api.noCollections")}</Text>
       )}
-      <ScrollView horizontal contentContainerStyle={styles.chipRow}>
+      <ScrollView
+        horizontal
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.chipRow}
+      >
         {view.collections.map((collection) => (
           <TouchableOpacity
             key={collection.path}
@@ -586,7 +592,11 @@ export function ApiScreen({ project, embedded }: { project: string; embedded: bo
               {view.dirty && <Text style={styles.warning}>{t(language, "api.request.dirty")}</Text>}
 
               <Text style={styles.label}>{t(language, "api.request.method")}</Text>
-              <ScrollView horizontal contentContainerStyle={styles.chipRow}>
+              <ScrollView
+                horizontal
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={styles.chipRow}
+              >
                 {HTTP_METHODS.map((method) => (
                   <TouchableOpacity
                     key={method}
@@ -656,7 +666,11 @@ export function ApiScreen({ project, embedded }: { project: string; embedded: bo
               />
 
               <Text style={styles.label}>{t(language, "api.request.auth")}</Text>
-              <ScrollView horizontal contentContainerStyle={styles.chipRow}>
+              <ScrollView
+                horizontal
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={styles.chipRow}
+              >
                 {AUTH_MODES.map((mode) => (
                   <TouchableOpacity
                     key={mode}
@@ -758,7 +772,11 @@ export function ApiScreen({ project, embedded }: { project: string; embedded: bo
               )}
 
               <Text style={styles.label}>{t(language, "api.request.body")}</Text>
-              <ScrollView horizontal contentContainerStyle={styles.chipRow}>
+              <ScrollView
+                horizontal
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={styles.chipRow}
+              >
                 {BODY_MODES.map((mode) => (
                   <TouchableOpacity
                     key={mode}
@@ -901,7 +919,11 @@ export function ApiScreen({ project, embedded }: { project: string; embedded: bo
               <Text style={styles.warning}>{t(language, "api.warning.attachmentsTemporary")}</Text>
 
               <Text style={styles.label}>{t(language, "api.environment.title")}</Text>
-              <ScrollView horizontal contentContainerStyle={styles.chipRow}>
+              <ScrollView
+                horizontal
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={styles.chipRow}
+              >
                 <TouchableOpacity
                   style={[
                     styles.chip,
@@ -1097,20 +1119,30 @@ export function ApiScreen({ project, embedded }: { project: string; embedded: bo
           <TouchableOpacity style={styles.smallButton} onPress={() => invoke({ kind: "settings" })}>
             <Text style={styles.buttonText}>{t(language, "api.settings.load")}</Text>
           </TouchableOpacity>
-          {view.settings !== undefined && (
-            <View style={styles.list}>
-              <Text style={styles.rowMeta}>
-                {t(language, "api.settings.proxy", { value: view.settings.proxyUrl || "—" })}
-              </Text>
-              <Text style={styles.rowMeta}>
-                {t(language, "api.settings.verifyCertificate", {
-                  value: view.settings.verifyCertificate ? "✓" : "✕",
-                })}
-              </Text>
-              <Text style={styles.rowMeta}>Timeout: {view.settings.timeoutMs} ms</Text>
-            </View>
+          {onPhone && view.settings !== undefined ? (
+            <PhoneApiSettings
+              project={project}
+              settings={view.settings}
+              onSaved={() => invoke({ kind: "settings" })}
+            />
+          ) : (
+            <>
+              {view.settings !== undefined && (
+                <View style={styles.list}>
+                  <Text style={styles.rowMeta}>
+                    {t(language, "api.settings.proxy", { value: view.settings.proxyUrl || "—" })}
+                  </Text>
+                  <Text style={styles.rowMeta}>
+                    {t(language, "api.settings.verifyCertificate", {
+                      value: view.settings.verifyCertificate ? "✓" : "✕",
+                    })}
+                  </Text>
+                  <Text style={styles.rowMeta}>Timeout: {view.settings.timeoutMs} ms</Text>
+                </View>
+              )}
+              <Text style={styles.warning}>{t(language, "api.settings.laptopOnly")}</Text>
+            </>
           )}
-          <Text style={styles.warning}>{t(language, "api.settings.laptopOnly")}</Text>
         </View>
       )}
 

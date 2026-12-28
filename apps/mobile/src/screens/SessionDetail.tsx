@@ -73,6 +73,7 @@ import {
   TEXT_KEY_VALUE,
 } from "@/lib/terminal-keys";
 import { theme } from "@/lib/theme";
+import { WhereRow } from "@/components/WhereRow";
 import { useKeyboardHeight } from "@/lib/use-keyboard-height";
 import { useLayoutClass } from "@/lib/use-layout-class";
 import type { VoiceView } from "@/lib/voice-controller";
@@ -552,6 +553,7 @@ export function SessionDetail(props: {
               />
             }
           />
+          {keyboardHeight === 0 && <WhereRow project={row.project} />}
           <View style={styles.tabs}>
             <SegmentTabs label={t(language, "session.views")} tabs={tabs} />
           </View>

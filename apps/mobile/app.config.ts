@@ -21,6 +21,9 @@ const PRERELEASE_VERSION_CODES: Readonly<Record<string, number>> = {
   "0.2.0-beta.7": 126,
   // After 0.2.0 (200); 0.3.0 itself will be 300.
   "0.3.0-beta.1": 201,
+  // After 0.5.1 (501); 0.6.0 itself will be 600.
+  "0.6.0-beta.1": 502,
+  "0.6.0-beta.2": 503,
 };
 
 /** Build-time only: the desktop package is the release version's source of truth. */
@@ -72,6 +75,11 @@ const HAS_GOOGLE_SERVICES = existsSync(join(HERE, "google-services.json"));
 // group, so it needs those provisioned on the Apple developer account.
 const IOS_SCREEN_SHARE = process.env.JARVIS_IOS_SCREEN_SHARE === "1";
 
+// A second app, "Jarvis AO test", that installs beside the real one for device tests of the
+// phone's own Linux. Its own scheme too, so it never offers to
+// open the real app's links. Off unless the build sets JARVIS_AO_TEST=1.
+const AO_TEST = process.env.JARVIS_AO_TEST === "1";
+
 // Shared by expo-audio / the infoPlist and the react-native-webrtc plugin
 // (B2 calls): that plugin overwrites both Info.plist keys from its own
 // options, so all of them must carry the same text.
@@ -81,9 +89,9 @@ const MICROPHONE_TEXT =
   "Jarvis uses the microphone to record what you say to it and for calls with your contacts. / يستخدم Jarvis الميكروفون لتسجيل ما تقوله له وللمكالمات مع جهات اتصالك.";
 
 const config: ExpoConfig = {
-  name: "Jarvis",
+  name: AO_TEST ? "Jarvis AO test" : "Jarvis",
   slug: "jarvis-mobile",
-  scheme: "jarvis",
+  scheme: AO_TEST ? "jarvis-ao" : "jarvis",
   version,
   // "default" (not "portrait"): orientation is decided at the JS level
   // (`expo-screen-orientation`, src/lib/orientation-policy.ts via
@@ -123,7 +131,7 @@ const config: ExpoConfig = {
     },
   },
   android: {
-    package: "dev.jarvis.mobile",
+    package: AO_TEST ? "dev.jarvis.mobile.ao" : "dev.jarvis.mobile",
     versionCode,
     adaptiveIcon: {
       foregroundImage: "./assets/adaptive-icon.png",
@@ -221,13 +229,23 @@ const config: ExpoConfig = {
     ["./plugins/ios-screen-share.cjs", { enabled: IOS_SCREEN_SHARE }],
     // Android screen share: react-native-webrtc's media-projection foreground service.
     "./plugins/android-screen-share.cjs",
+    // Keeps the builder's folder names out of the native libraries.
+    "./plugins/android-no-build-paths.cjs",
     // Chat GIFs animate on Android (Fresco animated-gif via expo.gif.enabled).
     "./plugins/android-gif.cjs",
     "./plugins/android-call-pip.cjs",
     // Phone push: drop expo-notifications' own FCM service; JarvisMessagingService replaces it.
     "./plugins/android-push.cjs",
+    // modules/phone-linux: proot must be a real file on disk, and the laptop's USB cable. The test
+    // build answers to another name, so a laptop never opens the wrong one of the two.
+    [
+      "./plugins/android-phone-linux.cjs",
+      { cableModel: AO_TEST ? "Jarvis Phone Setup Test" : "Jarvis Phone Setup" },
+    ],
   ],
   extra: {
+    // Turns on the install link a device test drives (src/lib/this-phone-dev.ts).
+    ...(AO_TEST ? { aoTest: true } : {}),
     // The build has google-services.json, so Expo's push token works (push-registration.ts).
     push: { bakedFirebase: HAS_GOOGLE_SERVICES },
     router: {

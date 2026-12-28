@@ -7,7 +7,9 @@ import type { MachineId } from "./machine-index";
 import type { MachineOnline } from "./machine-probe";
 import type { SwitchOutcome } from "./machine-sessions";
 import type { MachineEntry } from "./machine-store";
+import { JOINED_FINGERPRINT } from "./pairing";
 import type { PairingRecord } from "./pairing-record";
+import { THIS_PHONE_ID, isThisPhone } from "./this-phone";
 import { DEFAULT_BRIDGE_PORT } from "./machine-address";
 import { isMachineLink, machineLinkUrl } from "./web-machines";
 
@@ -24,6 +26,18 @@ export type SwitcherRow = {
   active: boolean;
 };
 
+/** The phone's own Linux. `held`: it is set up and paired; otherwise the row
+ *  opens its setup. */
+export type ThisPhoneRow = {
+  kind: "this-phone";
+  id: MachineId;
+  label: string;
+  subtitle: string;
+  held: boolean;
+  active: boolean;
+  online: MachineOnline;
+};
+
 /** A found machine this phone does not hold. Tapping it opens the join form
  *  with `joinText` filled in. */
 export type FoundRow = { kind: "found"; label: string; subtitle: string; joinText: string };
@@ -36,6 +50,31 @@ export function joinTextFor(machine: Pick<DiscoveredMachine, "name" | "port">): 
 /** What a machine is called wherever one is named. */
 export function machineLabel(record: PairingRecord): string {
   return record.laptopName ?? record.name?.split(".")[0] ?? record.host;
+}
+
+/** One laptop paired at several addresses (home, tailnet, an old one) shows once: the pairing on
+ *  screen, else one that answers, else the newest. They share the laptop's own certificate. */
+export function distinctMachines(
+  entries: readonly MachineEntry[],
+  activeId: MachineId | undefined,
+  online: ReadonlyMap<MachineId, MachineOnline> = new Map(),
+): MachineEntry[] {
+  const rank = ({ id }: MachineEntry): number =>
+    id === activeId ? 2 : online.get(id) === "online" ? 1 : 0;
+  const best = new Map<string, MachineEntry>();
+  for (const entry of entries) {
+    // Paired by name alone, a laptop's certificate is not known: its address stands for it.
+    const unknown = entry.record.fingerprint === JOINED_FINGERPRINT;
+    const key = isThisPhone(entry.id) || unknown ? entry.id : entry.record.fingerprint;
+    const held = best.get(key);
+    const better =
+      held === undefined ||
+      rank(entry) > rank(held) ||
+      (rank(entry) === rank(held) && entry.record.pairedAt > held.record.pairedAt);
+    // Set again keeps the place of the first.
+    if (better) best.set(key, entry);
+  }
+  return [...best.values()];
 }
 
 /** The active machine reads its own connection: `locked` has reached it. */
@@ -52,15 +91,37 @@ export function switcherRows(input: {
   activeConnection: ConnectionView;
   online: ReadonlyMap<MachineId, MachineOnline>;
   discovered?: readonly DiscoveredMachine[];
-}): (SwitcherRow | FoundRow)[] {
-  const held = input.entries.map(({ id, record }): SwitcherRow => {
+  /** Given only where the phone can run Linux. */
+  thisPhone?: { label: string; subtitle: string };
+}): (SwitcherRow | FoundRow | ThisPhoneRow)[] {
+  const onlineOf = (id: MachineId): MachineOnline =>
+    id === input.activeId
+      ? activeOnline(input.activeConnection)
+      : (input.online.get(id) ?? "checking");
+  const phone: ThisPhoneRow[] =
+    input.thisPhone === undefined
+      ? []
+      : [
+          {
+            kind: "this-phone",
+            id: THIS_PHONE_ID,
+            ...input.thisPhone,
+            held: input.entries.some((entry) => isThisPhone(entry.id)),
+            active: isThisPhone(input.activeId),
+            online: onlineOf(THIS_PHONE_ID),
+          },
+        ];
+  const laptops = distinctMachines(input.entries, input.activeId, input.online).filter(
+    (entry) => !isThisPhone(entry.id),
+  );
+  const held = laptops.map(({ id, record }): SwitcherRow => {
     const active = id === input.activeId;
     return {
       kind: "machine",
       id,
       label: machineLabel(record),
       subtitle: record.name ?? record.host,
-      online: active ? activeOnline(input.activeConnection) : (input.online.get(id) ?? "checking"),
+      online: onlineOf(id),
       active,
     };
   });
@@ -80,7 +141,7 @@ export function switcherRows(input: {
         joinText: joinTextFor(machine),
       }),
     );
-  return [...held, ...found];
+  return [...phone, ...held, ...found];
 }
 
 /** `found`: from the tailnet and not saved; it opens as a saved link does. */

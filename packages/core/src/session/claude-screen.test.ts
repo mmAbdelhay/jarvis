@@ -1,5 +1,11 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { readClaudeMode, readClaudeScreen } from "./claude-screen.js";
+import {
+  readClaudeMode,
+  readClaudeScreen,
+  readClaudeStatus,
+  readPanePrompt,
+} from "./claude-screen.js";
 
 const IDLE = "────────────\n❯\n────────────";
 const MENU = [
@@ -139,5 +145,164 @@ describe("readClaudeMode", () => {
     expect(readClaudeMode(IDLE)).toBeUndefined();
     expect(readClaudeMode("plan mode on\n? for shortcuts at the shell")).toBe("default");
     expect(readClaudeMode("")).toBeUndefined();
+  });
+});
+
+describe("readClaudeStatus", () => {
+  it("shows a retry countdown, even wrapped on a narrow pane", () => {
+    const screen = "✻ Waiting for API response · will retry in 2m 14s · check\n  your network\n";
+    expect(readClaudeStatus(screen)).toMatchObject({ kind: "waiting", retry: "2m 14s" });
+  });
+
+  it("is working while Claude can be interrupted, with the spinner's time", () => {
+    expect(readClaudeStatus("✻ Crunching… (5m 43s · esc to interrupt)")).toMatchObject({
+      kind: "working",
+      time: "5m 43s",
+    });
+    expect(readClaudeStatus("  ⏵⏵ auto mode on · esc to interrupt")).toEqual({
+      kind: "working",
+    });
+  });
+
+  it("reports an API error, and nothing when idle", () => {
+    expect(readClaudeStatus("⎿  API Error: 500 overloaded\n> ")).toMatchObject({
+      kind: "error",
+      detail: "API Error: 500 overloaded",
+    });
+    expect(readClaudeStatus("? for shortcuts")).toBeUndefined();
+  });
+});
+
+describe("readPanePrompt", () => {
+  it("reads a boxed numbered menu of another agent", () => {
+    const screen = [
+      "● Run the tests",
+      "╭──────────────────────────────╮",
+      "│ Do you want to run this command? │",
+      "│ ❯ 1. Yes                     │",
+      "│   2. No, and tell it why     │",
+      "╰──────────────────────────────╯",
+    ].join("\n");
+    expect(readPanePrompt(screen)?.options.map((o) => o.label)).toEqual([
+      "Yes",
+      "No, and tell it why",
+    ]);
+  });
+
+  it("reads a yes/no question", () => {
+    expect(readPanePrompt("Apply this patch? (y/n)")?.options).toHaveLength(2);
+  });
+
+  it("is silent on a lone Enter, an answered question and ordinary output", () => {
+    expect(readPanePrompt("Press Enter to continue")).toBeUndefined();
+    expect(readPanePrompt("Apply? (y/n) y\napplied\ndone\nrunning\nok\n> ")).toBeUndefined();
+    expect(readPanePrompt("Which do you prefer?\n1. tabs\n2. spaces\n> ")).toBeUndefined();
+  });
+
+  const capture = (name: string) =>
+    readFileSync(new URL(`./__fixtures__/agent-input/${name}.txt`, import.meta.url), "utf8");
+
+  it("reads the captured Claude and Codex menus, with what they are about", () => {
+    const claude = readPanePrompt(capture("claude-approval"));
+    expect(claude?.options.map((o) => o.keys)).toEqual([
+      "\r",
+      "\x1b[B\r",
+      "\x1b[B\x1b[B\r",
+      "\x1b[B\x1b[B\x1b[B\r",
+    ]);
+    expect(claude?.about).toContain("touch e2e-approval-probe.txt");
+    expect(claude?.about.join()).not.toContain("sleep 40");
+    const codex = readPanePrompt(capture("codex-approval"));
+    expect(codex?.options[0]).toEqual({ label: "Yes, proceed (y)", keys: "\r" });
+    expect(codex?.about).toContain("$ rm -rf packages/desktop/dist");
+  });
+
+  it("reads a step of several questions, with a rule before the last option", () => {
+    const screen = [
+      "← ☐ Scope  ☐ Style  ✔ Submit →",
+      "Which scope?",
+      "❯ 1. One",
+      "     Only this folder",
+      "  2. Two",
+      "────────────────",
+      "  3. Chat about this",
+      "Enter to select · ↑/↓ to navigate · Esc to cancel",
+    ].join("\n");
+    expect(readPanePrompt(screen)?.options.map((o) => o.label)).toEqual([
+      "One",
+      "Two",
+      "Chat about this",
+    ]);
+  });
+
+  it("reads the whole of an option that wraps in a narrow pane, also the last one", () => {
+    const rule = "─".repeat(53);
+    const screen = [
+      rule,
+      " Bash command",
+      "",
+      " touch approval-check.txt",
+      "",
+      " Do you want to proceed?",
+      " ❯ 1. Yes",
+      "   2. Yes, and always allow access to",
+      "      /home/sam/projects/acme-shop-phone from this",
+      "      project",
+      "   3. Yes, and switch to auto mode · auto mode handles",
+      "      these prompts for you",
+      "   4. No, and tell the agent what it should be doing",
+      "      differently from what it proposed just now, and",
+      "      why",
+      "",
+      " tab to amend · esc to cancel",
+    ].join("\n");
+    expect(readPanePrompt(screen)?.options).toEqual([
+      { label: "Yes", keys: "\r" },
+      {
+        label:
+          "Yes, and always allow access to /home/sam/projects/acme-shop-phone from this project",
+        keys: "\x1b[B\r",
+      },
+      {
+        label: "Yes, and switch to auto mode · auto mode handles these prompts for you",
+        keys: "\x1b[B\x1b[B\r",
+      },
+      {
+        label:
+          "No, and tell the agent what it should be doing differently from what it proposed just now, and why",
+        keys: "\x1b[B\x1b[B\x1b[B\r",
+      },
+    ]);
+  });
+
+  it("counts from another CLI's pointer", () => {
+    const screen = "Do you want to run it?\n  1. Yes\n  2. Always\n› 3. No\nEsc to cancel";
+    expect(readPanePrompt(screen)?.options[0]?.keys).toBe("\x1b[A\x1b[A\r");
+  });
+
+  const RULE = "─".repeat(20);
+  const MODE = "  ⏵⏵ auto mode on (shift+tab to cycle)";
+  it.each([
+    ["no pointer", "Do you want to go?\n  1. Yes\n  2. No\nEsc to cancel"],
+    ["an unknown pointer", "Do you want to go?\n  1. Yes\n  2. All\n● 3. No\nEsc to cancel"],
+    ["two pointers", "Do you want to go?\n❯ 1. Yes\n❯ 2. No\nEsc to cancel"],
+    [
+      "a list in Claude's reply above a draft",
+      `⏺ Do you want to keep it?\n  1. Keep\n  2. Remove\n${RULE}\n❯ delete the branch\n${RULE}\n${MODE}`,
+    ],
+    [
+      "a numbered draft",
+      `⏺ Do you want to start?\n${RULE}\n❯ 1. do this\n  2. then that\n${RULE}\n${MODE}`,
+    ],
+    [
+      "a numbered draft without a box",
+      "Do you want to start?\n\n› 1. do this\n  2. then that\n\n  100% context left",
+    ],
+    ["an old menu above an idle box", `${MENU}\n${RULE}\n❯\n${RULE}`],
+    ["a yes/no above an idle box", `Overwrite it? (y/n)\n${RULE}\n❯\n${RULE}`],
+    ["the trust dialog, which has no numbers", capture("claude-trust")],
+    ["an idle screen", capture("claude-idle")],
+  ])("reads no question from %s", (_name, screen) => {
+    expect(readPanePrompt(screen)).toBeUndefined();
   });
 });

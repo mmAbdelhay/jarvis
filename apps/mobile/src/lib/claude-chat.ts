@@ -20,7 +20,11 @@ export function sameFeedItem(a: FeedItem, b: FeedItem): boolean {
       a.tool.name === b.tool.name &&
       a.tool.target === b.tool.target &&
       a.tool.added === b.tool.added &&
-      a.tool.removed === b.tool.removed
+      a.tool.removed === b.tool.removed &&
+      a.tool.failed === b.tool.failed &&
+      a.tool.result === b.tool.result &&
+      a.tool.running === b.tool.running &&
+      a.tool.diff?.length === b.tool.diff?.length
     );
   }
   return "text" in a && "text" in b && a.text === b.text;

@@ -255,6 +255,9 @@ function harness(config: JarvisConfig = sample()): { calls: Recorded[]; config: 
 
   const calls: Recorded[] = [];
   (window as unknown as { jarvis: Record<string, unknown> }).jarvis = {
+    onCollab: () => () => {},
+    peopleView: () =>
+      Promise.resolve({ enabled: false, relay: "none", signedIn: false, replaced: false }),
     // The voice section's note names a macOS preference pane, so these cases
     // are written as a Mac user sees them; the Linux case sets its own.
     platform: "darwin",
@@ -2864,6 +2867,12 @@ describe("remote access section", () => {
     );
     expect(revokeButtons).toHaveLength(2);
     revokeButtons[1]?.click();
+    // Asked first: nothing is removed yet, and the limits are said.
+    expect(calls.find((entry) => entry.call === "revokeRemoteDevice")).toBeUndefined();
+    expect(document.querySelector("#settings-remote-devices .phone-revoke")?.textContent).toContain(
+      MESSAGES.phoneUi(PRIMARY_LANGUAGE).revokeAsk("Ali's iPhone"),
+    );
+    document.querySelector<HTMLButtonElement>(".phone-revoke-yes")?.click();
     await Promise.resolve();
 
     expect(calls.find((entry) => entry.call === "revokeRemoteDevice")?.args).toEqual(["d2"]);
@@ -2895,13 +2904,19 @@ describe("remote access section", () => {
     );
     if (revoke === null) throw new Error("no revoke button");
     revoke.click();
-    expect(revoke.disabled).toBe(true);
+    const yes = document.querySelector<HTMLButtonElement>(".phone-revoke-yes")!;
+    // The only paired phone: removing it closes the bridge, and that is said.
+    expect(document.querySelector(".phone-revoke")?.textContent).toContain(
+      MESSAGES.phoneUi(PRIMARY_LANGUAGE).revokeOnlyPhone,
+    );
+    yes.click();
+    expect(yes.disabled).toBe(true);
 
     resolveRevoke?.({ ok: false, text: "T" });
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(revoke.disabled).toBe(false);
+    expect(yes.disabled).toBe(false);
     expect(document.querySelector("#settings-remote-devices .settings-row")?.textContent).toContain(
       "T",
     );

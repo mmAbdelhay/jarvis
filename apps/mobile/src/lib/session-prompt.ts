@@ -6,7 +6,13 @@
 // stay on the laptop; the phone only ever needs the labels.
 import type { RpcClient } from "./rpc-client";
 
-export type PhonePrompt = { question: string; options: string[] };
+export type PhonePrompt = {
+  question: string;
+  options: string[];
+  /** A terminal's question only: what it is about, and what names it (pane-attention.ts). */
+  about?: string[];
+  digest?: string;
+};
 
 /** One short row of buttons (Yes / No) when the agent offers two options or
  *  fewer; longer lists keep the stacked, numbered buttons. */

@@ -28,6 +28,25 @@ Two things a fresh clone needs before `pnpm test` will pass:
   binding has to exist. macOS and Windows get a prebuilt one; on Linux it is
   compiled, which wants `build-essential` and `python3`.
 
+### Nothing private, no secrets
+
+This repository is public, and so is every commit in it. Run this once in a new clone:
+
+```
+pnpm hooks       # every push is scanned first, and refused if something is found
+```
+
+`pnpm scan` runs the same checks by hand: private data, secrets
+([gitleaks](https://github.com/gitleaks/gitleaks)), and known holes in libraries
+([trivy](https://trivy.dev)). Install both programs first. To have your own names, clients and
+addresses found as well, list them in a file outside the repository and name it with
+`git config jarvis.privateWords <file>`. CI runs all of it again, over the whole history.
+
+If a real secret was committed, revoke it first. Removing it from the files is not enough.
+
+A fake one in a test is marked with `check-public:allow` or `gitleaks:allow` on its line. A hole that
+cannot reach Jarvis goes in `.trivyignore.yaml` with the reason and an end date.
+
 ## Getting it running
 
 **[SETUP.md](SETUP.md)** is the whole path on a new machine. The short version:
@@ -105,6 +124,11 @@ Minor and patch must each be at most 99 to avoid versionCode collisions.
 Bump `packages/desktop/package.json` first, then build the APK: an APK built
 before the bump reports the old version, and the phone keeps offering the
 update after installing it.
+
+A beta is versioned `<version>-beta.<n>` and tagged `v<version>-beta.<n>`. Add
+its `versionCode` to `PRERELEASE_VERSION_CODES` in `apps/mobile/app.config.ts`,
+and publish it as a GitHub **pre-release**, never as the latest release. Only
+people who turned on **Get beta versions** are offered it.
 
 Upload `SHA256SUMS` with the release, beside the files it lists — and list
 every file the release uploads, so each one can be checked. The desktop

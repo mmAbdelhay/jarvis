@@ -62,6 +62,33 @@ export function applyChecked(
   return { ok: true, pending };
 }
 
+/** Whether `doc` holds all the history `update` builds on. `doc` is left as it is. */
+export function fits(doc: Y.Doc, update: Uint8Array): boolean {
+  const scratch = new Y.Doc();
+  try {
+    Y.applyUpdate(scratch, Y.encodeStateAsUpdate(doc));
+    const r = applyChecked(scratch, update, undefined);
+    return r.ok && !r.pending;
+  } catch {
+    return false;
+  } finally {
+    scratch.destroy();
+  }
+}
+
+/** The text an update inserts, read without the doc it was made against. */
+export function insertedText(update: Uint8Array): string {
+  try {
+    return Y.decodeUpdate(update)
+      .structs.map((s) =>
+        "content" in s && s.content instanceof Y.ContentString ? s.content.str : "",
+      )
+      .join("");
+  } catch {
+    return "";
+  }
+}
+
 /** Bytes of a doc's full encoded state, or undefined when Yjs throws. */
 export function encodedSize(doc: Y.Doc): number | undefined {
   try {

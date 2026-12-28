@@ -92,6 +92,8 @@ export type GitFailureCode =
   | "rejected"
   | "detached"
   | "no-gh"
+  // GitHub refused the sign-in: expired, revoked or never made.
+  | "signed-out"
   // GitWorktrees' own.
   | "not-a-worktree"
   | "base-dirty"

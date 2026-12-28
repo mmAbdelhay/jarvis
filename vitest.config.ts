@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
   resolve: {
@@ -38,10 +38,16 @@ export default defineConfig({
       "packages/*/renderer/**/*.test.ts",
       "scripts/**/*.test.ts",
     ],
+    // The programs inside the phone's Linux: unix sockets, file modes and paths. Never on Windows.
+    exclude: [
+      ...configDefaults.exclude,
+      ...(process.platform === "win32" ? ["packages/phone-image/**"] : []),
+    ],
     environment: "node",
-    // The Windows runner opens sqlite files several times slower than macOS or Linux; a
-    // database test there can pass 5 s on a busy run.
-    ...(process.platform === "win32" ? { testTimeout: 30_000, hookTimeout: 30_000 } : {}),
+    // Many tests run git, sqlite or real files: on the Windows runner, or on a machine whose
+    // virus scanner reads every new file, one can pass 5 s on a busy run. A hung test still fails.
+    testTimeout: 30_000,
+    hookTimeout: 60_000,
     // Runs in every environment, and does nothing outside jsdom. See the
     // file for why xterm cannot be constructed in a jsdom test without it.
     setupFiles: ["./vitest.setup.ts"],

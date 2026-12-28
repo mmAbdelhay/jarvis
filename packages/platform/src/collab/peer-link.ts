@@ -18,7 +18,7 @@ import {
 } from "@jarvis/wire";
 import { RTCPeerConnection, type RTCDataChannel } from "werift";
 import { type DeviceKey, sshFingerprint, sshMailbox, verifySsh } from "./device-key.js";
-import type { IceServer, RendezvousClient } from "./rendezvous-client.js";
+import { type IceServer, RELAY_PROBE, type RendezvousClient } from "./rendezvous-client.js";
 
 export type PeerRemote = { login: string; fp: string; mbox: string; stranger?: boolean };
 export type Channel = {
@@ -70,6 +70,8 @@ export type PeerLinksDeps = {
   now(): number;
   /** Diagnostics; rate limited here. Never carries keys or tokens. */
   log?(line: string): void;
+  /** Takes a message that is not peer signaling; true when it was one. */
+  control?(raw: string, reply: (text: string) => void): boolean;
   connectTimeoutMs?: number;
   /** Largest inbound DataChannel message before the link is closed (default 256 KiB). */
   maxMessageBytes?: number;
@@ -868,6 +870,12 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
   };
 
   const unsubscribe = rendezvous.onDeliver((raw, fromMbox) => {
+    if (raw === RELAY_PROBE) return;
+    const reply = (text: string): void => {
+      void rendezvous.send(fromMbox, text).catch(() => {});
+    };
+    // Another of this person's devices asking about the mailbox (it proves it holds the key).
+    if (deps.control?.(raw, reply)) return;
     void handle(raw, fromMbox).catch(() => {});
   });
 

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { type PanePrompt, readPanePrompt } from "@jarvis/core";
 import type { ExternalAgentProcess } from "@jarvis/platform";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -8,6 +10,7 @@ import {
   createClaudeViewNotifier,
   type ClaudeViewDeps,
 } from "./claude-view.js";
+import { promptDigest } from "./pane-attention.js";
 import type { PaneClaudeSession } from "./pane-claude-session.js";
 
 const PROMPT_SCREEN = [
@@ -107,6 +110,26 @@ describe("createClaudeViewHandlers.view", () => {
     });
     expect(await createClaudeViewHandlers(deps).view("t1")).toEqual({ kind: "none" });
     expect(deps.lookup.forProcess).not.toHaveBeenCalled();
+  });
+
+  it("says that something is asked when it has no card for it, and not over an idle box", async () => {
+    const capture = (name: string) =>
+      readFileSync(
+        new URL(`../../core/src/session/__fixtures__/agent-input/${name}.txt`, import.meta.url),
+        "utf8",
+      );
+    const viewOf = (screen: string) =>
+      createClaudeViewHandlers(fakeDeps({ screenText: vi.fn(() => screen) })).view("t1");
+    const trust = await viewOf(capture("claude-trust"));
+    expect(trust).toMatchObject({ asking: true });
+    expect(trust).not.toHaveProperty("prompt");
+    const rule = "─".repeat(20);
+    for (const idle of [
+      capture("claude-idle"),
+      `⏺ Do you want to keep it?\n  1. Keep\n  2. Remove\n${rule}\n❯ delete the branch\n${rule}\n  ⏵⏵ auto mode on (shift+tab to cycle)`,
+    ]) {
+      expect(await viewOf(idle)).not.toHaveProperty("asking");
+    }
   });
 
   it("reads turns, model and title from the transcript and prompt from the screen", async () => {
@@ -430,6 +453,33 @@ describe("createClaudeViewHandlers.answer", () => {
     );
     expect(result).toEqual({ ok: true });
     expect(deps.write).toHaveBeenCalledWith("t1", "\x1b[B\r");
+  });
+
+  it("types nothing for a list in Claude's reply above a draft", () => {
+    const rule = "─".repeat(20);
+    const screen = `⏺ Do you want to keep it?\n  1. Keep\n  2. Remove\n${rule}\n❯ delete the branch\n${rule}`;
+    const deps = fakeDeps({ screenText: vi.fn(() => screen) });
+    expect(createClaudeViewHandlers(deps).answer("t1", 0, "Keep")).toMatchObject({ ok: false });
+    expect(deps.write).not.toHaveBeenCalled();
+  });
+
+  it("moves from another CLI's own pointer", () => {
+    const screen = "Do you want to run it?\n  1. Yes\n  2. Always\n› 3. No\nEsc to cancel";
+    const deps = fakeDeps({ screenText: vi.fn(() => screen) });
+    expect(createClaudeViewHandlers(deps).answer("t1", 0, "Yes")).toEqual({ ok: true });
+    expect(deps.write).toHaveBeenCalledWith("t1", "\x1b[A\x1b[A\r");
+  });
+
+  it("refuses an answer meant for another command", () => {
+    let screen = PROMPT_SCREEN;
+    const deps = fakeDeps({ screenText: vi.fn(() => screen) });
+    const { answer } = createClaudeViewHandlers(deps);
+    const digest = promptDigest(readPanePrompt(screen) as PanePrompt);
+    screen = PROMPT_SCREEN.replace("rm -rf build", "rm -rf src");
+    expect(answer("t1", 0, "Yes", digest)).toEqual({ ok: false, reason: "changed" });
+    expect(deps.write).not.toHaveBeenCalled();
+    screen = PROMPT_SCREEN;
+    expect(answer("t1", 0, "Yes", digest)).toEqual({ ok: true });
   });
 });
 

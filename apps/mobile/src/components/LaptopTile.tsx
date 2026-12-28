@@ -2,6 +2,7 @@ import type { SystemMetrics } from "@jarvis/core";
 import { StyleSheet, Text, View } from "react-native";
 import { formatPercent } from "@/lib/format";
 import { meterTone } from "@/lib/home-wide";
+import { metricPercents } from "@/lib/home-metrics";
 import { t, type Language } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
 
@@ -37,7 +38,7 @@ export function LaptopTile(props: {
   return (
     <View style={[styles.tile, { width: props.width }]}>
       <Text style={styles.name}>{t(props.language, "home.laptop")}</Text>
-      <Meter label={t(props.language, "metric.cpu")} percent={metrics?.cpuPercent} />
+      <Meter label={t(props.language, "metric.cpu")} percent={metricPercents(metrics).cpu} />
       <Meter label={t(props.language, "metric.memory")} percent={memory} />
     </View>
   );

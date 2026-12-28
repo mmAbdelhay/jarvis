@@ -12,9 +12,11 @@ import type { SessionSummary } from "@/lib/dashboard-store";
 import { formatSessionElapsed } from "@/lib/format";
 import { bannerFits, homeSubtitle } from "@/lib/home-wide";
 import type { HomeView } from "@/lib/home-store";
+import { countsUnknown } from "@/lib/home-active";
 import { promptLayout } from "@/lib/session-prompt";
 import { t, type Language } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
+import type { Side } from "@/lib/transfer";
 
 /** At most this many question cards: more than that and Home is all cards. */
 const MAX_WAITING_CARDS = 3;
@@ -23,18 +25,33 @@ export function homeHeadline(
   language: Language,
   live: number,
   waiting: number,
+  /** Some may be idle at their prompt: say open, not working. */
+  open = false,
 ): { title: string; subtitle: string } {
   const title =
     live === 0
       ? t(language, "home.idle")
       : live === 1
-        ? t(language, "home.workingOne")
-        : t(language, "home.working", { count: live });
+        ? t(language, open ? "home.agentOpen" : "home.workingOne")
+        : t(language, open ? "home.agentsOpen" : "home.working", { count: live });
   const subtitle =
     waiting === 0
       ? t(language, "home.allClear")
       : t(language, "home.waitingCount", { count: waiting });
   return { title, subtitle };
+}
+
+/** "3 on the laptop, 1 on this phone"; nothing to say when nothing runs. */
+export function whereLine(
+  language: Language,
+  counts: { laptop: number; phone: number } | undefined,
+): string | undefined {
+  if (counts === undefined || counts.laptop + counts.phone === 0) return undefined;
+  const { laptop, phone } = counts;
+  if (laptop > 0 && phone > 0) return t(language, "where.both", { laptop, phone });
+  const one = laptop + phone === 1;
+  if (phone === 0) return t(language, one ? "where.oneLaptop" : "where.allLaptop");
+  return t(language, one ? "where.onePhone" : "where.allPhone");
 }
 
 /** What only the wide Home draws: the header's actions and the tiles row. */
@@ -60,8 +77,13 @@ export function HomeTop(props: {
     sessionId: string,
     index: number,
     label: string,
+    digest: string | undefined,
   ): Promise<"answered" | "changed" | "offline">;
   onOpen(sessionId: string): void;
+  /** How many run on each machine; undefined where there is only one. */
+  counts?: { laptop: number; phone: number } | undefined;
+  /** The machine a question is waiting on. */
+  side?: Side | undefined;
   /** "Update available" text, or undefined when there is no update. */
   updateBanner: string | undefined;
   /** Opens Settings at its Updates section. */
@@ -69,11 +91,21 @@ export function HomeTop(props: {
 }) {
   const [busy, setBusy] = useState<string | undefined>(undefined);
   const [notes, setNotes] = useState<Record<string, string>>({});
-  const headline = homeHeadline(props.language, props.liveCount, props.home.waiting.length);
+  const headline = homeHeadline(
+    props.language,
+    props.liveCount,
+    props.home.waiting.length,
+    countsUnknown(props.sessions),
+  );
 
-  async function answer(sessionId: string, index: number, label: string): Promise<void> {
+  async function answer(
+    sessionId: string,
+    index: number,
+    label: string,
+    digest: string | undefined,
+  ): Promise<void> {
     setBusy(sessionId);
-    const outcome = await props.onAnswer(sessionId, index, label);
+    const outcome = await props.onAnswer(sessionId, index, label, digest);
     setBusy(undefined);
     setNotes((current) => {
       const next = { ...current };
@@ -93,7 +125,9 @@ export function HomeTop(props: {
       {wide === undefined ? (
         <View>
           <Text style={styles.title}>{headline.title}</Text>
-          <Text style={styles.subtitle}>{headline.subtitle}</Text>
+          <Text style={styles.subtitle}>
+            {whereLine(props.language, props.counts) ?? headline.subtitle}
+          </Text>
         </View>
       ) : (
         <View style={styles.headerWide}>
@@ -140,6 +174,7 @@ export function HomeTop(props: {
       {props.home.waiting.slice(0, MAX_WAITING_CARDS).map((entry) => {
         const session = props.sessions.find((candidate) => candidate.id === entry.sessionId);
         const context = [
+          entry.context,
           session?.agentId,
           session?.project ?? undefined,
           session === undefined ? undefined : formatSessionElapsed(props.now - session.startedAt),
@@ -158,8 +193,11 @@ export function HomeTop(props: {
                 : promptLayout(entry.prompt.options.length)
             }
             heading={t(props.language, "home.needsYou")}
+            {...(props.side === undefined ? {} : { side: props.side })}
             context={context === "" ? undefined : context}
-            onAnswer={(index, label) => void answer(entry.sessionId, index, label)}
+            onAnswer={(index, label) =>
+              void answer(entry.sessionId, index, label, entry.prompt.digest)
+            }
             open={{
               label: t(props.language, "home.open"),
               onPress: () => props.onOpen(entry.sessionId),

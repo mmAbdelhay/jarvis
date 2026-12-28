@@ -53,7 +53,7 @@ describe("rowSubtitle", () => {
   });
 
   it("says in Jarvis terminal for an agent typed into one of the laptop's terminals", () => {
-    const typed = row({ origin: "external", inJarvisTerminal: true });
+    const typed = row({ origin: "external", terminalPaneKey: "tab-3" });
     expect(rowSubtitle("en", typed)).toBe("api · claude-main · in Jarvis terminal");
     expect(rowSubtitle("ar", typed)).toContain("في طرفية جارفيس");
   });

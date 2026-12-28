@@ -12,6 +12,7 @@ export type WideNavKey =
   | "dashboard"
   | "people"
   | "sessions"
+  | "tracker"
   | "workspace"
   | "changes"
   | "history"
@@ -24,6 +25,7 @@ const NAV_ORDER: readonly WideNavKey[] = [
   "dashboard",
   "people",
   "sessions",
+  "tracker",
   "workspace",
   "changes",
   "history",
@@ -37,6 +39,7 @@ const NAV_ICONS: Record<WideNavKey, IconName> = {
   dashboard: "home",
   people: "people",
   sessions: "sessions",
+  tracker: "track",
   workspace: "workspace",
   changes: "changes",
   history: "history",
@@ -69,6 +72,7 @@ const SECTION_OF: Record<string, WideNavKey> = {
   transcript: "history",
   sessions: "sessions",
   session: "sessions",
+  tracker: "tracker",
   workspace: "workspace",
   terminal: "workspace",
   docker: "workspace",

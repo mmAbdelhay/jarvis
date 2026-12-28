@@ -199,6 +199,8 @@ export function requestHeaders(
   options: {
     port: number;
     basicAuth?: { login: string; password: string };
+    /** The sidecar's own cookie. The phone's jar is still never forwarded. */
+    cookie?: string;
     upgrade?: boolean;
     /** Drop `Accept-Encoding` so the sidecar answers uncompressed — set only
      *  for a document the proxy intends to rewrite (see rewriteClusterHtml). */
@@ -244,6 +246,7 @@ export function requestHeaders(
   if (incoming.origin !== undefined) {
     output.origin = `http://127.0.0.1:${options.port}`;
   }
+  if (options.cookie !== undefined) output.cookie = options.cookie;
   if (options.basicAuth !== undefined) {
     const { login, password } = options.basicAuth;
     output.authorization = `Basic ${Buffer.from(`${login}:${password}`, "utf8").toString("base64")}`;

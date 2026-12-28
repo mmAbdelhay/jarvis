@@ -1766,9 +1766,12 @@ describe("people chat: recordings belong to their conversation (beta 2)", () => 
   it("sends a finished clip to the conversation it was recorded in", async () => {
     const { root, api } = await start();
     byLabel(root, "Stop and send").click();
-    await settle();
-    expect(api.filesOfferClip).toHaveBeenCalledWith(
-      expect.objectContaining({ conv: "d1", kind: "voice" }),
+    await vi.waitFor(
+      () =>
+        expect(api.filesOfferClip).toHaveBeenCalledWith(
+          expect.objectContaining({ conv: "d1", kind: "voice" }),
+        ),
+      10_000,
     );
     expect(track.stop).toHaveBeenCalled();
   });

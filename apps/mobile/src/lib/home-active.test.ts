@@ -5,6 +5,8 @@ import {
   activeRows,
   activeSubtitle,
   activeTitle,
+  sessionTitle,
+  countsUnknown,
   workingCount,
 } from "./home-active";
 
@@ -73,7 +75,14 @@ describe("activeSubtitle", () => {
   });
 
   it("leaves the project out of an external row's sub line: it is the title", () => {
-    const row = only(session({ project: "video-streaming", agentId: "codex", origin: "external" }));
+    const row = only(
+      session({
+        project: "video-streaming",
+        agentId: "codex",
+        summary: "Running outside Jarvis",
+        origin: "external",
+      }),
+    );
     expect(activeSubtitle("en", row, now)).toBe("codex · outside Jarvis");
   });
 });
@@ -94,6 +103,35 @@ describe("activeTitle", () => {
   });
 });
 
+describe("an external row once its transcript is matched", () => {
+  it("is titled by its work, with the project under it", () => {
+    const row = only(session({ summary: "Fix the total", origin: "external" }));
+    expect(activeTitle(row)).toBe("Fix the total");
+    expect(activeSubtitle("en", row, 0)).toContain("api · claude-main");
+  });
+});
+
+describe("sessionTitle", () => {
+  it("names one found by the scan after its folder, else its agent", () => {
+    const row = { summary: "Running outside Jarvis", label: "shop-api", agentId: "claude" };
+    expect(sessionTitle(row)).toBe("shop-api");
+    expect(sessionTitle({ ...row, label: "" })).toBe("claude");
+    expect(sessionTitle({ ...row, summary: "Fix it" })).toBe("Fix it");
+  });
+
+  it("uses the folder on Home too, for a project the laptop does not know", () => {
+    const row = only(
+      session({
+        project: null,
+        projectPath: "/home/sam/web-store",
+        summary: "Running outside Jarvis",
+        origin: "external",
+      }),
+    );
+    expect(activeTitle(row)).toBe("web-store");
+  });
+});
+
 describe("workingCount", () => {
   it("counts running and waiting sessions, external ones included", () => {
     expect(
@@ -105,5 +143,21 @@ describe("workingCount", () => {
         session({ id: "e", state: "starting" }),
       ]),
     ).toBe(3);
+  });
+});
+
+describe("an agent typed into a Jarvis terminal", () => {
+  const typed = session({ id: "ext-7", origin: "external", terminalPaneKey: "tab-3:p2" });
+  it("opens its terminal and says where it is", () => {
+    expect(only(typed).openId).toBe("pane:tab-3:p2");
+    expect(activeSubtitle("en", only(typed), 0)).toContain("in Jarvis terminal");
+  });
+  it("leaves one outside Jarvis closed, and opens a session as itself", () => {
+    expect(only(session({ id: "ext-8", origin: "external" })).openId).toBeUndefined();
+    expect(only(session({ id: "s1" })).openId).toBe("s1");
+  });
+  it("is not counted as surely working", () => {
+    expect(countsUnknown([typed])).toBe(true);
+    expect(countsUnknown([session({})])).toBe(false);
   });
 });

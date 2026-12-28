@@ -1,12 +1,18 @@
-import { useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { StyleSheet, View } from "react-native";
+import { ScreenHeader } from "@/components/ScreenHeader";
 import { WidePanel } from "@/components/WidePanel";
 import { WideShell } from "@/components/WideShell";
 import { t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
+import { theme } from "@/lib/theme";
+import { useLayoutClass } from "@/lib/use-layout-class";
 import { ApiScreen } from "@/screens/ApiScreen";
 
 export default function ApiRoute() {
   const language = useLanguage();
+  const router = useRouter();
+  const wide = useLayoutClass().kind === "wide";
   const { project } = useLocalSearchParams<{ project: string }>();
   const projectName = typeof project === "string" ? project : "";
   // Wide layout: inside the shell as a centred panel (the Workspace tab
@@ -14,8 +20,21 @@ export default function ApiRoute() {
   return (
     <WideShell>
       <WidePanel title={projectName || t(language, "api.title")}>
-        <ApiScreen project={projectName} embedded={false} />
+        <View style={styles.screen}>
+          {!wide && (
+            <ScreenHeader
+              title={t(language, "api.title")}
+              onBack={router.back}
+              {...(projectName === "" ? {} : { subtitle: projectName })}
+            />
+          )}
+          <ApiScreen project={projectName} />
+        </View>
       </WidePanel>
     </WideShell>
   );
 }
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: theme.colors.background },
+});

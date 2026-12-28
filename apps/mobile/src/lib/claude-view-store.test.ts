@@ -83,6 +83,41 @@ describe("Claude view store", () => {
     expect(e.call).toHaveBeenCalledTimes(2);
   });
 
+  it("a refresh settles with the read begun after it was asked, though pushes keep coming", async () => {
+    const e = setup();
+    e.store.open();
+    const seen: string[] = [];
+    void e.store.refresh().then((read) => seen.push(read));
+    // The read already out may be older than the question.
+    e.push({ paneKey: "p" });
+    await e.reply(undefined);
+    expect(seen).toEqual([]);
+    e.push({ paneKey: "p" });
+    await e.reply(claude);
+    await Promise.resolve();
+    expect(seen).toEqual(["read"]);
+    // The later push is still read.
+    expect(e.call).toHaveBeenCalledTimes(3);
+    e.store.close();
+  });
+
+  it("closing ends a refresh that waits, and opening again reads afresh", async () => {
+    const e = setup();
+    e.store.open();
+    const waiting = e.store.refresh();
+    e.store.close();
+    e.store.open();
+    expect(e.call).toHaveBeenCalledTimes(2);
+    await e.reply(claude);
+    expect(await waiting).toBe("failed");
+    expect(e.call).toHaveBeenCalledTimes(2);
+    const next = e.store.refresh();
+    await e.reply(claude);
+    await e.reply(claude);
+    expect(await next).toBe("read");
+    e.store.close();
+  });
+
   it("answer changed → refresh called", async () => {
     const e = setup();
     e.store.open();
@@ -224,5 +259,34 @@ describe("Claude view store", () => {
     await e.reply(claude);
     expect(e.store.get().tab).toBe("chat");
     e.store.close();
+  });
+
+  it("refresh says whether the pane was read", async () => {
+    const e = setup();
+    expect(await e.store.refresh()).toBe("failed");
+    e.store.open();
+    await e.reply(claude);
+    for (const [value, read] of [
+      [claude, "read"],
+      [{ kind: "none" }, "read"],
+      // Claude is there, but its question can't be understood.
+      [{ ...claude, prompt: { question: 1 } }, "failed"],
+      [undefined, "failed"],
+    ] as const) {
+      const refresh = e.store.refresh();
+      await e.reply(value);
+      expect(await refresh).toBe(read);
+    }
+    e.call.mockResolvedValueOnce({ ok: false, error: { kind: "offline" } });
+    expect(await e.store.refresh()).toBe("failed");
+    e.call.mockResolvedValueOnce({ ok: false, error: { kind: "timeout" } });
+    expect(await e.store.refresh()).toBe("failed");
+    const remote = (code: "unknown-channel" | "internal") =>
+      ({ ok: false, error: { kind: "remote", code, text: "", language: "en" } }) as const;
+    e.call.mockResolvedValueOnce(remote("internal"));
+    expect(await e.store.refresh()).toBe("failed");
+    // A laptop from before the Claude view.
+    e.call.mockResolvedValueOnce(remote("unknown-channel"));
+    expect(await e.store.refresh()).toBe("missing");
   });
 });

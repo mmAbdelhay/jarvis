@@ -5,8 +5,17 @@
 
 import { CHAT_STRINGS } from "./chat-strings";
 import type { ClientPlatform } from "./client-platform";
+import { ALWAYS_ON_STRINGS } from "./i18n-always-on";
+import { MOVE_STRINGS } from "./i18n-move";
+import { WHERE_STRINGS } from "./i18n-where";
+import { PHONE_BROWSER_STRINGS } from "./i18n-phone-browser";
 import { PHONE2_STRINGS } from "./i18n-phone2";
 import { TASK_STRINGS } from "./i18n-tasks";
+import { isOnThisPhone } from "./on-this-phone";
+import { PEOPLE_PHONE_STRINGS } from "./i18n-people-phone";
+import { SECRETS_STRINGS } from "./i18n-secrets";
+import { TRACKER_STRINGS } from "./i18n-tracker";
+import { THIS_PHONE_STRINGS } from "./i18n-this-phone";
 import { WELCOME_STRINGS } from "./i18n-welcome";
 
 export type Language = "ar" | "en";
@@ -143,6 +152,8 @@ export const STRINGS = {
   "home.open": { en: "Open", ar: "افتح" },
   "home.working": { en: "{count} agents working", ar: "{count} وكلاء يعملون" },
   "home.workingOne": { en: "1 agent working", ar: "وكيل واحد يعمل" },
+  "home.agentsOpen": { en: "{count} agents open", ar: "{count} وكلاء مفتوحون" },
+  "home.agentOpen": { en: "1 agent open", ar: "وكيل واحد مفتوح" },
   "home.idle": { en: "No agents working", ar: "لا يعمل أي وكيل" },
   "home.waitingCount": {
     en: "{count} waiting for your answer",
@@ -315,6 +326,11 @@ export const STRINGS = {
   "updates.installed": { en: "Installed: {version}", ar: "المثبّت: {version}" },
   "updates.newest": { en: "Newest: {version}", ar: "الأحدث: {version}" },
   "updates.lastChecked": { en: "Last checked {time}", ar: "آخر تحقق {time}" },
+  "updates.betas": { en: "Get beta versions", ar: "استلام الإصدارات التجريبية" },
+  "updates.betasHint": {
+    en: "New features before everyone else, with rough edges. Off, only finished versions are offered.",
+    ar: "تصلك الميزات الجديدة قبل غيرك، وقد تكون بها أخطاء. عند إيقافه لا تُعرض عليك إلا الإصدارات النهائية.",
+  },
   "updates.checkNow": { en: "Check now", ar: "تحقّق الآن" },
   "updates.checking": { en: "Checking…", ar: "جارٍ التحقق…" },
   "updates.current": {
@@ -637,6 +653,10 @@ export const STRINGS = {
     en: "This phone was unpaired.",
     ar: "تم إلغاء اقتران هذا الهاتف.",
   },
+  "conn.refused": {
+    en: "The computer did not accept this phone. Pair again. Unsent changes are kept.",
+    ar: "لم يقبل الحاسوب هذا الهاتف. أعد الاقتران. التغييرات غير المرسلة محفوظة.",
+  },
   "conn.incompatible": {
     en: "Update the Jarvis app. If it's already up to date, update Jarvis on your computer.",
     ar: "حدّث تطبيق Jarvis. إذا كان محدّثًا بالفعل، فحدّث Jarvis على جهاز الكمبيوتر.",
@@ -753,6 +773,7 @@ export const STRINGS = {
     en: "Done",
     ar: "منتهية",
   },
+  "sessions.finished": { en: "Finished", ar: "انتهت" },
   "sessions.state.dead": {
     en: "Stopped",
     ar: "متوقفة",
@@ -852,6 +873,23 @@ export const STRINGS = {
   "changes.sessions": { en: "Session", ar: "الجلسة" },
   "changes.noSessions": { en: "No sessions yet.", ar: "لا توجد جلسات بعد." },
   "changes.loading": { en: "Loading changes…", ar: "جارٍ تحميل التغييرات…" },
+  "changes.prUncommittedTitle": {
+    en: "Some changes are not committed",
+    ar: "بعض التغييرات لم تُحفظ في commit",
+  },
+  "changes.prUncommitted": {
+    en: "Uncommitted files: {count}. They will not be in the pull request. Commit and push first to include them.",
+    ar: "ملفات غير محفوظة في commit: {count}. لن تكون في طلب السحب. احفظها وارفعها أولًا لتضمينها.",
+  },
+  "changes.prAnyway": { en: "Open anyway", ar: "افتح على أي حال" },
+  "changes.noProjects": {
+    en: "No projects here yet.",
+    ar: "لا توجد مشاريع هنا بعد.",
+  },
+  "changes.projectsFailed": {
+    en: "The list of projects did not load.",
+    ar: "لم يتم تحميل قائمة المشاريع.",
+  },
   "changes.endedWarning": {
     en: "This session has ended. These are the current working tree changes.",
     ar: "انتهت هذه الجلسة. هذه تغييرات شجرة العمل الحالية.",
@@ -1566,10 +1604,7 @@ export const STRINGS = {
     en: "Read Jarvis's replies aloud on this phone.",
     ar: "قراءة ردود جارفيس بصوت عالٍ على هذا الهاتف.",
   },
-  "sidecars.title": {
-    en: "Sidecars",
-    ar: "الخدمات المساندة",
-  },
+  "sidecars.title": { en: "Editor and database", ar: "المحرر وقاعدة البيانات" },
   "sidecars.editor": {
     en: "Editor",
     ar: "المحرر",
@@ -1607,8 +1642,8 @@ export const STRINGS = {
     ar: "أجاب الكمبيوتر بعنوان غير متوقع.",
   },
   "sidecars.noRoots": {
-    en: "Default (no folders configured)",
-    ar: "الافتراضي (لا توجد مجلدات معدة)",
+    en: "Project folder",
+    ar: "مجلد المشروع",
   },
   "sidecars.noClusters": {
     en: "No clusters connected.",
@@ -2583,10 +2618,15 @@ export const STRINGS = {
   "todos.section.doing": { en: "Doing", ar: "قيد التنفيذ" },
   "todos.section.blocked": { en: "Blocked", ar: "معلّقة" },
   "todos.section.upcoming": { en: "Upcoming", ar: "قادمة" },
+  "todos.section.noDate": { en: "No date", ar: "بدون تاريخ" },
   "todos.section.results": { en: "Results", ar: "النتائج" },
   "todos.empty": { en: "Nothing here.", ar: "لا شيء هنا." },
   "todos.dashboardEmpty": { en: "Nothing due today.", ar: "لا شيء مستحق اليوم." },
   "todos.openOffline": { en: "Open offline todos", ar: "فتح المهام دون اتصال" },
+  "todos.offlineExpired": {
+    en: "Offline todos are locked. Connect to your computer and sign in to open them again. Unsent changes are kept.",
+    ar: "المهام دون اتصال مقفلة. اتصل بحاسوبك وسجّل الدخول لفتحها من جديد. التغييرات غير المرسلة محفوظة.",
+  },
   "todos.unavailable": {
     en: "Todos are not available on this computer.",
     ar: "المهام غير متاحة على هذا الحاسوب.",
@@ -2656,6 +2696,34 @@ export const STRINGS = {
     en: "{n} change(s) could not be synced and were dropped. Tap to dismiss",
     ar: "تعذّرت مزامنة {n} من التغييرات وتم تجاهلها. اضغط للإغلاق",
   },
+  "sync.refused.malformed": {
+    en: "The laptop could not read this change",
+    ar: "لم يتمكن اللابتوب من قراءة هذا التغيير",
+  },
+  "sync.refused.tooLarge": {
+    en: "Too long for the laptop to accept",
+    ar: "النص أطول مما يقبله اللابتوب",
+  },
+  "sync.refused.notFound": {
+    en: "The item it changes is no longer on the laptop",
+    ar: "العنصر المقصود لم يعد موجودًا على اللابتوب",
+  },
+  "sync.refused.notAllowed": {
+    en: "This item is read-only on the laptop",
+    ar: "هذا العنصر للقراءة فقط على اللابتوب",
+  },
+  "sync.refused.rejected": {
+    en: "The laptop did not accept this change",
+    ar: "لم يقبل اللابتوب هذا التغيير",
+  },
+  "sync.refused.possibleDuplicate": {
+    en: "Sent again; check the laptop for a duplicate",
+    ar: "أُرسل مرة أخرى؛ تحقق من عدم تكراره على اللابتوب",
+  },
+  "sync.laptopOutdated": {
+    en: "Update Jarvis on the laptop to send the waiting changes",
+    ar: "حدّث Jarvis على اللابتوب لإرسال التغييرات المنتظرة",
+  },
   "claude.chat": { en: "Chat", ar: "محادثة" },
   "claude.term": { en: "Term", ar: "الطرفية" },
   "claude.viewToggle": { en: "Chat or terminal", ar: "المحادثة أو الطرفية" },
@@ -2680,6 +2748,19 @@ export const STRINGS = {
     en: "Couldn't send the answer. Try again.",
     ar: "تعذّر إرسال الإجابة. حاول مرة أخرى.",
   },
+  "claude.answerFirst": {
+    en: "Answer Claude's question first, here or in Term.",
+    ar: "أجب عن سؤال Claude أولًا، هنا أو في الطرفية.",
+  },
+  "claude.notChecked": {
+    en: "Couldn't check what this terminal shows. Nothing more was sent.",
+    ar: "تعذّر التحقق مما تعرضه الطرفية. لم يُرسل شيء آخر.",
+  },
+  "claude.stillSending": {
+    en: "Still sending. Try again in a moment.",
+    ar: "ما زال الإرسال جاريًا. حاول بعد لحظة.",
+  },
+  "session.draftKept": { en: "Put back: {text}", ar: "استرجاع: {text}" },
   "claude.placeholder": { en: "Reply to Claude", ar: "رُدّ على Claude" },
   "claude.answerPlaceholder": { en: "Or type your own answer", ar: "أو اكتب إجابتك" },
   "claude.enter": {
@@ -2724,8 +2805,8 @@ export const STRINGS = {
   "claude.upload.failed": { en: "Upload failed", ar: "فشل الرفع" },
   "claude.upload.attach": { en: "Couldn't add it to the project", ar: "تعذّرت إضافته إلى المشروع" },
   "machines.removedNotice": {
-    en: "{name} no longer accepts this phone. You can add it again.",
-    ar: "لم يعد {name} يقبل هذا الهاتف. يمكنك إضافته مرة أخرى.",
+    en: "{name} removed this phone. Its offline todos were wiped. Pair it again from Devices there.",
+    ar: "أزال {name} هذا الهاتف. مُسحت مهامه المحفوظة دون اتصال. أعد الإقران من الأجهزة هناك.",
   },
   "machines.tapGone": {
     en: "That machine is no longer on this phone",
@@ -2784,6 +2865,14 @@ export const STRINGS = {
   ...PHONE2_STRINGS,
   ...TASK_STRINGS,
   ...WELCOME_STRINGS,
+  ...THIS_PHONE_STRINGS,
+  ...PHONE_BROWSER_STRINGS,
+  ...ALWAYS_ON_STRINGS,
+  ...MOVE_STRINGS,
+  ...WHERE_STRINGS,
+  ...PEOPLE_PHONE_STRINGS,
+  ...SECRETS_STRINGS,
+  ...TRACKER_STRINGS,
 } as const satisfies Record<string, Record<Language, string>>;
 
 export type MessageKey = keyof typeof STRINGS;
@@ -2795,7 +2884,10 @@ export function t(
   key: MessageKey,
   params?: Record<string, string | number>,
 ): string {
-  const template = STRINGS[key][language];
+  // A laptop's words are wrong while the machine on screen is this phone's own Linux.
+  const phoneKey = `phone.${key}`;
+  const said = isOnThisPhone() && Object.hasOwn(STRINGS, phoneKey) ? (phoneKey as MessageKey) : key;
+  const template = STRINGS[said][language];
   if (!params) {
     return template;
   }

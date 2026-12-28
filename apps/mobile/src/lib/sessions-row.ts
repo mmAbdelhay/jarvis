@@ -1,6 +1,7 @@
 // What one Sessions row says, decided apart from drawing it: its look
 // (active, waiting, done), the time on its trailing edge, its sub line and
 // the +/- totals. Pure, so each rule is unit tested.
+import { isGenericSummary } from "./home-active";
 import type { ChangeCountsView } from "./change-counts";
 import { formatSessionElapsed } from "./format";
 import { type Language, t } from "./i18n";
@@ -39,20 +40,22 @@ export function rowTimeLabel(row: MergedRow, now: number): string {
 /** "api · claude-main", plus "done", "imported" or "outside Jarvis" when the
  *  row is not simply live in Jarvis. */
 export function rowSubtitle(language: Language, row: MergedRow): string {
-  const status = row.imported
-    ? t(language, "sessions.imported").toLocaleLowerCase()
-    : row.origin === "external" && isActiveRow(row)
-      ? t(
-          language,
-          row.inJarvisTerminal === true ? "sessions.inJarvisTerminal" : "sessions.external",
-        )
+  const live = row.origin === "external" && isActiveRow(row);
+  const status = live
+    ? t(
+        language,
+        row.terminalPaneKey === undefined ? "sessions.external" : "sessions.inJarvisTerminal",
+      )
+    : row.imported
+      ? t(language, "sessions.imported").toLocaleLowerCase()
       : isActiveRow(row)
         ? undefined
         : t(
             language,
             row.state === "dead" ? "sessions.state.dead" : "sessions.state.done",
           ).toLocaleLowerCase();
-  return [row.label, row.agentId, status]
+  // A row named after its folder does not say it twice.
+  return [isGenericSummary(row.summary) ? "" : row.label, row.agentId, status]
     .filter((part): part is string => part !== undefined && part !== "")
     .join(" · ");
 }

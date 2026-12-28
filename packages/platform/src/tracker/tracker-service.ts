@@ -1,3 +1,5 @@
+import { failingChecks, rerunFailedChecks } from "./checks.js";
+import type { ChecksTarget, FailingCheck } from "./checks.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { realpath } from "node:fs/promises";
@@ -347,6 +349,8 @@ export interface TrackerServiceOptions {
   githubBaseUrl?: string;
   /** Environment `gh`, `ssh` and git start from. Defaults to process.env. */
   baseEnvironment?: NodeJS.ProcessEnv;
+  /** This phone: reach github.com over HTTPS with gh's sign-in instead of an SSH key. */
+  githubHttps?: boolean;
   /**
    * The app: each status run saves the matrix snapshot that `getMatrixSnapshot` shows on the next
    * launch (023). Left unset, status reads stay read-only on the store.
@@ -385,6 +389,7 @@ interface ServiceDependencies {
   fetch: typeof globalThis.fetch | undefined;
   githubBaseUrl: string | undefined;
   baseEnvironment: NodeJS.ProcessEnv;
+  githubHttps: boolean;
   listRemote: ((remoteUrl: string) => Promise<RemoteOutcome>) | undefined;
   mirrorRemoteUrl: ((repository: Repository) => string) | undefined;
   now: () => Date;
@@ -957,6 +962,7 @@ export class TrackerService {
     baseEnvironment = process.env,
     keepStatusSnapshot = false,
     recoverInterruptedActions = false,
+    githubHttps = false,
     testing,
   }: TrackerServiceOptions): Promise<TrackerService> {
     return run(() => {
@@ -982,6 +988,7 @@ export class TrackerService {
         fetch,
         githubBaseUrl,
         baseEnvironment,
+        githubHttps,
         listRemote: testing?.listRemote,
         mirrorRemoteUrl: testing?.mirrorRemoteUrl,
         now: testing?.now ?? (() => new Date()),
@@ -1225,7 +1232,8 @@ export class TrackerService {
   async checkRepositoryAccess(id: string): Promise<RepositoryAccessCheck> {
     const before = await this.#run(() => {
       const repositoryId = parseInput(entityIdSchema, id, "id");
-      const repository = this.#requireRepository(repositoryId);
+      const repository = repositories.getRepository(this.#database, repositoryId);
+      if (repository === undefined) throw new NotFoundError("repository", repositoryId);
       return this.#checkSnapshot(repository, this.#requireProfile(repository.accountProfileId));
     });
     const result = await this.#runCheck(before);
@@ -1343,6 +1351,42 @@ export class TrackerService {
   }
 
   /** The repo's last stored account check, if it has had one. */
+  /** A pull request's failing checks with the end of their logs, asked as the repo's account. */
+  async failingChecks(repositoryId: string, number: number): Promise<FailingCheck[]> {
+    return failingChecks(await this.#checksTarget(repositoryId, number));
+  }
+
+  /** Starts a pull request's failed GitHub Actions jobs again. */
+  async rerunFailedChecks(repositoryId: string, number: number): Promise<number> {
+    return rerunFailedChecks(await this.#checksTarget(repositoryId, number));
+  }
+
+  async #checksTarget(repositoryId: string, number: number): Promise<ChecksTarget> {
+    if (!Number.isSafeInteger(number) || number <= 0) {
+      throw new SettingsValidationError("number", "Not a pull request number");
+    }
+    const { repository, profile } = await this.#run(() => {
+      const repository = repositories.getRepository(this.#database, repositoryId);
+      if (repository === undefined) throw new NotFoundError("repository", repositoryId);
+      return { repository, profile: this.#requireProfile(repository.accountProfileId) };
+    });
+    const { secretStore, commandRunner, baseEnvironment, platform } = this.#dependencies;
+    const token = await resolveProfileToken(profile, {
+      runner: commandRunner,
+      baseEnvironment,
+      platform,
+      secretStore,
+    });
+    return {
+      repository: `${repository.owner}/${repository.name}`,
+      number,
+      token,
+      runner: commandRunner,
+      baseEnvironment,
+      platform,
+    };
+  }
+
   getRepositoryAccessCheck(id: string): Promise<RepositoryAccessCheck | undefined> {
     return this.#run(() => {
       const repositoryId = parseInput(entityIdSchema, id, "id");
@@ -4137,7 +4181,8 @@ export class TrackerService {
       };
     }
     const plan = await this.#run((): TrackingPlan => {
-      const repository = this.#requireRepository(repositoryId);
+      const repository = repositories.getRepository(this.#database, repositoryId);
+      if (repository === undefined) throw new NotFoundError("repository", repositoryId);
       return {
         repository,
         remoteUrl: this.#mirrorRemoteUrl(repository),
@@ -4708,7 +4753,8 @@ export class TrackerService {
     profile = this.#requireProfile(repository.accountProfileId),
   ): string {
     return (
-      this.#dependencies.mirrorRemoteUrl?.(repository) ?? repositoryRemoteUrl(profile, repository)
+      this.#dependencies.mirrorRemoteUrl?.(repository) ??
+      repositoryRemoteUrl(profile, repository, this.#dependencies.githubHttps)
     );
   }
 
@@ -4817,6 +4863,7 @@ export class TrackerService {
       baseEnvironment,
       platform,
       listRemote: this.#dependencies.listRemote,
+      githubHttps: this.#dependencies.githubHttps,
     });
   }
 

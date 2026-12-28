@@ -94,6 +94,8 @@ export type CollabPeerDeps = {
   now(): number;
   push(update: PeerUpdate): void;
   /** The rendezvous state changed (the status line shows it). */
+  /** "People on phone": the hand-over question on our own mailbox (phone-people.ts). */
+  control?(raw: string, reply: (text: string) => void): boolean;
   onRendezvousState?(): void;
   /** A new contact request card appeared: desktop notification and phone push. */
   notifyRequest?(displayLogin: string): void;
@@ -1849,6 +1851,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       },
       log: (line) => log(line),
       now: deps.now,
+      ...(deps.control ? { control: deps.control } : {}),
       ...(deps.iceLoopbackOnly
         ? { rtcConfig: { iceUseIpv6: false, iceInterfaceAddresses: { udp4: "127.0.0.1" } } }
         : {}),

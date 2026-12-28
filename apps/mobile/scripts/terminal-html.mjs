@@ -110,7 +110,7 @@ function buildBootCode(theme, fontFamily, scrollback, fontSize) {
     "var Unicode11Addon=globalThis.__jarvisTerm.Unicode11Addon;" +
     "var term=new Terminal({disableStdin:true,cursorBlink:false,allowProposedApi:true," +
     "scrollback:scrollback,fontSize:fontSize,fontFamily:fontFamily,theme:theme," +
-    "linkHandler:{activate:function(){}}});" +
+    "linkHandler:{activate:function(e,uri){controller.openLink(uri);}}});" +
     "var fitAddon=new FitAddon();" +
     "term.loadAddon(fitAddon);" +
     "term.loadAddon(new Unicode11Addon());" +
@@ -146,6 +146,18 @@ function buildBootCode(theme, fontFamily, scrollback, fontSize) {
     "var overflowing=font.overflowing||(screen!==null&&screen.scrollWidth>width);" +
     'container.style.overflowX=overflowing?"auto":"hidden";' +
     'container.style.touchAction=overflowing?"pan-x":"none";' +
+    "keepLineInView();" +
+    "}" +
+    // A fixed size can be taller than the WebView, always so with the keyboard
+    // up: what hides is the top, never the line being typed. A full-screen
+    // program keeps its input at the bottom; a shell's is where the cursor is.
+    "function keepLineInView(){" +
+    'var container=document.getElementById("t");' +
+    'var screen=container.querySelector(".xterm-screen");' +
+    "if(screen===null)return;" +
+    "var buffer=term.buffer.active;" +
+    'var last=buffer.type==="alternate"?term.rows:Math.min(term.rows,buffer.cursorY+3);' +
+    "container.scrollTop=Math.max(0,Math.ceil((screen.offsetHeight/term.rows)*last)-container.clientHeight);" +
     "}" +
     // Fit toggle: back to fitting the WebView — no pan, and fitAddon's own
     // font size rather than whatever the fixed size last picked.
@@ -155,6 +167,7 @@ function buildBootCode(theme, fontFamily, scrollback, fontSize) {
     'container.style.overflowX="hidden";' +
     'container.style.touchAction="none";' +
     "fitAddon.fit();" +
+    "container.scrollTop=0;" +
     "}" +
     // Bug 9: `term` is passed straight through as `PageDeps.term` — real
     // xterm 6 already shapes `.write`/`.reset`/`.cols`/`.rows`/`.modes`/
@@ -186,7 +199,8 @@ function buildBootCode(theme, fontFamily, scrollback, fontSize) {
     'lineText:function(y){var l=term.buffer.active.getLine(y);return l?l.translateToString(true):"";},' +
     "scrollToLine:function(y){term.scrollToLine(y);}," +
     "scrollToBottom:function(){term.scrollToBottom();}," +
-    "select:function(c,r,n){term.select(c,r,n);}" +
+    "select:function(c,r,n){term.select(c,r,n);}," +
+    "isWrapped:function(y){var l=term.buffer.active.getLine(y);return l?l.isWrapped:false;}" +
     "}" +
     "});" +
     // The laptop's shell integration marks each prompt with OSC 133;A.
@@ -194,9 +208,12 @@ function buildBootCode(theme, fontFamily, scrollback, fontSize) {
     // false leaves the sequence to xterm's own (no-op) handling.
     "term.parser.registerOscHandler(133,function(data){" +
     'if(data.charAt(0)==="A"){var m=term.registerMarker(0);if(m)controller.commandMark(m);}' +
+    'if(data.charAt(0)==="C")controller.commandDone(false);' +
+    'if(data.charAt(0)==="D")controller.commandDone(data.length>2&&data.slice(2)!=="0");' +
     "return false;" +
     "});" +
     "term.onScroll(function(){controller.viewChanged();});" +
+    "term.onWriteParsed(keepLineInView);" +
     // In the iframe, only the parent (the app) may drive the terminal; the
     // native WebView's own injected events carry no source, and are
     // accepted exactly as before.
@@ -216,12 +233,14 @@ function buildBootCode(theme, fontFamily, scrollback, fontSize) {
     // not preventDefault() here.
     "var touchY=0;" +
     "var touchX=0;" +
+    "var press=null;" +
     'document.getElementById("t").addEventListener("touchstart",function(e){' +
     "var t0=e.touches[0];" +
     "if(!t0)return;" +
     "touchY=t0.clientY;" +
     "touchX=t0.clientX;" +
     "controller.touchStart();" +
+    "press={x:touchX,y:touchY,at:Date.now(),moved:e.touches.length>1};" +
     "},{passive:true});" +
     'document.getElementById("t").addEventListener("touchmove",function(e){' +
     "var t0=e.touches[0];" +
@@ -231,9 +250,18 @@ function buildBootCode(theme, fontFamily, scrollback, fontSize) {
     "touchY=t0.clientY;" +
     "touchX=t0.clientX;" +
     "controller.touchMove(dy,dx);" +
+    "if(press&&Math.abs(t0.clientX-press.x)+Math.abs(t0.clientY-press.y)>10)press.moved=true;" +
     "},{passive:true});" +
     'document.getElementById("t").addEventListener("touchend",function(){' +
     "controller.touchEnd();" +
+    // A finger that never moved is a tap: the cell under it may hold a link.
+    "var p=press;press=null;" +
+    'var s=document.querySelector("#t .xterm-screen");' +
+    "if(!p||p.moved||!s)return;" +
+    "var r=s.getBoundingClientRect();" +
+    "if(!r.width||!r.height)return;" +
+    "controller.tap(Math.floor((p.x-r.left)*term.cols/r.width)," +
+    "term.buffer.active.viewportY+Math.floor((p.y-r.top)*term.rows/r.height),Date.now()-p.at>=500);" +
     "},{passive:true});" +
     'document.getElementById("t").addEventListener("touchcancel",function(){' +
     "controller.touchEnd();" +

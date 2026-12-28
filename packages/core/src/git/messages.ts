@@ -38,6 +38,11 @@ const FAILURES: Record<GitFailure["code"], Record<Language, (detail: string) => 
     ar: () => "لا يوجد مستودع بعيد مضاف لهذا المستودع.",
     en: () => "This repository has no remote to push to.",
   },
+  // Both languages keep the command's own words: the phone offers its Sign in button on them.
+  "signed-out": {
+    ar: () => "انتهى تسجيل الدخول إلى GitHub. شغّل gh auth login.",
+    en: () => "The GitHub sign-in has expired. Run gh auth login.",
+  },
   diverged: {
     ar: () => "تفرّع هذا الفرع عن البعيد، ولا يمكن تقديمه دون دمج. اسحب من الطرفية.",
     en: () =>

@@ -11,6 +11,8 @@ import { initApi, renderApi } from "./api.js";
 import { roomSummary, onRoomSummary } from "./room-summary.js";
 import { showRoom } from "./room-view.js";
 import { showCoeditStrip } from "./coedit-strip.js";
+import { onWhereChange } from "./where.js";
+import { drawWhereStrip } from "./where-strip.js";
 import { isPopped, onPoppedChange } from "./popped.js";
 import { hostPlatform, matchChord } from "./keys.js";
 import { focusPopped } from "./popout-main.js";
@@ -135,7 +137,7 @@ function activeTab(): WorkspaceTab | undefined {
   return latest.tabs.find((tab) => tab.id === latest.activeTabId);
 }
 
-function selectedProject(): string {
+export function selectedProject(): string {
   return ($("workspace-project") as HTMLSelectElement).value;
 }
 
@@ -333,6 +335,7 @@ function chipOf(tab: WorkspaceTab, activeTabId: string | undefined, question?: s
     chip = createTabChip(tab, activeTabId, {
       axis: () => (layout === "vertical" ? "y" : "x"),
       open: openTabFromChip,
+      tabs: () => latest.tabs,
     });
     tabChips.set(tab.id, chip);
   }
@@ -444,6 +447,7 @@ export function applyWorkspaceLayout(next: WorkspaceLayout): void {
   const vertical = next === "vertical";
   if (vertical) {
     borrow($("workspace-project"), (control) => $("workspace-column-head").append(control));
+    borrow($("workspace-move-work"), (control) => $("workspace-column-foot").append(control));
     borrow($("workspace-tool-status"), (control) => $("workspace-column-foot").append(control));
     // After the status line is in it: the shrink button goes to the end.
     column = createWorkspaceColumn(
@@ -641,6 +645,7 @@ async function selectProjectChrome(project: string): Promise<void> {
     return;
   }
   select.value = project;
+  renderWhereStrip();
   // The menu lists one project's roots; leaving it up over another project
   // would open a root the selector no longer shows.
   closeEditorMenu();
@@ -1394,6 +1399,7 @@ function updateBookmarkToggle(): void {
 }
 
 export function initWorkspace(projects: string[]): void {
+  onWhereChange(renderWhereStrip);
   // The pre-warm record belongs to one run of the Workspace over one
   // project list; a fresh init means fresh main-process managers, so the
   // "already asked" answers from before are no longer true.
@@ -2210,6 +2216,11 @@ function renderTabs(): void {
   else renderStrip();
 }
 
+function renderWhereStrip(): void {
+  const strip = document.getElementById("where-strip");
+  if (strip !== null) drawWhereStrip(strip, selectedProject(), reportWorkspaceBounds);
+}
+
 function renderStrip(): void {
   const selected = selectedProject();
   const strip = $("workspace-tabs");
@@ -2307,6 +2318,7 @@ export function renderWorkspace(state: WorkspaceState): void {
   // always agree.
   if (selected !== "") $("workspace-project").style.setProperty("--tab-color", colorFor(selected));
   renderTabs();
+  renderWhereStrip();
 
   // The strip is never hidden any more: with no tabs open it still shows
   // the lone "+", always reachable, the same guarantee the old

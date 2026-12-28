@@ -24,7 +24,12 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { pickAsset, SUMS_NAME } from "./update-asset.js";
-import { checkForUpdate, type ReleaseAsset, type UpdateCheck } from "./update-check.js";
+import {
+  checkForUpdate,
+  isBetaVersion,
+  type ReleaseAsset,
+  type UpdateCheck,
+} from "./update-check.js";
 import { downloadFile, downloadText } from "./update-download.js";
 import {
   appBundleOf,
@@ -76,6 +81,8 @@ export type UpdateState = {
   error?: UpdateError;
   /** Epoch ms of the last successful check, for display only. */
   lastChecked?: number;
+  /** Set while the person takes betas (setBetas). */
+  betas?: true;
 };
 
 export type RunningCounts = { terminals: number; agents: number };
@@ -217,6 +224,10 @@ export type Updater = {
   cancel(): Promise<UpdateState>;
   counts(): Promise<RunningCounts>;
   install(): Promise<UpdateState>;
+  /** Whether betas are offered too, kept across restarts. Off until someone turns it on. A
+   *  change checks again at once; turning it off takes a waiting beta away. Ignored while
+   *  another operation runs. */
+  setBetas(on: boolean): Promise<UpdateState>;
   state(): UpdateState;
 };
 
@@ -256,6 +267,7 @@ export function createUpdater(deps: UpdaterDeps): Updater {
     phase: "idle",
     current: deps.current,
     ...(state.lastChecked === undefined ? {} : { lastChecked: state.lastChecked }),
+    ...(state.betas === undefined ? {} : { betas: state.betas }),
     ...(release === undefined
       ? {}
       : { latest: release.latest, url: release.url, notes: release.notes }),
@@ -282,23 +294,34 @@ export function createUpdater(deps: UpdaterDeps): Updater {
     }
   }
 
-  async function readLastChecked(): Promise<number | undefined> {
+  async function readSaved(): Promise<Pick<UpdateState, "lastChecked" | "betas">> {
     try {
-      const parsed = JSON.parse(await deps.fs.readFile(join(dir, STATE_FILE))) as unknown;
-      const value = (parsed as { lastChecked?: unknown } | null)?.lastChecked;
-      return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+      const parsed = JSON.parse(await deps.fs.readFile(join(dir, STATE_FILE))) as {
+        lastChecked?: unknown;
+        betas?: unknown;
+      } | null;
+      const at = parsed?.lastChecked;
+      return {
+        ...(typeof at === "number" && Number.isFinite(at) ? { lastChecked: at } : {}),
+        ...(parsed?.betas === true ? { betas: true } : {}),
+      };
     } catch {
-      return undefined;
+      return {};
     }
   }
 
-  async function writeLastChecked(at: number): Promise<void> {
-    try {
+  /** One write at a time, so the last-checked time and the beta choice never undo each other.
+   *  Rejects when the file cannot be written. */
+  let saving: Promise<void> = Promise.resolve();
+  function save(): Promise<void> {
+    const write = async (): Promise<void> => {
+      const { lastChecked, betas } = state;
       await deps.fs.mkdir(dir);
-      await deps.fs.writeFile(join(dir, STATE_FILE), JSON.stringify({ lastChecked: at }));
-    } catch {
-      // Display only: a failed write costs nothing but the label.
-    }
+      await deps.fs.writeFile(join(dir, STATE_FILE), JSON.stringify({ lastChecked, betas }));
+    };
+    const next = saving.then(write);
+    saving = next.catch(() => undefined);
+    return next;
   }
 
   /** What would stop the install on this machine, known before a byte is
@@ -332,6 +355,7 @@ export function createUpdater(deps: UpdaterDeps): Updater {
     set({ ...state, phase: "checking" });
     const result: UpdateCheck = await checkForUpdate({
       current: deps.current,
+      betas: state.betas === true,
       ...(deps.api === undefined ? {} : { api: deps.api }),
       fetch: (url, init) => boundedFetch(url, init),
     });
@@ -343,7 +367,8 @@ export function createUpdater(deps: UpdaterDeps): Updater {
     }
     const at = deps.now();
     state = { ...state, lastChecked: at };
-    void writeLastChecked(at);
+    // Display only: a failed write costs nothing but the label.
+    void save().catch(() => undefined);
     if (result.kind === "current") {
       release = undefined;
       asset = undefined;
@@ -525,6 +550,26 @@ export function createUpdater(deps: UpdaterDeps): Updater {
     }
   }
 
+  async function setBetas(on: boolean): Promise<UpdateState> {
+    if (BUSY.has(state.phase) || on === (state.betas === true)) return { ...state };
+    const { betas: _before, ...rest } = state;
+    const previous = state;
+    state = on ? { ...rest, betas: true } : rest;
+    try {
+      await save();
+    } catch {
+      // A choice that would not survive a restart is not made: the switch goes back.
+      return set(previous);
+    }
+    if (!on && release !== undefined && isBetaVersion(release.latest)) {
+      release = undefined;
+      asset = undefined;
+      readyFile = undefined;
+      set(base());
+    }
+    return checkNow();
+  }
+
   function arm(): void {
     if (stopped) return;
     timer = deps.setTimer(() => {
@@ -541,8 +586,7 @@ export function createUpdater(deps: UpdaterDeps): Updater {
 
   return {
     async start() {
-      const lastChecked = await readLastChecked();
-      if (lastChecked !== undefined) state = { ...state, lastChecked };
+      state = { ...state, ...(await readSaved()) };
       await clearDownloads();
       if (stopped) return;
       await checkNow();
@@ -559,6 +603,7 @@ export function createUpdater(deps: UpdaterDeps): Updater {
     cancel,
     counts: () => deps.runningCounts(),
     install,
+    setBetas,
     state: () => ({ ...state }),
   };
 }

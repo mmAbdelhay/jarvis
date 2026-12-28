@@ -45,6 +45,7 @@ function layoutDom(): void {
         <input id="session-search" />
         <select id="session-filter-project"></select>
         <select id="session-filter-agent"></select>
+        <select id="session-filter-machine"></select>
         <div id="session-count"></div>
         <button id="session-refresh" type="button"></button>
         <div id="session-table-status"></div>
@@ -957,6 +958,48 @@ describe("session table", () => {
     await renderSessionTable();
 
     expect(rows()).toHaveLength(2);
+    expect(rows()[0]?.textContent).toContain("first");
+  });
+
+  it("lists the phone's sessions, and shows them alone when asked", async () => {
+    const { noteDevices, noteOverview, resetWhere } = await import("./where.js");
+    noteDevices([{ name: "Pixel", connected: true }]);
+    noteOverview({
+      there: {
+        device: "Pixel",
+        at: Date.now(),
+        sessions: [
+          {
+            project: "acme",
+            title: "Write tests",
+            agent: "claude",
+            state: "running",
+            startedAt: 1,
+          },
+        ],
+        projects: ["acme"],
+      },
+      projects: [],
+    });
+    stubJarvis({ getHistory: vi.fn(async () => [makeSession({ id: "a", summary: "first" })]) });
+    const { renderSessionTable, showPhoneSessions, setKnownProjects } = await import(
+      "./session-view.js"
+    );
+    setKnownProjects(["acme"]);
+    await renderSessionTable();
+    expect(rows()).toHaveLength(2);
+    showPhoneSessions();
+    expect(rows()).toHaveLength(1);
+    const [away] = rows();
+    expect(away?.textContent).toContain("Write tests");
+    expect(away?.querySelector(".machine-tag--phone")?.textContent).toBe("Pixel");
+    // Its terminal is on the phone: nothing here to resume or edit.
+    expect([...(away?.querySelectorAll("button") ?? [])].map((b) => b.textContent)).toEqual([
+      "Move here",
+    ]);
+    resetWhere();
+    await renderSessionTable();
+    expect(rows()).toHaveLength(1);
     expect(rows()[0]?.textContent).toContain("first");
   });
 

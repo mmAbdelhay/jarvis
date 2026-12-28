@@ -1859,3 +1859,27 @@ describe("what it logs", () => {
     expect(h.logs).toEqual(["machines: index unreadable, rebuilt"]);
   });
 });
+
+describe("rename", () => {
+  it("remembers what a laptop calls itself, and changes nothing else", async () => {
+    const { h, store } = await twoMachines();
+    const token = h.secure.values.get(`jarvis.m.${NAME_ID}.token`);
+    await store.rename(NAME_ID, "Sam's MacBook");
+    await store.rename(LAN_ID, "Studio");
+    const again = await opened(h);
+    expect((await again.load(NAME_ID))?.record).toEqual({
+      ...namedRecord("mac.tail.ts.net"),
+      laptopName: "Sam's MacBook",
+    });
+    expect((await again.load(LAN_ID))?.record.laptopName).toBe("Studio");
+    expect(h.secure.values.get(`jarvis.m.${NAME_ID}.token`)).toBe(token);
+  });
+
+  it("does nothing for a machine that is gone, or an empty name", async () => {
+    const { h, store } = await twoMachines();
+    const before = new Map(h.secure.values);
+    await store.rename("gone", "Studio");
+    await store.rename(NAME_ID, " ");
+    expect(h.secure.values).toEqual(before);
+  });
+});

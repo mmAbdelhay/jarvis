@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { afterEach, describe, expect, it } from "vitest";
 import { homedir } from "node:os";
+import { DEFAULT_PROJECT_ACCESS } from "@jarvis/wire";
+import { projectAccess } from "./project-access.js";
 import {
   DEFAULT_AWAKE,
   DEFAULT_BROWSER,
@@ -2130,5 +2132,51 @@ describe("the GitHub app sign-in uses", () => {
     expect(collabGithubClientId({ githubClientId: "Iv1.own" }, { builtIn: undefined })).toBe(
       "Iv1.own",
     );
+  });
+});
+
+// The `access:` section: what a phone may keep of each project, and whether its
+// jobs may go to a runner. Missing means live only, runner off.
+describe("access", () => {
+  const base = {
+    agents: { claude: { command: "claude" } },
+    brain: { cwd: "/tmp/brain" },
+    projects: { acme: "/p/acme", constructor: "/p/c" },
+  };
+
+  it("parses a missing or empty section to no entries", () => {
+    for (const access of [undefined, null, {}]) {
+      const config = parseConfig({ ...base, access });
+      expect(Object.keys(config.access ?? {})).toEqual([]);
+      expect(projectAccess(config, "acme")).toEqual(DEFAULT_PROJECT_ACCESS);
+    }
+  });
+
+  it("reads each entry and fills what it leaves out", () => {
+    const config = parseConfig({
+      ...base,
+      access: { acme: { phone: "edit" }, constructor: { runner: "jobs" } },
+    });
+    expect(projectAccess(config, "acme")).toEqual({ phone: "edit", runner: "off" });
+    expect(projectAccess(config, "constructor")).toEqual({ phone: "live", runner: "jobs" });
+  });
+
+  it("never answers from the prototype, on a parsed or a plain object", () => {
+    expect(projectAccess(parseConfig(base), "constructor")).toEqual(DEFAULT_PROJECT_ACCESS);
+    expect(projectAccess({ access: {} }, "constructor")).toEqual(DEFAULT_PROJECT_ACCESS);
+    expect(projectAccess({}, "toString")).toEqual(DEFAULT_PROJECT_ACCESS);
+  });
+
+  it.each([
+    [[], "Config `access` must be an object"],
+    ["all", "Config `access` must be an object"],
+    [{ nope: { phone: "read" } }, 'Config `access` names no configured project: "nope"'],
+    [{ toString: {} }, 'Config `access` names no configured project: "toString"'],
+    [{ acme: "full" }, "Config `access.acme` must be an object"],
+    [{ acme: { phone: "all" } }, "Config `access.acme.phone` must be live, read, edit or full"],
+    [{ acme: { runner: true } }, "Config `access.acme.runner` must be off or jobs"],
+    [{ acme: { phnoe: "full" } }, "Config `access.acme.phnoe` is not a known setting"],
+  ])("refuses %j", (access, message) => {
+    expect(() => parseConfig({ ...base, access })).toThrow(message);
   });
 });

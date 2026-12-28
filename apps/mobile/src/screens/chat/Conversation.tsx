@@ -70,6 +70,7 @@ import { type ChatRow, chatRows, directPeer } from "@/lib/chat-view";
 import { isOnline } from "@/lib/collab-ui";
 import { selection } from "@/lib/haptics";
 import { useMachineId } from "@/lib/rpc-context";
+import { isThisPhone } from "@/lib/this-phone";
 import { failureText } from "@/lib/task-share-model";
 import { createAppTodosStore } from "@/lib/todos-shared";
 import { dialogs } from "@/lib/dialog";
@@ -126,6 +127,7 @@ export function Conversation(
   const [toast, setToast] = useState<string | undefined>();
   const [toastOpen, setToastOpen] = useState<(() => void) | undefined>();
   const machineId = useMachineId();
+  const onPhone = isThisPhone(machineId);
   const todos = useMemo(() => createAppTodosStore(client, machineId), [client, machineId]);
 
   useEffect(() => {
@@ -517,6 +519,9 @@ export function Conversation(
             router.push({ pathname: "/todos/[id]", params: { id: r.point.id } }),
           );
         });
+        return;
+      case "markUnread":
+        if (conv !== undefined) void client.call("chat:markUnread", [{ conv, id: m.id }]);
         return;
       case "pin":
       case "unpin":
@@ -1061,11 +1066,17 @@ export function Conversation(
         actions={
           actionFor === undefined
             ? []
-            : messageActions(actionFor, {
-                inThread,
-                editable: isEditable(actionFor),
-                canAskAgent: actionFor.att === undefined,
-              })
+            : [
+                ...messageActions(actionFor, {
+                  inThread,
+                  editable: isEditable(actionFor),
+                  canAskAgent: actionFor.att === undefined,
+                }),
+                // A laptop keeps this at its window.
+                ...(onPhone && !actionFor.mine && !actionFor.deleted
+                  ? (["markUnread"] as const)
+                  : []),
+              ]
         }
         {...(actionFor === undefined || actionFor.deleted
           ? {}

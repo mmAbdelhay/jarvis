@@ -225,3 +225,74 @@ describe("shared points offline", () => {
     expect(offline.queue()).toHaveLength(0);
   });
 });
+
+describe("a file that cannot be read right now", () => {
+  async function broken() {
+    const saved = await seeded();
+    const file = memoryFile();
+    const first = createTodosOffline(file, { newId: sequential(), now: () => 100 });
+    await first.enqueue({ kind: "quickAdd", text: "unsent" });
+    await first.flush();
+    expect(saved.queue()).toHaveLength(3);
+    const state = { fail: true };
+    const read = file.read;
+    file.read = async () => {
+      if (state.fail) throw new Error("unavailable");
+      return read();
+    };
+    return { file, state };
+  }
+
+  it("is not overwritten, and its queue is kept ahead of what was added meanwhile", async () => {
+    const { file, state } = await broken();
+    const stored = file.text;
+    const offline = createTodosOffline(file, { newId: () => "later", now: () => 200 });
+    await offline.ready();
+    await offline.enqueue({ kind: "quickAdd", text: "new" });
+    await offline.flush();
+    expect(file.text).toBe(stored);
+    state.fail = false;
+    await offline.ready();
+    await offline.flush();
+    const titles = offline.pending().points.map((p) => p.title);
+    expect(titles).toEqual(["unsent", "new"]);
+    expect(file.text).toContain("unsent");
+    expect(file.text).toContain("new");
+  });
+
+  it("is not replayed around", async () => {
+    const { file } = await broken();
+    const offline = createTodosOffline(file, { newId: () => "later", now: () => 200 });
+    await offline.enqueue({ kind: "quickAdd", text: "new" });
+    const call = vi.fn(async () => ok({ id: "r" }));
+    await offline.replay(call);
+    expect(call).not.toHaveBeenCalled();
+    expect(offline.queue()).toHaveLength(1);
+  });
+});
+
+describe("clear", () => {
+  it("removes the file and never writes it again", async () => {
+    const file = memoryFile();
+    let removed = false;
+    const offline = createTodosOffline(
+      {
+        ...file,
+        remove: async () => {
+          removed = true;
+        },
+        write: file.write,
+      },
+      { newId: sequential(), now: () => 100 },
+    );
+    await offline.enqueue({ kind: "quickAdd", text: "A" });
+    await offline.clear();
+    const after = file.text;
+    offline.applyStatus("a", "done");
+    await offline.enqueue({ kind: "quickAdd", text: "late" });
+    await offline.flush();
+    expect(removed).toBe(true);
+    expect(file.text).toBe(after);
+    expect(after).not.toContain("late");
+  });
+});

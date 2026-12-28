@@ -48,7 +48,13 @@ export function tileWidth(inner: number, columns: number, gap: number): number {
   return Math.max(0, Math.floor((inner - gap * (columns - 1)) / columns));
 }
 
-export type ProjectTool = "terminal" | "docker" | "api" | "editor";
+export type ProjectTool = "terminal" | "docker" | "api" | "editor" | "browser";
 
 /** Every project gets the same tools: no per-project capability data exists. */
 export const PROJECT_TOOLS: readonly ProjectTool[] = ["terminal", "docker", "api", "editor"];
+
+/** This phone has a browser of its own, and no Docker. */
+export const THIS_PHONE_TOOLS: readonly ProjectTool[] = [
+  ...PROJECT_TOOLS.filter((tool) => tool !== "docker"),
+  "browser",
+];

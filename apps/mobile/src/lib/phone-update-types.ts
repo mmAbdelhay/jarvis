@@ -29,6 +29,8 @@ export type PhoneUpdateView = {
   canCheck: boolean;
   /** When a check last succeeded; kept through every later state. */
   lastCheckedAt: number | undefined;
+  /** Whether betas are offered too. Undefined until the saved choice is read. */
+  betas: boolean | undefined;
 };
 
 export type PhoneUpdateStore = {
@@ -36,6 +38,9 @@ export type PhoneUpdateStore = {
   /** Returns the unsubscribe. */
   subscribe(fn: (view: PhoneUpdateView) => void): () => void;
   check(): Promise<void>;
+  /** Offers betas too, or stops; kept across restarts. A change checks again at once, and
+   *  turning it off takes a waiting beta away. Ignored while a check or an update runs. */
+  setBetas(on: boolean): Promise<void>;
   update(): Promise<void>;
   start(): void;
   stop(): void;

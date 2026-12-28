@@ -1855,7 +1855,16 @@ describe("coedit: fix round 4", () => {
     e.pump();
     e.send({ t: "up", sid, doc: "src/a.ts", d: gapped(Y.encodeStateAsUpdate(ed)) });
     expect(e.got.filter((f) => f.t === "ack")).toEqual([
-      { t: "ack", sid, doc: "src/a.ts", rev: expect.any(Number), ok: false, g: 0 },
+      {
+        t: "ack",
+        sid,
+        doc: "src/a.ts",
+        rev: expect.any(Number),
+        ok: false,
+        g: 0,
+        before: "",
+        after: "b",
+      },
     ]);
     expect(e.got.filter((f) => f.t === "error")).toEqual([]);
     expect(c.status().owned[0]?.problems).toEqual([]);
@@ -1891,7 +1900,16 @@ describe("coedit: fix round 4", () => {
     e.pump();
     e.send({ t: "up", sid, doc: "src/a.ts", d: gapped(Y.encodeStateAsUpdate(a)) });
     expect(e.got.filter((f) => f.t === "ack")).toEqual([
-      { t: "ack", sid, doc: "src/a.ts", rev: expect.any(Number), ok: false, g: 0 },
+      {
+        t: "ack",
+        sid,
+        doc: "src/a.ts",
+        rev: expect.any(Number),
+        ok: false,
+        g: 0,
+        before: "",
+        after: "b",
+      },
     ]);
   });
 
@@ -2420,6 +2438,56 @@ describe("coedit: fix round 6 (binding generations, lost text)", () => {
       { t: "reset", sid, doc: DOC, h: "0".repeat(64) },
     ]);
     expect(bob.status().joined[0]?.problems).toEqual([]);
+  });
+
+  describe("an editor several rebuilds behind", () => {
+    /** The owner rebuilds the doc `n` times, and none of it has reached the editor yet. */
+    async function behind(n: number) {
+      const w = await bobJoined();
+      const e = raw(w.bob, w.sid);
+      e.sv(1);
+      const old = e.clone(w.a);
+      for (let i = 0; i < n; i++) {
+        const next = new Y.Doc();
+        next.getText("t").insert(0, `hello ${i}\n`);
+        w.fromAlice.deliver({ t: "reset", sid: w.sid, doc: DOC, h: "0".repeat(64) });
+        w.fromAlice.deliver({
+          t: "up",
+          sid: w.sid,
+          doc: DOC,
+          d: toB64(Y.encodeStateAsUpdate(next)),
+        });
+      }
+      return { ...w, e, old };
+    }
+    const texts = (e: { of(t: string): Record<string, unknown>[] }) =>
+      e.of("ack").map(({ ok, before, after }) => ({ ok, before, after }));
+
+    it("gets the text of its late keys back, each on top of the one before", async () => {
+      const { e, old, fromAlice } = await behind(3);
+      e.up(
+        1,
+        edit(old, (t) => t.insert(0, "x")),
+      );
+      e.up(
+        1,
+        edit(old, (t) => t.insert(1, "y")),
+      );
+      expect(texts(e)).toEqual([
+        { ok: false, before: "hello\n", after: "xhello\n" },
+        { ok: false, before: "xhello\n", after: "xyhello\n" },
+      ]);
+      expect(fromAlice.of("up")).toHaveLength(0);
+    });
+
+    it("gets what it typed back even when the doc it typed into is no longer kept", async () => {
+      const { e, old } = await behind(12);
+      e.up(
+        1,
+        edit(old, (t) => t.insert(2, "typed")),
+      );
+      expect(texts(e)).toEqual([{ ok: false, before: "", after: "typed" }]);
+    });
   });
 
   it("one the owner takes after its binding ended is not sent back", async () => {

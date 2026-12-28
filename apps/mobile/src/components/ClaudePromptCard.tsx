@@ -1,7 +1,8 @@
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ChatDiff } from "@/components/ChatDiff";
 import { type Language, t } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
-import type { ClaudePrompt } from "@jarvis/wire";
+import type { ChatTool, ClaudePrompt } from "@jarvis/wire";
 
 /**
  * What Claude is asking right now, above the compose bar: the question as
@@ -13,6 +14,8 @@ export function ClaudePromptCard(props: {
   language: Language;
   prompt: ClaudePrompt;
   answering: boolean;
+  /** What the question is about: its command or edit in full. */
+  tool?: ChatTool;
   onAnswer(index: number, label: string): void;
 }) {
   return (
@@ -23,6 +26,14 @@ export function ClaudePromptCard(props: {
     >
       <Text style={styles.heading}>{t(props.language, "claude.asking")}</Text>
       <Text style={styles.question}>{props.prompt.question}</Text>
+      {props.tool !== undefined && (
+        <ScrollView style={styles.subject} nestedScrollEnabled>
+          <Text style={styles.command} selectable>
+            {props.tool.command ?? props.tool.target}
+          </Text>
+          {props.tool.diff !== undefined && <ChatDiff lines={props.tool.diff} />}
+        </ScrollView>
+      )}
       {props.prompt.options.map((option, index) => {
         const primary = index === 0;
         return (
@@ -64,6 +75,14 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 21,
     color: theme.colors.text,
+  },
+  subject: { flexGrow: 0, maxHeight: 180 },
+  command: {
+    fontFamily: theme.font.mono,
+    fontSize: 12,
+    lineHeight: 17,
+    color: theme.colors.transcriptText,
+    writingDirection: "ltr",
   },
   option: {
     minHeight: 48,

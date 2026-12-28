@@ -558,9 +558,26 @@ describe("createReviewsStore", () => {
     const store = createReviewsStore({ client: client as never });
     await store.openThread("owner/jarvis#18");
     expect(await store.reply("Thanks", "c1")).toBe(true);
-    expect(client.call).toHaveBeenCalledWith("reviews:reply", ["owner/jarvis#18", "Thanks", "c1"]);
+    expect(client.call).toHaveBeenCalledWith("reviews:reply", ["owner/jarvis#18", "Thanks", "c1"], {
+      whenNotOpen: "reject",
+    });
     expect(await store.deliverNow()).toBe(true);
-    expect(client.call).toHaveBeenCalledWith("reviews:deliverNow", ["owner/jarvis#18"]);
+    expect(client.call).toHaveBeenCalledWith("reviews:deliverNow", ["owner/jarvis#18"], {
+      whenNotOpen: "reject",
+    });
+  });
+
+  it("sends nothing later when the laptop is not connected", async () => {
+    const call = vi.fn(async (_channel: string, _args: unknown[], options?: object) =>
+      options === undefined
+        ? ok({ pr, link: { kind: "none" }, comments: [comment] })
+        : ({ ok: false, error: { kind: "offline" } } as RpcResult),
+    );
+    const client = { ...fakeClient([]), call };
+    const store = createReviewsStore({ client: client as never });
+    await store.openThread("owner/jarvis#18");
+    expect(await store.reply("Thanks")).toBe(false);
+    expect(store.state.error).toEqual({ code: "replyFailed" });
   });
 
   it("requeue approves a held comment and re-reads the thread", async () => {
@@ -569,7 +586,9 @@ describe("createReviewsStore", () => {
     const store = createReviewsStore({ client: client as never });
     await store.openThread("owner/jarvis#18");
     expect(await store.requeue("c1")).toBe(true);
-    expect(client.call).toHaveBeenCalledWith("reviews:requeue", ["owner/jarvis#18", "c1"]);
+    expect(client.call).toHaveBeenCalledWith("reviews:requeue", ["owner/jarvis#18", "c1"], {
+      whenNotOpen: "reject",
+    });
   });
 
   it("requeue answers false when nothing was requeued", async () => {
@@ -596,17 +615,19 @@ describe("createReviewsStore", () => {
     expect(await store.submitReview("request-changes", "fix it")).toBe(true);
     expect(await store.resolveThread("PRRT_1", true)).toBe(true);
     expect(await store.checkout()).toBe(true);
-    expect(client.call).toHaveBeenCalledWith("reviews:submitReview", [
-      "owner/jarvis#18",
-      "request-changes",
-      "fix it",
-    ]);
-    expect(client.call).toHaveBeenCalledWith("reviews:resolveThread", [
-      "owner/jarvis#18",
-      "PRRT_1",
-      true,
-    ]);
-    expect(client.call).toHaveBeenCalledWith("reviews:checkout", ["owner/jarvis#18"]);
+    expect(client.call).toHaveBeenCalledWith(
+      "reviews:submitReview",
+      ["owner/jarvis#18", "request-changes", "fix it"],
+      { whenNotOpen: "reject" },
+    );
+    expect(client.call).toHaveBeenCalledWith(
+      "reviews:resolveThread",
+      ["owner/jarvis#18", "PRRT_1", true],
+      { whenNotOpen: "reject" },
+    );
+    expect(client.call).toHaveBeenCalledWith("reviews:checkout", ["owner/jarvis#18"], {
+      whenNotOpen: "reject",
+    });
   });
 
   it("a submitted review leaves a success notice", async () => {
@@ -676,10 +697,11 @@ describe("createReviewsStore", () => {
     await store.openThread("owner/jarvis#18");
     expect(store.state.thread?.pending).toHaveLength(1);
     expect(await store.cancelInstruction("summary:owner/jarvis#18")).toBe(true);
-    expect(client.call).toHaveBeenCalledWith("reviews:cancelInstruction", [
-      "owner/jarvis#18",
-      "summary:owner/jarvis#18",
-    ]);
+    expect(client.call).toHaveBeenCalledWith(
+      "reviews:cancelInstruction",
+      ["owner/jarvis#18", "summary:owner/jarvis#18"],
+      { whenNotOpen: "reject" },
+    );
     expect(store.state.thread?.pending).toEqual([]);
   });
 

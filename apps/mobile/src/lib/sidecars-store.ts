@@ -19,7 +19,7 @@
 // payload in this app (rpc-client.ts, dashboard-store.ts) — never spread
 // into a typed value.
 
-import { isAllowedSidecarUrl } from "./sidecar-url";
+import { isAllowedSidecarUrl, phoneSidecarOrigin } from "./sidecar-url";
 import type { RpcClient, RpcError, RpcResult } from "./rpc-client";
 
 export type SidecarRow = {
@@ -52,6 +52,8 @@ export type SidecarsStoreDeps = {
   client: Pick<RpcClient, "call">;
   record: { name?: string; port: number };
   project: string;
+  /** The machine is this phone's own Linux. */
+  local?: boolean;
 };
 
 /**
@@ -119,7 +121,9 @@ function openArgs(project: string, row: SidecarRow): { channel: string; args: un
 }
 
 export function createSidecarsStore(deps: SidecarsStoreDeps): SidecarsStore {
-  const lanOnly = deps.record.name === undefined;
+  const local = deps.local === true;
+  // This phone's daemon is on loopback: no name to have, and no clusters.
+  const lanOnly = !local && deps.record.name === undefined;
   const listeners = new Set<() => void>();
 
   let view: SidecarsView = lanOnly ? { mode: "lanOnly" } : { mode: "loading" };
@@ -135,7 +139,9 @@ export function createSidecarsStore(deps: SidecarsStoreDeps): SidecarsStore {
 
     const [rootsResult, clustersResult] = (await Promise.all([
       deps.client.call("editor:roots", [deps.project]),
-      deps.client.call("cluster:names", [deps.project]),
+      local
+        ? Promise.resolve({ ok: true, value: [] })
+        : deps.client.call("cluster:names", [deps.project]),
     ])) as [RpcResult, RpcResult];
 
     let error: string | undefined;
@@ -196,10 +202,13 @@ export function createSidecarsStore(deps: SidecarsStoreDeps): SidecarsStore {
     }
 
     const url = extractUrl(row.kind, outcome.value);
-    // `record.name` is defined here — `lanOnly` (checked above) is exactly
-    // `record.name === undefined`.
-    const name = deps.record.name as string;
-    if (url === undefined || !isAllowedSidecarUrl(url, name, deps.record.port)) {
+    // Off this phone `record.name` is defined: `lanOnly` returned above otherwise.
+    const allowed =
+      url !== undefined &&
+      (local
+        ? phoneSidecarOrigin(url) !== undefined
+        : isAllowedSidecarUrl(url, deps.record.name as string, deps.record.port));
+    if (url === undefined || !allowed) {
       // [bite-proof] dropping this check lets a URL that failed
       // isAllowedSidecarUrl (e.g. a loopback address) return normally.
       setView({ ...current, opening: undefined, error: UNEXPECTED_ADDRESS_ERROR });

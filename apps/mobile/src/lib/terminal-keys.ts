@@ -19,7 +19,14 @@ export type KeyName =
   | "down"
   | "right"
   | "backspace"
-  | "enter";
+  | "enter"
+  | "ctrlD"
+  | "ctrlL"
+  | "ctrlZ"
+  | "home"
+  | "end"
+  | "pageUp"
+  | "pageDown";
 
 // Display order per the brief: esc, tab, shiftTab, ctrl, alt, ctrlC, left,
 // up, down, right, backspace, enter.
@@ -39,15 +46,22 @@ export const KEY_BAR: readonly (KeyName | Latch)[] = [
 ];
 
 /** Keys that type a character rather than send a control sequence. */
-export type TextKey = "pipe" | "tilde";
+export type TextKey = "pipe" | "tilde" | "slash" | "dash" | "quote" | "dquote";
 
 /** Anything a key bar can show. */
 export type BarKey = KeyName | Latch | TextKey;
 
-export const TEXT_KEY_VALUE: Readonly<Record<TextKey, string>> = { pipe: "|", tilde: "~" };
+export const TEXT_KEY_VALUE: Readonly<Record<TextKey, string>> = {
+  pipe: "|",
+  tilde: "~",
+  slash: "/",
+  dash: "-",
+  quote: "'",
+  dquote: '"',
+};
 
 export function isTextKey(key: BarKey): key is TextKey {
-  return key === "pipe" || key === "tilde";
+  return key in TEXT_KEY_VALUE;
 }
 
 /** The Session screen's own bar: the mockup's five keys. */
@@ -86,7 +100,124 @@ export function terminalFooterKeys(navMode: boolean): readonly BarKey[] {
   return navMode ? NAV_KEYS : TERMINAL_KEYS;
 }
 
-export type TerminalModes = { applicationCursor: boolean };
+/** The phone's first key row: it fits the screen's width, with "⋯" after it. */
+export const PHONE_KEYS: readonly BarKey[] = ["esc", "tab", "ctrl", "up", "down", "ctrlC"];
+
+/** What the phone's "⋯" panel adds, above the text box. */
+export const PANEL_KEYS: readonly BarKey[] = [
+  "alt",
+  "shiftTab",
+  "ctrlR",
+  "ctrlD",
+  "ctrlL",
+  "ctrlZ",
+  "pipe",
+  "tilde",
+  "slash",
+  "dash",
+  "quote",
+  "dquote",
+  "left",
+  "up",
+  "down",
+  "right",
+  "home",
+  "end",
+  "pageUp",
+  "pageDown",
+  "backspace",
+  "enter",
+];
+
+/** Keys that repeat while held. */
+export const REPEAT_KEYS: ReadonlySet<BarKey> = new Set([
+  "left",
+  "up",
+  "down",
+  "right",
+  "backspace",
+]);
+
+/** Whether Send also presses Enter: always for Claude, which can be full-screen too, and for a
+ *  shell on this phone. Never for another full-screen program (vim), where the text is
+ *  keystrokes and a newline would act on its own. */
+export function sendEnters(state: {
+  onPhone: boolean;
+  fullScreen: boolean;
+  claude: boolean;
+}): boolean {
+  return state.claude || (state.onPhone && !state.fullScreen);
+}
+
+/** A line this screen typed whose Enter did not go. `landed` false: the text
+ *  itself may or may not have arrived. */
+export type UnsentLine = { current: { text: string; landed: boolean } | undefined };
+
+/** The person's own keys reached the line meanwhile: Enter or Ctrl+C ended
+ *  it, anything else means it must be cleared before it is typed again. */
+export function keysBetween(left: UnsentLine, key?: BarKey): void {
+  if (left.current === undefined) return;
+  left.current =
+    key === "enter" || key === "ctrlC" ? undefined : { ...left.current, landed: false };
+}
+
+/** Ctrl+U: clears the line being typed, in a shell and in Claude. In a longer
+ *  text it takes one press for a line and one for the break before it. */
+const CLEAR_LINE = "\x15";
+
+/** Type a line and run it. An armed Ctrl or Alt means a chord, not a line, so no Enter then.
+ *  Text and Enter are two sends: many programs take one chunk ending in a
+ *  newline as a paste and never run it. So `left` remembers text whose Enter
+ *  was lost, and sending it again presses only Enter: nothing is typed or run
+ *  twice. `hold` is asked before the text and before Enter; an answer stops there. */
+export async function sendLine<R extends { kind: string }>(
+  input: {
+    sendText(text: string): Promise<R>;
+    sendKey(key: "enter"): Promise<R>;
+    ctrlArmed(): boolean;
+    altArmed(): boolean;
+  },
+  text: string,
+  left: UnsentLine = { current: undefined },
+  hold: () => Promise<R | undefined> = async () => undefined,
+): Promise<R> {
+  const held = await hold();
+  if (held !== undefined) return held;
+  if (input.ctrlArmed() || input.altArmed()) {
+    keysBetween(left);
+    return input.sendText(text);
+  }
+  const waiting = left.current;
+  if (text !== "" && !(waiting?.landed === true && waiting.text === text)) {
+    if (waiting !== undefined) {
+      for (let press = 2 * waiting.text.split("\n").length - 1; press > 0; press--) {
+        const cleared = await input.sendText(CLEAR_LINE);
+        if (cleared.kind !== "sent") {
+          if (cleared.kind === "uncertain") left.current = { ...waiting, landed: false };
+          return cleared;
+        }
+        left.current = { ...waiting, landed: false };
+      }
+      left.current = undefined;
+    }
+    const typed = await input.sendText(text);
+    if (typed.kind === "uncertain") left.current = { text, landed: false };
+    if (typed.kind !== "sent") return typed;
+    left.current = { text, landed: true };
+    const stopped = await hold();
+    if (stopped !== undefined) {
+      // A question may have come up first and swallowed the text.
+      left.current = { text, landed: false };
+      return stopped;
+    }
+  }
+  const entered = await input.sendKey("enter");
+  if (entered.kind === "sent") left.current = undefined;
+  return entered;
+}
+
+/** `alternate`: a full-screen program (vim, htop) owns the screen. */
+export type TerminalModes = { applicationCursor: boolean; alternate?: boolean };
 
 const CURSOR_KEY_LETTER: Record<"up" | "down" | "right" | "left", string> = {
   up: "A",
@@ -111,6 +242,20 @@ export function keyBytes(key: KeyName, modes: TerminalModes): string {
       return "\x7f";
     case "enter":
       return "\r";
+    case "ctrlD":
+      return "\x04";
+    case "ctrlL":
+      return "\x0c";
+    case "ctrlZ":
+      return "\x1a";
+    case "home":
+      return modes.applicationCursor ? "\x1bOH" : "\x1b[H";
+    case "end":
+      return modes.applicationCursor ? "\x1bOF" : "\x1b[F";
+    case "pageUp":
+      return "\x1b[5~";
+    case "pageDown":
+      return "\x1b[6~";
     case "up":
     case "down":
     case "right":

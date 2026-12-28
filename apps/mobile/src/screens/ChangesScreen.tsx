@@ -20,10 +20,13 @@ import { FileList } from "@/components/changes/FileList";
 import { ScreenHeader } from "@/components/ScreenHeader";
 import { SessionPickerSheet } from "@/components/SessionPickerSheet";
 import {
+  changesProject,
   changesSessions,
   defaultChangesSession,
   failedText,
   noticeText,
+  projectGitId,
+  projectNames,
   sessionIdToReopen,
   shouldClearDraft,
 } from "@/lib/changes-screen";
@@ -32,7 +35,9 @@ import { filePrefsStore } from "@/lib/prefs-file";
 import { createChangesStore, ENDED_SESSION_NOTICE, type ChangesState } from "@/lib/changes-store";
 import { t } from "@/lib/i18n";
 import { keyboardAvoidingBehavior, keyboardBottomPadding } from "@/lib/keyboard-offset";
+import { GithubSignInAgain } from "@/components/PhoneEmptyProjects";
 import { useLanguage } from "@/lib/language-context";
+import { isOnThisPhone } from "@/lib/on-this-phone";
 import { useRpcClient } from "@/lib/rpc-context";
 import { findRow, isActiveRow, mergeSessions } from "@/lib/sessions-merge";
 import { createSessionsStore, type SessionsView } from "@/lib/sessions-store";
@@ -50,6 +55,8 @@ export function ChangesScreen(props: {
   /** "split" (the wide /changes route): the files column beside the diff.
    *  Default "stack": the phone screen and the Workspace tab. */
   layout?: "stack" | "split";
+  /** This phone: the project to start on. */
+  project?: string;
 }) {
   const language = useLanguage();
   const router = useRouter();
@@ -91,6 +98,37 @@ export function ChangesScreen(props: {
     const locale = Intl.DateTimeFormat().resolvedOptions().locale;
     setDiffMode(filePrefsStore, locale, mode).catch(() => undefined);
   }
+
+  // A project's own changes, since the work is often done in a terminal: always
+  // on This phone, and in Workspace when the project has no session to show. A
+  // link that names a session still opens that session.
+  const byProject =
+    routeSessionId === undefined && (isOnThisPhone() || props.project !== undefined);
+  const [projects, setProjects] = useState<string[]>([]);
+  const [listing, setListing] = useState<"loading" | "ready" | "failed">("loading");
+  const [listAttempt, setListAttempt] = useState(0);
+  const [picked, setPicked] = useState<string>();
+  const project = byProject ? changesProject(projects, picked ?? props.project) : undefined;
+  useFocusEffect(
+    // biome-ignore lint/correctness/useExhaustiveDependencies: listAttempt is Retry asking for the list again
+    useCallback(() => {
+      if (!byProject || connection !== "open") return;
+      let live = true;
+      void client.call("projects:list", [], { whenNotOpen: "reject" }).then((result) => {
+        if (!live) return;
+        if (result.ok) setProjects(projectNames(result.value));
+        setListing(result.ok ? "ready" : "failed");
+      });
+      return () => {
+        live = false;
+      };
+    }, [byProject, client, connection, listAttempt]),
+  );
+  useEffect(() => {
+    if (project === undefined) return;
+    const id = projectGitId(project);
+    if (changes.sessionId !== id) changesStore.open(id);
+  }, [project, changes.sessionId, changesStore]);
 
   // Fix round 1 (Important 2): the store's own `sessionId` survives
   // `close()` — only its subscriptions and visible data are torn down — so
@@ -137,8 +175,10 @@ export function ChangesScreen(props: {
   // No route id and nothing chosen yet: open the default session as soon as
   // the lists land, so the screen never sits on an empty picker.
   useEffect(() => {
-    if (changes.sessionId === undefined && defaultId !== undefined) changesStore.open(defaultId);
-  }, [changes.sessionId, defaultId, changesStore]);
+    if (!byProject && changes.sessionId === undefined && defaultId !== undefined) {
+      changesStore.open(defaultId);
+    }
+  }, [byProject, changes.sessionId, defaultId, changesStore]);
 
   const refresh = useCallback(() => {
     setRefreshing(true);
@@ -162,8 +202,9 @@ export function ChangesScreen(props: {
     if (shouldClearDraft(changesStore.get())) setMessage("");
   }
 
-  const subtitle =
-    selectedRow === undefined
+  const subtitle = byProject
+    ? project
+    : selectedRow === undefined
       ? undefined
       : (phoneHeader || split) && merged.length > 1
         ? `${selectedRow.summary} ▾`
@@ -176,7 +217,7 @@ export function ChangesScreen(props: {
 
   const statusBlock = (
     <>
-      {merged.length === 0 && !sessions.loading && (
+      {!byProject && merged.length === 0 && !sessions.loading && (
         <View style={styles.emptyBlock}>
           <Text style={styles.empty}>{t(language, "changes.noOpenSessions")}</Text>
           <TouchableOpacity
@@ -185,6 +226,27 @@ export function ChangesScreen(props: {
             onPress={() => router.push("/sessions")}
           >
             <Text style={styles.emptyButtonText}>{t(language, "changes.goToSessions")}</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* No project to show yet: never a blank page. */}
+      {byProject && project === undefined && listing !== "failed" && (
+        <Text style={styles.empty}>
+          {t(language, listing === "loading" ? "changes.loading" : "changes.noProjects")}
+        </Text>
+      )}
+      {byProject && project === undefined && listing === "failed" && (
+        <View style={styles.failedBlock}>
+          <Text style={styles.error}>{t(language, "changes.projectsFailed")}</Text>
+          <TouchableOpacity
+            accessibilityRole="button"
+            onPress={() => {
+              setListing("loading");
+              setListAttempt((attempt) => attempt + 1);
+            }}
+          >
+            <Text style={styles.retry}>{t(language, "common.retry")}</Text>
           </TouchableOpacity>
         </View>
       )}
@@ -218,11 +280,29 @@ export function ChangesScreen(props: {
         <Text style={styles.empty}>{t(language, "common.stale")}</Text>
       )}
       {changes.uncertain && <Text style={styles.warning}>{t(language, "changes.uncertain")}</Text>}
+      {changes.notice?.includes("gh auth login") && <GithubSignInAgain />}
     </>
   );
   const cleanNote = changes.changes && selectedFiles.length === 0 && (
     <Text style={styles.empty}>{t(language, "changes.clean")}</Text>
   );
+  const projectStrip = byProject && projects.length > 1 && (
+    <ScrollView horizontal contentContainerStyle={styles.sessionStrip}>
+      {projects.map((name) => (
+        <TouchableOpacity
+          key={name}
+          accessibilityRole="button"
+          accessibilityState={{ selected: name === project }}
+          style={[styles.chip, name === project && styles.chipActive]}
+          onPress={() => setPicked(name)}
+        >
+          <Text style={styles.chipText}>{name}</Text>
+        </TouchableOpacity>
+      ))}
+    </ScrollView>
+  );
+  // Nothing to commit, nothing to type into.
+  const commitShown = !byProject || selectedFiles.length > 0;
   const sheets = (
     <>
       <BranchSheet
@@ -278,6 +358,7 @@ export function ChangesScreen(props: {
                   </Text>
                 ))}
             </View>
+            {projectStrip}
             {statusBlock}
             <BranchCard
               language={language}
@@ -297,18 +378,20 @@ export function ChangesScreen(props: {
             />
             {cleanNote}
           </ScrollView>
-          <CommitFooter
-            language={language}
-            message={message}
-            onChangeMessage={setMessage}
-            stagedCount={stagedCount}
-            disabled={disabled}
-            bottomPadding={0}
-            variant="column"
-            onCommit={() => {
-              void commit();
-            }}
-          />
+          {commitShown && (
+            <CommitFooter
+              language={language}
+              message={message}
+              onChangeMessage={setMessage}
+              stagedCount={stagedCount}
+              disabled={disabled}
+              bottomPadding={0}
+              variant="column"
+              onCommit={() => {
+                void commit();
+              }}
+            />
+          )}
         </View>
         <View style={styles.diffPane}>
           {diff && (
@@ -345,7 +428,9 @@ export function ChangesScreen(props: {
           bordered={false}
           onBack={router.back}
           {...(subtitle === undefined ? {} : { subtitle })}
-          {...(merged.length > 1 ? { onSubtitlePress: () => setPickerOpen(true) } : {})}
+          {...(!byProject && merged.length > 1
+            ? { onSubtitlePress: () => setPickerOpen(true) }
+            : {})}
         />
       )}
       <ScrollView
@@ -353,7 +438,8 @@ export function ChangesScreen(props: {
         contentContainerStyle={styles.content}
         refreshControl={refreshControl}
       >
-        {!phoneHeader && merged.length > 0 && (
+        {projectStrip}
+        {!byProject && !phoneHeader && merged.length > 0 && (
           <ScrollView horizontal contentContainerStyle={styles.sessionStrip}>
             {merged.map((row) => (
               <TouchableOpacity
@@ -382,17 +468,19 @@ export function ChangesScreen(props: {
 
         {diff && <DiffView language={language} diff={diff} />}
       </ScrollView>
-      <CommitFooter
-        language={language}
-        message={message}
-        onChangeMessage={setMessage}
-        stagedCount={stagedCount}
-        disabled={disabled}
-        bottomPadding={footerBottom}
-        onCommit={() => {
-          void commit();
-        }}
-      />
+      {commitShown && (
+        <CommitFooter
+          language={language}
+          message={message}
+          onChangeMessage={setMessage}
+          stagedCount={stagedCount}
+          disabled={disabled}
+          bottomPadding={footerBottom}
+          onCommit={() => {
+            void commit();
+          }}
+        />
+      )}
       {sheets}
     </KeyboardAvoidingView>
   );

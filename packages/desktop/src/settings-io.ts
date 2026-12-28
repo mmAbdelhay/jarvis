@@ -1,4 +1,5 @@
 import { copyFile, readFile } from "node:fs/promises";
+import { noSecrets, parseSecrets, secretsForFile } from "./phone-secrets-config.js";
 import { parse, stringify } from "yaml";
 import { DEFAULT_REVIEWS_CONFIG } from "@jarvis/core";
 import { writeAtomically } from "@jarvis/platform";
@@ -15,6 +16,7 @@ import {
   DEFAULT_WORKSPACE,
   parseConfig,
   parseCollabSection,
+  parseAccess,
   parseDaemon,
   parseRemotePushFirebase,
   parseRemoteTailnet,
@@ -103,11 +105,26 @@ function rawRemote(remote: RemoteConfig): unknown {
   return Object.values(tls ?? {}).every((value) => value === undefined) ? rest : remote;
 }
 
+/** `access:` without the entries of projects no longer configured: a removed or
+ *  renamed project must not leave a config that fails to load. The new name of
+ *  a renamed project starts at the default, which copies nothing. */
+function configuredAccess(config: JarvisConfig): NonNullable<JarvisConfig["access"]> {
+  return Object.fromEntries(
+    Object.entries(config.access ?? {}).filter(([project]) =>
+      Object.hasOwn(config.projects, project),
+    ),
+  );
+}
+
 export function toRawConfig(config: JarvisConfig): unknown {
+  const access = configuredAccess(config);
+  const secrets = secretsForFile(config.secrets, config.projects);
   return {
     agents: config.registry.agents,
     routing: config.registry.routing ?? [],
     projects: config.projects,
+    ...(Object.keys(access).length === 0 ? {} : { access }),
+    ...(secrets === undefined ? {} : { secrets }),
     // Written only when there is something to write: an empty `databases:
     // {}` key in a file that never had one is noise in a config that is
     // still hand-edited, and parseConfig treats absent and empty alike.
@@ -191,7 +208,13 @@ export function toRawConfig(config: JarvisConfig): unknown {
 export async function writeSettingsFile(
   path: string,
   draft: JarvisConfig,
-  options: { writesTailnet?: boolean; writesCollab?: boolean; writesFirebase?: boolean } = {},
+  options: {
+    writesTailnet?: boolean;
+    writesCollab?: boolean;
+    writesFirebase?: boolean;
+    writesAccess?: boolean;
+    writesSecrets?: boolean;
+  } = {},
 ): Promise<SettingsWriteResult> {
   const validated = validateDraft(draft);
   if (!validated.ok) return validated;
@@ -230,7 +253,14 @@ export async function writeSettingsFile(
   // draft read before such a write would otherwise put the old relay back on the next save.
   const inFile = options.writesCollab ? undefined : collabInFile(current);
   const collab = inFile === undefined ? validated.value.collab : inFile.collab;
-  const next = { ...validated.value, remote, daemon };
+  // `access:` is changed by access:set alone, through an updater that read this
+  // file inside the queue: a draft read before that must not widen it again.
+  const accessKept = options.writesAccess ? undefined : accessInFile(current);
+  const access = accessKept ?? validated.value.access ?? {};
+  // `secrets:` the same, for secrets:set*: a draft never widens what may reach the phone.
+  const secretsKept = options.writesSecrets ? undefined : secretsInFile(current);
+  const secrets = secretsKept ?? validated.value.secrets ?? noSecrets();
+  const next = { ...validated.value, remote, daemon, access, secrets };
   if (collab === undefined) delete next.collab;
   else next.collab = collab;
   await writeAtomically(path, stringify(toRawConfig(next)));
@@ -279,6 +309,33 @@ function collabInFile(text: string | undefined): { collab: JarvisConfig["collab"
     const root: unknown = parse(text);
     if (typeof root !== "object" || root === null) return undefined;
     return { collab: parseCollabSection((root as Record<string, unknown>)["collab"]) };
+  } catch {
+    return undefined;
+  }
+}
+
+/** The `access:` section of the file as it is now (empty: the file has none).
+ *  Undefined when there is no file or it does not parse, as collabInFile. */
+function accessInFile(text: string | undefined): JarvisConfig["access"] {
+  if (text === undefined) return undefined;
+  try {
+    const root: unknown = parse(text);
+    if (typeof root !== "object" || root === null) return undefined;
+    const { access, projects } = root as Record<string, unknown>;
+    return parseAccess(access, (projects ?? {}) as Record<string, unknown>);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The `secrets:` section of the file as it is now, as accessInFile. */
+function secretsInFile(text: string | undefined): JarvisConfig["secrets"] {
+  if (text === undefined) return undefined;
+  try {
+    const root: unknown = parse(text);
+    if (typeof root !== "object" || root === null) return undefined;
+    const { secrets, projects } = root as Record<string, unknown>;
+    return parseSecrets(secrets, (projects ?? {}) as Record<string, unknown>);
   } catch {
     return undefined;
   }

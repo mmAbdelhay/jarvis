@@ -149,12 +149,17 @@ describe("desktop-only registrations", () => {
     expect(await listener("update:counts")({})).toEqual({ terminals: 2, agents: 1 });
     expect(await listener("update:install")({}, "/tmp/x")).toMatchObject({ phase: "installing" });
     expect(deps.updater.install).toHaveBeenCalledWith();
+    await listener("update:setBetas")({}, "yes");
+    expect(deps.updater.setBetas).toHaveBeenLastCalledWith(false);
+    await listener("update:setBetas")({}, true);
+    expect(deps.updater.setBetas).toHaveBeenLastCalledWith(true);
     for (const channel of [
       "update:check",
       "update:download",
       "update:cancel",
       "update:counts",
       "update:install",
+      "update:setBetas",
     ] as const) {
       expect(CHANNEL_POLICY[channel]).toBe("desktop-only");
     }
@@ -725,6 +730,7 @@ function fakeDesktopDeps(): DesktopOnlyDeps {
       cancel: vi.fn(async () => ({ phase: "available" as const, current: "0.1.5" })),
       counts: vi.fn(async () => ({ terminals: 2, agents: 1 })),
       install: vi.fn(async () => ({ phase: "installing" as const, current: "0.1.5" })),
+      setBetas: vi.fn(async () => ({ phase: "current" as const, current: "0.1.5" })),
     },
     background: {
       status: vi.fn(async () => ({ enabled: false, inApp: true, state: { kind: "off" as const } })),

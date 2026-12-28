@@ -5,10 +5,13 @@
 // forwarded as opaque JSON — so a compromised or confused page can only
 // ever produce one of these three shapes (rule 5, global-constraints.md).
 
+/** What the terminal's last lines ask of the user; never the lines. */
+export type ScreenHint = "code" | "signin" | "offline";
+
 export type PageMessage =
   | { t: "ready"; cols: number; rows: number }
   | { t: "resize"; cols: number; rows: number }
-  | { t: "modes"; applicationCursor: boolean }
+  | { t: "modes"; applicationCursor: boolean; alternate?: boolean }
   // Bug 9: a touch-drag scroll gesture in the alternate screen buffer,
   // while some program has mouse tracking on — carries only a synthesized
   // direction, never anything read from the terminal's own content. The
@@ -22,7 +25,9 @@ export type PageMessage =
   // Where the viewport is: scrolled back from the newest line or not, and
   // whether the shell has marked any command prompts to jump between.
   // Geometry and one bit, never terminal text.
-  | { t: "view"; back: boolean; commands: boolean }
+  | { t: "view"; back: boolean; commands: boolean; hint?: ScreenHint; failed?: boolean }
+  // A link the user's own tap landed on; `long` offers to copy it.
+  | { t: "link"; url: string; long?: boolean }
   // Whether the last find matched — the query was the user's own.
   | { t: "found"; ok: boolean };
 
@@ -70,7 +75,7 @@ export function parsePageMessage(text: unknown): PageMessage | undefined {
   }
   const obj = parsed as Record<string, unknown>;
   // Only a selection may be long; every other message stays tiny.
-  if (obj.t !== "selection" && text.length > MAX_TEXT_LENGTH) return undefined;
+  if (obj.t !== "selection" && obj.t !== "link" && text.length > MAX_TEXT_LENGTH) return undefined;
   switch (obj.t) {
     case "ready":
     case "resize":
@@ -80,7 +85,11 @@ export function parsePageMessage(text: unknown): PageMessage | undefined {
       return undefined;
     case "modes":
       if (typeof obj.applicationCursor === "boolean") {
-        return { t: "modes", applicationCursor: obj.applicationCursor };
+        return {
+          t: "modes",
+          applicationCursor: obj.applicationCursor,
+          ...(obj.alternate === true ? { alternate: true } : {}),
+        };
       }
       return undefined;
     case "selection":
@@ -90,7 +99,20 @@ export function parsePageMessage(text: unknown): PageMessage | undefined {
       return undefined;
     case "view":
       if (typeof obj.back === "boolean" && typeof obj.commands === "boolean") {
-        return { t: "view", back: obj.back, commands: obj.commands };
+        const { hint } = obj;
+        return {
+          t: "view",
+          back: obj.back,
+          commands: obj.commands,
+          ...(hint === "code" || hint === "signin" || hint === "offline" ? { hint } : {}),
+          ...(obj.failed === true ? { failed: true } : {}),
+        };
+      }
+      return undefined;
+    case "link":
+      // Checked again here: only the web's own schemes ever reach the phone.
+      if (typeof obj.url === "string" && /^https?:\/\/[^\s]{1,4096}$/.test(obj.url)) {
+        return { t: "link", url: obj.url, ...(obj.long === true ? { long: true } : {}) };
       }
       return undefined;
     case "found":

@@ -1303,7 +1303,8 @@ export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
       state.notice = undefined;
       emit();
     }
-    const result = await deps.client.call(channel, args);
+    // Never kept for later: it would run long after the person gave up on it.
+    const result = await deps.client.call(channel, args, { whenNotOpen: "reject" });
     const refused = result.ok ? refusal(result.value) : undefined;
     const wait = result.ok ? heldBack(result.value) : undefined;
     if (wait !== undefined && instruction) {
@@ -1347,7 +1348,9 @@ export function createReviewsStore(deps: ReviewsStoreDeps): ReviewsStore {
   async function cancelInstruction(id: string): Promise<boolean> {
     if (threadKey === undefined) return false;
     state.error = undefined;
-    const result = await deps.client.call("reviews:cancelInstruction", [threadKey, id]);
+    const result = await deps.client.call("reviews:cancelInstruction", [threadKey, id], {
+      whenNotOpen: "reject",
+    });
     if (!result.ok) {
       state.error = rpcError(result, "cancelFailed");
       emit();

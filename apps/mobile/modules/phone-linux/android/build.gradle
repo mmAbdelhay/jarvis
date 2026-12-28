@@ -1,0 +1,21 @@
+// Same SDK 57 module shape as modules/jarvis-connected.
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.phonelinux'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.phonelinux"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}
+
+dependencies {
+  // JVM tests of Logic.kt only: nothing from this reaches the APK.
+  testImplementation 'junit:junit:4.13.2'
+}

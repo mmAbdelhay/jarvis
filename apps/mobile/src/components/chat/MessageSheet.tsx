@@ -21,6 +21,7 @@ const ROW: Record<
   addTodo: { icon: "check", key: "task.addToTodos" },
   edit: { icon: "pencil", key: "chat.sheet.edit" },
   delete: { icon: "trash", key: "chat.sheet.delete" },
+  markUnread: { icon: "history", key: "chat.sheet.markUnread" },
 };
 
 export function MessageSheet(props: {

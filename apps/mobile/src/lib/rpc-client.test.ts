@@ -848,6 +848,48 @@ describe("createRpcClient: backoff", () => {
   });
 });
 
+describe("createRpcClient: retryNow", () => {
+  function dropped() {
+    const made = createClientForTest(0.5);
+    made.client.connect(ENDPOINT, CREDENTIAL);
+    // Three drops: the next wait is 4 s.
+    for (let i = 0; i < 3; i += 1) {
+      latestSocket(made.transport).emit({ kind: "close", code: 1006, reason: "drop" });
+      if (i < 2) made.clock.advance(1_000 * 2 ** i);
+    }
+    return made;
+  }
+
+  it("tries at once while waiting, and starts the delays over", () => {
+    const { client, transport, clock } = dropped();
+    const before = transport.sockets.length;
+    client.retryNow?.();
+    expect(client.state()).toBe("connecting");
+    expect(transport.sockets.length).toBe(before + 1);
+    latestSocket(transport).emit({ kind: "close", code: 1006, reason: "drop" });
+    clock.advance(1_000);
+    expect(transport.sockets.length).toBe(before + 2);
+  });
+
+  it("leaves an attempt under way alone, but shortens the wait after it", () => {
+    const { client, transport, clock } = dropped();
+    clock.advance(4_000);
+    const before = transport.sockets.length;
+    client.retryNow?.();
+    expect(transport.sockets.length).toBe(before);
+    latestSocket(transport).emit({ kind: "close", code: 1006, reason: "drop" });
+    clock.advance(1_000);
+    expect(transport.sockets.length).toBe(before + 1);
+  });
+
+  it("does nothing to a client that was closed", () => {
+    const { client, transport } = createClientForTest(0.5);
+    client.retryNow?.();
+    expect(client.state()).toBe("idle");
+    expect(transport.sockets).toHaveLength(0);
+  });
+});
+
 describe("createRpcClient: close-code routing", () => {
   it("4410 moves to unpaired and does not reconnect", () => {
     const { client, transport, clock } = createClientForTest();

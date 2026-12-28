@@ -81,6 +81,7 @@ describe("gh PR search", () => {
     expect(() => prSearchArgs("mm/jarvis is:private", "me")).toThrow("Invalid repository");
     expect(() => prSearchArgs("mm/jarvis", "me author:x")).toThrow("Invalid login");
     expect(() => prSearchArgs("mm/jarvis", "")).toThrow("Invalid login");
+    expect(() => prSearchArgs("mm/jarvis", "sam_acme")).not.toThrow();
   });
 
   it("parses the fixture, mine wins duplicates, flags truncation", () => {

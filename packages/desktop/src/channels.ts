@@ -1,3 +1,4 @@
+import type { PhoneOpenRequest } from "./phone-open.js";
 import type { RemoteStatus } from "@jarvis/remote";
 import type { NewTabChoice } from "./new-tab-menu.js";
 import type { DevToolsDock } from "./browser-host.js";
@@ -65,6 +66,9 @@ export type PushChannels = IpcChannels & {
   // follow — so the renderer (and, via REMOTE_PUSH_POLICY, a paired phone)
   // re-reads with plansRead/plansComments on receipt.
   "plans:changed": string;
+  // This phone only: a program in its Linux asks to open a page or copy a text (phone-open.ts).
+  // The app shows it and does neither without a tap.
+  "phone:openRequest": PhoneOpenRequest;
   // Reviews (Task 10): the review service's own onChanged — the PR whose
   // state moved, or null for "anything may have" (a pause, a poll). The
   // payload is a key, never comment text; the renderer and a paired phone
@@ -73,6 +77,8 @@ export type PushChannels = IpcChannels & {
   // Todos: any change to lists, points, comments or links. No payload; the
   // renderer and a paired phone re-read todosSnapshot on receipt.
   "todos:changed": null;
+  // "Move work": a move ended, or the laptop asked for one. No payload; both re-read.
+  "move:changed": null;
   // Tracker (Task 9): any write or finished sync cycle. No payload; the window re-reads what it
   // shows. Desktop-only (D10).
   "tracker:changed": null;
@@ -244,6 +250,7 @@ export const INVOKE_CHANNELS = {
   terminalSnapshot: "terminal:snapshot",
   terminalClaudeView: "terminal:claudeView",
   terminalAnswer: "terminal:answer",
+  terminalAttention: "terminal:attention",
   terminalAgentView: "terminal:agentView",
   terminalAgentAnswer: "terminal:agentAnswer",
   terminalAgentSend: "terminal:agentSend",
@@ -426,6 +433,9 @@ export const INVOKE_CHANNELS = {
   todosUnshare: "todos:unshare",
   todosFromMessage: "todos:fromMessage",
   todosShareTargets: "todos:shareTargets",
+  todosSync: "todos:sync",
+  // Desktop-only: the laptop's Sync screen.
+  todosSyncReport: "todos:syncReport",
   // Tracker (Task 9): one channel per TrackerService method, all desktop-only (D10).
   trackerGetSettings: "tracker:getSettings",
   trackerUpdateSettings: "tracker:updateSettings",
@@ -440,6 +450,9 @@ export const INVOKE_CHANNELS = {
   trackerHasProfileToken: "tracker:hasProfileToken",
   trackerCheckRepositoryAccess: "tracker:checkRepositoryAccess",
   trackerGetRepositoryAccessCheck: "tracker:getRepositoryAccessCheck",
+  trackerFailingChecks: "tracker:failingChecks",
+  trackerRerunFailedChecks: "tracker:rerunFailedChecks",
+  claudeSessionOpen: "claudeSession:open",
   trackerDisableRepository: "tracker:disableRepository",
   trackerListRepositories: "tracker:listRepositories",
   trackerFindRepository: "tracker:findRepository",
@@ -517,6 +530,8 @@ export const INVOKE_CHANNELS = {
   // Main's own (a clicked approval notification), never the core's: electron-bound.
   trackerTakeOpenApproval: "tracker:takeOpenApproval",
   trackerRefresh: "tracker:refresh",
+  trackerExportDefinitions: "tracker:exportDefinitions",
+  trackerImportDefinitions: "tracker:importDefinitions",
   // Keep awake (Task 18, keep-awake.ts): both remote-legal — a phone may
   // read it and flip it; idleSeconds changes only through Settings' save.
   awakeStatus: "awake:status",
@@ -524,6 +539,126 @@ export const INVOKE_CHANNELS = {
   // Tailnet machines (tailnet-peers.ts): the other Jarvis machines this
   // core found on the tailnet. Remote-legal: a read.
   tailnetPeers: "tailnet:peers",
+  // The browser in the phone's own Linux (phone-browser.ts). Only the phone's app gets an answer.
+  phoneBrowserOpen: "phoneBrowser:open",
+  phoneBrowserFrame: "phoneBrowser:frame",
+  phoneBrowserNavigate: "phoneBrowser:navigate",
+  phoneBrowserHistory: "phoneBrowser:history",
+  phoneBrowserTab: "phoneBrowser:tab",
+  phoneBrowserTap: "phoneBrowser:tap",
+  phoneBrowserScroll: "phoneBrowser:scroll",
+  phoneBrowserText: "phoneBrowser:text",
+  phoneBrowserKey: "phoneBrowser:key",
+  phoneBrowserDialog: "phoneBrowser:dialog",
+  phoneBrowserFiles: "phoneBrowser:files",
+  phoneBrowserUpload: "phoneBrowser:upload",
+  phoneBrowserKeep: "phoneBrowser:keep",
+  phoneBrowserStop: "phoneBrowser:stop",
+  phoneBrowserClear: "phoneBrowser:clear",
+  // Project access (config.ts's `access:`): a phone reads it, only the
+  // laptop changes it.
+  listProjectAccess: "access:list",
+  setProjectAccess: "access:set",
+  // Moving projects and finished Claude conversations between the laptop's
+  // core and the phone's (project-copy.ts, session-copy.ts).
+  copyInfo: "copy:info",
+  copyOffer: "copy:offer",
+  copyRead: "copy:read",
+  copyClose: "copy:close",
+  copyReceiveBegin: "copy:receiveBegin",
+  copyReceiveAppend: "copy:receiveAppend",
+  copyReceiveFinish: "copy:receiveFinish",
+  copyReceiveCancel: "copy:receiveCancel",
+  copyArrived: "copy:arrived",
+  copyFileDiff: "copy:fileDiff",
+  copyTake: "copy:take",
+  copyDiscard: "copy:discard",
+  copyConfirm: "copy:confirm",
+  copyRemove: "copy:remove",
+  copyAccounts: "copy:accounts",
+  copyAgents: "copy:agents",
+  copySetAccount: "copy:setAccount",
+  // People on phone (phone-people.ts): the switch is this computer's window only.
+  peopleView: "people:view",
+  peopleSetEnabled: "people:setEnabled",
+  peopleReclaim: "people:reclaim",
+  peopleReplaceIdentity: "people:replaceIdentity",
+  alertsIssue: "alerts:issue",
+  alertsRevoke: "alerts:revoke",
+  peopleExport: "people:export",
+  peopleApply: "people:apply",
+  peopleRead: "people:read",
+  peopleWrite: "people:write",
+  peopleState: "people:state",
+  peopleMerge: "people:merge",
+  peopleCommit: "people:commit",
+  peopleHandback: "people:handback",
+  peopleTake: "people:take",
+  peopleWipe: "people:wipe",
+  // Secrets on phone (phone-secrets-channels.ts): the choices are this computer's window only.
+  secretsView: "secrets:view",
+  secretsSetProject: "secrets:setProject",
+  secretsSetSignins: "secrets:setSignins",
+  secretsForget: "secrets:forget",
+  secretsSetTerminal: "secrets:setTerminal",
+  secretsAccounts: "secrets:accounts",
+  secretsManifest: "secrets:manifest",
+  secretsRead: "secrets:read",
+  secretsAck: "secrets:ack",
+  secretsState: "secrets:state",
+  secretsPut: "secrets:put",
+  secretsDrop: "secrets:drop",
+  secretsKeep: "secrets:keep",
+  secretsNote: "secrets:note",
+  secretsSshKey: "secrets:sshKey",
+  // "Build your phone" (phone-parts-*.ts): all but the last two are the laptop's window.
+  phoneSetupView: "phoneSetup:view",
+  phoneSetupBuild: "phoneSetup:build",
+  phoneSetupSend: "phoneSetup:send",
+  phoneSetupCancel: "phoneSetup:cancel",
+  partsView: "parts:view",
+  partsFind: "parts:find",
+  partsSave: "parts:save",
+  partsAsk: "parts:ask",
+  partsTalk: "parts:talk",
+  partsCancel: "parts:cancel",
+  partsState: "parts:state",
+  partsAccept: "parts:accept",
+  // Claude's memory of a project, the same on both machines (phone-memories.ts).
+  memoriesList: "memories:list",
+  memoriesRead: "memories:read",
+  memoriesWrite: "memories:write",
+  memoriesBase: "memories:base",
+  memoriesSaveBase: "memories:saveBase",
+  // The person's own todos, the same on both machines (phone-todos.ts).
+  ownTodosList: "ownTodos:list",
+  ownTodosRead: "ownTodos:read",
+  ownTodosWrite: "ownTodos:write",
+  ownTodosBase: "ownTodos:base",
+  ownTodosSaveBase: "ownTodos:saveBase",
+  ownTodosWaiting: "ownTodos:waiting",
+  // "Move work" between the laptop and the phone (work-move.ts).
+  movePreview: "move:preview",
+  moveHold: "move:hold",
+  moveLand: "move:land",
+  moveSettle: "move:settle",
+  moveOverview: "move:overview",
+  moveRestore: "move:restore",
+  moveDrop: "move:drop",
+  moveAsk: "move:ask",
+  moveCancelAsk: "move:cancelAsk",
+  moveAsked: "move:asked",
+  moveTake: "move:take",
+  moveFinish: "move:finish",
+  moveReport: "move:report",
+  sessionCopyList: "sessionCopy:list",
+  sessionCopyOffer: "sessionCopy:offer",
+  sessionCopyRead: "sessionCopy:read",
+  sessionCopyClose: "sessionCopy:close",
+  sessionCopyReceiveBegin: "sessionCopy:receiveBegin",
+  sessionCopyReceiveAppend: "sessionCopy:receiveAppend",
+  sessionCopyReceiveFinish: "sessionCopy:receiveFinish",
+  sessionCopyReceiveCancel: "sessionCopy:receiveCancel",
   // Machine views (machine-views.ts): another machine's web client in a
   // view over this window. Electron-bound and desktop-only.
   showMachine: "machine:show",
@@ -549,6 +684,7 @@ export const INVOKE_CHANNELS = {
   updateCancel: "update:cancel",
   updateCounts: "update:counts",
   updateInstall: "update:install",
+  updateSetBetas: "update:setBetas",
   // Desktop-only (Phase 1): opens the browser client in the system
   // browser. Takes no URL — main builds it from the bridge's own status.
   openWebClient: "remote:openWebClient",
@@ -740,6 +876,7 @@ export const PUSH_CHANNELS = {
   onTerminalExit: "terminal:exit",
   onTerminalLayout: "terminal:layout",
   onTerminalClaudeViewChanged: "terminal:claudeViewChanged",
+  onTerminalAttentionChanged: "terminal:attentionChanged",
   onOfficeChanged: "office:changed",
   onDockerLog: "docker:log",
   onRemoteStatus: "remote:update",
@@ -768,8 +905,10 @@ export const PUSH_CHANNELS = {
   onAppFocus: "window:appFocus",
   onSystemClock: "window:systemClock",
   onPlansChanged: "plans:changed",
+  onPhoneOpenRequest: "phone:openRequest",
   onReviewsChanged: "reviews:changed",
   onTodosChanged: "todos:changed",
+  onMoveChanged: "move:changed",
   onTrackerChanged: "tracker:changed",
   onTrackerActionChanged: "tracker:actionChanged",
   onTrackerAlert: "tracker:alert",

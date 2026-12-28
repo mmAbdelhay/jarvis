@@ -5,7 +5,10 @@
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View, Pressable } from "react-native";
 import { Icon } from "@/components/Icon";
 import { t, type Language, type MessageKey } from "@/lib/i18n";
+import type { IconName } from "@/lib/icon-paths";
+import { MachineIcons } from "@/components/MachineTag";
 import { theme } from "@/lib/theme";
+import type { Side } from "@/lib/transfer";
 import { isLaptopTabId, type WorkspaceStripTab } from "@/lib/workspace-tabs";
 import type { WorkspaceProjectView } from "@/lib/workspace-store";
 
@@ -14,7 +17,12 @@ export function ProjectPicker(props: {
   projects: readonly WorkspaceProjectView[];
   selected: string | undefined;
   onSelect(name: string): void;
+  /** Two machines: where each project is, and the ones only the other machine has. */
+  sidesOf?: ((project: string) => readonly Side[]) | undefined;
+  elsewhere?: readonly string[];
+  onElsewhere?(name: string): void;
 }) {
+  const { sidesOf } = props;
   return (
     <View style={styles.projectRow} accessibilityRole="tablist">
       {props.projects.map((project) => (
@@ -36,6 +44,23 @@ export function ProjectPicker(props: {
           >
             {project.name}
           </Text>
+          {sidesOf !== undefined && (
+            <MachineIcons
+              sides={sidesOf(project.name)}
+              {...(project.name === props.selected ? { color: theme.colors.ground } : {})}
+            />
+          )}
+        </TouchableOpacity>
+      ))}
+      {props.elsewhere?.map((name) => (
+        <TouchableOpacity
+          key={name}
+          style={styles.projectChip}
+          onPress={() => props.onElsewhere?.(name)}
+          accessibilityRole="button"
+        >
+          <Text style={styles.projectChipText}>{name}</Text>
+          {sidesOf !== undefined && <MachineIcons sides={sidesOf(name)} />}
         </TouchableOpacity>
       ))}
     </View>
@@ -50,20 +75,23 @@ export type WorkspaceTool =
   | "database"
   | "cluster"
   | "changes"
-  | "chat";
+  | "chat"
+  // This phone only; the screen leaves it out elsewhere.
+  | "browser";
 
 // The desktop's order.
-export const TOOLS: readonly { tool: WorkspaceTool; label: MessageKey }[] = [
-  { tool: "terminal", label: "workspace.terminal" },
-  { tool: "api", label: "api.title" },
-  { tool: "docker", label: "docker.title" },
-  { tool: "editor", label: "sidecars.editor" },
-  { tool: "database", label: "sidecars.database" },
-  { tool: "cluster", label: "sidecars.cluster" },
-  { tool: "changes", label: "dashboard.changes" },
+export const TOOLS: readonly { tool: WorkspaceTool; label: MessageKey; icon: IconName }[] = [
+  { tool: "terminal", label: "workspace.terminal", icon: "terminal" },
+  { tool: "api", label: "api.title", icon: "bolt" },
+  { tool: "docker", label: "docker.title", icon: "box" },
+  { tool: "editor", label: "sidecars.editor", icon: "code" },
+  { tool: "database", label: "sidecars.database", icon: "database" },
+  { tool: "cluster", label: "sidecars.cluster", icon: "cluster" },
+  { tool: "browser", label: "phoneBrowser.title", icon: "globe" },
+  { tool: "changes", label: "dashboard.changes", icon: "changes" },
   // The phone's Chat action: lists the project's chats, each opening in
   // the browser.
-  { tool: "chat", label: "workspace.chat" },
+  { tool: "chat", label: "workspace.chat", icon: "chat" },
 ];
 
 /** Wide: the tab strip (every project's tabs, "+" at the end), the chat
@@ -202,7 +230,10 @@ const styles = StyleSheet.create({
   projectRow: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing.sm },
   projectChip: {
     minHeight: 36,
+    flexDirection: "row",
+    alignItems: "center",
     justifyContent: "center",
+    gap: 8,
     borderRadius: theme.radius.pill,
     borderWidth: 1,
     borderColor: theme.colors.border,

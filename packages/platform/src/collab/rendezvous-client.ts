@@ -49,6 +49,9 @@ export type RendezvousClientOpts = {
   setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
 };
 
+/** Sent to our own mailbox to ask the relay whether our other device is on it. Never a signed
+ *  envelope, and ignored by whoever receives it. */
+export const RELAY_PROBE = "jarvis-probe";
 const MAX_ENV_BYTES = 65536;
 /** Largest relay frame accepted: the envelope cap plus JSON framing, with margin. */
 const MAX_INBOUND_BYTES = 128 * 1024;

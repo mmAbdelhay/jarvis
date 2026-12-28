@@ -3,6 +3,7 @@
 // so the merge, the ordering and the flags are unit tested.
 import type { Session, SessionState } from "@jarvis/core";
 import type { SessionRowView } from "./sessions-store";
+import type { Side } from "./transfer";
 import { sessionLabelOf } from "./sessions-store";
 
 export type MergedRow = SessionRowView & {
@@ -10,6 +11,10 @@ export type MergedRow = SessionRowView & {
   source: "live" | "history";
   /** Brought in from an agent's own transcript rather than run in Jarvis. */
   imported: boolean;
+  /** Said where there are two machines. */
+  side?: Side;
+  /** On the machine that is not on screen: opening it switches there. */
+  elsewhere?: true;
 };
 
 const LIVE_STATES = new Set<SessionState>(["starting", "running", "waiting"]);
@@ -57,7 +62,7 @@ function flag(row: SessionRowView, source: MergedRow["source"]): MergedRow {
 }
 
 /**
- * The union by id; the live row wins a clash. Order: active rows first
+ * The union by id, and by transcript for a running agent; the live row wins a clash. Order: active rows first
  * (waiting before running, then the most recent activity), then the rest
  * newest first by when they ended.
  */
@@ -67,10 +72,23 @@ export function mergeSessions(
 ): MergedRow[] {
   const byId = new Map<string, MergedRow>();
   for (const row of live) byId.set(row.id, flag(row, "live"));
+  // An agent typed into a terminal is listed by its process, its saved
+  // conversation by its own id. Shown twice, the second would offer Resume
+  // on a conversation that is still running.
+  const running = new Set(
+    live
+      .filter((row) => isLiveState(row.state) && row.transcriptBy === "pid")
+      .map((row) => row.transcriptPath),
+  );
   for (const session of history) {
-    if (!byId.has(session.id)) byId.set(session.id, flag(historyRow(session), "history"));
+    if (byId.has(session.id)) continue;
+    if (session.transcriptPath !== undefined && running.has(session.transcriptPath)) continue;
+    byId.set(session.id, flag(historyRow(session), "history"));
   }
-  const rows = [...byId.values()];
+  return inOrder([...byId.values()]);
+}
+
+function inOrder(rows: readonly MergedRow[]): MergedRow[] {
   const active = rows
     .filter(isActiveRow)
     .sort(
@@ -80,6 +98,26 @@ export function mergeSessions(
     );
   const rest = rows.filter((row) => !isActiveRow(row)).sort((a, b) => rowMoment(b) - rowMoment(a));
   return [...active, ...rest];
+}
+
+/** Both machines' sessions as one list. A chat that moved is on both: it shows where it runs. */
+export function withOther(
+  own: readonly MergedRow[],
+  other: readonly SessionRowView[],
+  here: Side,
+): MergedRow[] {
+  const there: Side = here === "phone" ? "laptop" : "phone";
+  const mine = new Map(own.map((row) => [row.id, row]));
+  const theirs = other
+    .map((row): MergedRow => ({ ...flag(row, "live"), side: there, elsewhere: true }))
+    .filter((row) => {
+      const same = mine.get(row.id);
+      if (same === undefined) return true;
+      if (!isActiveRow(row) || isActiveRow(same)) return false;
+      mine.delete(row.id);
+      return true;
+    });
+  return inOrder([...[...mine.values()].map((row) => ({ ...row, side: here })), ...theirs]);
 }
 
 /** The merged row for an id, so a selection is "present" when it is live or
@@ -106,4 +144,24 @@ export function findRow(rows: readonly MergedRow[], id: string | undefined): Mer
  *  Jarvis has no pty behind it, so it is never picked. */
 export function firstOpenableRow(rows: readonly MergedRow[]): MergedRow | undefined {
   return rows.find((row) => row.origin !== "external");
+}
+
+/** Whether tapping the row leads anywhere: an agent outside Jarvis has no terminal to show. */
+export function canOpenRow(row: Pick<MergedRow, "origin" | "terminalPaneKey">): boolean {
+  return row.origin !== "external" || row.terminalPaneKey !== undefined;
+}
+
+/** A finished conversation stays in its project's short list this long, with Resume. */
+export const RECENT_FINISHED_MS = 24 * 60 * 60 * 1000;
+
+/** A project's short list: what runs now, then what finished within the last day. A live
+ *  row "outside Jarvis" whose process has gone is dropped by the laptop's next scan, and its
+ *  saved conversation takes its place here. */
+export function recentRows(rows: readonly MergedRow[], project: string, now: number): MergedRow[] {
+  return rows
+    .filter(
+      (row) =>
+        row.project === project && (isActiveRow(row) || now - rowMoment(row) < RECENT_FINISHED_MS),
+    )
+    .slice(0, 8);
 }

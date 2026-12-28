@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { checkForUpdate, isNewer, RELEASES_API } from "./update-check.js";
+import { checkForUpdate, isNewer, RELEASES_API, RELEASES_LIST_API } from "./update-check.js";
 
 const reply = (body: unknown, ok = true) => vi.fn(async () => ({ ok, json: async () => body }));
 
@@ -110,5 +110,53 @@ describe("checkForUpdate", () => {
     });
     await checkForUpdate({ current: "0.1.5", fetch, api: "http://127.0.0.1:4567/latest" });
     expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:4567/latest", expect.anything());
+  });
+
+  describe("betas", () => {
+    const listed = (version: string, extra: Record<string, unknown> = {}) => ({
+      tag_name: `v${version}`,
+      html_url: `https://github.com/mmAbdelhay/jarvis/releases/tag/v${version}`,
+      draft: false,
+      prerelease: version.includes("-"),
+      ...extra,
+    });
+
+    it("on: asks for the list and offers the newest, beta or final", async () => {
+      const fetch = reply([listed("0.5.1"), listed("0.6.0-beta.2"), listed("0.6.0-beta.1")]);
+      expect(await checkForUpdate({ current: "0.5.1", betas: true, fetch })).toMatchObject({
+        kind: "newer",
+        latest: "0.6.0-beta.2",
+      });
+      expect(fetch).toHaveBeenCalledWith(RELEASES_LIST_API, expect.anything());
+      const final = reply([listed("0.6.0"), listed("0.6.0-beta.2")]);
+      expect(
+        await checkForUpdate({ current: "0.6.0-beta.2", betas: true, fetch: final }),
+      ).toMatchObject({ kind: "newer", latest: "0.6.0" });
+    });
+
+    it("on: a list with nothing to offer means current; no list means failed", async () => {
+      const draft = reply([listed("0.6.0-beta.1", { draft: true }), null, "x"]);
+      expect((await checkForUpdate({ current: "0.5.1", betas: true, fetch: draft })).kind).toBe(
+        "current",
+      );
+      const odd = reply({ message: "rate limited" });
+      expect((await checkForUpdate({ current: "0.5.1", betas: true, fetch: odd })).kind).toBe(
+        "failed",
+      );
+    });
+
+    it("off: a beta is never offered, even when GitHub calls it the latest", async () => {
+      const fetch = reply(listed("0.6.0-beta.1", { prerelease: false }));
+      expect((await checkForUpdate({ current: "0.5.1", fetch })).kind).toBe("current");
+      expect(fetch).toHaveBeenCalledWith(RELEASES_API, expect.anything());
+    });
+
+    it("off: someone already on a beta gets its final release", async () => {
+      const fetch = reply(listed("0.6.0"));
+      expect(await checkForUpdate({ current: "0.6.0-beta.1", fetch })).toMatchObject({
+        kind: "newer",
+        latest: "0.6.0",
+      });
+    });
   });
 });

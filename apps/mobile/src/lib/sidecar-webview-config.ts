@@ -161,9 +161,10 @@ export const SIDECAR_VIEWPORT_SCRIPT = zoomScript(SIDECAR_ZOOM_DEFAULT);
  * refuses to run at all below ~600 CSS px of layout width ("not supported
  * on mobile devices" — measured on the phone: it runs at 60 % = 640 px,
  * refuses at 70 % = 549 px) so its default must already clear that. Any
- * other/unknown kind gets the plain default. */
-export function sidecarZoomDefault(kind: string | undefined): number {
-  return kind === "database" ? 60 : SIDECAR_ZOOM_DEFAULT;
+ * other/unknown kind gets the plain default. This phone's own database tool is made for a
+ * narrow screen, so there it starts at 100 % too. */
+export function sidecarZoomDefault(kind: string | undefined, onThisPhone = false): number {
+  return kind === "database" && !onThisPhone ? 60 : SIDECAR_ZOOM_DEFAULT;
 }
 
 /** The non-UA, non-script desktop-site props: Android's own zoom controls

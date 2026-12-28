@@ -173,6 +173,20 @@ export async function savePairingAt(
   record: PairingRecord,
   credential: Credential,
 ): Promise<void> {
+  // The token first: if the app is killed between the two writes, the
+  // worst case is a token with no record yet (loadPairingAt already treats
+  // that as "unusable, clear it"), never a record naming a token that was
+  // never written.
+  await store.set(keys.token, credential.token);
+  await saveRecordAt(store, keys, record);
+}
+
+/** The record alone, over the one that is there. */
+export async function saveRecordAt(
+  store: SecureStore,
+  keys: PairingKeys,
+  record: PairingRecord,
+): Promise<void> {
   // Built field by field (never `{...record}`) so a caller that has, say, a
   // token accidentally sitting on `record` can never leak it into the
   // persisted JSON.
@@ -189,11 +203,6 @@ export async function savePairingAt(
   if (record.laptopName !== undefined) {
     persisted.laptopName = record.laptopName;
   }
-  // The token first: if the app is killed between the two writes, the
-  // worst case is a token with no record yet (loadPairingAt already treats
-  // that as "unusable, clear it"), never a record naming a token that was
-  // never written.
-  await store.set(keys.token, credential.token);
   await store.set(keys.record, JSON.stringify(persisted));
 }
 

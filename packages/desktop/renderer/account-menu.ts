@@ -81,7 +81,7 @@ export function shortFingerprint(fp: string): string {
   return `${fp.slice(0, head)}…${fp.slice(-4)}`;
 }
 
-const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})$/;
 
 /** The profile page, or undefined for anything that is not a GitHub login. */
 export function githubProfileUrl(login: string): string | undefined {

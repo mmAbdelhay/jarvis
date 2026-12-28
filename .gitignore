@@ -48,3 +48,6 @@ apps/mobile/google-services.json
 
 # Gradle output of the local native modules (a local APK build writes it)
 apps/mobile/modules/*/android/build/
+
+# The recipes packages/phone-image/recipe.mjs writes for a release.
+packages/phone-image/recipes/

@@ -162,6 +162,13 @@ export type CollabService = {
    *  or moved to another address). */
   refreshNetwork(): Promise<NetworkStatus>;
   networkStatus(): NetworkStatus;
+  /** "People on phone": closes the relay sockets and every PeerLink; `resume` reconnects. */
+  pause(): void;
+  resume(): Promise<void>;
+  /** Reads the key and the profile from disk again (they were copied in, or wiped). */
+  reload(): Promise<void>;
+  /** A new device key in place of this one; contacts have to accept it again. */
+  replaceIdentity(): Promise<void>;
   /** See CollabPeer.isOnline. */
   isOnline(link: PeerLink): boolean;
   /** Sends room-join to a contact's Jarvis (the member side of the join exchange). */
@@ -220,6 +227,11 @@ export type CollabServiceDeps = {
   tailscaleRelay?: TailscaleRelay;
   /** Test-only: WebRTC candidates on 127.0.0.1 only. */
   iceLoopbackOnly?: boolean;
+  /** "People on phone": why this core must not be on the relay now (the other device is). */
+  held?(): "passive" | "replaced" | undefined;
+  /** The home relay socket's state changed. */
+  onRendezvous?(status: RendezvousStatus): void;
+  control?(raw: string, reply: (text: string) => void): boolean;
   /** A contact request card arrived: desktop notification and phone push. */
   notifyRequest?(displayLogin: string): void;
   /** "Let people find me on GitHub": who may send a request without an invite. */
@@ -413,10 +425,13 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     };
   };
   /** Applies the current settings: sockets move, then status is pushed; starts when it can. */
+  const connect = async (): Promise<void> => {
+    if (profile && !stopped && deps.held?.() === undefined) await peer.start();
+  };
   const reconfigure = async (): Promise<NetworkStatus> => {
     await peer.reconfigure();
     await ready();
-    if (profile && !stopped) await peer.start();
+    await connect();
     deps.push(await currentStatus());
     return networkStatus();
   };
@@ -437,7 +452,9 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       if ("contacts" in update) reconcileRooms();
       deps.push(update);
     },
+    ...(deps.control ? { control: deps.control } : {}),
     onRendezvousState: () => {
+      deps.onRendezvous?.(peer.rendezvousStatus());
       void currentStatus().then((s) => deps.push(s));
     },
     ...(deps.notifyRequest ? { notifyRequest: deps.notifyRequest } : {}),
@@ -447,6 +464,12 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     ...(deps.status ? { status: deps.status } : {}),
     ...deps.peer,
   });
+
+  function shownStatus(): RendezvousStatus {
+    const held = deps.held?.();
+    if (held === undefined) return peer.rendezvousStatus();
+    return held === "replaced" ? "replaced" : "offline";
+  }
 
   async function currentStatus(): Promise<CollabStatus> {
     if (!deps.github) {
@@ -472,7 +495,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       avatarUrl: profile.avatarUrl,
       fp: k.fp,
       keyPublished: profile.keyPublished,
-      rendezvous: peer.rendezvousStatus(),
+      rendezvous: shownStatus(),
       ...(home.url === undefined ? { homeRelayIssue: home.issue } : { homeRelay: home.url }),
     };
   }
@@ -542,7 +565,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       profile = next;
       tokenRevoked = false;
       attempt = undefined;
-      if (!stopped) void peer.start();
+      if (!stopped && deps.held?.() === undefined) void peer.start();
       deps.push(await currentStatus());
     } catch (error) {
       if (wroteToken) await removeToken();
@@ -845,7 +868,48 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     reachable: (login) => peer.reachable(login),
     async start() {
       await ready();
-      if (profile && !stopped) await peer.start();
+      await connect();
+    },
+    pause: () => peer.stop(),
+    async resume() {
+      await ready();
+      await connect();
+    },
+    async reload() {
+      await ready();
+      peer.stop();
+      await peer.drain();
+      keyPromise = undefined;
+      invites = undefined;
+      profile = undefined;
+      profileLoaded = undefined;
+      tokenRevoked = false;
+      await ready();
+      await connect();
+      deps.push(await currentStatus());
+    },
+    async replaceIdentity() {
+      await ready();
+      const github = deps.github;
+      if (!profile || !github) throw new Error("signed-out");
+      const { token, login } = profile;
+      peer.stop();
+      await peer.drain();
+      await rm(join(deps.dir, "device-key.pem"), { force: true });
+      keyPromise = undefined;
+      invites = undefined;
+      const k = await key();
+      let keyPublished = false;
+      try {
+        const title = `Jarvis ${deps.hostname()} ${k.mbox.slice(0, 8)}`;
+        keyPublished = (await github.publishSigningKey(token, title, k.publicSsh)) === "published";
+      } catch (e) {
+        deps.log?.(`publishing the new key for ${login} failed: ${message(e)}`);
+      }
+      profile = { ...profile, keyPublished };
+      await writePrivateFileAtomic(tokenPath, JSON.stringify(profile));
+      await connect();
+      deps.push(await currentStatus());
     },
     link: (mbox) => peer.link(mbox),
     isOnline: (link) => peer.isOnline(link),

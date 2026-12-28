@@ -1,11 +1,16 @@
-import { memo, useMemo } from "react";
+import * as Clipboard from "expo-clipboard";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { ChatToolRow } from "@/components/ChatToolRow";
 import { ClaudePromptCard } from "@/components/ClaudePromptCard";
 import { ClaudeStatusStrip } from "@/components/ClaudeStatusStrip";
+import { Icon } from "@/components/Icon";
+import { TerminalLatestPill } from "@/components/TerminalNavBar";
 import { type FeedItem, chatFeed, linkParts, sameFeedItem } from "@/lib/claude-chat";
+import { pendingTool } from "@/lib/claude-controls";
 import { type ChatBlock, type ChatInline, parseChatText } from "@/lib/chat-text";
 import { type Language, t } from "@/lib/i18n";
+import { useLanguage } from "@/lib/language-context";
 import { theme } from "@/lib/theme";
 import type { ClaudeView } from "@jarvis/wire";
 
@@ -27,38 +32,64 @@ export function ClaudeChatView(props: {
   onMode(): void;
   onAnswer(index: number, label: string): void;
   onOpenLink(url: string): void;
+  /** The phone: no strip here and no spinner row (both sit above the text box). */
+  compact?: boolean;
+  /** Kept mounted behind Term, so the place read to is still there. */
+  hidden?: boolean;
 }) {
-  const feed = useMemo(() => chatFeed(props.view), [props.view]);
+  const list = useRef<FlatList<FeedItem>>(null);
+  const [away, setAway] = useState(false);
+  const feed = useMemo(
+    () => chatFeed(props.view).filter((item) => !props.compact || item.kind !== "working"),
+    [props.view, props.compact],
+  );
   return (
-    <View style={styles.container}>
-      <ClaudeStatusStrip
-        language={props.language}
-        mode={props.view.mode}
-        model={props.view.model}
-        sessionUsed={props.sessionUsed}
-        weekUsed={props.weekUsed}
-        disabled={props.disabled}
-        onMode={props.onMode}
-      />
+    <View style={[styles.container, props.hidden === true && styles.hidden]}>
+      {props.compact !== true && (
+        <ClaudeStatusStrip
+          language={props.language}
+          mode={props.view.mode}
+          model={props.view.model}
+          sessionUsed={props.sessionUsed}
+          weekUsed={props.weekUsed}
+          disabled={props.disabled}
+          asking={props.view.prompt !== undefined}
+          onMode={props.onMode}
+        />
+      )}
       {feed.length === 0 ? (
         <View style={styles.feed}>
           <Text style={styles.empty}>{t(props.language, "claude.empty")}</Text>
         </View>
       ) : (
-        <FlatList
-          inverted
-          style={styles.feed}
-          contentContainerStyle={styles.feedContent}
-          data={feed}
-          keyExtractor={(item) => item.key}
-          renderItem={({ item }) => <FeedRow item={item} onOpenLink={props.onOpenLink} />}
-          keyboardShouldPersistTaps="handled"
-        />
+        <View style={styles.feed}>
+          <FlatList
+            ref={list}
+            inverted
+            // Inverted: offset 0 is the newest end.
+            onScroll={(event) => setAway(event.nativeEvent.contentOffset.y > 200)}
+            scrollEventThrottle={100}
+            style={styles.feed}
+            contentContainerStyle={styles.feedContent}
+            data={feed}
+            keyExtractor={(item) => item.key}
+            renderItem={({ item }) => <FeedRow item={item} onOpenLink={props.onOpenLink} />}
+            keyboardShouldPersistTaps="handled"
+          />
+          {away && (
+            <TerminalLatestPill
+              language={props.language}
+              compact
+              onPress={() => list.current?.scrollToOffset({ offset: 0, animated: true })}
+            />
+          )}
+        </View>
       )}
       {props.view.prompt !== undefined && (
         <ClaudePromptCard
           language={props.language}
           prompt={props.view.prompt}
+          tool={pendingTool(props.view)}
           answering={props.answering || props.disabled}
           onAnswer={props.onAnswer}
         />
@@ -151,13 +182,7 @@ function FeedRowBody(props: { item: FeedItem; onOpenLink(url: string): void }) {
 
 function Block(props: { block: ChatBlock; onOpenLink(url: string): void }) {
   const { block } = props;
-  if (block.kind === "codeBlock") {
-    return (
-      <Text style={styles.codeBlock} selectable>
-        {block.text}
-      </Text>
-    );
-  }
+  if (block.kind === "codeBlock") return <CodeBlock text={block.text} diff={block.diff} />;
   if (block.kind === "rule") return <View style={styles.rule} />;
   if (block.kind === "heading") {
     return (
@@ -180,6 +205,52 @@ function Block(props: { block: ChatBlock; onOpenLink(url: string): void }) {
     );
   }
   return <Inlines inlines={block.inlines} onOpenLink={props.onOpenLink} />;
+}
+
+// "+++" and "---" name the files; they are not changes.
+function diffStyle(line: string) {
+  if (/^\+(?!\+\+)/.test(line)) return styles.added;
+  if (/^-(?!--)/.test(line)) return styles.removed;
+  return undefined;
+}
+
+function CodeBlock(props: { text: string; diff?: boolean }) {
+  const language = useLanguage();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const label = t(language, copied ? "chat.copied" : "chat.copy");
+  return (
+    <View style={styles.codeBox}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        onPress={() => {
+          void Clipboard.setStringAsync(props.text).then(() => setCopied(true));
+        }}
+        style={styles.copy}
+      >
+        <Icon name={copied ? "check" : "copy"} size={14} color={theme.colors.textMuted} />
+        <Text style={styles.copyText}>{label}</Text>
+      </Pressable>
+      <Text style={styles.codeBlock} selectable>
+        {props.diff
+          ? props.text.split("\n").map((line, index) => (
+              <Text
+                // biome-ignore lint/suspicious/noArrayIndexKey: diff lines are positional.
+                key={index}
+                style={diffStyle(line)}
+              >
+                {index > 0 ? `\n${line}` : line}
+              </Text>
+            ))
+          : props.text}
+      </Text>
+    </View>
+  );
 }
 
 function Inlines(props: { inlines: ChatInline[]; onOpenLink(url: string): void }) {
@@ -240,7 +311,8 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: theme.colors.ground },
   feed: { flex: 1, direction: "ltr" },
   feedContent: { paddingHorizontal: 14, paddingTop: 8, paddingBottom: 14 },
-  row: { paddingVertical: 6 },
+  // A readable line on the widest screens.
+  row: { paddingVertical: 6, width: "100%", maxWidth: 720, alignSelf: "center" },
   you: {
     alignSelf: "flex-end",
     maxWidth: "82%",
@@ -275,17 +347,35 @@ const styles = StyleSheet.create({
     color: theme.colors.textSecondary,
     backgroundColor: theme.colors.surfaceAlt,
   },
+  hidden: { display: "none" },
+  codeBox: {
+    backgroundColor: theme.colors.terminalGround,
+    borderWidth: 1,
+    borderColor: theme.colors.hairline,
+    borderRadius: theme.radius.small,
+  },
+  copy: {
+    alignSelf: "flex-end",
+    minHeight: 44,
+    minWidth: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: 10,
+    marginBottom: -12,
+  },
+  copyText: { fontFamily: theme.font.body, fontSize: 12, color: theme.colors.textMuted },
+  added: { color: theme.colors.successText },
+  removed: { color: theme.colors.dangerText },
   codeBlock: {
     fontFamily: theme.font.mono,
     fontSize: 13,
     lineHeight: 19,
     color: theme.colors.transcriptText,
-    backgroundColor: theme.colors.terminalGround,
-    borderWidth: 1,
-    borderColor: theme.colors.hairline,
-    borderRadius: theme.radius.small,
     paddingHorizontal: 10,
     paddingVertical: 8,
+    writingDirection: "ltr",
   },
   link: { color: theme.colors.accent, textDecorationLine: "underline" },
   host: { color: theme.colors.textMuted, textDecorationLine: "none" },

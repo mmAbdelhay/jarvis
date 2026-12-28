@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Sheet } from "@/components/Sheet";
 import { Icon } from "@/components/Icon";
+import { SIDE_ICON } from "@/components/MachineTag";
 import { clientPlatformFor } from "@/lib/client-platform";
 import { realClock } from "@/lib/clock";
 import { machinePillModel } from "@/lib/connection-pill";
@@ -19,7 +20,7 @@ import { useMachineSessions, useNavigatorGate } from "@/lib/machine-context";
 import type { MachineId } from "@/lib/machine-index";
 import { type MachineOnline, createOnlineStore, probeMachine } from "@/lib/machine-probe";
 import type { MachineEntry } from "@/lib/machine-store";
-import { loadScreenMachine, machineStore, openMachineStore } from "@/lib/machine-store-instance";
+import { machineStore, openMachineStore } from "@/lib/machine-store-instance";
 import { openJoinWithName } from "@/lib/join-name-signal";
 import {
   type DiscoveredMachine,
@@ -36,8 +37,14 @@ import { loadPrefs, setMachineLinks } from "@/lib/prefs";
 import { filePrefsStore } from "@/lib/prefs-file";
 import { useConnectionStore, useMachineId, useRpcClient } from "@/lib/rpc-context";
 import { systemTransportFor } from "@/lib/system-transport";
+import { isThisPhone } from "@/lib/this-phone";
+import { useThisPhone, useThisPhoneState } from "@/lib/this-phone-context";
+import { linuxWaitKey, statusKey } from "@/lib/this-phone-view";
 import { fetchDiscovered, startDiscoveredPoll } from "@/lib/tailnet-peers-store";
 import { theme } from "@/lib/theme";
+import type { Side } from "@/lib/transfer";
+import { useTransfers } from "@/lib/transfers-context";
+import { type WhereView, running } from "@/lib/where";
 import { createAppTransport } from "@/lib/trust-routing-transport";
 import {
   addMachineLink,
@@ -278,14 +285,52 @@ export function MachineSwitcher(props: { visible: boolean; onClose(): void }) {
     };
   }, [discovering, client]);
 
+  const phone = useThisPhoneState();
+  const controller = useThisPhone();
+  const transfers = useTransfers();
+  const [where, setWhere] = useState<WhereView | undefined>(transfers?.where.get());
+  useEffect(() => {
+    if (!visible || transfers === undefined) return;
+    setWhere(transfers.where.get());
+    return transfers.where.subscribe(setWhere);
+  }, [visible, transfers]);
+  const agents = (side: Side): string | undefined => {
+    const work = where?.sides[side];
+    if (work?.reachable !== true) return undefined;
+    const count = running(work.sessions).length;
+    if (count === 0) return t(language, "where.noAgents");
+    return count === 1 ? t(language, "where.agentOne") : t(language, "where.agents", { count });
+  };
+  const phoneAgents = agents("phone");
+  const laptopAgents = agents("laptop");
   const rows = switcherRows({
+    thisPhone:
+      phone === undefined
+        ? undefined
+        : {
+            label: t(language, "thisPhone.title"),
+            subtitle: [
+              t(language, phone.paired ? statusKey(phone) : "thisPhone.state.notSetUp"),
+              phone.paired ? phoneAgents : undefined,
+            ]
+              .filter((part) => part !== undefined)
+              .join(" · "),
+          },
     entries,
     activeId: machineId ?? undefined,
     activeConnection: connection,
     online,
     discovered,
-  });
+  }).map((row) =>
+    row.kind === "machine" && row.id === where?.laptop?.id
+      ? { ...row, label: where.laptop.name, subtitle: laptopAgents ?? row.subtitle }
+      : row,
+  );
   const self = entries.find((entry) => entry.id === machineId);
+  const openThisPhone = () => {
+    onClose();
+    gate.navigate(() => router.push("/this-phone"));
+  };
 
   return (
     <Sheet visible={visible} onClose={onClose} title={t(language, "machines.title")}>
@@ -300,7 +345,53 @@ export function MachineSwitcher(props: { visible: boolean; onClose(): void }) {
         )}
         {PLATFORM !== "web" &&
           rows.map((row) =>
-            row.kind === "found" ? (
+            row.kind === "this-phone" ? (
+              <View key={row.id} style={[styles.row, row.active && styles.rowActive]}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: row.active }}
+                  onPress={() => {
+                    // Not set up, or stopped: there is nothing to switch to yet.
+                    if (!row.held || row.active || !controller?.isRunning()) {
+                      openThisPhone();
+                      return;
+                    }
+                    tapSwitcherRow(
+                      { ...row, kind: "machine" },
+                      {
+                        switchTo: sessions.switchTo,
+                        close: onClose,
+                        notice: () => dialogs.notice(t(language, "machines.openFailed")),
+                        log: (line) => console.warn(line),
+                      },
+                    );
+                  }}
+                  style={styles.phoneMain}
+                >
+                  <Icon name="smartphone" size={20} color={theme.colors.phoneText} />
+                  <View style={styles.rowText}>
+                    <Text style={styles.name} numberOfLines={1}>
+                      {row.label}
+                    </Text>
+                    <Text style={styles.subtitle} numberOfLines={1}>
+                      {row.subtitle}
+                    </Text>
+                  </View>
+                  {row.active && (
+                    <Text style={styles.current}>{t(language, "machines.current")}</Text>
+                  )}
+                </Pressable>
+                {row.held && (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={openThisPhone}
+                    style={styles.addLinkButton}
+                  >
+                    <Text style={styles.addLinkButtonText}>{t(language, "thisPhone.manage")}</Text>
+                  </Pressable>
+                )}
+              </View>
+            ) : row.kind === "found" ? (
               <Pressable
                 key={`found:${row.joinText}`}
                 accessibilityRole="button"
@@ -337,6 +428,7 @@ export function MachineSwitcher(props: { visible: boolean; onClose(): void }) {
                 }
                 style={[styles.row, row.active && styles.rowActive]}
               >
+                <Icon name="laptop" size={20} color={theme.colors.accentText} />
                 <View style={styles.rowText}>
                   <Text style={styles.name} numberOfLines={1}>
                     {row.label}
@@ -389,30 +481,25 @@ function PillButton(props: { onPress(): void; label: string }) {
   const machineId = useMachineId();
   const connectionStore = useConnectionStore();
   const [connection, setConnection] = useState(connectionStore.get());
-  const [laptopName, setLaptopName] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     setConnection(connectionStore.get());
     return connectionStore.subscribe(setConnection);
   }, [connectionStore]);
 
-  useEffect(() => {
-    let cancelled = false;
-    void loadScreenMachine(machineId).then(
-      (loaded) => {
-        if (!cancelled) setLaptopName(loaded?.record.laptopName);
-      },
-      // A failed read has its own route, _layout.tsx's connect to /pair: the
-      // pill just stays without a name.
-      () => console.warn("machines: reading this machine for the pill failed"),
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [machineId]);
-
-  const pill = machinePillModel(connection, laptopName);
-  const palette = PILL_PALETTE[pill.tone];
+  const side = isThisPhone(machineId) ? "phone" : "laptop";
+  const linuxWait = linuxWaitKey(useThisPhoneState());
+  const pill = machinePillModel(
+    connection,
+    t(language, side === "phone" ? "thisPhone.title" : "where.laptop"),
+    isThisPhone(machineId) ? linuxWait : undefined,
+  );
+  const well = pill.tone === "success";
+  const palette = well
+    ? side === "phone"
+      ? { ground: theme.colors.phoneSoft, text: theme.colors.phoneText }
+      : { ground: theme.colors.accentSoft, text: theme.colors.accentText }
+    : PILL_PALETTE[pill.tone];
   const pillText = pill.label.kind === "name" ? pill.label.name : t(language, pill.label.key);
   return (
     <Pressable
@@ -423,6 +510,7 @@ function PillButton(props: { onPress(): void; label: string }) {
       style={[styles.pill, { backgroundColor: palette.ground }]}
     >
       <View style={[styles.liveDot, { backgroundColor: theme.colors[pill.tone] }]} />
+      <Icon name={SIDE_ICON[side]} size={14} color={palette.text} />
       <Text style={[styles.pillText, { color: palette.text }]} numberOfLines={1}>
         {pillText}
       </Text>
@@ -457,7 +545,9 @@ function OtherMachinesLink(props: { onPress(): void }) {
     };
   }, []);
 
-  if (!otherMachinesLinkVisible(entries, machineId ?? undefined)) return null;
+  const thisPhone = useThisPhone();
+  const toThisPhone = thisPhone !== undefined && !isThisPhone(machineId);
+  if (!toThisPhone && !otherMachinesLinkVisible(entries, machineId ?? undefined)) return null;
   return (
     <Pressable accessibilityRole="button" onPress={props.onPress} style={styles.link}>
       <Text style={styles.linkText}>{t(language, "machines.other")}</Text>
@@ -516,6 +606,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.colors.hairline,
     backgroundColor: theme.colors.surface,
+  },
+  phoneMain: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    minHeight: 44,
   },
   rowActive: { backgroundColor: theme.colors.selected },
   rowText: { flex: 1, minWidth: 0, gap: 2 },

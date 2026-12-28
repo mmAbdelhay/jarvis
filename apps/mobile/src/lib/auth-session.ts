@@ -155,7 +155,10 @@ export type AuthSession = {
   get(): AuthView;
   subscribe(listener: (view: AuthView) => void): () => void;
   unlockWithPassword(password: string): Promise<UnlockOutcome>;
-  unlockWithStoredRefresh(): Promise<UnlockOutcome>;
+  /** `checked`: the owner already passed the check for the machine on screen (with-screen.ts). */
+  unlockWithStoredRefresh(how?: { checked: true }): Promise<UnlockOutcome>;
+  /** Locks now, as the idle window does. */
+  lock(): void;
   unlockWithPasskey(getAssertion: GetPasskeyAssertion): Promise<UnlockOutcome>;
   /** The tokens a join (pairing.ts) brought, before this session's connection
    *  exists: stored first under the same no-passcode rule as any other. The
@@ -615,7 +618,7 @@ export function createAuthSession(deps: AuthSessionDeps): AuthSession {
     return (await adoptTokens(tokens, startedEpoch)) ? "unlocked" : "failed";
   }
 
-  async function unlockWithStoredRefresh(): Promise<UnlockOutcome> {
+  async function unlockWithStoredRefresh(how?: { checked: true }): Promise<UnlockOutcome> {
     if (view.autoPrompt) setView({ autoPrompt: false });
     if (deps.storedUnlockAtLaunchOnly === true) {
       if (!launchSignInAvailable) return "no-stored-token";
@@ -627,7 +630,7 @@ export function createAuthSession(deps: AuthSessionDeps): AuthSession {
     if (!(await mayHaveStored())) return "no-stored-token";
     let passed = false;
     try {
-      passed = await deps.deviceAuth.authenticate();
+      passed = how?.checked === true || (await deps.deviceAuth.authenticate());
     } catch {
       passed = false;
     }
@@ -880,6 +883,7 @@ export function createAuthSession(deps: AuthSessionDeps): AuthSession {
     },
     unlockWithPassword,
     unlockWithStoredRefresh,
+    lock: () => lockLocally("idle"),
     unlockWithPasskey,
     adoptJoinTokens,
     storagePolicyChanged,

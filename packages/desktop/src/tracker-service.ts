@@ -44,6 +44,7 @@ const TRACKER_READ_METHODS = [
   "listGhAccounts",
   "hasProfileToken",
   "getRepositoryAccessCheck",
+  "failingChecks",
   "listRepositories",
   "findRepository",
   "getMirrorStatus",
@@ -108,6 +109,7 @@ const TRACKER_WRITE_METHODS = [
   "setProfileToken",
   "clearProfileToken",
   "checkRepositoryAccess",
+  "rerunFailedChecks",
   "disableRepository",
   "addRepository",
   "updateRepository",
@@ -239,6 +241,8 @@ export type TrackerHandle = {
 };
 
 export type OpenTrackerDeps = {
+  /** This phone: GitHub over HTTPS with gh's sign-in. */
+  githubHttps?: boolean;
   /** The host OS, from createCore's own input (platform-convention.test.ts). */
   platform: NodeJS.Platform;
   /** The home folder the data folder is built from (`~/.config/jarvis/tracker`). */
@@ -348,6 +352,7 @@ export const openTrackerService = async (deps: OpenTrackerDeps): Promise<Tracker
       dataDirectory,
       keepStatusSnapshot: true,
       recoverInterruptedActions: true,
+      ...(deps.githubHttps === true ? { githubHttps: true } : {}),
       ...(deps.baseEnvironment === undefined ? {} : { baseEnvironment: deps.baseEnvironment }),
     });
   } catch (error) {

@@ -670,6 +670,8 @@ describe("environment status scenarios", { timeout: CASE_TIMEOUT }, () => {
       // One branch listing for the repo: tips, activity and every cache key come from it.
       expect(warm.calls).toHaveLength(1);
     }),
+    // Building the 100 branches starts git hundreds of times: 30 s alone, minutes on a busy machine.
+    400_000,
   );
 
   it(

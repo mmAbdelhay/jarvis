@@ -5,6 +5,7 @@ import {
   GhRateLimitError,
   type PrRef,
   type PrReview,
+  type PrChecks,
   type PullRequest,
   type ReviewComment,
   type ReviewsGh,
@@ -370,6 +371,16 @@ type GhPrView = {
   reviewDecision?: string;
   reviews?: { author?: { login?: string }; state?: string; submittedAt?: string }[];
   reviewRequests?: { login?: string }[];
+  statusCheckRollup?:
+    | {
+        name?: string;
+        workflowName?: string;
+        startedAt?: string;
+        status?: string;
+        conclusion?: string;
+        state?: string;
+      }[]
+    | null;
   commits?: { committedDate?: string; authoredDate?: string }[];
   mergedAt?: string | null;
   closedAt?: string | null;
@@ -380,7 +391,7 @@ const isRepoPart = (v: unknown): v is string =>
   typeof v === "string" && /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/.test(v);
 
 const PR_VIEW_FIELDS =
-  "state,reviewDecision,reviews,reviewRequests,author,mergedAt,closedAt,isDraft,commits,title,headRefName,headRefOid,isCrossRepository,headRepositoryOwner,headRepository";
+  "state,reviewDecision,reviews,reviewRequests,author,mergedAt,closedAt,isDraft,commits,title,headRefName,headRefOid,isCrossRepository,headRepositoryOwner,headRepository,statusCheckRollup";
 const REVIEW_STATES = new Set([
   "APPROVED",
   "CHANGES_REQUESTED",
@@ -388,6 +399,31 @@ const REVIEW_STATES = new Set([
   "DISMISSED",
   "PENDING",
 ]);
+
+/** Check runs carry status and conclusion, commit statuses a state. One failure fails it all;
+ *  else anything unfinished is still running. */
+function checksOf(rollup: GhPrView["statusCheckRollup"]): PrChecks | undefined {
+  if (!rollup?.length) return undefined;
+  let running = false;
+  for (const check of rollup) {
+    // GitHub still lists a run that a newer push of the same workflow cancelled.
+    const replaced =
+      check.conclusion === "CANCELLED" &&
+      rollup.some(
+        (other) =>
+          other.name === check.name &&
+          other.workflowName === check.workflowName &&
+          (ms(other.startedAt) ?? 0) > (ms(check.startedAt) ?? Number.POSITIVE_INFINITY),
+      );
+    if (replaced) continue;
+    const result = (check.state || check.conclusion || "").toUpperCase();
+    if (/FAILURE|ERROR|CANCELLED|TIMED_OUT|ACTION_REQUIRED|STARTUP_FAILURE/.test(result)) {
+      return "failing";
+    }
+    if (check.state ? result !== "SUCCESS" : check.status !== "COMPLETED") running = true;
+  }
+  return running ? "running" : "passing";
+}
 
 function ms(value: string | null | undefined): number | undefined {
   const t = Date.parse(value ?? "");
@@ -428,6 +464,7 @@ export function createGhPrState({ gh }: { gh: GhRunner }): PrGhPort {
       const state = view.state === "MERGED" || view.state === "CLOSED" ? view.state : "OPEN";
       const mergedAt = ms(view.mergedAt);
       const closedAt = ms(view.closedAt);
+      const checks = checksOf(view.statusCheckRollup);
       return {
         kind: "ok",
         snapshot: {
@@ -451,6 +488,7 @@ export function createGhPrState({ gh }: { gh: GhRunner }): PrGhPort {
             ? { headRepoName: view.headRepository?.name as string }
             : {}),
           ...(view.reviewDecision ? { reviewDecision: view.reviewDecision } : {}),
+          ...(checks === undefined ? {} : { checks }),
           reviews: (view.reviews ?? []).flatMap((r) => {
             const at = ms(r.submittedAt);
             if (at === undefined || !r.state || !REVIEW_STATES.has(r.state)) return [];

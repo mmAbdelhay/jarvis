@@ -144,6 +144,9 @@ export type TasksService = {
   }): { handled: boolean; quiet: boolean };
   forConv(conv: string): Map<string, TaskView>;
   list(filter?: "me" | "them" | "done"): TaskView[];
+  /** The shares were rewritten underneath (another of my devices, "People on phone"): later
+   *  edits are compared with what they hold now. */
+  reload(): void;
   dispose(): void;
 };
 
@@ -965,7 +968,17 @@ export function createTasksService(deps: TasksDeps): TasksService {
     );
   }
 
+  /** An edit still waiting out its second keeps the snapshot it is compared with. */
+  const reload = (): void => {
+    for (const s of store.shares()) {
+      if (s.role !== "owner" || s.state !== "active" || timers.has(s.taskId)) continue;
+      const snap = buildSnap(s);
+      if (snap) posted.set(s.taskId, snap);
+    }
+  };
+
   return {
+    reload,
     share,
     makeOwner,
     unshare,

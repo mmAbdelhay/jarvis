@@ -4,6 +4,7 @@ import {
   unlockCanRetryConnection,
   lockCauseKey,
   runWebAutoSignIn,
+  servicesUnlocked,
   registerMessageKey,
   shouldAutoPasskey,
   shouldCloseUnlock,
@@ -34,6 +35,15 @@ describe("unlock-screen", () => {
   it("never routes from the unlock screen itself, pairing, or the entry redirect", () => {
     for (const path of ["/unlock", "/pair", "/"]) {
       expect(shouldShowUnlock("locked", UNLOCKED, path)).toBe(false);
+    }
+  });
+
+  it("opens this phone's services only to a session that is signed in and not locked", () => {
+    expect(servicesUnlocked("open", UNLOCKED)).toBe(true);
+    expect(servicesUnlocked("open", { ...UNLOCKED, lockedLocally: true })).toBe(false);
+    // Not connected proves nothing: right after the app starts nobody has unlocked anything yet.
+    for (const state of ["locked", "idle", "reconnecting", "closed"] as const) {
+      expect(servicesUnlocked(state, UNLOCKED)).toBe(false);
     }
   });
 

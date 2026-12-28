@@ -2,12 +2,15 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { ProjectTool } from "@/lib/home-wide";
 import { type Language, type MessageKey, t } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
+import type { Side } from "@/lib/transfer";
+import { MachineTag } from "@/components/MachineTag";
 
 const TOOL_LABELS: Record<ProjectTool, MessageKey> = {
   terminal: "workspace.terminal",
   docker: "docker.title",
   api: "api.title",
   editor: "sidecars.editor",
+  browser: "phoneBrowser.title",
 };
 
 /** One project, its name and a button per tool: in one row on wide Home,
@@ -21,6 +24,8 @@ export function ProjectToolRow(props: {
   disabled: readonly ProjectTool[];
   onTool(tool: ProjectTool): void;
   stacked?: boolean;
+  /** The machines it is on, the one it is worked on first. */
+  sides?: readonly Side[];
 }) {
   const buttons = props.tools.map((tool) => {
     const disabled = props.disabled.includes(tool);
@@ -41,16 +46,21 @@ export function ProjectToolRow(props: {
       {props.name}
     </Text>
   );
+  const tags = props.sides?.map((side) => <MachineTag key={side} side={side} />);
   if (props.stacked === true)
     return (
       <View style={[styles.row, styles.stacked]}>
-        {name}
+        <View style={styles.head}>
+          <View style={styles.nameBox}>{name}</View>
+          {tags}
+        </View>
         <View style={styles.buttons}>{buttons}</View>
       </View>
     );
   return (
     <View style={styles.row}>
       {name}
+      {tags}
       {buttons}
     </View>
   );
@@ -72,6 +82,8 @@ const styles = StyleSheet.create({
   // Spelled out rather than `flex: 0`: react-native-web turns that into
   // `flex: 0 1 0%`, a zero basis that left the name 0px tall on phone Home.
   nameStacked: { flexGrow: 0, flexShrink: 0, flexBasis: "auto" },
+  head: { flexDirection: "row", alignItems: "center", gap: 6 },
+  nameBox: { flex: 1, minWidth: 0 },
   buttons: { flexDirection: "row", flexWrap: "wrap", gap: 8, rowGap: 8 },
   name: { flex: 1, minWidth: 0, ...theme.type.rowTitle, color: theme.colors.text },
   button: {

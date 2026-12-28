@@ -220,8 +220,8 @@ describe("TrackerService cold start", { timeout: 60_000 }, () => {
     const matrix = service.getMatrix();
 
     // The kept status lived in memory only, so the first read after a relaunch runs status again.
+    await expect.poll(() => status.calls, { timeout: 5_000 }).toBe(1);
     expect(await settlesSoon(matrix)).toBe(false);
-    expect(status.calls).toBe(1);
     held.open();
     expect((await matrix).length).toBeGreaterThan(0);
   });

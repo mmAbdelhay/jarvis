@@ -44,6 +44,9 @@ type Ui = {
   later: HTMLButtonElement;
   install: HTMLButtonElement;
   notesLink: HTMLButtonElement;
+  betas: HTMLInputElement;
+  betasLabel: HTMLElement;
+  betasNote: HTMLElement;
 };
 
 /** The card's elements, or undefined when the page has no Updates card. */
@@ -52,6 +55,7 @@ function findUi(): Ui | undefined {
     const element = $(id);
     return element instanceof HTMLButtonElement ? element : undefined;
   };
+  const betas = $("settings-update-betas");
   const ui = {
     check: button("settings-update-check"),
     version: $("settings-update-version"),
@@ -69,6 +73,9 @@ function findUi(): Ui | undefined {
     later: button("settings-update-later"),
     install: button("settings-update-install"),
     notesLink: button("settings-update-notes-link"),
+    betas: betas instanceof HTMLInputElement ? betas : undefined,
+    betasLabel: $("settings-update-betas-label"),
+    betasNote: $("settings-update-betas-note"),
   };
   return Object.values(ui).every((element) => element !== undefined && element !== null)
     ? (ui as Ui)
@@ -95,6 +102,9 @@ export function initUpdateSettings(): void {
     later,
     install,
     notesLink,
+    betas,
+    betasLabel,
+    betasNote,
   } = ui;
   const dot = $("nav-settings-dot");
 
@@ -103,6 +113,8 @@ export function initUpdateSettings(): void {
   installNow.textContent = MESSAGES.updateInstallNow(language);
   later.textContent = MESSAGES.updateLater(language);
   notesLink.textContent = MESSAGES.updateFullNotes(language);
+  betasLabel.textContent = MESSAGES.updateBetas(language);
+  betasNote.textContent = MESSAGES.updateBetasNote(language);
   if (dot !== null) dot.title = MESSAGES.updateNavDot(language);
 
   let state: UpdateState | undefined;
@@ -125,11 +137,15 @@ export function initUpdateSettings(): void {
             formatAgo(state.lastChecked, Date.now(), language),
             language,
           )}`;
-    check.disabled =
+    const busy =
       phase === "checking" ||
       phase === "downloading" ||
       phase === "verifying" ||
       phase === "installing";
+    check.disabled = busy;
+    // The updater ignores the switch while it works, so it cannot be pressed then.
+    betas.disabled = busy;
+    betas.checked = state.betas === true;
 
     status.textContent =
       phase === "checking"
@@ -241,6 +257,12 @@ export function initUpdateSettings(): void {
         check.disabled = false;
         render();
       });
+  });
+
+  // The switch shows what the updater kept: a change it refused or could not save goes back.
+  betas.addEventListener("change", () => {
+    betas.disabled = true;
+    void window.jarvis.updateSetBetas(betas.checked).then(apply).catch(render);
   });
 
   install.addEventListener("click", () => {

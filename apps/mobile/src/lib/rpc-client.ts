@@ -145,6 +145,9 @@ export type RpcClient = {
   // touches the socket itself — the connection stays open (or keeps
   // reconnecting) the whole time.
   setAppActive(active: boolean): void;
+  /** The other end is known to be back: connect now if waiting to reconnect, and start the
+   *  delays over. A closed or settled client is left as it is. */
+  retryNow?(): void;
   /** B2 fix round 2: a pinned subscription stays on the wire while the app is
    *  suspended (`setAppActive(false)`) — the call screen pins `call:event`
    *  for the length of a call so a backgrounded screen share still hears
@@ -935,6 +938,13 @@ export function createRpcClient(deps: RpcClientDeps): RpcClient {
     openSocket();
   }
 
+  function retryNow(): void {
+    backoff.reset();
+    if (reconnectTimer === undefined) return;
+    cancelReconnectTimer();
+    openSocket();
+  }
+
   function disconnect(): void {
     generation += 1;
     cancelHandshakeTimer();
@@ -1319,6 +1329,7 @@ export function createRpcClient(deps: RpcClientDeps): RpcClient {
     subscriptions: () => [...subscriptionMap.values()].map((entry) => entry.target),
     lastFrameAt: () => lastFrameAtValue,
     setAppActive,
+    retryNow,
     pinSubscription,
     unlock,
     lock,

@@ -386,6 +386,9 @@ describe("collab service", () => {
     };
     await svc.signIn();
     github.token.resolve("tok");
+    await vi.waitFor(() => expect(pushes.at(-1)).toEqual({ state: "signed-out" }), 10_000);
+    await vi.waitFor(() => expect(stat(tokenPath())).rejects.toThrow(), 10_000);
+    // And it stays that way: nothing of the sign-in lands after the cancel.
     await new Promise((r) => setTimeout(r, 100));
     await expect(stat(tokenPath())).rejects.toThrow();
     expect(pushes.at(-1)).toEqual({ state: "signed-out" });

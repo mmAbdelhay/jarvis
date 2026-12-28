@@ -64,6 +64,8 @@ type Fake = {
   unreadable: boolean;
   installError: boolean;
   offline: boolean;
+  betas: boolean | undefined;
+  betasUnsaved: boolean;
 };
 
 function fake(platform = "android", current = "0.1.10"): Fake {
@@ -82,6 +84,8 @@ function fake(platform = "android", current = "0.1.10"): Fake {
     unreadable: false,
     installError: false,
     offline: false,
+    betas: undefined,
+    betasUnsaved: false,
     deps: undefined as unknown as PhoneUpdateDeps,
   };
   f.deps = {
@@ -127,6 +131,12 @@ function fake(platform = "android", current = "0.1.10"): Fake {
         f.foreground = () => {};
       };
     },
+    loadBetas: () => Promise.resolve(f.betas === true),
+    saveBetas(on) {
+      if (f.betasUnsaved) return Promise.reject(new Error("keychain"));
+      f.betas = on;
+      return Promise.resolve();
+    },
     log: (token) => f.logs.push(token),
   };
   return f;
@@ -142,6 +152,71 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("phone update store: betas", () => {
+  const beta = "0.2.0-beta.1";
+  function withBeta(platform = "android"): Fake {
+    const f = fake(platform, "0.1.12");
+    f.releases = [release(`v${beta}`, { prerelease: true }), release("v0.1.12")];
+    f.sums = sumsFor(beta);
+    return f;
+  }
+
+  test("off by default: a beta is not offered", async () => {
+    const f = withBeta();
+    const store = createPhoneUpdateStore(f.deps);
+    await store.check();
+    expect(store.get()).toMatchObject({ state: { kind: "current" }, betas: false });
+  });
+
+  test("on: checks at once, installs the beta, and is kept for the next start", async () => {
+    const f = withBeta();
+    const store = createPhoneUpdateStore(f.deps);
+    await store.check();
+    await store.setBetas(true);
+    expect(store.get()).toMatchObject({ state: { kind: "available", version: beta }, betas: true });
+    await store.update();
+    expect(f.installs).toEqual([`${CACHE}jarvis-mobile-${beta}.apk`]);
+    const next = createPhoneUpdateStore(f.deps);
+    await next.check();
+    expect(next.get()).toMatchObject({ state: { kind: "available", version: beta }, betas: true });
+  });
+
+  test("off again: a downloaded beta is taken away, even offline", async () => {
+    const f = withBeta();
+    f.betas = true;
+    const store = createPhoneUpdateStore(f.deps);
+    await store.check();
+    await store.update();
+    f.offline = true;
+    await store.setBetas(false);
+    expect(store.get().state).toEqual({ kind: "failed", reason: "offline" });
+    expect(f.files.size).toBe(0);
+    await store.update();
+    expect(f.installs).toHaveLength(1);
+  });
+
+  test("a choice that cannot be saved is not made", async () => {
+    const f = withBeta();
+    const store = createPhoneUpdateStore(f.deps);
+    await store.check();
+    f.betasUnsaved = true;
+    await store.setBetas(true);
+    expect(store.get()).toMatchObject({ state: { kind: "current" }, betas: false });
+  });
+
+  test("ignored on web and while a check runs", async () => {
+    const web = withBeta("web");
+    await createPhoneUpdateStore(web.deps).setBetas(true);
+    expect(web.betas).toBeUndefined();
+    const f = withBeta();
+    const store = createPhoneUpdateStore(f.deps);
+    const checking = store.check();
+    await store.setBetas(true);
+    await checking;
+    expect(f.betas).toBeUndefined();
+  });
+});
+
 describe("phone update store: check", () => {
   test("a newer release with APK and SUMS → available", async () => {
     const f = fake();
@@ -149,6 +224,7 @@ describe("phone update store: check", () => {
     await store.check();
     expect(store.get()).toEqual({
       state: { kind: "available", version: "0.1.12", notes: "notes 0.1.12" },
+      betas: false,
       current: "0.1.10",
       canInstall: true,
       canCheck: true,

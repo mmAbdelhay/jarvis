@@ -10,14 +10,14 @@ import WebView, { type WebViewMessageEvent } from "react-native-webview";
 import { realClock } from "@/lib/clock";
 import type { TerminalKeyInput } from "@/lib/terminal-keyboard";
 import type { NativeMessage } from "@/lib/terminal-protocol";
-import { encodeNativeMessage, parsePageMessage } from "@/lib/terminal-protocol";
+import { encodeNativeMessage, parsePageMessage, type ScreenHint } from "@/lib/terminal-protocol";
 import { ATTACH_BUFFER_MAX_CHARS } from "@/lib/session-stream";
 import { createTerminalReadyGate } from "@/lib/terminal-ready";
 import { allowTerminalNavigation, TERMINAL_WEBVIEW_PROPS } from "@/lib/terminal-webview-config";
 import { createWriteBatcher } from "@/lib/write-batcher";
 import { TERMINAL_HTML } from "@/terminal/terminal-html.generated";
 
-export type TerminalModes = { applicationCursor: boolean };
+export type TerminalModes = { applicationCursor: boolean; alternate?: boolean };
 
 export type TerminalWebViewHandle = {
   write(data: string): void;
@@ -31,7 +31,14 @@ export type TerminalWebViewHandle = {
 
 /** Where the viewport is: scrolled back or not, and whether command
  *  prompts are marked to jump between. */
-export type TerminalView = { back: boolean; commands: boolean };
+export type TerminalView = {
+  back: boolean;
+  commands: boolean;
+  /** What the last lines ask of the user (sign in, a code to paste, no network). */
+  hint?: ScreenHint;
+  /** The last command ended with an error (the shell marks it). */
+  failed?: boolean;
+};
 
 export type TerminalWebViewProps = {
   onReady(size: { cols: number; rows: number }): void;
@@ -55,11 +62,13 @@ export type TerminalWebViewProps = {
   onHardwareInput?: (input: TerminalKeyInput) => void;
   onView?: (view: TerminalView) => void;
   onFound?: (ok: boolean) => void;
+  /** A tap (or `long` press) on an https/http link in the output. */
+  onLink?: (url: string, long: boolean) => void;
 };
 
 export const TerminalWebView = forwardRef<TerminalWebViewHandle, TerminalWebViewProps>(
   function TerminalWebView(
-    { onReady, onResize, onModes, onNeedsReplay, onWheel, fixedSize, onView, onFound },
+    { onReady, onResize, onModes, onNeedsReplay, onWheel, fixedSize, onView, onFound, onLink },
     ref,
   ) {
     const webViewRef = useRef<WebView>(null);
@@ -260,13 +269,24 @@ export const TerminalWebView = forwardRef<TerminalWebViewHandle, TerminalWebView
             onResize({ cols: message.cols, rows: message.rows });
             return;
           case "modes":
-            onModes({ applicationCursor: message.applicationCursor });
+            onModes({
+              applicationCursor: message.applicationCursor,
+              alternate: message.alternate === true,
+            });
             return;
           case "wheel":
             onWheel(message.direction);
             return;
           case "view":
-            onView?.({ back: message.back, commands: message.commands });
+            onView?.({
+              back: message.back,
+              commands: message.commands,
+              ...(message.hint === undefined ? {} : { hint: message.hint }),
+              ...(message.failed === true ? { failed: true } : {}),
+            });
+            return;
+          case "link":
+            onLink?.(message.url, message.long === true);
             return;
           case "found":
             onFound?.(message.ok);
@@ -284,6 +304,7 @@ export const TerminalWebView = forwardRef<TerminalWebViewHandle, TerminalWebView
         getBatcher,
         onView,
         onFound,
+        onLink,
       ],
     );
 

@@ -55,10 +55,16 @@ describe("offline todos unlock flag", () => {
   });
 
   it("is offered only without a connection, with a cache and a device check", () => {
-    const base = { state: "closed" as const, hasCache: true, deviceCheckAvailable: true };
+    const base = {
+      state: "closed" as const,
+      hasCache: true,
+      deviceCheckAvailable: true,
+      graceOpen: true,
+    };
     expect(offlineTodosUnlockAllowed(base)).toBe(true);
     expect(offlineTodosUnlockAllowed({ ...base, state: "open" })).toBe(false);
     expect(offlineTodosUnlockAllowed({ ...base, hasCache: false })).toBe(false);
     expect(offlineTodosUnlockAllowed({ ...base, deviceCheckAvailable: false })).toBe(false);
+    expect(offlineTodosUnlockAllowed({ ...base, graceOpen: false })).toBe(false);
   });
 });

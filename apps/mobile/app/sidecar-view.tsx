@@ -66,7 +66,13 @@ import {
   sidecarZoomDefault,
   zoomScript,
 } from "@/lib/sidecar-webview-config";
-import { isAllowedSidecarUrl, isOnSidecarOrigin, sidecarOrigin } from "@/lib/sidecar-url";
+import {
+  isAllowedSidecarUrl,
+  isOnSidecarOrigin,
+  phoneSidecarOrigin,
+  sidecarOrigin,
+} from "@/lib/sidecar-url";
+import { isThisPhone } from "@/lib/this-phone";
 import { theme } from "@/lib/theme";
 
 type SidecarEndpoint = { name: string; port: number };
@@ -118,7 +124,7 @@ export default function SidecarViewScreen() {
   // default (60% for DbGate, which refuses to run below ~600 px of layout
   // width; 100% otherwise), the same "correct after load, never flash the
   // wrong state first" pattern as `desktopSite` above.
-  const [zoom, setZoom] = useState(() => sidecarZoomDefault(kindParam));
+  const [zoom, setZoom] = useState(() => sidecarZoomDefault(kindParam, isThisPhone(machineId)));
   const webViewRef = useRef<WebView>(null);
   const localeTag = useMemo(() => Intl.DateTimeFormat().resolvedOptions().locale, []);
 
@@ -144,13 +150,15 @@ export default function SidecarViewScreen() {
       if (cancelled) return;
       setDesktopSite(prefs.sidecarDesktopSite);
       if (isSidecarKind(kindParam)) {
-        setZoom(prefs.sidecarZoom[kindParam] ?? sidecarZoomDefault(kindParam));
+        setZoom(
+          prefs.sidecarZoom[kindParam] ?? sidecarZoomDefault(kindParam, isThisPhone(machineId)),
+        );
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [localeTag, kindParam]);
+  }, [localeTag, kindParam, machineId]);
 
   // Landscape fix: unlocks the moment this screen gains focus so the OS
   // can rotate to landscape for a desktop UI (code-server, DbGate,
@@ -241,13 +249,22 @@ export default function SidecarViewScreen() {
   // `injectedJavaScript` prop.
   const handleLoadEnd = useCallback(() => {
     webViewRef.current?.injectJavaScript(zoomScript(zoom));
+    // Without it a first tap may leave the page unfocused: no keyboard, and typed keys press
+    // this screen's own buttons.
+    webViewRef.current?.requestFocus();
   }, [zoom]);
 
   // M1: the route's own URL must still be a genuine `/s/<handle>/…`
   // sidecar URL on this pairing's endpoint, not merely same-origin — a
   // forged or stale push must not reach the WebView at all.
-  const validRouteUrl =
-    endpoint !== undefined && uri !== "" && isAllowedSidecarUrl(uri, endpoint.name, endpoint.port);
+  // This phone has no certificate name: its daemon's loopback URL is the only shape taken.
+  const phoneOrigin = isThisPhone(machineId) ? phoneSidecarOrigin(uri) : undefined;
+  const origin =
+    phoneOrigin ??
+    (endpoint !== undefined && isAllowedSidecarUrl(uri, endpoint.name, endpoint.port)
+      ? sidecarOrigin(endpoint.name, endpoint.port)
+      : undefined);
+  const validRouteUrl = origin !== undefined;
 
   // M8: the header title is resolved here, not read verbatim from a route
   // param — and only once the route's URL has passed the same M1 check
@@ -267,10 +284,9 @@ export default function SidecarViewScreen() {
         </TouchableOpacity>
       </View>
     );
-  } else if (endpoint === undefined || !validRouteUrl) {
+  } else if (origin === undefined) {
     content = <View style={styles.center} />;
   } else {
-    const origin = sidecarOrigin(endpoint.name, endpoint.port);
     content = (
       <WebView
         ref={webViewRef}

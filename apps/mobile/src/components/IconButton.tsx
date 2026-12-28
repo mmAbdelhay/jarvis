@@ -12,6 +12,9 @@ export function IconButton(props: {
   icon: IconName;
   label: string;
   onPress(): void;
+  onLongPress?(): void;
+  /** What the long press does, for screen readers. */
+  hint?: string;
   size?: 46 | 44 | 40 | 28;
   color?: string;
   iconSize?: number;
@@ -35,6 +38,8 @@ export function IconButton(props: {
       }}
       disabled={props.disabled}
       onPress={props.onPress}
+      {...(props.onLongPress === undefined ? {} : { onLongPress: props.onLongPress })}
+      accessibilityHint={props.hint}
       hitSlop={size === 40 || size === 28 ? 4 : 0}
       style={[
         styles.base,

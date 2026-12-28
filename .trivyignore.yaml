@@ -1,0 +1,172 @@
+# Serious holes `pnpm scan` accepts, each with why it does not reach Jarvis. They end by themselves:
+# after the date the scan fails again, and somebody has to look.
+vulnerabilities:
+  - id: CVE-2026-119179
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "mongodb: DbGate pins it. Reached only by opening a mongodb+srv:// address; the phone has no MongoDB."
+  - id: CVE-2026-126837
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "mongodb: DbGate pins it. Reached only by opening a mongodb+srv:// address; the phone has no MongoDB."
+  - id: CVE-2026-140118
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "tar: DbGate pins 7; the fix is a new major version. It unpacks only plugins, which are fixed in the image."
+  - id: CVE-2026-140119
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "tar: DbGate pins 7; the fix is a new major version. It unpacks only plugins, which are fixed in the image."
+  - id: CVE-2026-140229
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "tar: DbGate pins 7; the fix is a new major version. It unpacks only plugins, which are fixed in the image."
+  - id: CVE-2026-140230
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "tar: DbGate pins 7; the fix is a new major version. It unpacks only plugins, which are fixed in the image."
+  - id: CVE-2026-140231
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "tar: DbGate pins 7; the fix is a new major version. It unpacks only plugins, which are fixed in the image."
+  - id: CVE-2026-140234
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "tar: DbGate pins 7; the fix is a new major version. It unpacks only plugins, which are fixed in the image."
+  - id: CVE-2026-140235
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "tar: DbGate pins 7; the fix is a new major version. It unpacks only plugins, which are fixed in the image."
+  - id: CVE-2026-140236
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "tar: DbGate pins 7; the fix is a new major version. It unpacks only plugins, which are fixed in the image."
+  - id: CVE-2026-140238
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "tar: DbGate pins 7; the fix is a new major version. It unpacks only plugins, which are fixed in the image."
+  - id: CVE-2026-140239
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "tar: DbGate pins 7; the fix is a new major version. It unpacks only plugins, which are fixed in the image."
+  - id: CVE-2026-140240
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "tar: DbGate pins 7; the fix is a new major version. It unpacks only plugins, which are fixed in the image."
+  - id: CVE-2026-140241
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "tar: DbGate pins 7; the fix is a new major version. It unpacks only plugins, which are fixed in the image."
+  - id: CVE-2026-140244
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "tar: DbGate pins 7; the fix is a new major version. It unpacks only plugins, which are fixed in the image."
+  - id: CVE-2026-140245
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "tar: DbGate pins 7; the fix is a new major version. It unpacks only plugins, which are fixed in the image."
+  - id: CVE-2026-140246
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "tar: DbGate pins 7; the fix is a new major version. It unpacks only plugins, which are fixed in the image."
+  - id: CVE-2026-140247
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "tar: DbGate pins 7; the fix is a new major version. It unpacks only plugins, which are fixed in the image."
+  - id: CVE-2026-140248
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "tar: DbGate pins 7; the fix is a new major version. It unpacks only plugins, which are fixed in the image."
+  - id: CVE-2026-140249
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "tar: DbGate pins 7; the fix is a new major version. It unpacks only plugins, which are fixed in the image."
+  - id: CVE-2026-140250
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "tar: DbGate pins 7; the fix is a new major version. It unpacks only plugins, which are fixed in the image."
+  - id: CVE-2026-140251
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "tar: DbGate pins 7; the fix is a new major version. It unpacks only plugins, which are fixed in the image."
+  - id: CVE-2026-140252
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "tar: DbGate pins 7; the fix is a new major version. It unpacks only plugins, which are fixed in the image."
+  - id: CVE-2023-30533
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "xlsx: No fixed version is on npm. Reached only by importing a spreadsheet the user picked."
+  - id: CVE-2024-22363
+    paths:
+      - "packages/phone-image/dbgate/package-lock.json"
+    expired_at: 2027-03-31
+    statement: "xlsx: No fixed version is on npm. Reached only by importing a spreadsheet the user picked."
+  - id: CVE-2026-102826
+    paths:
+      - "pnpm-lock.yaml"
+    expired_at: 2027-03-31
+    statement: "simple-git 4 drops the git settings of the user's own shell. The hole needs outside control of git options; platform/src/git.ts passes fixed ones."
+  - id: CVE-2026-102827
+    paths:
+      - "pnpm-lock.yaml"
+    expired_at: 2027-03-31
+    statement: "simple-git 4 drops the git settings of the user's own shell. The hole needs outside control of git options; platform/src/git.ts passes fixed ones."
+  - id: CVE-2026-102828
+    paths:
+      - "pnpm-lock.yaml"
+    expired_at: 2027-03-31
+    statement: "simple-git 4 drops the git settings of the user's own shell. The hole needs outside control of git options; platform/src/git.ts passes fixed ones."
+  - id: CVE-2026-102829
+    paths:
+      - "pnpm-lock.yaml"
+    expired_at: 2027-03-31
+    statement: "simple-git 4 drops the git settings of the user's own shell. The hole needs outside control of git options; platform/src/git.ts passes fixed ones."
+  - id: CVE-2026-145164
+    paths:
+      - "pnpm-lock.yaml"
+    expired_at: 2027-03-31
+    statement: "domutils: react-native-svg needs 3. It reads only drawings that ship in the app."
+  - id: CVE-2026-145165
+    paths:
+      - "pnpm-lock.yaml"
+    expired_at: 2027-03-31
+    statement: "domutils: react-native-svg needs 3. It reads only drawings that ship in the app."
+  - id: CVE-2026-118664
+    paths:
+      - "pnpm-lock.yaml"
+    expired_at: 2027-03-31
+    statement: "decode-uri-component: expo-router needs 0.2. A crafted link can only slow the app down."
+misconfigurations:
+  - id: DS-0002
+    paths:
+      - "packages/phone-image/Dockerfile"
+    statement: "Never run as a server: its files are unpacked on a phone, where root is a pretended one."
+  - id: DS-0017
+    paths:
+      - "packages/phone-image/Dockerfile"
+    statement: "The package lists are fetched on purpose, from pinned sources."

@@ -60,6 +60,7 @@ function harness(): Recorded[] {
       <span id="workspace-room-badge" hidden></span>
       <div id="workspace-room" hidden></div>
       <button id="workspace-toggle-bookmarks"></button>
+      <button id="workspace-move-work" hidden></button>
       <span id="workspace-tool-status"></span>
       </div>
       <div id="workspace-browser">
@@ -260,6 +261,7 @@ function harness(): Recorded[] {
     // in a test that never opens a terminal tab's plan panel.
     onTabPlans: () => {},
     onPlansChanged: () => {},
+    onPhoneOpenRequest: () => {},
     plansList: () => Promise.resolve({ session: undefined, planMode: [], repo: [] }),
     plansOpenLink: () => Promise.resolve(),
     listBookmarks: () => Promise.resolve({ ok: true, value: [] }),
@@ -4253,13 +4255,30 @@ describe("the vertical layout", () => {
     const text = () => chip("tab-1")?.querySelector(".workspace-tab-title")?.textContent;
     const terminal = { kind: "terminal" as const, title: "acme — Terminal · aws" };
 
-    it("drops the project in the tree only, following the layout both ways", () => {
+    it("drops the project in the tree and in the strip, which show one project", () => {
       titled(terminal);
       expect(text()).toBe("Terminal · aws");
       applyWorkspaceLayout("horizontal");
-      expect(text()).toBe("acme — Terminal · aws");
+      expect(text()).toBe("Terminal · aws");
       applyWorkspaceLayout("vertical");
       expect(text()).toBe("Terminal · aws");
+    });
+
+    it("numbers a second tab of the same name, but not one the user named", () => {
+      const again = (id: string, over = {}) =>
+        tab({ id, kind: "terminal", title: "acme — Terminal", ...over });
+      renderWorkspace({
+        tabs: [
+          again("tab-1"),
+          again("tab-2", { title: "acme — Terminal · acme" }),
+          again("tab-3", { customTitle: "Terminal" }),
+        ],
+        activeTabId: "tab-1",
+      });
+      const names = ["tab-1", "tab-2", "tab-3"].map(
+        (id) => chip(id)?.querySelector(".workspace-tab-title")?.textContent,
+      );
+      expect(names).toEqual(["Terminal", "Terminal 2", "Terminal"]);
     });
 
     it.each([

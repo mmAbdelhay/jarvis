@@ -45,6 +45,33 @@ import {
 } from "node:fs/promises";
 import { homedir, hostname, networkInterfaces, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { gitSession } from "../git-session.js";
+import { createNodePhoneBrowser } from "../phone-browser-node.js";
+import { type CopyContext, createExclusive } from "../copy-common.js";
+import { createTransfers } from "../copy-transfers.js";
+import { createPhoneAlerts } from "../phone-alerts.js";
+import { createPhonePeople, type PhonePeople } from "../phone-people.js";
+import { createMemoriesHandlers } from "../phone-memories.js";
+import { projectAccess } from "../project-access.js";
+import { createOwnTodosHandlers, wipeSyncedTodos } from "../phone-todos.js";
+import { createPluginInstaller } from "../phone-setup-plugins.js";
+import { createCableUsb, type CableUsb } from "../phone-cable/usb.js";
+import { createImageBuilder } from "../phone-image/build.js";
+import { createPhoneSetup } from "../phone-setup-service.js";
+import { createPartsHandlers } from "../phone-parts-channels.js";
+import { createPartsChoices } from "../phone-parts-choices.js";
+import { createPartsInstaller } from "../phone-parts-install.js";
+import { createSecretsHandlers } from "../phone-secrets-channels.js";
+import { readPhoneEnv } from "../phone-secrets-env.js";
+import { runQuietly } from "../phone-secrets-run.js";
+import { createSecretsSource } from "../phone-secrets-source.js";
+import { createSecretsStore } from "../phone-secrets-store.js";
+import { phoneAccounts } from "../phone-setup-accounts.js";
+import { createProjectCopy } from "../project-copy.js";
+import { createSessionCopy } from "../session-copy.js";
+import { createWorkHandlers, type WorkAgent } from "../work-move.js";
+import { createWorkStore } from "../work-store.js";
+import { machineName as readMachineName, plainName } from "../machine-name.js";
 import { createBroadcaster, type Broadcaster, type PushSink } from "../broadcast.js";
 import { createHostLink, type DesktopHost } from "./host-link.js";
 import { faviconIntake, type FaviconIntake } from "./favicon-intake.js";
@@ -122,6 +149,12 @@ import {
   nodeFs,
   nodeTimers,
 } from "@jarvis/remote/listen";
+import {
+  createPhoneSidecars,
+  phoneDatabases,
+  phoneDbEnv,
+  seedEditorSettings,
+} from "./phone-sidecars.js";
 import { createRemoteAccess, type PushExtras, type RemoteAccess } from "../remote-access.js";
 import { createWebManifestLoader, nodeWebExportFs } from "../web-export.js";
 import { disableRemoteOnDisk } from "../remote-idle.js";
@@ -214,6 +247,7 @@ import {
   gitOriginUrl,
   startCoeditSocket,
   createGitRemoteOps,
+  githubTokenEnv,
   createSqliteUsageStore,
   createGitWorktrees,
   createHeadlampManager,
@@ -294,6 +328,8 @@ import {
   createSqliteCollabStore,
   probeRelayChallenge,
   writePrivateFileAtomic,
+  isWithin,
+  sessionFromTranscript,
 } from "@jarvis/platform";
 import {
   buildWiring,
@@ -374,6 +410,7 @@ import { createAgentViewHandlers } from "../agent-view.js";
 import { createOfficeActivity, createOfficeViewing } from "../office-activity.js";
 import { createOfficeScreen } from "../office-screen.js";
 import { createClaudeViewHandlers, createClaudeViewNotifier } from "../claude-view.js";
+import { createPaneAttention } from "../pane-attention.js";
 import { createDictation, createDictationRecorder, WhisperMissingError } from "../dictation.js";
 import { createMicGuard } from "../mic-guard.js";
 import { createRecorderDeps, Recorder } from "../recorder.js";
@@ -493,6 +530,8 @@ export type CoreDeps = {
   coeditExtension?(): string;
   /** The bundled Cloudflare relay Worker (relayWorkerPath). Absent: relay setup is off. */
   relayWorker?(): string;
+  /** The folder with the phone image's recipes (phoneRecipesPath). Absent: none can be built. */
+  phoneRecipes?(): string;
 };
 
 /** What createCore builds. The Electron host never holds this directly: it
@@ -592,6 +631,22 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       }
     })
     .catch(() => undefined);
+  // jarvisd in the phone's own Linux: `jarvis-phone run` sets this.
+  const isPhone = process.env["JARVIS_PHONE"] === "1";
+  // Only there: elsewhere the phoneBrowser:* channels answer "not available".
+  const phoneBrowser = isPhone
+    ? createNodePhoneBrowser(
+        homedir(),
+        () => config.projects,
+        (request) => broadcast.send("phone:openRequest", request),
+      )
+    : undefined;
+  // Editor and database pages for the app on this phone, in place of the bridge's https proxy.
+  const phoneSidecars = isPhone
+    ? await createPhoneSidecars({ log: (line) => console.error(line) })
+    : undefined;
+  // Under proot a first start of code-server or DbGate takes far longer than on a laptop.
+  const sidecarReady = isPhone ? (url: string) => waitUntilReady(url, 90_000) : waitUntilReady;
   // Free, all three sources — a snapshot file, Codex's own logs, one `gh`
   // call — never a billed query; see capacity-reader.ts. `gh` runs with
   // agentEnv (the login-shell PATH), so the first refresh waits for it.
@@ -658,13 +713,16 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // was handed a single non-interactive prompt. See createPtySpawner.
   // Set once the rooms host exists (further down); the spawner reads it at spawn time.
   let roomsAgents: RoomsAgents | undefined;
+  // On the phone, terminals and agents also get the variables sent from the laptop.
+  const spawnEnv = (): NodeJS.ProcessEnv =>
+    isPhone ? { ...agentEnv, ...readPhoneEnv(homedir()) } : agentEnv;
   // Set once the fix-room services exist (further down); unset, no session gets fix args.
   let fixSessionsRef: FixSessions | undefined;
   let fixRoomsRef: FixRoomsService | undefined;
   let fixRoomApiRef: FixRoomApi | undefined;
   let fixPushRef: FixPush | undefined;
   const sessions = new SessionManager(
-    createPtySpawner(() => agentEnv, {
+    createPtySpawner(spawnEnv, {
       // A session connected to a fix room also gets its own guard settings and room config;
       // every other session spawns exactly as before (fix-spawn.ts).
       ...spawnOptions(
@@ -690,7 +748,9 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // between two files, and the importer must never write live state
     // for one SessionManager is running.
     ownedIds: () => new Set(sessions.list().map((session) => session.id)),
-    agents: registry.list(),
+    get agents() {
+      return registry.list();
+    },
     // Where an agent that names no configDir is looked for — which is
     // every agent in the config Jarvis writes on first run.
     home: homedir(),
@@ -963,10 +1023,15 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // its editor is opened. Jarvis-managed profile directories, separate
   // from anywhere the user's own VS Code (if any) keeps its own settings.
   const codeServerRoot = join(homedir(), ".config/jarvis/code-server");
+  if (isPhone) seedEditorSettings(join(codeServerRoot, "user-data"));
   const codeServer = createCodeServerManager({
-    spawn: createRealCodeServerSpawner(env, platform),
+    spawn: createRealCodeServerSpawner(
+      env,
+      platform,
+      phoneSidecars && { hashedPassword: phoneSidecars.editorSecret },
+    ),
     findFreePort,
-    waitUntilReady,
+    waitUntilReady: sidecarReady,
     userDataDir: join(codeServerRoot, "user-data"),
     extensionsDir: join(codeServerRoot, "extensions"),
     prepare: createCodeServerExtensionInstaller(env, platform, {
@@ -999,16 +1064,17 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   const dbgate = createDbGateManager({
     spawn: createRealDbGateSpawner(env, platform),
     findFreePort,
-    waitUntilReady,
+    waitUntilReady: sidecarReady,
     ensureDir: async (path) => {
       await mkdir(path, { recursive: true });
     },
     workspaceRoot: dbgateRoot,
-    connectionsFor: (project) => config.databases[project] ?? [],
+    connectionsFor: (project) =>
+      config.databases[project] ?? (isPhone ? phoneDatabases(existsSync) : []),
     // Not the getter above: this one is read for `passwordEnv` lookups, not
     // to resolve a binary, and the variables it reads are the same in both.
     // Only PATH is late.
-    env: process.env,
+    env: isPhone ? phoneDbEnv(process.env) : process.env,
     randomPassword,
   });
   // The first-run prerequisites screen. `env` is the getter for the same
@@ -1152,7 +1218,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // view at all, and its screen is drawn by the renderer's own xterm.
   const shells = createShellManager({
     spawn: createRealShellSpawner(
-      process.env,
+      isPhone ? () => ({ ...process.env, ...readPhoneEnv(homedir()) }) : process.env,
       {
         ...(installedIntegration ?? {}),
         // Only worth writing when a wrapper that reads it is installed.
@@ -1474,15 +1540,17 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // Windows a `gh repo view` still running in a project directory holds
   // that directory open after the core has stopped.
   const ghChildren = createChildTracker();
-  const runGh = (
+  const runGh = async (
     args: string[],
     cwd: string,
     input?: string,
-  ): Promise<{ code: number; stdout: string; stderr: string }> =>
-    new Promise((resolvePromise, reject) => {
+  ): Promise<{ code: number; stdout: string; stderr: string }> => {
+    // Awaited only on the phone: the laptop's gh still starts at once.
+    const account = isPhone ? await githubTokenEnv(cwd, agentEnv) : {};
+    return new Promise((resolvePromise, reject) => {
       const child = spawn("gh", args, {
         cwd,
-        env: { ...agentEnv, GH_PROMPT_DISABLED: "1" },
+        env: { ...agentEnv, ...account, GH_PROMPT_DISABLED: "1" },
         stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
       });
       if (!ghChildren.track(child)) {
@@ -1511,6 +1579,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       });
       if (input !== undefined) child.stdin?.end(input);
     });
+  };
   // One GitHub rate-limit gate for Reviews and PR review threads (both go through `gh`).
   let ghBlockedUntil = 0;
   const ghGate = {
@@ -1544,6 +1613,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // The login-shell PATH, final here: agentEnvReady was awaited above. Without it a
     // Dock-launched app cannot find Homebrew's gh.
     baseEnvironment: agentEnv,
+    githubHttps: isPhone,
   });
   // Fill with AI (Settings → Tracker): one brain per flow, same account attribution as the
   // orchestrator's brain above. Reached through the dispatch deps (`trackerAiFill`).
@@ -1621,12 +1691,15 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
 
   // A PR an agent opens in a Terminal pane (its URL in the pane's output)
   // names the tab "PR #N · title" and links the pane in Reviews. Ahead of
-  // the session namer below, which leaves such a tab alone.
+  // the session namer below, which leaves such a tab alone unless the user
+  // named the session with /rename: that name wins, in either order.
   const prTabNamer = createPrTabNamer({
     shells,
     tabs: workspace,
     reviews,
     paneRepo: (paneKey) => reviews.repoOfPane(paneKey),
+    // Asked only once gh has answered, long after the namer below exists.
+    isUserNamedPane: (paneKey) => sessionTabNamer.isUserNamedPane(paneKey),
     prInfo: async (repo, number) => {
       const out = await runGh(
         ["pr", "view", String(number), "--repo", repo, "--json", "title,state,createdAt,url"],
@@ -1976,6 +2049,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         writesTailnet: typeof input === "function",
         writesCollab: typeof input === "function",
         writesFirebase: typeof input === "function",
+        writesAccess: typeof input === "function",
+        writesSecrets: typeof input === "function",
       });
       if (result.ok) {
         // Keep the same object identities held by already-running handlers.
@@ -2018,7 +2093,21 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     },
   );
 
+  // What This phone still tells its app while it is locked. Never listens on a laptop.
+  const phoneAlerts = createPhoneAlerts({
+    isPhone,
+    file: join(homedir(), ".config/jarvis/phone-alerts.json"),
+    nameOf: (login) => collabStore.contact(login)?.name,
+    status: () => statusRef?.get().mine.chosen,
+    previews: () => config.collab?.messagePreviews !== false,
+    details: () => remoteAccess.pushSettings().includeProjectNames,
+    decline: (deviceId, call) => {
+      void calls.decline(remoteCallOrigin(deviceId), call);
+    },
+    log: (line) => console.error(line),
+  });
   remoteAccess = createRemoteAccess({
+    isPhone,
     table: () => dispatch,
     blobs: () => blobTable,
     broadcast,
@@ -2078,12 +2167,23 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // B2: a locked connection no longer vouches for a silent screen-sharing phone.
     onDeviceLocked: (deviceId) => {
       calls.ownerLocked(remoteCallOrigin(deviceId));
+      phoneSidecars?.revoke(deviceId);
     },
     // M9 Task 3: a revoked device's staged files and quota reservation
     // are reclaimed here — never on a plain disconnect, which leaves them
     // for their own TTL so an explicit retry still finds them.
+    onSignedOut: (deviceId) => {
+      void phoneAlerts.revoke(deviceId);
+      phoneSidecars?.revoke(deviceId);
+    },
     onDeviceRevoked: (deviceId) => {
+      void phoneAlerts.revoke(deviceId);
       void uploadStore.revoke(deviceId);
+      phoneSidecars?.revoke(deviceId);
+      phonePeopleRef?.deviceRevoked(deviceId);
+      void todos.forgetSyncDevice(deviceId).catch((error: unknown) => {
+        console.error(`todos: could not forget a removed phone's sync state: ${String(error)}`);
+      });
     },
     // M12 Task 2: the bridge's own idle timer fired — nothing a phone
     // can send reaches this path, only the bridge's own timer callback.
@@ -2149,6 +2249,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       watching: remoteAccess.watchingDevices,
     }),
     send: (messages) => remoteAccess.sendPush(messages),
+    asking: (project, account) => phoneAlerts.asking(project, account),
     // M12 Task 3, rule 9: every queued push gets one audit line, via the
     // same bridge recordPushQueued already reaches for a mutating call —
     // never the token, the title, the body or the project.
@@ -2399,8 +2500,13 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // later.
   const sweepTimer = setInterval(() => {
     host.sweepIdleViews();
-    editorReaper.sweep(neededEditorKeys());
-    databaseReaper.sweep(neededProjects("database"));
+    // A page opened from the app on this phone has no tab here; its live connection keeps it.
+    editorReaper.sweep(
+      phoneSidecars?.busy("editor") ? new Set(codeServer.runningKeys()) : neededEditorKeys(),
+    );
+    databaseReaper.sweep(
+      phoneSidecars?.busy("database") ? new Set(dbgate.runningKeys()) : neededProjects("database"),
+    );
     clusterReaper.sweep(neededProjects("cluster"));
   }, SWEEP_INTERVAL_MS);
 
@@ -2483,6 +2589,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // sessions/onTurn — otherwise both outlive the window they were
     // watching for.
     safely("notifier", () => notifier.dispose());
+    safely("pane attention", () => paneAttention.dispose());
     // M9 Task 3: invalidates every staged device's generation before best-
     // effort disk cleanup, same fire-and-forget treatment as the bridge's
     // own stop() above — a fast quit may not see this finish flushing
@@ -2502,6 +2609,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     safely("code-server", () => codeServer.stopAll());
     // And each open Database tab is a live dbgate-serve child process.
     safely("dbgate", () => dbgate.stopAll());
+    safely("phone sidecars", () => void phoneSidecars?.close());
     // And each open Cluster tab is a live headlamp-server child process.
     safely("headlamp-server", () => headlamp.stopAll());
     // Before the shells' last output and the Reviews service go: it renames
@@ -2561,6 +2669,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // A recording started but never stopped holds ffmpeg — and the
     // microphone — open indefinitely.
     safely("recorder", () => recorder.abort());
+    safely("phone browser", () => phoneBrowser?.kill());
     // Dictation's own recording, and its private temp directory.
     safely("dictation", () => dictation.dispose());
     // Sessions still "starting"/"running"/"waiting" never reach
@@ -2612,7 +2721,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // line that differs by platform — the injected one, read once in
     // main.ts.
     shell: platform === "win32" ? "powershell" : "posix",
-    agents: Object.fromEntries(registry.list().map((agent) => [agent.id, agent])),
+    // Live: a project copied to the phone can bring a new agent.
+    get agents() {
+      return Object.fromEntries(registry.list().map((agent) => [agent.id, agent]));
+    },
     projects: config.projects,
     directoryExists: async (path: string) => {
       try {
@@ -2641,9 +2753,15 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     git,
     // Pull, push and `gh` run with agentEnv, the login-shell PATH, read
     // per call because it is resolved after startup.
-    remote: createGitRemoteOps({ env: () => agentEnv }),
+    remote: createGitRemoteOps({
+      env: () => agentEnv,
+      // The per-project GitHub account is a setting of the phone's core.
+      ...(isPhone ? { ghEnv: (cwd: string) => githubTokenEnv(cwd, agentEnv) } : {}),
+    }),
     worktrees: sessionWorktrees,
-    sessions: { get: (id) => sessions.get(id) },
+    sessions: {
+      get: (id) => gitSession(id, (own) => sessions.get(own), externalSessions, config.projects),
+    },
     language: PRIMARY_LANGUAGE,
     refresh: () => changeTracker.refresh(),
   });
@@ -3019,6 +3137,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       n.pushBody,
       chatActivity(login, info, kind, config.collab?.messagePreviews !== false),
     );
+    phoneAlerts.message({ login, ...info });
   };
   const roomsHost = createRoomsHost({
     store: collabStore,
@@ -3352,6 +3471,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     iceServers: () => collabRef?.iceServers() ?? [],
     push: (event) => {
       broadcast.send("call:event", event);
+      phoneAlerts.call(event);
       // "In a call" follows the calls (a derived status, never stored).
       if (event.type === "update" || event.type === "ended") statusRef?.refresh();
       callAlerts(event);
@@ -3423,7 +3543,12 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   let discoveryRef: Discovery | undefined;
   const discoverable = (): boolean =>
     config.collab?.discoverable === true && collabStartupError === undefined;
+  // "People on phone" (phone-people.ts), created right after collab.
+  let phonePeopleRef: PhonePeople | undefined;
   const collab = createCollabService({
+    held: () => phonePeopleRef?.held(),
+    control: (raw, reply) => phonePeopleRef?.control(raw, reply) ?? false,
+    onRendezvous: (state) => phonePeopleRef?.rendezvous(state),
     // Card requests (no invite): only while discoverable is on, from followers and followed.
     cards: {
       // On, and for the account signed in now (the switch is per account; sign-out turns it off).
@@ -3535,6 +3660,31 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     notifyRequest: (login) => notifyCollab(`@${login} wants to connect`, undefined, login),
   });
   collabRef = collab;
+  const phonePeople = createPhonePeople({
+    isPhone,
+    dir: join(homedir(), ".config/jarvis/collab"),
+    dbPath: join(homedir(), ".config/jarvis/collab.db"),
+    todosDbPath: join(homedir(), ".config/jarvis/todos.db"),
+    receivedDir: join(homedir(), "Downloads", "Jarvis"),
+    collab: () => collab,
+    waiting: () =>
+      collabStore.outbox().filter((e) => e.kind.startsWith("chat:") && e.kind !== "chat:rcpt")
+        .length,
+    devices: () => remoteAccess.status().devices,
+    wiped: () => phoneAlerts.revoke(),
+    inCall: () => calls.status().calls.some((c) => c.phase !== "ended"),
+    changed: () => {
+      peopleTasks?.reload();
+      peoplePrs?.reload();
+      broadcast.send("collab:update", { contacts: collabStore.contacts() });
+      for (const c of collabStore.conversations()) broadcast.send("chat:update", { conv: c.id });
+      broadcast.send("call:event", { type: "history" });
+      broadcast.send("todos:changed", null);
+    },
+    now: () => Date.now(),
+    log: (line) => console.error(`[collab] ${line}`),
+  });
+  phonePeopleRef = phonePeople;
   const discovery = createDiscovery({
     github: collabGithub,
     store: collabStore,
@@ -3811,7 +3961,13 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     store: collabStore,
     self: () => collab.selfLogin(),
     now: () => Date.now(),
-    gh: createGhPrState({ gh: (args, cwd) => runGh(args, cwd) }),
+    gh: createGhPrState({
+      gh: async (args, cwd) => {
+        // On the phone each project has its own GitHub sign-in, picked by the folder gh runs in.
+        const repo = isPhone ? args[args.indexOf("--repo") + 1] : undefined;
+        return runGh(args, (repo === undefined ? undefined : await projectPathOfRepo(repo)) ?? cwd);
+      },
+    }),
     gate: ghGate,
     push: (update) => broadcast.send("chat:update", update),
     send: ({ conv, text, thread }) => prsChat.send({ conv, text, thread }),
@@ -3847,11 +4003,19 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     log: (line) => console.error(`[collab] ${line}`),
   });
   const prsTimer = setInterval(() => {
-    void peoplePrs?.tick().catch(() => undefined);
+    // A phone that is not on the relay is not the one following pull requests.
+    if (phonePeople.held() !== "passive") void peoplePrs?.tick().catch(() => undefined);
   }, 30_000);
   prsTimer.unref?.();
   // PR fix rooms (Task 16): the room's rules (fix-rooms.ts), the author-approved push
   // (fix-push.ts) and the one API the app and a paired phone use (fix-room-api.ts).
+  const projectPathOfRepo = async (repo: string): Promise<string | undefined> => {
+    const wanted = `github.com/${repo.toLowerCase()}`;
+    for (const path of Object.values(config.projects)) {
+      if ((await projectKeyOf(path))?.toLowerCase() === wanted) return path;
+    }
+    return undefined;
+  };
   const projectKeyOfRepo = async (repo: string): Promise<string | undefined> => {
     const wanted = `github.com/${repo.toLowerCase()}`;
     for (const path of Object.values(config.projects)) {
@@ -3935,6 +4099,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   );
   // Scheduled messages ("Send later"): due ones go out on this tick.
   const scheduledTimer = setInterval(() => {
+    // The device People is not running on leaves its schedules to the other one.
+    if (phonePeopleRef?.held() !== undefined) return;
     void peopleChat?.tick().catch(() => undefined);
   }, 10_000);
   scheduledTimer.unref?.();
@@ -4080,6 +4246,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         new Promise((resolve) => setTimeout(resolve, TAILSCALE_STARTUP_WAIT_MS).unref()),
       ]);
     }
+    await phonePeople.start();
     await collab.start();
     // A start with no home relay pushes no status: the card's state is settled here too.
     await discovery.reconcile();
@@ -4156,6 +4323,29 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     log: (token) => console.warn(token),
     follow: (paneKey, transcript) => claudeViewNotifier.follow(paneKey, transcript),
     forget: (paneKey) => claudeViewNotifier.forget(paneKey),
+  });
+  // An agent the user typed into a pane and that now waits at a question (the phone's "needs
+  // you"). The window has its own views of its panes, so only remotes hear of it.
+  const paneAttention = createPaneAttention({
+    panes: () => shells.panes(),
+    screenText: (paneKey) => paneScreens.screenText(paneKey),
+    scanAgents: scanPaneAgents,
+    projectOf: (cwd) => resolveProject(cwd, config.projects),
+    onOutput: (cb) => shells.onOutput(({ paneKey }) => cb(paneKey)),
+    onExit: (cb) => shells.onShellExit(({ paneKey }) => cb(paneKey)),
+    schedule: (fn, ms) => {
+      const timer = setTimeout(fn, ms);
+      timer.unref();
+      return () => clearTimeout(timer);
+    },
+    changed: () => broadcast.send("terminal:attentionChanged", null),
+    asked: (item) => {
+      phoneAlerts.asking(item.project, item.agent);
+      notifier.paneWaiting(
+        item.paneKey,
+        [item.project, item.agent].filter((part) => part !== null).join(" · "),
+      );
+    },
   });
   // The desktop's Chat view of a pane running Claude, Copilot or Codex
   // (agent-view.ts). The same notifier as the phone's: it only learns of a
@@ -4495,6 +4685,172 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     contacts: () => collabStore.contacts(),
   });
 
+  const copyContext: CopyContext = { language: PRIMARY_LANGUAGE, isPhone, config: () => config };
+  const partsChoices = createPartsChoices({
+    isPhone,
+    path: join(homedir(), ".config/jarvis/phone-parts.json"),
+    setup: () => secretsSource.setupDeps(),
+    projects: () => Object.keys(config.projects),
+    ask: (o) => claudeOneShot(o),
+    language: (PRIMARY_LANGUAGE as string) === "ar" ? "Arabic" : "English",
+  });
+  const secretsSource = createSecretsSource({
+    parts: () => partsChoices.outcome(),
+    isPhone,
+    config: () => config,
+    writeConfig,
+    devices: () => remoteAccess.status().devices,
+    env: () => agentEnv,
+    home: homedir(),
+    ledgerPath: join(homedir(), ".config/jarvis/secrets-sent.json"),
+  });
+  let machineName = plainName();
+  void readMachineName(platform).then((name) => {
+    machineName = name;
+  });
+  let cableUsb: CableUsb | undefined;
+  // A test app answers to another name than the released one (apps/mobile/app.config.ts).
+  const cableModel = process.env["JARVIS_CABLE_MODEL"];
+  const partsInstaller = createPartsInstaller({
+    home: homedir(),
+    recordPath: "/var/lib/jarvis-phone/own-parts.json",
+    env: () => agentEnv,
+    run: runQuietly,
+    finished: (failed) => phoneAlerts.installed(failed),
+  });
+  const phoneSetup = createPhoneSetup({
+    isPhone,
+    builder: createImageBuilder({
+      recipes: deps.phoneRecipes?.() ?? join(homedir(), ".cache/jarvis/no-recipes"),
+      work: join(homedir(), ".cache/jarvis/phone-image"),
+      fetch: (url, init) => fetch(url, init),
+    }),
+    usb: async () => (cableUsb ??= createCableUsb(cableModel ? { model: cableModel } : {})),
+    laptop: hostname().replace(/\.local$/, ""),
+    log: (line) => console.error(line),
+  });
+  // A new image has none of them yet.
+  if (isPhone) void partsInstaller.start();
+  const secretsStore = createSecretsStore({
+    home: homedir(),
+    env: () => agentEnv,
+    projects: () => config.projects,
+    editAgents: async (change) => {
+      const written = await writeConfig((current) => {
+        const agents = { ...current.registry.agents };
+        const routing = [...(current.registry.routing ?? [])];
+        change(agents, routing);
+        return { ...current, registry: { agents, routing } };
+      });
+      if (!written.ok) throw new Error("secrets: save failed");
+    },
+    wipeTodos: (source) => {
+      wipeSyncedTodos(
+        { dbPath: join(homedir(), ".config/jarvis/todos.db"), projects: () => config.projects },
+        source,
+      );
+      broadcast.send("todos:changed", null);
+    },
+  });
+  const pluginInstaller = createPluginInstaller({
+    home: homedir(),
+    during: (work) => secretsStore.duringPlugins(work),
+    env: () => agentEnv,
+    run: runQuietly,
+  });
+  const copyTransfers = createTransfers({ dir: join(homedir(), ".config/jarvis/copy-tmp") });
+  const copyExclusive = createExclusive();
+  /** Sessions Jarvis runs itself, and the ones the process scan found. */
+  const liveAgentSessions = () => [
+    ...sessions
+      .list()
+      .filter((s) => s.state !== "done" && s.state !== "dead")
+      .map((s) => ({ sessionId: s.id, project: s.project, transcript: undefined })),
+    ...[...externalSessions.values()].flatMap((s) =>
+      s.transcriptPath === undefined
+        ? []
+        : [
+            {
+              sessionId: basename(s.transcriptPath, ".jsonl"),
+              project: s.project,
+              transcript: s.transcriptPath,
+            },
+          ],
+    ),
+  ];
+  /** Every coding agent at work, in one project or in all, and whether it waits for a message. */
+  async function workAgents(project?: string): Promise<WorkAgent[]> {
+    const found: WorkAgent[] = [];
+    const seen = new Set<string>();
+    const tabs = new Map(workspace.state().tabs.map((tab) => [tab.id, tab.project]));
+    for (const pane of shells.panes()) {
+      if (pane.exited) continue;
+      const { paneKey } = pane;
+      const session = await agentView.session(paneKey);
+      if (session === undefined) continue;
+      seen.add(session.sessionId);
+      if (project !== undefined && tabs.get(paneKey.split(":")[0] ?? paneKey) !== project) {
+        const root = config.projects[project];
+        if (root === undefined || session.cwd === null || !isWithin(session.cwd, root)) continue;
+      }
+      // A read that failed says nothing: at work, until it says otherwise.
+      const view = await agentView.peek(paneKey).catch(() => undefined);
+      if (view === undefined) {
+        found.push({ paneKey, sessionId: session.sessionId, cwd: session.cwd, state: "busy" });
+        continue;
+      }
+      const asking = view.kind === "agent" && (view.prompt !== undefined || view.needsTerm);
+      const busy = view.kind === "agent" && view.working !== undefined;
+      found.push({
+        paneKey,
+        sessionId: session.sessionId,
+        cwd: session.cwd,
+        state: asking ? "question" : busy ? "busy" : "idle",
+      });
+    }
+    await refreshSessions();
+    for (const { sessionId, project: at, transcript } of liveAgentSessions()) {
+      if (seen.has(sessionId) || (project !== undefined && at !== project)) continue;
+      // Outside Jarvis there is no screen to read: one that wrote a moment ago is at work.
+      if (transcript === undefined) {
+        found.push({ sessionId, cwd: null, state: "busy" });
+        continue;
+      }
+      try {
+        const { mtimeMs } = await stat(transcript);
+        const head = await importFs.readHead(transcript);
+        found.push({
+          sessionId,
+          cwd: sessionFromTranscript(head, transcript, mtimeMs)?.cwd ?? null,
+          state: Date.now() - mtimeMs < 20_000 ? "busy" : "idle",
+        });
+      } catch {
+        // Nothing written yet, or gone: nothing of it can be in the way.
+      }
+    }
+    return found;
+  }
+  async function exitWorkAgent({ paneKey, sessionId }: WorkAgent): Promise<boolean> {
+    if (paneKey === undefined || !(await agentView.send(paneKey, "/exit")).ok) return false;
+    for (let tries = 0; tries < 20; tries += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      if ((await agentView.session(paneKey, true))?.sessionId !== sessionId) return true;
+    }
+    return false;
+  }
+  const sessionCopy = createSessionCopy({
+    ...copyContext,
+    transfers: copyTransfers,
+    agents: () => registry.list(),
+    home: homedir(),
+    running: async () => {
+      await refreshSessions();
+      return new Set(liveAgentSessions().map((s) => s.sessionId));
+    },
+    idle: async (sessionId) =>
+      (await workAgents()).find((agent) => agent.sessionId === sessionId)?.state === "idle",
+    imported: () => sessionImporter.backfill(),
+  });
   const dispatchTable = createDispatchTable({
     photos: phonePhotos,
     chatGifs,
@@ -4601,6 +4957,85 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // Settings save) can swap the registry after this table is built.
     agents: { ids: () => registry.list().map((agent) => agent.id) },
     dockerConfig: config.docker,
+    accessConfig: () => config.access,
+    trackerCopy: { isPhone, originOf: (path) => gitOriginUrl(path) },
+    claudeSession: {
+      projects: () => config.projects,
+      originOf: (path) => gitOriginUrl(path),
+      agentFor: (project) => registry.resolve({ project }),
+      isClaude: (project) => isClaudeAgent(registry.resolve({ project })),
+      tabs: (project) =>
+        workspace
+          .state()
+          .tabs.filter((tab) => tab.kind === "terminal" && tab.project === project)
+          .map((tab) => tab.id)
+          .filter((id) => shells.has(id)),
+      showsClaude: async (paneKey) => (await claudeView.view(paneKey)).kind !== "none",
+      write: (paneKey, data) => shells.write(paneKey, data),
+    },
+    people: phonePeople.handlers,
+    alerts: phoneAlerts,
+    phoneSetup: phoneSetup.handlers,
+    parts: createPartsHandlers({ isPhone, choices: partsChoices, installer: partsInstaller }),
+    ownTodos: createOwnTodosHandlers({
+      isPhone,
+      dbPath: join(homedir(), ".config/jarvis/todos.db"),
+      projects: () => config.projects,
+      level: (project) => projectAccess(config, project).phone,
+      checkPhone: (origin) => {
+        if (!isPhone) secretsSource.checkPhone(origin);
+      },
+      changed: () => broadcast.send("todos:changed", null),
+    }),
+    memories: createMemoriesHandlers({
+      isPhone,
+      home: homedir(),
+      projects: () => config.projects,
+      chosen: () => secretsSource.memories(),
+      checkPhone: (origin) => {
+        if (!isPhone) secretsSource.checkPhone(origin);
+      },
+    }),
+    secrets: createSecretsHandlers({
+      isPhone,
+      home: homedir(),
+      env: () => agentEnv,
+      accounts: () =>
+        phoneAccounts({
+          home: homedir(),
+          env: () => agentEnv,
+          agents: () => config.registry.agents,
+          run: runQuietly,
+          plugins: () => pluginInstaller.states(),
+        }),
+      synced: () => {
+        void pluginInstaller.start();
+        void partsInstaller.start();
+      },
+      source: secretsSource,
+      store: secretsStore,
+    }),
+    phoneBrowser,
+    move: createWorkHandlers({
+      ...copyContext,
+      store: createWorkStore(join(homedir(), ".config/jarvis/work-moves.json")),
+      env: () => agentEnv,
+      exclusive: copyExclusive,
+      chats: (origin, project) => sessionCopy.list(origin, project),
+      agents: workAgents,
+      exit: exitWorkAgent,
+      name: () => machineName,
+      changed: () => broadcast.send("move:changed", null),
+    }),
+    projectCopy: createProjectCopy({
+      ...copyContext,
+      exclusive: copyExclusive,
+      transfers: copyTransfers,
+      env: () => agentEnv,
+      writeConfig,
+      home: homedir(),
+    }),
+    sessionCopy,
     language: PRIMARY_LANGUAGE,
     api,
     voices: { list: listVoices, preview: previewVoice },
@@ -4616,7 +5051,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     },
     networkInterfaces: () => networkInterfaces(),
     remote: remoteAccess,
-    sidecars: { publish: remoteAccess.publishSidecar },
+    sidecars: { publish: phoneSidecars?.publish ?? remoteAccess.publishSidecar },
     notifier,
     pushFirebase,
     tailscaleCert: { obtain: () => obtainCertificate(tailscaleCertDeps) },
@@ -4645,6 +5080,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     trackerAiFill,
     awake,
     tailnetPeers,
+    paneAttention,
     claudeView,
     agentView,
     agentChat: agentChatApi,
@@ -5143,6 +5579,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       handingOver = options?.processExiting === false;
       tailnetGuard.stop();
       await stopRemote();
+      // Before releaseChildren(), which would kill it: closed, it writes a fresh sign-in out.
+      await phoneBrowser?.dispose();
       releaseChildren();
       await uploadsStopped;
       // Bounded: a shell (or gh child) that ignores its kill must not hold
@@ -5167,6 +5605,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       await coeditSocket.then((socket) => socket.close()).catch(() => undefined);
       // Live calls hang up (best effort) while their links are still open.
       calls.close();
+      phoneSetup.stop();
       status.stop();
       // In-flight collab work finishes (bounded) before its database closes.
       await peopleFiles?.close();
@@ -5182,6 +5621,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       await fixGuard.close().catch((error: unknown) => {
         console.error(`[collab] fix guard close failed: ${errorMessage(error)}`);
       });
+      phonePeople.close();
+      await phoneAlerts.close();
       await collab.stop();
       roomsAgents?.close();
       roomsRemoteRef.close();

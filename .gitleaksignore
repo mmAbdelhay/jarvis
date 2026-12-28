@@ -1,0 +1,20 @@
+# Invented values in tests, each one looked at. Format: commit:file:rule:line
+220215db110c24782b40307c736c48fa3b7d73f8:os/go/internal/redact/redact_test.go:generic-api-key:31
+220215db110c24782b40307c736c48fa3b7d73f8:os/go/internal/redact/redact_test.go:generic-api-key:32
+220215db110c24782b40307c736c48fa3b7d73f8:os/go/internal/redact/redact_test.go:generic-api-key:75
+220215db110c24782b40307c736c48fa3b7d73f8:os/go/internal/redact/redact_test.go:github-oauth:73
+220215db110c24782b40307c736c48fa3b7d73f8:os/go/internal/redact/redact_test.go:github-pat:25
+220215db110c24782b40307c736c48fa3b7d73f8:os/go/internal/redact/redact_test.go:jwt:38
+220215db110c24782b40307c736c48fa3b7d73f8:os/go/internal/redact/redact_test.go:jwt:77
+220215db110c24782b40307c736c48fa3b7d73f8:os/go/internal/redact/redact_test.go:private-key:13
+3f8900d9cfbc06341b7faa8e236b4c4c65e6c596:packages/desktop/src/phone-setup.test.ts:curl-auth-user:191
+4a0f0dbd324f9220989aff2ae5fbdf2c60805dbd:packages/platform/src/model/gemini.test.ts:generic-api-key:18
+5230114b3cfcfe95968ee640a1169db45487e4aa:packages/desktop/src/tracker-ipc.test.ts:github-pat:730
+7cfb36242644d5a10cc70ec45db7df20731e2cea:packages/remote/src/web-server.test.ts:generic-api-key:374
+b3b9c82a3021586f5a9886f4410d5fb8830ea4dd:packages/desktop/src/core/cloudflare-relay.test.ts:generic-api-key:24
+baf3e45f9100347e3ee78eb75f2790dfcb85ab85:apps/mobile/src/workspace.e2e.test.ts:generic-api-key:365
+bb202c87e3a95702a9cd7e5d5cc7064b3126dfe3:packages/rendezvous/src/node.test.ts:generic-api-key:188
+d1eaf180e95349ca384f8cf7ad5ad925d56a4806:packages/desktop/scripts/sim/sim-world.mjs:generic-api-key:62
+f62bff8af9c12f2e98b2e548e8d309ad28ea7dbe:packages/core/src/agent/redact.test.ts:github-pat:18
+f62bff8af9c12f2e98b2e548e8d309ad28ea7dbe:packages/core/src/agent/redact.test.ts:jwt:24
+f62bff8af9c12f2e98b2e548e8d309ad28ea7dbe:packages/core/src/agent/redact.test.ts:private-key:6

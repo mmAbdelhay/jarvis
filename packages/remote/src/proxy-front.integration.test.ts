@@ -33,8 +33,8 @@ function v6Header(sourceHex: string): Buffer {
   return headerOf(0x21, Buffer.from(sourceHex + rest, "hex"));
 }
 
-const SOURCE = [100, 79, 83, 16];
-const SOURCE_TEXT = "100.79.83.16";
+const SOURCE = [100, 101, 102, 103];
+const SOURCE_TEXT = "100.101.102.103";
 
 function openRaw(port: number, first?: Buffer): Promise<Socket> {
   return new Promise((resolve, reject) => {
@@ -240,7 +240,7 @@ describe("listenProxyFront", () => {
 
   it.each([
     ["an IPv6 source", "fd7a115ca1e000000000000000000001", "fd7a:115c:a1e0::1"],
-    ["an IPv4-mapped source", "00000000000000000000ffff644f5310", SOURCE_TEXT],
+    ["an IPv4-mapped source", "00000000000000000000ffff64656667", SOURCE_TEXT],
   ])("reports %s", async (_label, sourceHex, expected) => {
     const { front, seen } = await start();
     const client = track(await secureOver(await openRaw(front.port, v6Header(sourceHex))));

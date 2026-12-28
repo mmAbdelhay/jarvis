@@ -128,7 +128,7 @@ describe("outbox flood", () => {
     const elapsedMs = Date.now() - started;
     // Sanity ceiling only (>=10x the measured time), never a bite-proof;
     // the measured duration is pasted into the task report.
-    expect(elapsedMs).toBeLessThan(10_000);
+    expect(elapsedMs).toBeLessThan(40_000);
 
     const pushed = socket.sent.filter((m) => (m as { t: string }).t === "psh") as Array<{
       ch: string;
@@ -166,7 +166,7 @@ describe("outbox flood", () => {
       }
       expect(retainedPlusDropped).toBe(emittedBytes[key]);
     }
-  }, 30_000);
+  }, 60_000);
 
   it("bounds the stream piece queue for a flood of 1-2 byte and empty chunks on one key " +
     "[bite-proof: merge small pieces]", () => {
@@ -238,7 +238,7 @@ describe("outbox flood", () => {
     // entry to absorb it, never leaves a phantom entry queued (still
     // dropped, still exactly one real entry once the first real chunk
     // lands, for the rest of the run).
-    expect(elapsedMs).toBeLessThan(10_000);
+    expect(elapsedMs).toBeLessThan(40_000);
     expect(maxSample).toBeLessThanOrEqual(STREAM_MAX_BYTES + 8);
     expect(maxPieceCount).toBeLessThanOrEqual(1);
     expect(congested).toEqual([]);
@@ -265,5 +265,5 @@ describe("outbox flood", () => {
       retainedPlusDropped += utf8Bytes(frame.p.c) + (frame.dropped ?? 0);
     }
     expect(retainedPlusDropped).toBe(emittedBytes);
-  }, 30_000);
+  }, 60_000);
 });

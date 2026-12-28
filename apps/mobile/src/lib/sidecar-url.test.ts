@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { isAllowedSidecarUrl, isOnSidecarOrigin, sidecarOrigin } from "./sidecar-url";
+import {
+  isAllowedSidecarUrl,
+  isOnSidecarOrigin,
+  sidecarOrigin,
+  phoneSidecarOrigin,
+} from "./sidecar-url";
 
 const NAME = "laptop.tail1234.ts.net";
 const PORT = 8443;
@@ -125,5 +130,28 @@ describe("isOnSidecarOrigin", () => {
     it("refuses the default-port-omitted shape when the origin's port isn't 443", () => {
       expect(isOnSidecarOrigin(`https://${NAME}/x`, ORIGIN)).toBe(false);
     });
+  });
+});
+
+describe("phoneSidecarOrigin", () => {
+  const path = `/s/${"a".repeat(32)}/?k=${"b".repeat(64)}`;
+
+  it("takes the phone daemon's loopback URL, on any port", () => {
+    expect(phoneSidecarOrigin(`http://127.0.0.1:7728${path}`)).toBe("http://127.0.0.1:7728");
+    expect(phoneSidecarOrigin(`http://127.0.0.1:40001${path}`)).toBe("http://127.0.0.1:40001");
+  });
+
+  it("refuses every other shape", () => {
+    for (const url of [
+      `https://127.0.0.1:7728${path}`,
+      `http://localhost:7728${path}`,
+      `http://127.0.0.1.evil:7728${path}`,
+      `http://127.0.0.1:99999${path}`,
+      `http://127.0.0.1${path}`,
+      "http://127.0.0.1:7728/rpc",
+      `http://127.0.0.1:7728/s/${"a".repeat(31)}/`,
+    ]) {
+      expect(phoneSidecarOrigin(url)).toBeUndefined();
+    }
   });
 });

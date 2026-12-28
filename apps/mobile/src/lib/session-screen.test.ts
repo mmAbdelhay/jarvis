@@ -19,7 +19,7 @@ import {
   trimmedAmount,
 } from "./session-screen";
 import type { SessionStreamView } from "./session-stream";
-import { MORE_KEYS, SESSION_KEYS } from "./terminal-keys";
+import { MORE_KEYS, PANEL_KEYS, SESSION_KEYS } from "./terminal-keys";
 
 const EMPTY_VIEW: SessionStreamView = {
   phase: "idle",
@@ -170,7 +170,7 @@ describe("sessionSubtitle", () => {
 
 describe("key-bar presentation metadata", () => {
   it("covers every key-bar control with a visible cap and localized label", () => {
-    const keys = [...SESSION_KEYS, ...MORE_KEYS];
+    const keys = [...new Set([...SESSION_KEYS, ...MORE_KEYS, ...PANEL_KEYS])];
     expect(Object.keys(KEY_CAPS).sort()).toEqual([...keys].sort());
     expect(Object.keys(KEY_LABEL_KEYS).sort()).toEqual([...keys].sort());
     for (const key of keys) {

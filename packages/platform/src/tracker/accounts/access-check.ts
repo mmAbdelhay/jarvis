@@ -52,6 +52,8 @@ export interface SshNotProbed {
 
 export interface AccessCheckInput {
   profileLogin: string;
+  /** The remote is GitHub over HTTPS, so no SSH key was probed. */
+  https?: boolean;
   /** The SSH host of the remote URL, the one probed; named in fix hints. */
   sshHost: string;
   owner: string;
@@ -159,7 +161,10 @@ const decideSsh = (input: AccessCheckInput): AccessCheckPart => {
       `SSH to ${input.sshHost} answers as ${input.ssh.login}, not ${input.profileLogin}: the SSH host alias uses another account's key. Point ${input.sshHost} at ${input.profileLogin}'s key (IdentityFile and IdentitiesOnly yes in ~/.ssh/config).`,
     );
   }
-  return { passed: true, message: `SSH as ${input.ssh.login} ✓` };
+  return {
+    passed: true,
+    message: `${input.https === true ? "HTTPS" : "SSH"} as ${input.ssh.login} ✓`,
+  };
 };
 
 const decideRemote = (input: AccessCheckInput): AccessCheckPart =>
@@ -191,7 +196,7 @@ export const decideAccess = (input: AccessCheckInput): AccessCheckResult => {
     ...(input.user.ok ? { userId: input.user.id } : {}),
     ...(asProfile && input.repository.ok ? { canPush: input.repository.canPush } : {}),
     message: passed
-      ? `API as ${login ?? input.profileLogin} ✓, SSH as ${input.ssh.ok ? input.ssh.login : input.profileLogin} ✓, push ✓`
+      ? `API as ${login ?? input.profileLogin} ✓, ${input.https === true ? "HTTPS" : "SSH"} as ${input.ssh.ok ? input.ssh.login : input.profileLogin} ✓, push ✓`
       : failures.join(" "),
   };
 };
@@ -206,6 +211,8 @@ export interface RunAccessCheckOptions {
   repository: Pick<Repository, "owner" | "name" | "remoteUrl">;
   /** Resolved by the caller (`resolveProfileToken`). */
   token: string;
+  /** See `repositoryRemoteUrl`. */
+  githubHttps?: boolean | undefined;
   runner?: CommandRunner | undefined;
   fetch?: typeof globalThis.fetch | undefined;
   githubBaseUrl?: string | undefined;
@@ -217,12 +224,22 @@ export interface RunAccessCheckOptions {
   listRemote?: ((remoteUrl: string) => Promise<RemoteOutcome>) | undefined;
 }
 
-/** The remote the tracker uses: the repo's override, else SSH through the profile's host. */
+/**
+ * The remote the tracker uses: the repo's override, else SSH through the profile's host. With
+ * `githubHttps` (This phone, which has no SSH key on GitHub) a github.com repo goes over HTTPS,
+ * signed in by gh as the login in the URL. Other hosts and aliases stay on SSH.
+ */
 export const repositoryRemoteUrl = (
-  profile: Pick<AccountProfile, "sshHost">,
+  profile: Pick<AccountProfile, "sshHost"> & Partial<Pick<AccountProfile, "githubLogin">>,
   repository: Pick<Repository, "owner" | "name" | "remoteUrl">,
+  githubHttps = false,
 ): string =>
-  repository.remoteUrl ?? `git@${profile.sshHost}:${repository.owner}/${repository.name}.git`;
+  repository.remoteUrl ??
+  (githubHttps && profile.sshHost === "github.com" && profile.githubLogin !== undefined
+    ? `https://${profile.githubLogin}@github.com/${repository.owner}/${repository.name}.git`
+    : `git@${profile.sshHost}:${repository.owner}/${repository.name}.git`);
+
+const isGitHubHttps = (url: string) => /^https:\/\/[A-Za-z0-9_-]+@github\.com\//u.test(url);
 
 // Hides credentials someone put into an https override URL.
 const redactUrl = (url: string) => url.replace(/\/\/[^/@\s]*@/u, "//***@");
@@ -288,7 +305,8 @@ export const runAccessCheck = async (
     baseUrl: options.githubBaseUrl,
     fetch: options.fetch,
   });
-  const remoteUrl = repositoryRemoteUrl(profile, repository);
+  const remoteUrl = repositoryRemoteUrl(profile, repository, options.githubHttps);
+  const https = options.githubHttps === true && isGitHubHttps(remoteUrl);
   // Probe the host fetch and push will use, so an override can't pass on another account's key.
   const sshRemote = parseSshRemote(remoteUrl);
   const listRemote =
@@ -313,21 +331,24 @@ export const runAccessCheck = async (
       }),
       (error: unknown): ApiRepositoryOutcome => ({ ok: false, error: toApiFailure(error) }),
     ),
-    sshRemote === undefined
-      ? Promise.resolve<SshNotProbed>({
-          ok: false,
-          reason: "unsupported-remote",
-          message: "Not probed: the remote URL is not an SSH remote.",
-        })
-      : probeSshLogin(sshRemote.host, {
-          runner: options.runner ?? runCommand,
-          baseEnvironment,
-          // Same port and user as fetch and push, e.g. ssh.github.com:443 behind a firewall.
-          ...(sshRemote.port === undefined ? {} : { port: sshRemote.port }),
-          ...(sshRemote.user === undefined ? {} : { user: sshRemote.user }),
-          ...(options.platform === undefined ? {} : { platform: options.platform }),
-        }),
-    sshRemote === undefined
+    https
+      ? // No SSH key is involved: `git ls-remote` below proves the sign-in works.
+        Promise.resolve<SshProbeResult>({ ok: true, login: profile.githubLogin })
+      : sshRemote === undefined
+        ? Promise.resolve<SshNotProbed>({
+            ok: false,
+            reason: "unsupported-remote",
+            message: "Not probed: the remote URL is not an SSH remote.",
+          })
+        : probeSshLogin(sshRemote.host, {
+            runner: options.runner ?? runCommand,
+            baseEnvironment,
+            // Same port and user as fetch and push, e.g. ssh.github.com:443 behind a firewall.
+            ...(sshRemote.port === undefined ? {} : { port: sshRemote.port }),
+            ...(sshRemote.user === undefined ? {} : { user: sshRemote.user }),
+            ...(options.platform === undefined ? {} : { platform: options.platform }),
+          }),
+    sshRemote === undefined && !https
       ? Promise.resolve<RemoteOutcome>({
           ok: false,
           reason: "unsupported-remote",
@@ -337,6 +358,7 @@ export const runAccessCheck = async (
   ]);
 
   return decideAccess({
+    ...(https ? { https: true } : {}),
     profileLogin: profile.githubLogin,
     sshHost: sshRemote?.host ?? profile.sshHost,
     owner: repository.owner,

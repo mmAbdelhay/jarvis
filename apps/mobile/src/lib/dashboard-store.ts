@@ -24,8 +24,9 @@ export type ProjectSummary = { name: string; path?: string };
 // wire dependency.
 export type SessionSummary = Pick<
   Session,
-  "id" | "project" | "agentId" | "state" | "summary" | "startedAt" | "origin"
->;
+  "id" | "project" | "agentId" | "state" | "summary" | "startedAt" | "origin" | "terminalPaneKey"
+> &
+  Partial<Pick<Session, "projectPath">>;
 
 export type DashboardView = {
   projects: ProjectSummary[];
@@ -81,11 +82,15 @@ export function parseSessions(value: unknown): SessionSummary[] {
     sessions.push({
       id: session.id,
       project: session.project,
+      projectPath: session.projectPath,
       agentId: session.agentId,
       state: session.state,
       summary: session.summary,
       startedAt: session.startedAt,
       ...(session.origin === undefined ? {} : { origin: session.origin }),
+      ...(session.terminalPaneKey === undefined
+        ? {}
+        : { terminalPaneKey: session.terminalPaneKey }),
     });
   }
   return sessions;

@@ -1788,6 +1788,21 @@ describe("createSettingsHandlers", () => {
     expect(disk.projects).toEqual({ acme: "/p/acme", extra: "/p/extra" });
   });
 
+  // Only the laptop decides what a phone may keep.
+  it("saveFromRemote keeps the access section as it is when the write runs", async () => {
+    let disk: JarvisConfig = { ...sampleConfig, access: { acme: { phone: "read" } } };
+    const handlers = createSettingsHandlers(
+      settingsDeps({
+        writeConfig: (input) => {
+          disk = typeof input === "function" ? input(disk) : input;
+          return Promise.resolve({ ok: true });
+        },
+      }),
+    );
+    await handlers.saveFromRemote({ ...sampleConfig, access: { acme: { phone: "full" } } });
+    expect(disk.access).toEqual({ acme: { phone: "read" } });
+  });
+
   it("never reads the GIPHY key back, and a phone's save keeps the file's key", async () => {
     let disk: JarvisConfig = {
       ...sampleConfig,

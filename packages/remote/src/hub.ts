@@ -32,6 +32,7 @@ export type HubDeps = {
   now: ConnectionDeps["now"];
   timers: ConnectionDeps["timers"];
   authenticate: ConnectionDeps["authenticate"];
+  wasRemoved?: ConnectionDeps["wasRemoved"];
   handle: RequestHandler;
   policies: ChannelPolicies;
   authorizeKey: AuthorizeKey;
@@ -47,6 +48,7 @@ export type HubDeps = {
   ownerAuth: OwnerAuth;
   /** Phase 0: pass-through to `ConnectionDeps.onLock`. */
   onLock(deviceId: string): void;
+  onLogout?(deviceId: string): void;
   touch(deviceId: string): void;
   onConnectionsChanged(): void;
   onDeviceDisconnected(deviceId: string): void;
@@ -178,6 +180,7 @@ export function createHub(deps: HubDeps): Hub {
       now: deps.now,
       timers: deps.timers,
       authenticate: deps.authenticate,
+      ...(deps.wasRemoved !== undefined ? { wasRemoved: deps.wasRemoved } : {}),
       handle: deps.handle,
       policies: deps.policies,
       authorizeKey: deps.authorizeKey,
@@ -188,6 +191,7 @@ export function createHub(deps: HubDeps): Hub {
       auditPolicy: deps.auditPolicy,
       ownerAuth: deps.ownerAuth,
       onLock: deps.onLock,
+      ...(deps.onLogout === undefined ? {} : { onLogout: deps.onLogout }),
 
       onOpen(c) {
         freeSlot();

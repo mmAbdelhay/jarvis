@@ -1160,12 +1160,13 @@ export function createChatService(deps: ChatDeps): ChatService {
     conv: ConversationRow,
     text: string,
     thread: string | undefined,
+    fixedId?: string,
   ): Promise<{ conv: string; id: string }> {
     const key = await deps.key();
     const [prev] = store.chatMessages(conv.id, 1);
     // Monotonic per conversation, so our own messages keep their order on every side.
     const at = Math.max(deps.now(), (prev?.at ?? 0) + 1);
-    const id = randomId();
+    const id = fixedId ?? randomId();
     const sig = key.sign(chatSigData(conv.id, id, at, text));
     const tsig =
       thread === undefined ? undefined : key.sign(chatThreadSigData(conv.id, id, thread));
@@ -1653,7 +1654,13 @@ export function createChatService(deps: ChatDeps): ChatService {
           const thread =
             x.thread !== undefined && store.chatMessage(conv.id, x.thread) ? x.thread : undefined;
           try {
-            await sendNow(self, conv, x.text, thread);
+            // The same id on every device holding this schedule ("People on phone"): should two
+            // of them send it, the contact keeps one.
+            const id = createHash("sha256")
+              .update(`jarvis-scheduled\n${x.sid}`)
+              .digest("base64url")
+              .slice(0, 22);
+            await sendNow(self, conv, x.text, thread, id);
           } catch (e) {
             log(
               `collab chat: a scheduled message failed: ${e instanceof Error ? e.message : "error"}`,

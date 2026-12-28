@@ -1,0 +1,8 @@
+<resources>
+  <string name="phone_linux_channel">لينكس على هذا الهاتف</string>
+  <string name="phone_linux_running">Jarvis يعمل على هذا الهاتف</string>
+  <string name="phone_linux_running_text">يستهلك البطارية حتى توقفه.</string>
+  <string name="phone_linux_installing">جارٍ تثبيت لينكس على هذا الهاتف</string>
+  <string name="phone_linux_installing_text">أبقِ الهاتف متصلاً حتى ينتهي التثبيت.</string>
+  <string name="phone_linux_stop">إيقاف</string>
+</resources>

@@ -80,6 +80,11 @@ const fullDraft: JarvisConfig = {
   clusters: { acme: [{ name: "dev", context: "ctx-a" }] },
   docker: { acme: [{ name: "api", container: "api-1" }] },
   chat: { acme: [{ name: "Team", driver: "slack" as const }] },
+  secrets: {
+    projects: {},
+    signins: { github: ["me"], npm: true, composer: false, env: [] },
+  },
+  access: { acme: { phone: "read", runner: "jobs" } },
   workflows: { acme: "/Users/x/projects/acme/.jarvis/workflows" },
   terminal: {
     completion: { enabled: false, historyPath: "/h", commandLogPath: "/l" },
@@ -169,6 +174,8 @@ const FILE_KEYS: Record<keyof JarvisConfig, readonly string[] | null> = {
   collab: ["collab"],
   reviews: ["reviews"],
   awake: ["awake"],
+  access: ["access"],
+  secrets: ["secrets"],
   // Computed by parseConfig from the config directory, never a source of
   // truth. See toRawConfig's own note.
   sessionsDbPath: null,
@@ -1123,5 +1130,56 @@ describe("remote round-trip", () => {
       detail: "Config `remote.bindAddress` must be an IP address such as 127.0.0.1, not a hostname",
     });
     expect(await readFile(path, "utf8")).toBe("original: true");
+  });
+});
+
+// Only access:set changes `access:`; every other save keeps the file's.
+describe("the access section", () => {
+  const FILE = "placeholder: true\nprojects:\n  acme: /p/acme\naccess:\n  acme:\n    phone: read\n";
+
+  async function fileWith(text: string): Promise<string> {
+    const path = join(await tempDir(), "jarvis.yaml");
+    await writeFile(path, text);
+    return path;
+  }
+  const accessIn = async (path: string): Promise<unknown> =>
+    parse(await readFile(path, "utf8")).access;
+
+  it("survives an unrelated save, whatever the draft says of it", async () => {
+    const path = await fileWith(FILE);
+    await writeSettingsFile(path, { ...draft, sessions: { importWindowDays: 3 } });
+    expect(await accessIn(path)).toEqual({ acme: { phone: "read" } });
+    await writeSettingsFile(path, { ...draft, access: { acme: { phone: "full" } } });
+    expect(await accessIn(path)).toEqual({ acme: { phone: "read" } });
+  });
+
+  it("is written from a draft by a writer that read the file itself", async () => {
+    const path = await fileWith(FILE);
+    await writeSettingsFile(
+      path,
+      { ...draft, access: { acme: { phone: "edit" } } },
+      { writesAccess: true },
+    );
+    expect(await accessIn(path)).toEqual({ acme: { phone: "edit" } });
+    await writeSettingsFile(path, { ...draft, access: {} }, { writesAccess: true });
+    expect(await accessIn(path)).toBeUndefined();
+  });
+
+  // A removed or renamed project must not leave an entry that stops the config loading.
+  it("drops the entry of a project the draft no longer has", async () => {
+    const path = await fileWith(FILE);
+    const result = await writeSettingsFile(path, {
+      ...draft,
+      projects: { renamed: "/p/acme" },
+      registry: { ...draft.registry, routing: [] },
+      access: { acme: { phone: "read" } },
+    } as JarvisConfig);
+    expect(result).toEqual({ ok: true });
+    expect(await accessIn(path)).toBeUndefined();
+  });
+
+  it("is not written when there is none", async () => {
+    expect(toRawConfig(draft)).not.toHaveProperty("access");
+    expect(toRawConfig({ ...draft, access: {} })).not.toHaveProperty("access");
   });
 });

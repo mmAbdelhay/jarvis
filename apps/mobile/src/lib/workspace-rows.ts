@@ -1,6 +1,7 @@
 // Pure view-model helpers for the phone Workspace: what an open-tab row
 // shows, which pane the inline file list reads through, and the file
 // list's breadcrumb. Layout stays in the screen and components.
+import { isOnThisPhone } from "./on-this-phone";
 import type { MobileWorkspaceTab } from "@jarvis/wire";
 import { crumbs } from "./file-browser";
 import type { IconName } from "./icon-paths";
@@ -72,9 +73,32 @@ export function tabRowModel(
   return {
     icon: KIND_ICON[tab.kind],
     tone: tab.kind === "terminal" ? "accent" : tab.kind === "database" ? "success" : "muted",
-    title: tab.title === "" ? kind : `${kind} · ${tab.title}`,
+    // This phone names a tab "project — Terminal": the kind is not said twice.
+    title:
+      tab.title === ""
+        ? kind
+        : isOnThisPhone() && tab.title.includes(kind)
+          ? tab.title
+          : `${kind} · ${tab.title}`,
     subtitle,
   };
+}
+
+/** A terminal nobody named is "shop-api — Terminal" on both machines, for each one: here they are
+ *  told apart by number. One named, by a person or after its chat, keeps that name alone. */
+export function terminalNames(
+  tabs: readonly Pick<MobileWorkspaceTab, "id" | "kind" | "title">[],
+  language: Language,
+): ReadonlyMap<string, string> {
+  const names = new Map<string, string>();
+  let n = 0;
+  for (const tab of tabs) {
+    if (tab.kind !== "terminal") continue;
+    n += 1;
+    const plain = tab.title === "" || /^(.* — )?(Terminal|الطرفية|طرفية)$/.test(tab.title);
+    names.set(tab.id, plain ? t(language, "where.terminal", { n }) : tab.title);
+  }
+  return names;
 }
 
 /** The tab whose main pane the inline file list reads through: the first

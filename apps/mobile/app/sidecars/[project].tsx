@@ -8,12 +8,16 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { WidePanel } from "@/components/WidePanel";
+import { ScreenHeader } from "@/components/ScreenHeader";
 import { WideShell } from "@/components/WideShell";
+import { isThisPhone } from "@/lib/this-phone";
 import { STRINGS, t } from "@/lib/i18n";
 import type { Language, MessageKey } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { loadScreenMachine } from "@/lib/machine-store-instance";
 import { useMachineId, useRpcClient } from "@/lib/rpc-context";
+import { useThisPhoneState } from "@/lib/this-phone-context";
+import { useLayoutClass } from "@/lib/use-layout-class";
 import type { SidecarRow, SidecarsStore, SidecarsView } from "@/lib/sidecars-store";
 import { createSidecarsStore } from "@/lib/sidecars-store";
 import { theme } from "@/lib/theme";
@@ -36,16 +40,59 @@ function rowLabel(language: Language, row: SidecarRow): string {
 // Wide layout: drawn inside the shell as a centred panel (see history.tsx).
 export default function SidecarsRoute() {
   const language = useLanguage();
+  const router = useRouter();
+  const wide = useLayoutClass().kind === "wide";
+  const onThisPhone = isThisPhone(useMachineId());
+  const { project, tool } = useLocalSearchParams<{ project: string; tool?: string }>();
+  // The tool that was tapped names the screen.
+  const title = t(
+    language,
+    tool === "database"
+      ? "sidecars.database"
+      : tool === "cluster"
+        ? "sidecars.cluster"
+        : "sidecars.editor",
+  );
   return (
     <WideShell>
-      <WidePanel title={t(language, "sidecars.title")}>
-        <SidecarsScreen />
+      <WidePanel title={title}>
+        <View style={styles.screen}>
+          {!wide && (
+            <ScreenHeader
+              title={title}
+              onBack={router.back}
+              {...(typeof project === "string" ? { subtitle: project } : {})}
+            />
+          )}
+          {onThisPhone ? <OnThisPhone /> : <SidecarsScreen />}
+        </View>
       </WidePanel>
     </WideShell>
   );
 }
 
-function SidecarsScreen() {
+/** This phone opens them once their pack is added. */
+function OnThisPhone() {
+  const language = useLanguage();
+  const router = useRouter();
+  const state = useThisPhoneState();
+  if (state !== undefined && !state.loaded) return null;
+  if (state?.packs.installed.includes("editor") === true) return <SidecarsScreen local />;
+  return (
+    <View style={styles.content}>
+      <Text style={styles.hint}>{t(language, "thisPhone.needEditorPack")}</Text>
+      <Pressable
+        accessibilityRole="button"
+        style={styles.row}
+        onPress={() => router.push("/this-phone")}
+      >
+        <Text style={styles.rowLabel}>{t(language, "thisPhone.openPacks")}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function SidecarsScreen({ local = false }: { local?: boolean }) {
   const language = useLanguage();
   const router = useRouter();
   const client = useRpcClient();
@@ -73,8 +120,8 @@ function SidecarsScreen() {
 
   const store: SidecarsStore | undefined = useMemo(() => {
     if (record === undefined) return undefined;
-    return createSidecarsStore({ client, record, project: projectName });
-  }, [client, record, projectName]);
+    return createSidecarsStore({ client, record, project: projectName, local });
+  }, [client, record, projectName, local]);
 
   const [view, setView] = useState<SidecarsView>(() => store?.view() ?? { mode: "loading" });
 
@@ -174,7 +221,9 @@ function SidecarsScreen() {
       {databaseRow !== undefined && renderRow(databaseRow)}
 
       <Text style={styles.sectionTitle}>{t(language, "sidecars.cluster")}</Text>
-      {clusterRows.length === 0 ? (
+      {local ? (
+        <Text style={styles.empty}>{t(language, "workspace.notOnPhone")}</Text>
+      ) : clusterRows.length === 0 ? (
         <Text style={styles.empty}>{t(language, "sidecars.noClusters")}</Text>
       ) : (
         clusterRows.map(renderRow)
@@ -190,6 +239,7 @@ function SidecarsScreen() {
 }
 
 const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: theme.colors.background },
   container: {
     flex: 1,
     backgroundColor: theme.colors.background,

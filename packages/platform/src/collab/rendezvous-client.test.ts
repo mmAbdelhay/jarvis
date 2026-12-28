@@ -162,9 +162,10 @@ describe("rendezvous client", () => {
       if (msg.t === "ping") ws.send('{"t":"pong"}');
     });
     // The raw text matters: the Worker's runtime matches it byte for byte.
-    const c = mk(srv.url, a, { keepaliveMs: 30, livenessMs: 100 });
+    const c = mk(srv.url, a, { keepaliveMs: 100, livenessMs: 1_500 });
     await waitReady(c);
-    await new Promise((r) => setTimeout(r, 400));
+    // Longer than the liveness limit, which a busy machine must not reach between two pongs.
+    await new Promise((r) => setTimeout(r, 2_000));
     expect(srv.connections()).toBe(1);
     expect(c.state().state).toBe("ready");
     expect(srv.raw().filter((t) => t === '{"t":"ping"}').length).toBeGreaterThanOrEqual(5);

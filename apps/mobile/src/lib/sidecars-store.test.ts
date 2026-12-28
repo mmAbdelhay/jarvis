@@ -354,3 +354,36 @@ describe("createSidecarsStore", () => {
     });
   });
 });
+
+describe("this phone", () => {
+  const url = `http://127.0.0.1:7728/s/${HANDLE}/?k=${HANDLE}${HANDLE}`;
+
+  it("needs no name, asks for no clusters, and takes the loopback URL", async () => {
+    const client = createFakeClient();
+    const store = createSidecarsStore({
+      client,
+      record: { port: 7727 },
+      project: PROJECT,
+      local: true,
+    });
+    client.queueResult(ok([]));
+    await store.load();
+    expect(client.callLog.map((call) => call.channel)).toEqual(["editor:roots"]);
+    client.queueResult(ok({ ok: true, value: url }));
+    expect(await store.open({ kind: "editor", label: "" })).toEqual({ url });
+  });
+
+  it("refuses a URL that is not the phone's own", async () => {
+    const client = createFakeClient();
+    const store = createSidecarsStore({
+      client,
+      record: { port: 7727 },
+      project: PROJECT,
+      local: true,
+    });
+    client.queueResult(ok([]));
+    await store.load();
+    client.queueResult(ok({ ok: true, value: { url: `https://${NAME}:${PORT}/s/${HANDLE}/` } }));
+    expect(await store.open({ kind: "database", label: "" })).toBeUndefined();
+  });
+});

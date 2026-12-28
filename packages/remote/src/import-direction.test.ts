@@ -65,7 +65,7 @@ function specifiers(source: string): string[] {
  * landing in a new file needs a deliberate edit here, not a broadened glob.
  */
 const THIRD_PARTY: Readonly<Record<string, readonly string[]>> = {
-  ws: ["server.ts", "probe-client.ts", "bridge.integration.test.ts"],
+  ws: ["alerts-server.ts", "server.ts", "probe-client.ts", "bridge.integration.test.ts"],
   // certificate.test.ts mints its own SAN-carrying certificates (M11 rule 3)
   // with the same library certificate.ts uses to mint its self-signed pair,
   // and so needs the same reflect-metadata guarantee independently.
@@ -297,6 +297,7 @@ describe("@jarvis/remote's index.ts reachability", () => {
   // a future edit that dropped those imports (e.g. `handleUpgrade` moving
   // its socket work elsewhere) would otherwise silently reopen the door.
   const FORBIDDEN_FILES = new Set([
+    "alerts-server.ts",
     "server.ts",
     "certificate.ts",
     "node-io.ts",

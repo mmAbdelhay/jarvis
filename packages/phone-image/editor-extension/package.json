@@ -1,0 +1,41 @@
+{
+  "name": "jarvis-phone-layout",
+  "publisher": "jarvis",
+  "displayName": "Jarvis phone layout",
+  "description": "Closes the side bar when a file opens, and keeps a button to bring the files back.",
+  "version": "1.0.0",
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "configuration": {
+      "title": "Jarvis phone layout",
+      "properties": {
+        "jarvisPhone.closeSideBarOnOpen": {
+          "type": "boolean",
+          "default": true,
+          "description": "Close the side bar when a file opens."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "jarvisPhone.showFiles",
+        "title": "Show files",
+        "icon": "$(files)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "jarvisPhone.showFiles",
+          "group": "navigation@1"
+        }
+      ]
+    }
+  }
+}

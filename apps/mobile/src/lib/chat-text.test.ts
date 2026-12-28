@@ -44,6 +44,11 @@ describe("parseChatText", () => {
       { kind: "codeBlock", text: "const x = `**`;" },
     ]);
   });
+  it("marks a diff block so it is coloured", () => {
+    expect(parseChatText("```diff\n-a\n+b\n```")).toEqual([
+      { kind: "codeBlock", text: "-a\n+b", diff: true },
+    ]);
+  });
   it("bare https link trims trailing punctuation", () => {
     expect(parseChatText("see https://claude.ai/x.")).toEqual([
       {

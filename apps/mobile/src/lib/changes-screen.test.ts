@@ -13,6 +13,9 @@ import {
   shouldClearDraft,
   stageAllTargets,
   trackingParts,
+  changesProject,
+  projectGitId,
+  projectNames,
 } from "./changes-screen";
 import {
   ENDED_SESSION_NOTICE,
@@ -257,5 +260,17 @@ describe("changesSessions", () => {
       { id: "b" },
     ]);
     expect(changesSessions({ active: [], ended: [] })).toEqual([]);
+  });
+});
+
+describe("this phone's project changes", () => {
+  it("names a project to the git channels and picks one", () => {
+    expect(projectGitId("app")).toBe("project:app");
+    // What `projects:list` answers (dispatch.ts): the names themselves.
+    expect(projectNames(["app", "", 3, null])).toEqual(["app"]);
+    expect(projectNames("no")).toEqual([]);
+    expect(changesProject(["a", "b"], "b")).toBe("b");
+    expect(changesProject(["a", "b"], "gone")).toBe("a");
+    expect(changesProject([], "a")).toBeUndefined();
   });
 });

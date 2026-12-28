@@ -7,8 +7,9 @@ import type { RegisterOutcome } from "./passkey-registration";
 import type { ClientState } from "./rpc-client";
 
 /** Paths the unlock redirect never fires from: itself, pairing (no owner
- *  session exists yet) and the entry redirect. */
-const NO_REDIRECT_PATHS = new Set(["/unlock", "/pair", "/"]);
+ *  session exists yet), the entry redirect, and This phone's own screen, which shows nothing of
+ *  a machine and checks the screen lock itself before anything that could reach its work. */
+const NO_REDIRECT_PATHS = new Set(["/unlock", "/pair", "/", "/this-phone"]);
 
 /** Exactly `/todos` or `/todos/<one segment>`: the only paths the offline todos
  *  flag opens. Anything else (`/todos-evil`, `/todos/../x`, `/todos/a/b`) fails. */
@@ -29,6 +30,12 @@ export function shouldShowUnlock(
   if (NO_REDIRECT_PATHS.has(pathname) || auth.busy) return false;
   if (offlineTodosUnlocked && state !== "open" && isOfflineTodosPath(pathname)) return false;
   return state === "locked" || auth.lockedLocally;
+}
+
+/** /this-phone stays open under the lock, but what is in its services does not: only a session
+ *  that is signed in now proves the owner is there. */
+export function servicesUnlocked(state: ClientState, auth: AuthView): boolean {
+  return state === "open" && !auth.lockedLocally;
 }
 
 /** The unlock screen closes itself by going back, which pops whatever is on top

@@ -13,7 +13,7 @@ import {
   Text,
   View,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { initialWindowMetrics, useSafeAreaInsets } from "react-native-safe-area-context";
 import { t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { theme } from "@/lib/theme";
@@ -38,12 +38,15 @@ export function Sheet(props: {
   const language = useLanguage();
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardHeight();
+  // Android reports the keyboard without the navigation bar under it, and the live inset can read
+  // 0 here: the sheet's last button would then stay behind the keyboard.
+  const navigationBar = Math.max(insets.bottom, initialWindowMetrics?.insets.bottom ?? 0);
   // A field in a sheet (search, send later) must stay above the keyboard: lift the sheet by it.
   const bottom =
     keyboard > 0
-      ? keyboard + (Platform.OS === "android" ? insets.bottom : 0) + 12
+      ? keyboard + (Platform.OS === "android" ? navigationBar : 0) + 12
       : // A Modal's safe-area insets can read 0 on Android: keep a floor above the nav bar.
-        Math.max(insets.bottom, Platform.OS === "android" ? 16 : 0) + 12;
+        Math.max(navigationBar, Platform.OS === "android" ? 16 : 0) + 12;
   const drag = useRef(new Animated.Value(0)).current;
   const close = useRef(props.onClose);
   close.current = props.onClose;

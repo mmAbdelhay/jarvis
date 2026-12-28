@@ -8,6 +8,10 @@ export type OneShot = {
   /** The SDK's model alias or id; "haiku" follows the app's own alias convention. */
   model: string;
   signal?: AbortSignal;
+  /** The account to ask: its CLAUDE_CONFIG_DIR, null for the usual one. */
+  configDir?: string | null;
+  /** Somebody waits for the answer: it is given without thinking first. */
+  quick?: boolean;
   /** Injected for tests. */
   query?: SdkQueryFn;
 };
@@ -22,6 +26,14 @@ export async function claudeOneShot(o: OneShot): Promise<string | undefined> {
   const env = { ...process.env };
   // Like the brain: a stray API key would make the child bill a key instead of the subscription.
   delete env["ANTHROPIC_API_KEY"];
+  if (o.configDir !== undefined) {
+    // A token of the app's own environment would take the text to another account.
+    delete env["CLAUDE_CODE_OAUTH_TOKEN"];
+    delete env["ANTHROPIC_AUTH_TOKEN"];
+    delete env["CLAUDE_CONFIG_DIR"];
+    if (o.configDir !== null) env["CLAUDE_CONFIG_DIR"] = o.configDir;
+  }
+  if (o.signal?.aborted) return undefined;
   const executable = resolveClaudeExecutable();
   const controller = new AbortController();
   o.signal?.addEventListener("abort", () => controller.abort(), { once: true });
@@ -31,8 +43,10 @@ export async function claudeOneShot(o: OneShot): Promise<string | undefined> {
     systemPrompt: o.system,
     model: o.model,
     maxTurns: 1,
+    ...(o.quick === true ? { thinking: { type: "disabled" as const } } : {}),
     settingSources: [],
     tools: [],
+    strictMcpConfig: true,
     persistSession: false,
     abortController: controller,
     env,

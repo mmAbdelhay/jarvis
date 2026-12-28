@@ -347,3 +347,20 @@ export function splitDiffRows(diff: Pick<GitFileDiff, "path" | "hunks">): SplitD
   });
   return rows;
 }
+
+/** The id that names a project's own directory to the git channels of this phone's core. */
+export const projectGitId = (project: string): string => `project:${project}`;
+
+/** The names in a `projects:list` reply. */
+export function projectNames(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((name): name is string => typeof name === "string" && name !== "");
+}
+
+/** The project whose changes to show: the chosen one, else the first. */
+export function changesProject(
+  names: readonly string[],
+  chosen: string | undefined,
+): string | undefined {
+  return chosen !== undefined && names.includes(chosen) ? chosen : names[0];
+}

@@ -16,12 +16,15 @@ import { clientPlatformFor } from "@/lib/client-platform";
 import { platformKey, t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { theme } from "@/lib/theme";
+import { useThisPhoneState } from "@/lib/this-phone-context";
+import { linuxWaitKey } from "@/lib/this-phone-view";
 
 /** The connection view and the banner decision for it (also tells TopBanners whether one shows). */
-export function useConnectionBanner(store: ConnectionStore, revoked: boolean) {
+export function useConnectionBanner(store: ConnectionStore, revoked: boolean, thisPhone = false) {
   const [view, setView] = useState<ConnectionView>(store.get());
   useEffect(() => store.subscribe(setView), [store]);
-  return { view, model: bannerModel(view, revoked) };
+  const wait = linuxWaitKey(useThisPhoneState());
+  return { view, model: bannerModel(view, revoked, thisPhone, wait) };
 }
 
 export function ConnectionBanner({
@@ -30,6 +33,7 @@ export function ConnectionBanner({
   onRetry,
   onPairAgain,
   topInset = 0,
+  confirmFirst = true,
 }: {
   view: ConnectionView;
   model: NonNullable<ReturnType<typeof bannerModel>>;
@@ -37,13 +41,23 @@ export function ConnectionBanner({
   onPairAgain: () => void;
   /** The status-bar height, when this is the first banner under it. */
   topInset?: number;
+  /** This phone's "Pair again" removes nothing of the user's: no warning to give. */
+  confirmFirst?: boolean;
 }) {
   const language = useLanguage();
 
   function confirmPairAgain(): void {
+    if (!confirmFirst) {
+      onPairAgain();
+      return;
+    }
     dialogs.confirm({
       title: t(language, "conn.pairAgainConfirmTitle"),
-      message: t(language, "conn.pairAgainConfirmBody"),
+      message: t(
+        language,
+        // Refused credentials keep the queue, so the words must not say otherwise.
+        model.key === "conn.refused" ? "conn.pairAgainRefusedBody" : "conn.pairAgainConfirmBody",
+      ),
       cancelText: t(language, "common.cancel"),
       confirmText: t(language, "common.ok"),
       destructive: true,

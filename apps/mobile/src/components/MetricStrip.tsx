@@ -4,6 +4,7 @@ import { formatPercent } from "@/lib/format";
 import { metricPercents } from "@/lib/home-metrics";
 import { meterTone } from "@/lib/home-wide";
 import { type Language, type MessageKey, t } from "@/lib/i18n";
+import { isOnThisPhone } from "@/lib/on-this-phone";
 import { theme } from "@/lib/theme";
 
 function Tile(props: { label: string; percent: number | undefined }) {
@@ -34,9 +35,11 @@ const TILES: readonly { key: "cpu" | "memory" | "disk"; label: MessageKey }[] = 
  *  wide Laptop tile's meters (same tones), "--%" until the laptop reports. */
 export function MetricStrip(props: { language: Language; metrics: SystemMetrics | undefined }) {
   const percents = metricPercents(props.metrics);
+  // Android never gives this phone's Linux a CPU figure, so there is no tile to wait for.
+  const tiles = TILES.filter((tile) => tile.key !== "cpu" || !isOnThisPhone());
   return (
     <View style={styles.strip}>
-      {TILES.map((tile) => (
+      {tiles.map((tile) => (
         <Tile key={tile.key} label={t(props.language, tile.label)} percent={percents[tile.key]} />
       ))}
     </View>

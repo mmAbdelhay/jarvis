@@ -1,3 +1,4 @@
+import { setOnThisPhone } from "./on-this-phone";
 import { describe, expect, it } from "vitest";
 import {
   breadcrumbParts,
@@ -5,6 +6,7 @@ import {
   requestedWorkspaceProject,
   filesPaneFor,
   tabRowModel,
+  terminalNames,
 } from "./workspace-rows";
 
 describe("tabRowModel", () => {
@@ -114,5 +116,41 @@ describe("requestedWorkspaceProject", () => {
     expect(requestedWorkspaceProject(projects, "nope", "api")).toBeUndefined();
     expect(requestedWorkspaceProject(projects, undefined, "api")).toBeUndefined();
     expect(requestedWorkspaceProject(projects, "web", "web")).toBeUndefined();
+  });
+});
+
+describe("tabRowModel on this phone", () => {
+  it("does not say the kind twice", () => {
+    const tab = { kind: "terminal" as const, title: "phone — Terminal" };
+    expect(tabRowModel(tab, "en").title).toBe("Terminal · phone — Terminal");
+    setOnThisPhone(true);
+    expect(tabRowModel(tab, "en").title).toBe("phone — Terminal");
+    setOnThisPhone(false);
+  });
+});
+
+describe("terminalNames", () => {
+  it("numbers the ones nobody named and keeps every given name", () => {
+    const tab = (id: string, title: string, kind: "terminal" | "docker" = "terminal") => ({
+      id,
+      title,
+      kind,
+    });
+    const names = terminalNames(
+      [
+        tab("1", "shop-api — Terminal"),
+        tab("d", "Docker", "docker"),
+        tab("2", "Fix the checkout total"),
+        tab("3", ""),
+        tab("4", "Terminal"),
+      ],
+      "en",
+    );
+    expect([...names]).toEqual([
+      ["1", "Terminal 1"],
+      ["2", "Fix the checkout total"],
+      ["3", "Terminal 3"],
+      ["4", "Terminal 4"],
+    ]);
   });
 });

@@ -17,6 +17,22 @@ When there is a newer version, a dot appears on the Settings icon and the
 Updates card shows the version, the start of its release notes with a link to
 the full notes, and **Install update**.
 
+## Beta versions
+
+**Get beta versions**, under Updates in the desktop app and in the phone app, is
+off until you turn it on. Each device has its own switch.
+
+- **Off**: only finished versions are offered. A beta never is.
+- **On**: a beta such as `0.6.0-beta.1` is offered as soon as it is out. So is
+  the finished version when it follows.
+
+Turning it off takes away a beta that was waiting to be installed. It does not
+remove one you already run: you stay on it until the next finished version. A
+beta has new features first and may have rough edges.
+
+A version from before the switch existed never sees betas. To try the first one,
+install it by hand from the releases page.
+
 ## What Install update does
 
 1. Downloads the build for your computer and the release's `SHA256SUMS` file,
@@ -55,5 +71,6 @@ update. Update by pulling the repository and running it again.
 **From source** — a development run (not the packaged app) never installs an
 update; the card says so and links the release page.
 
-**Android** — the phone app does not update itself. Install the new
-`jarvis-mobile-<version>.apk` from the releases page.
+**Android** — Settings → **Updates** in the phone app downloads the new
+`jarvis-mobile-<version>.apk`, checks it against `SHA256SUMS` and opens
+Android's installer. The iOS app only says that a newer version exists.
