@@ -53,7 +53,7 @@ or `--out`, never into the repository: they show what is on your phone.
 Before a release, or after a new phone image: is this phone all right?
 
 ```bash
-node packages/desktop/e2e/phone-day/device/smoke.mjs <serial> <app id>
+node packages/desktop/e2e/phone-day/device/smoke.mjs <serial> <app id> [--project <name>]
 ```
 
 It opens every main screen, types one line into a terminal of the phone itself and sends it, and has

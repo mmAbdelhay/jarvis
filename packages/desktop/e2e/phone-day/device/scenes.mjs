@@ -34,10 +34,13 @@ async function terminal(d, project) {
   await d.seek(COMPOSE, { timeout: 30_000 });
 }
 
-/** A terminal of the machine the app shows, without choosing a project. */
-export async function newTerminal(d) {
+/** A terminal of the machine the app shows; with several projects it asks which one. */
+export async function newTerminal(d, project) {
   await home(d);
   await d.tap(/^New terminal$/, { main: true });
+  if (await d.seek(/^Open a terminal in a project$/, { optional: true, timeout: 4000 })) {
+    await d.tap(new RegExp(`^${project}$`));
+  }
   await d.seek(COMPOSE, { timeout: 60_000 });
 }
 
@@ -45,7 +48,10 @@ export async function newTerminal(d) {
 export const SCREENS = [
   ["people", (d) => d.tap(PEOPLE).then(() => d.seek(/^(Chats|Calls|Groups)(,.*)?$/))],
   ["tracker", (d) => d.tap(TRACKER).then(() => d.seek(/Set up|Needs attention/i))],
-  ["workspace", (d) => d.tap(WORKSPACE).then(() => d.seek(/^(New terminal|New tab)(,.*)?$/))],
+  [
+    "workspace",
+    (d) => d.tap(WORKSPACE).then(() => d.seek(/^(FILES|No open tabs\.|Projects on this phone)$/i)),
+  ],
   [
     "settings",
     async (d) => {
