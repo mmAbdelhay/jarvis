@@ -76,6 +76,7 @@ export const MOVE_STRINGS = {
     en: "A chat that moved is still open on the first side. Close it there.",
     ar: "محادثة انتقلت ما زالت مفتوحة في الجهة الأولى. أغلقها هناك.",
   },
+  "move.closeNews": { en: "Close", ar: "إغلاق" },
   "move.open": { en: "Open the chat", ar: "افتح المحادثة" },
   "move.both.dirty": {
     en: "The other side has unfinished changes of its own. Nothing was changed.",
