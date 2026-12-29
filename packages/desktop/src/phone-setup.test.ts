@@ -235,10 +235,16 @@ describe("terminal setup: screening and parsing", () => {
       ".claude/.credentials.json",
       ".claude/skills/../x",
       ".config/claude-accounts/a/history.jsonl",
+      ".config/claude-accounts/a/projects/x/memory/MEMORY.md",
+      ".config/claude-accounts/a/plugins/x/README.md",
+      ".config/claude-accounts/a/rules/run.sh",
+      ".config/claude-accounts/a/.hidden/x.md",
     ]) {
       expect(isSetupTarget(target), target).toBe(false);
     }
     expect(isSetupTarget(".config/claude-accounts/a/skills/x/SKILL.md")).toBe(true);
+    expect(isSetupTarget(".claude/rules/web/css.md")).toBe(true);
+    expect(isSetupTarget(".claude/extra.md")).toBe(true);
   });
 
   it("keeps the choices in the config and answers only its own window", async () => {
@@ -329,6 +335,71 @@ describe("terminal setup: laptop to phone", () => {
     );
     expect(read(join(phone, ".config/jarvis/terminal-setup/plugins/globex.sh"))).toContain(
       "claude plugin install 'tidy@market'",
+    );
+  });
+
+  it("carries the rules folder and what the instructions import, and nothing else", async () => {
+    const { from, phone, sync, choose, everything } = setup("rules");
+    const acme = join(from, ".claude-acme");
+    put(
+      join(acme, "CLAUDE.md"),
+      [
+        "@extra.md and @~/.claude-acme/style/tabs.md",
+        "See @../elsewhere.md, @missing.md, @history.jsonl",
+        "`@quoted.md`",
+        "```",
+        "@fenced.md",
+        "```",
+        "Mail alex@example.md",
+        "",
+      ].join("\n"),
+    );
+    put(join(acme, "extra.md"), "More in @style/deep.md and @CLAUDE.md\n");
+    put(join(acme, "style/tabs.md"), `Tabs, see ${from}/.claude-acme/extra.md\n`);
+    put(join(acme, "style/deep.md"), "Deep.\n");
+    put(join(acme, "style/unused.md"), "Not imported.\n");
+    for (const name of ["quoted", "fenced"]) put(join(acme, `${name}.md`), "Only an example.\n");
+    put(join(acme, "rules/tests.md"), "Name every test.\n");
+    put(join(acme, "rules/web/css.md"), "No important.\n");
+    put(join(acme, "rules/leak.md"), `Use ${TOKEN}\n`);
+    put(join(acme, "rules/run.sh"), "echo no\n");
+    const chosen = {
+      ...everything,
+      agents: ["acme"],
+      folders: { acme: ["instructions" as const] },
+    };
+    const view = (await choose(chosen)).setup;
+    const { manifest, results } = await sync();
+    expect(Object.values(results).every((r) => r === "written")).toBe(true);
+    const own = ".config/claude-accounts/acme/";
+    expect(sent(manifest).filter((target) => target.startsWith(own))).toEqual(
+      [
+        "CLAUDE.md",
+        "extra.md",
+        "rules/tests.md",
+        "rules/web/css.md",
+        "style/deep.md",
+        "style/tabs.md",
+      ].map((path) => own + path),
+    );
+    expect(read(join(phone, own, "style/tabs.md"))).toBe(
+      "Tabs, see /root/.config/claude-accounts/acme/extra.md\n",
+    );
+    expect(view.skipped).toEqual(
+      expect.arrayContaining([
+        { name: "acme: rules/leak.md", why: "secret" },
+        { name: "acme: @../elsewhere.md", why: "outside" },
+      ]),
+    );
+  });
+
+  it("offers the instructions of an account that has only a rules folder", async () => {
+    const { from, source } = setup("only-rules");
+    rmSync(join(from, ".claude/CLAUDE.md"));
+    put(join(from, ".claude/rules/tests.md"), "Name every test.\n");
+    const { setup: view } = await source.view(DESKTOP_ORIGIN);
+    expect(view.available.folders.find((folder) => folder.id === "claude")?.parts).toContain(
+      "instructions",
     );
   });
 
