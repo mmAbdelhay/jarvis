@@ -51,9 +51,11 @@ export function serviceCommand(action: "start" | "stop", name: string): string {
 
 /** Guest processes are the traced ones: that keeps the app's own memory out of the sum. */
 export const USAGE_COMMAND = [
-  `echo used $(du -skx --exclude=/proc --exclude=/sys --exclude=/dev / 2>/dev/null | cut -f1)`,
+  // On an iPhone or iPad (/run/jarvis-vm) this is a whole machine: the system and the work are two
+  // disks there, and its own memory figures are the answer.
+  `echo used $([ -d /run/jarvis-vm ] && df -kP / /root | awk 'NR>1{n+=$3} END{print n}' || du -skx --exclude=/proc --exclude=/sys --exclude=/dev / 2>/dev/null | cut -f1)`,
   `echo free $(df -kP /root | awk 'NR==2{print $4}')`,
-  `echo memory $(for s in /proc/[0-9]*/status; do awk '/^TracerPid:/{t=$2} /^VmRSS:/{r=$2} END{if(t>0)print r+0}' "$s" 2>/dev/null; done | awk '{n+=$1} END{print n+0}')`,
+  `echo memory $([ -d /run/jarvis-vm ] && awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} END{print t-a}' /proc/meminfo || for s in /proc/[0-9]*/status; do awk '/^TracerPid:/{t=$2} /^VmRSS:/{r=$2} END{if(t>0)print r+0}' "$s" 2>/dev/null; done | awk '{n+=$1} END{print n+0}')`,
   `echo total $(awk '/^MemTotal:/{print $2}' /proc/meminfo)`,
 ].join("; ");
 

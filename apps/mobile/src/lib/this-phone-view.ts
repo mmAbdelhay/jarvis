@@ -16,7 +16,8 @@ export function statusKey(state: ThisPhoneState): MessageKey {
     case "not-installed":
       return "thisPhone.state.notInstalled";
     case "stopped":
-      return state.paired ? "thisPhone.state.stopped" : "thisPhone.state.notSetUp";
+      if (!state.paired) return "thisPhone.state.notSetUp";
+      return linux.saved === true ? "thisPhone.state.saved" : "thisPhone.state.stopped";
     case "starting":
       return "thisPhone.state.starting";
     case "running":
@@ -34,7 +35,7 @@ export function linuxWaitKey(state: ThisPhoneState | undefined): MessageKey | un
   if (state === undefined || !state.loaded) return undefined;
   if (state.busy === undefined && state.linux.status === "running") return undefined;
   if (state.busy === undefined && state.linux.status === "stopped") {
-    return "thisPhone.banner.stopped";
+    return state.linux.saved === true ? "thisPhone.banner.saved" : "thisPhone.banner.stopped";
   }
   return statusKey(state);
 }

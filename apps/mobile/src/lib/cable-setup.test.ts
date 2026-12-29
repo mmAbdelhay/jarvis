@@ -133,6 +133,21 @@ describe("setting this phone up over the cable", () => {
     ]);
   });
 
+  it("asks the Mac at the other end to allow Linux, and no one when there is none", async () => {
+    const w = world();
+    expect(await w.setup.wake()).toBeUndefined();
+    w.hello();
+    const answer = w.setup.wake();
+    await until(() => expect(w.kinds()).toContain("wake"));
+    w.hear({ t: "woke", answer: "on" });
+    expect(await answer).toBe("on");
+    const cut = w.setup.wake();
+    await until(() => expect(w.kinds().filter((kind) => kind === "wake")).toHaveLength(2));
+    w.pullOut();
+    expect(await cut).toBe("not-here");
+    expect(await w.setup.wake()).toBeUndefined();
+  });
+
   it("takes nothing before the person says yes", async () => {
     const w = world();
     w.hello();

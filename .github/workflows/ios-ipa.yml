@@ -36,8 +36,28 @@ jobs:
             echo "missing=true" >> "$GITHUB_OUTPUT"
           fi
 
-  build:
+  # The kernel and first programs of the app's Linux. Built where Docker is.
+  kit:
     needs: look
+    if: needs.look.outputs.missing == 'true'
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ env.RELEASE_TAG }}
+
+      - run: docker build --platform linux/arm64 -o type=local,dest=kit packages/phone-image/vm
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: kit
+          path: kit
+          if-no-files-found: error
+          retention-days: 1
+
+  build:
+    needs: [look, kit]
     if: needs.look.outputs.missing == 'true'
     runs-on: macos-latest
     # Uploads the app and its checksum to the release.
@@ -61,6 +81,17 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
 
       - run: npx tsc -b packages/wire
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: kit
+          path: kit
+
+      # Without this the app builds and says the device cannot run Linux.
+      - name: Build the app's Linux
+        run: |
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          node scripts/ios-linux.mjs --kit "$PWD/kit"
 
       - run: npx expo prebuild --platform ios --no-install
         working-directory: apps/mobile

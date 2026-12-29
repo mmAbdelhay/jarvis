@@ -12,6 +12,14 @@ export const THIS_PHONE_STRINGS = {
     en: "Jarvis asks for your screen lock before it signs in here. The files are protected by Android's own storage encryption and app isolation.",
     ar: "يطلب Jarvis قفل الشاشة قبل تسجيل الدخول هنا. الملفات محمية بتشفير التخزين في أندرويد وعزل التطبيقات.",
   },
+  "thisPhone.protection.ios": {
+    en: "Jarvis asks for your passcode or Face ID before it signs in here. The files are protected by iOS's own storage encryption and app isolation.",
+    ar: "يطلب Jarvis رمز الدخول أو Face ID قبل تسجيل الدخول هنا. الملفات محمية بتشفير التخزين في iOS وعزل التطبيقات.",
+  },
+  "thisPhone.battery.ios": {
+    en: "Works offline. Linux pauses while you use another app and goes on when you come back. After iOS closes Jarvis, your Mac has to be near once to start it again.",
+    ar: "يعمل دون اتصال. يتوقف لينكس مؤقتًا أثناء استخدامك تطبيقًا آخر ويكمل عند عودتك. وبعد أن يغلق iOS تطبيق Jarvis، يجب أن يكون جهاز Mac قريبًا مرة واحدة لتشغيله من جديد.",
+  },
   "thisPhone.battery": {
     en: "Works offline. Heavy work uses battery.",
     ar: "يعمل دون اتصال. الأعمال الثقيلة تستهلك البطارية.",
@@ -20,6 +28,16 @@ export const THIS_PHONE_STRINGS = {
   "thisPhone.state.notInstalled": { en: "Not installed", ar: "غير مثبّت" },
   "thisPhone.state.installing": { en: "Installing Linux", ar: "جارٍ تثبيت لينكس" },
   "thisPhone.state.stopped": { en: "Stopped", ar: "متوقف" },
+  "thisPhone.state.saved": { en: "Saved", ar: "محفوظ" },
+  "thisPhone.banner.saved": {
+    en: "Your work is saved. Start Linux to go on from there.",
+    ar: "عملك محفوظ. شغّل لينكس لتكمل من حيث توقفت.",
+  },
+  "thisPhone.goOn": { en: "Go on from where you stopped", ar: "أكمل من حيث توقفت" },
+  "thisPhone.wakeHint": {
+    en: "iOS allows Linux only after your Mac has said yes. Keep this phone unlocked and Jarvis open; it takes up to a minute.",
+    ar: "لا يسمح iOS بتشغيل لينكس إلا بعد موافقة جهاز Mac. أبقِ هذا الهاتف غير مقفل وJarvis مفتوحًا؛ يستغرق الأمر دقيقة على الأكثر.",
+  },
   "thisPhone.state.starting": { en: "Starting", ar: "جارٍ التشغيل" },
   "thisPhone.state.running": { en: "Running", ar: "قيد التشغيل" },
   "thisPhone.state.failed": { en: "Stopped with an error", ar: "توقف بسبب خطأ" },
@@ -28,6 +46,7 @@ export const THIS_PHONE_STRINGS = {
   "thisPhone.phase.unpack": { en: "Unpacking", ar: "جارٍ فك الضغط" },
   "thisPhone.phase.finish": { en: "Finishing", ar: "جارٍ الإنهاء" },
   "thisPhone.busy.configuring": { en: "Setting up Jarvis", ar: "جارٍ إعداد Jarvis" },
+  "thisPhone.busy.waking": { en: "Waiting for your Mac", ar: "بانتظار جهاز Mac" },
   "thisPhone.busy.starting": { en: "Starting Jarvis", ar: "جارٍ تشغيل Jarvis" },
   "thisPhone.busy.pairing": { en: "Connecting to the app", ar: "جارٍ الربط بالتطبيق" },
   "thisPhone.busy.signing-in": { en: "Signing in", ar: "جارٍ تسجيل الدخول" },
@@ -98,6 +117,10 @@ export const THIS_PHONE_STRINGS = {
     en: "Set a screen lock (PIN, pattern or password) on this phone first. It is what protects This phone.",
     ar: "عيّن قفل شاشة (رقمًا سريًا أو نمطًا أو كلمة مرور) على هذا الهاتف أولًا. فهو ما يحمي هذا الهاتف.",
   },
+  "thisPhone.fail.lock.ios": {
+    en: "Set a passcode on this phone first. It is what protects This phone.",
+    ar: "عيّن رمز دخول على هذا الهاتف أولًا. فهو ما يحمي هذا الهاتف.",
+  },
   "thisPhone.fail.image": {
     en: "Choose the Linux image first.",
     ar: "اختر صورة لينكس أولًا.",
@@ -105,6 +128,22 @@ export const THIS_PHONE_STRINGS = {
   "thisPhone.fail.install": { en: "Installing Linux failed.", ar: "فشل تثبيت لينكس." },
   "thisPhone.fail.setup": { en: "Setting up Jarvis failed.", ar: "فشل إعداد Jarvis." },
   "thisPhone.fail.start": { en: "Jarvis did not start.", ar: "لم يبدأ Jarvis." },
+  "thisPhone.fail.wake": {
+    en: "Your Mac could not switch Linux on. Keep this phone unlocked with Jarvis open, then try again.",
+    ar: "لم يتمكن جهاز Mac من تشغيل لينكس. أبقِ هذا الهاتف غير مقفل وJarvis مفتوحًا، ثم حاول مرة أخرى.",
+  },
+  "thisPhone.fail.wake.no-computer": {
+    en: "Your Mac does not answer. Open Jarvis on it, on the same Wi-Fi, then try again. Your work here is safe.",
+    ar: "جهاز Mac لا يستجيب. افتح Jarvis عليه وعلى شبكة Wi-Fi نفسها، ثم حاول مرة أخرى. عملك هنا بأمان.",
+  },
+  "thisPhone.fail.wake.no-mac": {
+    en: "Only a Mac can switch Linux on here: the one that installed Jarvis on this phone.",
+    ar: "لا يمكن تشغيل لينكس هنا إلا من جهاز Mac: الذي ثبّت Jarvis على هذا الهاتف.",
+  },
+  "thisPhone.fail.wake.not-here": {
+    en: "Your Mac does not see this phone. Join the same Wi-Fi or plug in the cable, then try again.",
+    ar: "جهاز Mac لا يرى هذا الهاتف. اتصل بشبكة Wi-Fi نفسها أو وصّل الكابل، ثم حاول مرة أخرى.",
+  },
   "thisPhone.fail.stop": { en: "Linux did not stop.", ar: "لم يتوقف لينكس." },
   "thisPhone.fail.pair": {
     en: "The app could not connect to Jarvis on this phone.",
@@ -153,6 +192,10 @@ export const THIS_PHONE_STRINGS = {
   "thisPhone.noDocker": {
     en: "Android does not let apps run containers. Use the services on This phone.",
     ar: "لا يسمح أندرويد للتطبيقات بتشغيل الحاويات. استخدم خدمات «هذا الهاتف».",
+  },
+  "thisPhone.noDocker.ios": {
+    en: "Containers do not run here yet. Use the services on This phone.",
+    ar: "لا تعمل الحاويات هنا بعد. استخدم خدمات «هذا الهاتف».",
   },
   "thisPhone.needEditorPack": {
     en: "Add the \u2068Editor and database\u2069 pack to open the editor and the database here.",
@@ -235,6 +278,23 @@ export const THIS_PHONE_STRINGS = {
   "cable.hint": {
     en: "On your laptop, open Settings, Phone access. It prepares this phone for your work and installs it over the charging cable.",
     ar: "على حاسوبك المحمول، افتح الإعدادات ثم الوصول من الهاتف. يجهّز هذا الهاتف لعملك ويثبّته عبر كابل الشحن.",
+  },
+  "cable.hint.ios": {
+    en: "On your Mac, open Settings, Phones and tablets. It prepares this phone for your work and installs it, by cable or over the same Wi-Fi.",
+    ar: "على جهاز Mac، افتح الإعدادات ثم الهواتف والأجهزة اللوحية. يجهّز هذا الهاتف لعملك ويثبّته، بالكابل أو عبر شبكة Wi-Fi نفسها.",
+  },
+  "cable.connectedNote.ios": {
+    en: "Go on at the Mac. Keep Jarvis open here.",
+    ar: "تابع على جهاز Mac. أبقِ Jarvis مفتوحًا هنا.",
+  },
+  "cable.leaveIn.ios": {
+    en: "Keep Jarvis open and stay near the Mac.",
+    ar: "أبقِ Jarvis مفتوحًا وابقَ قريبًا من جهاز Mac.",
+  },
+  "cable.waiting.ios": { en: "The connection to the Mac broke", ar: "انقطع الاتصال بجهاز Mac" },
+  "cable.waitingNote.ios": {
+    en: "Stay on the same Wi-Fi or plug in the cable. It goes on where it stopped.",
+    ar: "ابقَ على شبكة Wi-Fi نفسها أو وصّل الكابل. سيتابع من حيث توقف.",
   },
   "cable.byHand": { en: "Install from a file or address", ar: "التثبيت من ملف أو عنوان" },
   "cable.connected": { en: "Connected to {laptop}", ar: "متصل بـ \u2068{laptop}\u2069" },

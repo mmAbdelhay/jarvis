@@ -170,6 +170,10 @@ describe("pairRouteFor (the layout's unpaired redirect)", () => {
       undefined,
     );
   });
+  it("never replaces the screen a setup from the computer opened", () => {
+    const at = { pathname: "/this-phone", welcomeSeen: false, welcomeApplies: true };
+    expect(pairRouteFor(at)).toBe(undefined);
+  });
   it("goes to the welcome while unseen, else /pair, and /pair in the browser", () => {
     expect(pairRouteFor({ pathname: "/", welcomeSeen: false, welcomeApplies: true })).toBe(
       "/welcome",

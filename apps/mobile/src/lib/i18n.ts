@@ -11,6 +11,7 @@ import { WHERE_STRINGS } from "./i18n-where";
 import { PHONE_BROWSER_STRINGS } from "./i18n-phone-browser";
 import { PHONE2_STRINGS } from "./i18n-phone2";
 import { TASK_STRINGS } from "./i18n-tasks";
+import { deviceWords, onIos } from "./device-words";
 import { isOnThisPhone } from "./on-this-phone";
 import { PEOPLE_PHONE_STRINGS } from "./i18n-people-phone";
 import { SECRETS_STRINGS } from "./i18n-secrets";
@@ -2904,8 +2905,10 @@ export function t(
 ): string {
   // A laptop's words are wrong while the machine on screen is this phone's own Linux.
   const phoneKey = `phone.${key}`;
-  const said = isOnThisPhone() && Object.hasOwn(STRINGS, phoneKey) ? (phoneKey as MessageKey) : key;
-  const template = STRINGS[said][language];
+  const place = isOnThisPhone() && Object.hasOwn(STRINGS, phoneKey) ? phoneKey : key;
+  const iosKey = `${place}.ios`;
+  const said = onIos() && Object.hasOwn(STRINGS, iosKey) ? iosKey : place;
+  const template = deviceWords(language, STRINGS[said as MessageKey][language]);
   if (!params) {
     return template;
   }

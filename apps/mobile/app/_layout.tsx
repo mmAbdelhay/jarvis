@@ -22,6 +22,7 @@ import { RemovedContext } from "@/components/RemovedCard";
 import { TopBanners } from "@/components/TopBanners";
 import { APP_FONTS } from "@/lib/app-fonts";
 import { appActivityFor } from "@/lib/app-lifecycle";
+import { setDeviceWords } from "@/lib/device-words";
 import { deviceOrientationPolicy } from "@/lib/app-orientation";
 import { authChannel } from "@/lib/auth-channel";
 import type { AuthSession } from "@/lib/auth-session";
@@ -101,6 +102,8 @@ import { pairRouteFor } from "@/lib/welcome-model";
 
 const CLIENT_STRING = clientStringFor(Platform.OS, Constants.expoConfig?.version ?? "0.0.0");
 const PLATFORM = clientPlatformFor(Platform.OS);
+
+setDeviceWords({ ios: Platform.OS === "ios", pad: Platform.OS === "ios" && Platform.isPad });
 // The app's one phone-update store, started by PhoneUpdateProvider for the
 // app's lifetime (Settings → Updates, Home's banner).
 const phoneUpdateStore = createAppPhoneUpdateStore();

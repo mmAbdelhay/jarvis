@@ -1,0 +1,16 @@
+diff --git a/crates/crate-jit/src/mmu.rs b/crates/crate-jit/src/mmu.rs
+index e860f62..352bcc3 100644
+--- a/crates/crate-jit/src/mmu.rs
++++ b/crates/crate-jit/src/mmu.rs
+@@ -285,7 +285,10 @@ fn walk(
+                 let desc = mem
+                     .read_u64(entry_addr)
+                     .map_err(|_| Fault::at(Fault::ADDRESS_SIZE, level, write))?;
+-                if level == CACHED_LEVEL && desc & 1 != 0 {
++                // A block whose access flag is clear is never cached: the guest
++                // sets the flag after the fault without invalidating anything.
++                let leaf_unused = desc & 2 == 0 && desc & (1 << 10) == 0;
++                if level == CACHED_LEVEL && desc & 1 != 0 && !leaf_unused {
+                     if let Some(c) = cache.as_mut() {
+                         c.insert(region, desc);
+                     }

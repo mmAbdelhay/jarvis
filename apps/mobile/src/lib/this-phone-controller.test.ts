@@ -54,6 +54,11 @@ function world(over: { paired?: boolean; installed?: boolean } = {}) {
     /** Until cancelled. */
     downloadHangs: false,
     stoppedMeanwhile: false,
+    /** iPhone and iPad: allowed after this many waits. */
+    asleepFor: 0,
+    computer: "on" as Awaited<ReturnType<ThisPhoneDeps["askComputer"]>>,
+    /** The computer never answers. */
+    computerHangs: false,
   };
   const refuseWhileBusy = () => {
     if (answers.busyFor <= 0) return;
@@ -63,6 +68,15 @@ function world(over: { paired?: boolean; installed?: boolean } = {}) {
   let packs = { installed: [] as string[], broken: [] as string[] };
   const linux: PhoneLinux = {
     supported: true,
+    awake: () => answers.asleepFor <= 0,
+    async wake(timeoutMs) {
+      calls.push("wake");
+      time += timeoutMs;
+      // Not before the computer's answer, unless the test says it hangs.
+      await new Promise((done) => setTimeout(done, 0));
+      answers.asleepFor -= 1;
+      return answers.asleepFor <= 0;
+    },
     state: () => state,
     subscribe(listener) {
       listeners.add(listener);
@@ -160,6 +174,10 @@ function world(over: { paired?: boolean; installed?: boolean } = {}) {
       calls.push(`discard ${source}`);
     },
     free: () => answers.free,
+    askComputer: () => {
+      calls.push("ask-computer");
+      return answers.computerHangs ? new Promise(() => {}) : Promise.resolve(answers.computer);
+    },
     async download(name, _source, onProgress, signal) {
       calls.push(`download ${name} ${state.status}`);
       onProgress(1e6, 100e6);
@@ -177,6 +195,60 @@ function world(over: { paired?: boolean; installed?: boolean } = {}) {
   const controller = createThisPhoneController(deps);
   return { controller, deps, calls, sources, secrets, answers, logs, set, linux };
 }
+
+describe("an iPad's Linux, which a computer has to allow", () => {
+  it("asks once, before anything is done to it, and goes on by itself", async () => {
+    const w = world();
+    w.answers.asleepFor = 2;
+    const busy: (string | undefined)[] = [];
+    w.controller.subscribe((next) => {
+      if (busy.at(-1) !== next.busy) busy.push(next.busy);
+    });
+    expect(await w.controller.setUp(image)).toBe(true);
+    expect(w.calls.slice(0, 4)).toEqual(["ask-computer", "wake", "wake", "install 1"]);
+    expect(w.calls.filter((call) => call === "ask-computer")).toHaveLength(1);
+    expect(busy).toContain("waking");
+  });
+
+  it("goes on when the computer did it without being asked", async () => {
+    const w = world({ paired: true });
+    w.set({ status: "stopped", version: "1", saved: true });
+    w.answers.asleepFor = 3;
+    w.answers.computerHangs = true;
+    expect(await w.controller.start()).toBe(true);
+    expect(w.controller.isRunning()).toBe(true);
+  });
+
+  it.each(["no-computer", "no-mac", "not-here"] as const)("says why not: %s", async (why) => {
+    const w = world({ paired: true });
+    w.set({ status: "stopped", version: "1", saved: true });
+    w.answers.asleepFor = 99;
+    w.answers.computer = why;
+    expect(await w.controller.start()).toBe(false);
+    expect(w.controller.get()).toMatchObject({
+      busy: undefined,
+      failure: { key: `thisPhone.fail.wake.${why}` },
+      linux: { status: "stopped", saved: true },
+    });
+    w.answers.asleepFor = 1;
+    expect(await w.controller.retry()).toBe(true);
+  });
+
+  it("gives up on a computer that never answers", async () => {
+    const w = world({ paired: true });
+    w.set({ status: "stopped", version: "1" });
+    w.answers.asleepFor = 9_999;
+    w.answers.computerHangs = true;
+    expect(await w.controller.start()).toBe(false);
+    expect(w.controller.get().failure?.key).toBe("thisPhone.fail.wake");
+  });
+
+  it("is never asked for on a phone that runs Linux by itself", async () => {
+    const w = world();
+    await w.controller.setUp(image);
+    expect(w.calls).not.toContain("ask-computer");
+  });
+});
 
 describe("a short command still using Linux's files", () => {
   it("is waited for before an install, a pack and a removal", async () => {

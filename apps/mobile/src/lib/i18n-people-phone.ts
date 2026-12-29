@@ -23,6 +23,10 @@ export const PEOPLE_PHONE_STRINGS = {
     en: "Calls and messages reach you while This phone is the computer on screen, also in the background. Not if Android closes Jarvis.",
     ar: "تصلك المكالمات والرسائل ما دام «هذا الهاتف» هو الحاسوب المعروض، حتى في الخلفية. ولا تصلك إذا أغلق Android تطبيق Jarvis.",
   },
+  "peoplePhone.background.ios": {
+    en: "Calls and messages reach you while This phone is the computer on screen and Jarvis is open. iOS pauses them while you use another app.",
+    ar: "تصلك المكالمات والرسائل ما دام «هذا الهاتف» هو الحاسوب المعروض وJarvis مفتوحًا. ويوقفها iOS مؤقتًا أثناء استخدامك تطبيقًا آخر.",
+  },
   "peoplePhone.unlock": {
     en: "Unlock Jarvis to receive calls",
     ar: "افتح قفل Jarvis لتصلك المكالمات",

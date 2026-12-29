@@ -45,6 +45,12 @@ the Mac; you can switch that off, and **Renew now** always works. The Mac remind
 also installs the app of the Jarvis version on your Mac, and keeps your
 pairing and settings.
 
+**Work without this computer:** the device can also run Claude, terminals and
+your projects in a Linux of its own. Press the button beside the device on
+that page; see [This phone](this-phone.md#iphone-and-ipad). This needs the
+Mac: an app installed with AltStore or SideStore still controls your
+computers, but nothing there can allow its Linux to start.
+
 If the app has stopped opening, do not delete it. Plug the device in and
 renew.
 

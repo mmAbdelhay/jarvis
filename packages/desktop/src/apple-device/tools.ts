@@ -42,8 +42,11 @@ export function parseTeams(json: string): AppleTeam[] {
   return [...teams.values()];
 }
 
+/** `productType`: Apple's name for the hardware, such as "iPad8,9". */
+export type ReachedDevice = ApplePlugged & { productType: string };
+
 /** iPhones and iPads the Mac can reach now, over the cable or Wi-Fi. */
-export function parseDevices(json: string): ApplePlugged[] {
+export function parseDevices(json: string): ReachedDevice[] {
   let read: unknown;
   try {
     read = JSON.parse(json);
@@ -51,7 +54,7 @@ export function parseDevices(json: string): ApplePlugged[] {
     return [];
   }
   const list = object(object(read)["result"])["devices"];
-  return (Array.isArray(list) ? list : []).flatMap((entry): ApplePlugged[] => {
+  return (Array.isArray(list) ? list : []).flatMap((entry): ReachedDevice[] => {
     const connection = object(object(entry)["connectionProperties"]);
     const device = object(object(entry)["deviceProperties"]);
     const hardware = object(object(entry)["hardwareProperties"]);
@@ -64,6 +67,7 @@ export function parseDevices(json: string): ApplePlugged[] {
       {
         udid,
         kind: deviceType,
+        productType: text(hardware["productType"]),
         name: text(device["name"]) || deviceType,
         model: text(hardware["marketingName"]) || deviceType,
         trusted: connection["pairingState"] === "paired",
@@ -152,7 +156,7 @@ export function detailOf(out: string): string {
 }
 
 /** Apple's tools write JSON to a file; stdout is for people. */
-export async function listDevices(run: Run): Promise<ApplePlugged[]> {
+export async function listDevices(run: Run): Promise<ReachedDevice[]> {
   const folder = await mkdtemp(join(tmpdir(), "jarvis-apple-"));
   try {
     const file = join(folder, "devices.json");

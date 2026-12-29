@@ -3,7 +3,7 @@
 // half way goes on from where it was. The phone's screen lock stands in for the owner password the
 // user never sees: once there is work to protect, nothing that reaches it runs without the check.
 
-import type { AuthTokens } from "@jarvis/wire";
+import type { AppleWake, AuthTokens } from "@jarvis/wire";
 import type { Packs, PhoneLinux, PhoneLinuxState } from "../phone-linux/phone-linux";
 import type { AuthSession, DeviceAuth, UnlockOutcome } from "./auth-session";
 import type { MessageKey } from "./i18n";
@@ -48,10 +48,14 @@ const READY_LIMIT_MS = 90_000;
 const RETRY_MS = 1_000;
 /** Left free after a pack, as the native side does (Logic.SPACE_MARGIN). */
 const SPACE_MARGIN = 256 * 1024 * 1024;
+/** A computer answers within this or not at all: its debugger takes most of a minute at worst. */
+const WAKE_LIMIT_MS = 180_000;
+const WAKE_STEP_MS = 1_000;
 /** Longer than any short command the screens run. */
 const BUSY_LIMIT_MS = 120_000;
 
 export type ThisPhoneBusy =
+  | "waking"
   | "installing"
   | "configuring"
   | "starting"
@@ -108,6 +112,9 @@ export type ThisPhoneDeps = {
     onProgress: (done: number, total: number) => void,
     signal: AbortSignal,
   ): Promise<{ file: string; sha256: string }>;
+  /** Asks the person's computers to allow Linux here (iPhone and iPad). "no-computer": none of
+   *  them answered. */
+  askComputer(): Promise<AppleWake | "no-computer">;
   /** Bytes free for the app. */
   free(): number;
 };
@@ -311,7 +318,34 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
     }
   }
 
+  /** iPhone and iPad: Linux waits for a computer once per launch of the app. */
+  async function allow(): Promise<void> {
+    if (linux.awake()) return;
+    set({ busy: "waking" });
+    let answer: AppleWake | "no-computer" | undefined;
+    void deps.askComputer().then(
+      (got) => {
+        answer = got;
+      },
+      () => {
+        answer = "failed";
+      },
+    );
+    const deadline = deps.now() + WAKE_LIMIT_MS;
+    for (;;) {
+      // Read before the wait, so that an "on" is given one more chance to be seen here.
+      const answered = answer;
+      if (await linux.wake(WAKE_STEP_MS)) return;
+      if (answered !== undefined || deps.now() >= deadline) {
+        const known =
+          answered === "no-computer" || answered === "no-mac" || answered === "not-here";
+        throw new StepFailed(known ? `thisPhone.fail.wake.${answered}` : "thisPhone.fail.wake");
+      }
+    }
+  }
+
   async function install(image: ImageSpec): Promise<void> {
+    await allow();
     if (running()) await linux.stop();
     set({ busy: "installing" });
     try {
@@ -327,6 +361,7 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
   }
 
   async function configure(password: string, created: boolean): Promise<void> {
+    await allow();
     set({ busy: "configuring" });
     const result = parseSetup(await linux.run(setupCommand(password), SETUP_TIMEOUT_MS));
     if (!result.ok) throw new StepFailed("thisPhone.fail.setup", result.message);
@@ -339,6 +374,7 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
   }
 
   async function startLinux(): Promise<void> {
+    await allow();
     set({ busy: "starting" });
     if (!running()) await linux.start(PROGRAM, RUN_ARGS);
     const deadline = deps.now() + READY_LIMIT_MS;
@@ -538,6 +574,8 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
   }
 
   async function putIn(packs: readonly NamedPack[], startAgain: boolean): Promise<void> {
+    await allow();
+    set({ busy: "installing" });
     // Its files are replaced under it, so nothing may be running from them.
     if (running()) await linux.stop();
     const restart = async () => {
@@ -682,7 +720,10 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
     async usage() {
       if (!installed()) return {};
       try {
-        return parseUsage(await linux.run(USAGE_COMMAND, USAGE_TIMEOUT_MS));
+        const usage = parseUsage(await linux.run(USAGE_COMMAND, USAGE_TIMEOUT_MS));
+        if (usage.freeKb === undefined) return usage;
+        // An iPad's Linux has disks larger than the iPad itself.
+        return { ...usage, freeKb: Math.min(usage.freeKb, Math.floor(deps.free() / 1024)) };
       } catch {
         return {};
       }

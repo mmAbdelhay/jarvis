@@ -59,6 +59,7 @@ import { createCableUsb, type CableUsb } from "../phone-cable/usb.js";
 import { createImageBuilder } from "../phone-image/build.js";
 import { createAppFile } from "../apple-device/app-file.js";
 import { runTool } from "../apple-device/run.js";
+import { bothWays, createAppleLink } from "../apple-device/link.js";
 import { createAppleDevices } from "../apple-device/service.js";
 import { createPhoneSetup } from "../phone-setup-service.js";
 import { createPartsHandlers } from "../phone-parts-channels.js";
@@ -4723,17 +4724,6 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     run: runQuietly,
     finished: (failed) => phoneAlerts.installed(failed),
   });
-  const phoneSetup = createPhoneSetup({
-    isPhone,
-    builder: createImageBuilder({
-      recipes: deps.phoneRecipes?.() ?? join(homedir(), ".cache/jarvis/no-recipes"),
-      work: join(homedir(), ".cache/jarvis/phone-image"),
-      fetch: (url, init) => fetch(url, init),
-    }),
-    usb: async () => (cableUsb ??= createCableUsb(cableModel ? { model: cableModel } : {})),
-    laptop: hostname().replace(/\.local$/, ""),
-    log: (line) => console.error(line),
-  });
   const appVersion = deps.version?.() ?? "0.0.0";
   const localIpa = process.env["JARVIS_IPA"];
   const appleDevices = createAppleDevices({
@@ -4753,6 +4743,25 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       const { title, body } = MESSAGES.devicesUi(PRIMARY_LANGUAGE).reminder(device, days);
       host.showNotification(title, body);
     },
+  });
+  const phoneSetup = createPhoneSetup({
+    isPhone,
+    builder: createImageBuilder({
+      recipes: deps.phoneRecipes?.() ?? join(homedir(), ".cache/jarvis/no-recipes"),
+      work: join(homedir(), ".cache/jarvis/phone-image"),
+      fetch: (url, init) => fetch(url, init),
+    }),
+    usb: bothWays(
+      async () => (cableUsb ??= createCableUsb(cableModel ? { model: cableModel } : {})),
+      createAppleLink({
+        run: runTool,
+        devices: appleDevices.reached,
+        bundle: appleDevices.bundle,
+        wake: appleDevices.wake,
+      }),
+    ),
+    laptop: hostname().replace(/\.local$/, ""),
+    log: (line) => console.error(line),
   });
   appleDevices.start();
   // A new image has none of them yet.

@@ -55,6 +55,13 @@ function setup(over: { mac?: boolean; app?: () => Promise<string> } = {}) {
         ? { code: 0, out: JSON.stringify({ a: [team] }) }
         : { code: 1, out: "" };
     }
+    if (args.includes("processes")) {
+      const executable = "file:///private/var/containers/Bundle/Application/1/Jarvis.app/Jarvis";
+      const runningProcesses = [{ executable, processIdentifier: 42 }];
+      await writeFile(args.at(-1) ?? "", JSON.stringify({ result: { runningProcesses } }));
+      return ok;
+    }
+    if (args[0] === "python3") return { code: 0, out: "jarvis:on" };
     if (args.includes("list")) {
       const device = {
         connectionProperties: { pairingState: "paired", transportType: "wired" },
@@ -230,6 +237,23 @@ describe("iPhone and iPad", () => {
     world.now += 6 * DAY;
     await service.look();
     expect(installs()).toBe(1);
+  });
+
+  it("switches Linux on for a device set up here, and for no other", async () => {
+    const { world, install, calls, call } = setup();
+    const attached = () => calls.filter((c) => c[1] === "python3").length;
+    expect(await call("apple:wake", [], far)).toBe("not-here");
+    expect(attached()).toBe(0);
+    await install();
+    // Two that ask at once share one try.
+    expect(await Promise.all([call("apple:wake", [], far), call("apple:wake", [], far)])).toEqual([
+      "on",
+      "on",
+    ]);
+    expect(attached()).toBe(1);
+    world.plugged = false;
+    expect(await call("apple:wake", [], far)).toBe("not-here");
+    expect(await setup({ mac: false }).call("apple:wake", [], far)).toBe("no-mac");
   });
 
   it("reminds once, the day before", async () => {

@@ -11,6 +11,9 @@ vi.mock("./remote-status.js", () => ({
   onRemoteStatusChange: () => () => {},
 }));
 
+const assistant = vi.hoisted(() => vi.fn(async (_host: HTMLElement) => {}));
+vi.mock("./phone-secrets.js", () => ({ renderPhoneLinux: assistant }));
+
 const ui = MESSAGES.devicesUi("en");
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const DAY = 24 * 60 * 60 * 1000;
@@ -97,8 +100,25 @@ describe("phones and tablets", () => {
     };
     await show();
     expect(host.textContent).toContain(ui.paired("iPad of Sam"));
-    await press(ui.done);
+    await press(ui.next);
+    expect(host.textContent).toContain(ui.linuxIosIntro);
+    expect(assistant).toHaveBeenCalled();
+    await press(ui.notNow);
     expect(find(ui.ios)).toBeDefined();
+  });
+
+  it("brings an iPad set up before to work without this computer", async () => {
+    const { udid, name, model } = ipad;
+    const known = { udid, name, model, version: "1.0.0", here: true };
+    view.devices = [{ ...known, expires: Date.now() + 5 * DAY }];
+    await show();
+    await press(ui.linux);
+    expect(host.textContent).toContain(ui.linuxIosIntro);
+    view.devices = [{ ...known, expires: Date.now() - DAY }];
+    forgetPlace();
+    await show();
+    // An app that no longer opens has to be renewed first.
+    expect(find(ui.linux)).toBeUndefined();
   });
 
   it("holds the person at a step that is not finished", async () => {

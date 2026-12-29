@@ -2,6 +2,7 @@
 // the laptop, shows what it offers, and only after a yes here takes the files and installs them.
 // A cable that comes out loses nothing: the same offer goes on without asking again.
 import {
+  type AppleWake,
   CABLE_PROTOCOL,
   type CablePart,
   type LaptopSays,
@@ -72,6 +73,7 @@ export function createCableSetup(deps: {
   let copying: { part: CablePart; before: number } | undefined;
   let arrived: ((path: string) => void) | undefined;
   let working = false;
+  let woke: ((answer: AppleWake) => void) | undefined;
 
   const set = (next: CableSetupState) => {
     state = next;
@@ -245,6 +247,9 @@ export function createCableSetup(deps: {
         // What is being unpacked finishes: half a system would be worse.
         if (state.step === "asking" || state.step === "connected") set({ step: "none" });
         break;
+      case "woke":
+        woke?.(message.answer);
+        break;
       case "file":
         break;
     }
@@ -264,6 +269,7 @@ export function createCableSetup(deps: {
       set({ step: "copying", laptop, part: part.name, done: before + value, total: total() });
     } else if (kind === "file" && typeof value === "string") arrived?.(value);
     else if (kind === "closed") {
+      woke?.("not-here");
       if (copying !== undefined) set({ step: "waiting", laptop });
       else if (state.step === "asking" || state.step === "connected") set({ step: "none" });
     }
@@ -281,6 +287,21 @@ export function createCableSetup(deps: {
     async look(): Promise<void> {
       await phone.load();
       await native.connect().catch(() => false);
+    },
+    /** iPhone and iPad: the Mac at the other end allows Linux. undefined: there is none. */
+    async wake(): Promise<AppleWake | undefined> {
+      if (!working && state.step !== "connected") return undefined;
+      const answer = new Promise<AppleWake>((resolve) => {
+        woke = resolve;
+      });
+      try {
+        await native.say(JSON.stringify({ t: "wake" } satisfies PhoneSays));
+      } catch {
+        return undefined;
+      }
+      return answer.finally(() => {
+        woke = undefined;
+      });
     },
     accept(): void {
       if (state.step !== "asking") return;

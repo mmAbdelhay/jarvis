@@ -189,6 +189,7 @@ import type {
   PhonePack,
   PhonePart,
   AppleView,
+  AppleWake,
   PhoneSetupView,
   PhoneTalked,
   PhoneTalkLine,
@@ -2436,6 +2437,8 @@ export type RendererApi = {
   appleCancel(): Promise<void>;
   appleForget(udid: string): Promise<void>;
   appleAutoRenew(on: boolean): Promise<void>;
+  /** Asked by the app on the device itself, over the bridge. */
+  appleWake(): Promise<AppleWake>;
   /** "Set up a phone": builds an image here and sends it over the cable. This window only. */
   phoneSetupView(): Promise<PhoneSetupView>;
   phoneSetupBuild(packs: PhonePack[]): Promise<void>;

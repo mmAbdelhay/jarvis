@@ -1,4 +1,5 @@
 import { NativeCable } from "../../modules/phone-linux";
 
-/** The USB cable to a laptop; null on iOS and in the browser. */
+/** The cable to a laptop (for an iPhone or iPad, Apple's own connection to a Mac, which also works
+ *  over Wi-Fi). Null in the browser. */
 export const nativeCable = NativeCable;

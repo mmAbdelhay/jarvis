@@ -4,6 +4,7 @@
 //
 // A frame is one byte of type, four of length (big endian), then the payload: JSON, or the next
 // bytes of the file asked for last.
+import { APPLE_WAKES, type AppleWake } from "./apple-device.js";
 import { PHONE_PACKS, type PhonePack } from "./phone-parts.js";
 
 /** Android matches the first two with the app's accessory_filter.xml, letter for letter. */
@@ -36,6 +37,8 @@ export type LaptopSays =
   | { t: "offer"; parts: CablePart[] }
   /** The bytes that follow are this part's, from `at` on. */
   | { t: "file"; sha256: string; at: number }
+  /** To an iPhone or iPad's "wake". */
+  | { t: "woke"; answer: AppleWake }
   | { t: "cancel" };
 
 export type PhoneSays =
@@ -62,6 +65,8 @@ export type PhoneSays =
       total: number;
     }
   | { t: "installed"; part: CablePart["name"] }
+  /** An iPhone or iPad asks its Mac to allow Linux (`apple:wake`), as it cannot go on without. */
+  | { t: "wake" }
   | { t: "ready" }
   | { t: "failed"; reason: string };
 
@@ -110,6 +115,10 @@ export function parseLaptopSays(value: unknown): LaptopSays | undefined {
       const { sha256, at } = value;
       return isSha(sha256) && count(at) ? { t: "file", sha256, at } : undefined;
     }
+    case "woke": {
+      const answer = APPLE_WAKES.find((one) => one === value["answer"]);
+      return answer === undefined ? undefined : { t: "woke", answer };
+    }
     case "cancel":
       return { t: "cancel" };
     default:
@@ -133,6 +142,7 @@ export function parsePhoneSays(value: unknown): PhoneSays | undefined {
     }
     case "accepted":
     case "refused":
+    case "wake":
     case "ready":
       return { t: value["t"] };
     case "want": {

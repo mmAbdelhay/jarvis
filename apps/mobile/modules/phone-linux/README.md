@@ -1,9 +1,12 @@
 # phone-linux
 
-Android only. Jarvis's own Linux on the phone: proot, an installed image, and one foreground
-service that runs one program. The TypeScript face is
-`src/phone-linux`. Supported: arm64, Android 10 (API 29) or later; elsewhere it reports
-`unsupported` and the app builds and runs as before.
+Jarvis's own Linux on the device, from the same image on both systems. The TypeScript face is
+`src/phone-linux`; where Linux cannot run it reports `unsupported` and the app works as before.
+
+- **Android** (arm64, Android 10 or later): proot, an installed image, and one foreground service
+  that runs one program. The sections up to "Licences and source" are about it.
+- **iPhone and iPad** (iOS 17 or later, more than 3.5 GB of memory): a small virtual computer
+  inside the app. See [the last section](#iphone-and-ipad).
 
 ## Folders
 
@@ -78,3 +81,53 @@ proot runs as a separate program and is not linked into Jarvis. **Before an APK 
 these files is released**, the release must carry the licence texts (GPL-2.0, GPL-3.0, LGPL-3.0,
 the BSD notice above) and a copy of the source archives, so the offer of source does not depend on
 someone else's server.
+
+## iPhone and iPad
+
+iOS has no proot, so the app carries a virtual computer with Debian's own kernel and boots the
+image in it. It is as fast as the device only when iOS lets the app write code while it runs. iOS
+allows that to an app with a debugger, once per launch: the Mac that signed Jarvis attaches for a
+moment, answers `brk #0x69` (`ios/Engine/CodeRegion.c`, `packages/desktop/src/apple-device/wake.ts`)
+and leaves. `isAwake()` says whether that has happened and `wake(ms)` waits for it. Without it
+nothing starts, and every call that needs Linux fails with `ERR_PHONE_LINUX_ASLEEP`.
+
+`node scripts/ios-linux.mjs` makes the parts, before `expo prebuild`. They are not in git; an app
+built without them reports `unsupported`.
+
+| Part | What it is |
+|---|---|
+| `ios/Frameworks/Crate.xcframework` | the virtual computer, built from its source at a fixed commit with `ios/patches` |
+| `ios/Frameworks/slirp.xcframework`, `glib.xcframework` | its network, checked by SHA-256 |
+| `ios/Kit` | the kernel and the first programs, from `packages/phone-image/vm` |
+
+`packages/phone-image/vm/init` mounts the disks, lays an image or a pack down, and hands over to
+`agent.mjs`, which does what the app asks for over a console.
+
+Under the app's `Application Support/linux` (never in a backup):
+
+| | |
+|---|---|
+| `system.img` | the image. **Replaced by every update** |
+| `user.img` | `/root` and `/var/lib/jarvis`. Survives updates |
+| `saved.img` | the running Linux, put away. Present only while there is one to go on from |
+| `linux.log` | what Linux printed last |
+
+- **In the background** iOS gives the app about 30 s. After 8 s Linux writes itself to `saved.img`
+  and stays asleep in memory. Back in the app it goes on at once; if iOS closed the app, it goes on
+  from the file with the same programs running.
+- **Servers in Linux** are reached at `127.0.0.1` on the device. Linux dials out to the app for
+  each connection, with a key made for that one, because iOS closes what a sleeping app listens on.
+- **Disks do not shrink:** what is deleted in Linux is used again by Linux, not given back to iOS.
+- **Newer chips** (A15, M2 and later) need the Mac to go through the code memory page by page.
+  That part has not been tried on such a device.
+
+| Library | Licence | Source |
+|---|---|---|
+| crate | MPL-2.0; the changed files are `ios/patches` and `ios/Engine/CodeRegion.*` | `https://github.com/oneamendez/crate`, commit in `scripts/ios-linux.mjs` |
+| libslirp | BSD 3-Clause | `https://gitlab.freedesktop.org/slirp/libslirp` |
+| GLib | LGPL-2.1-or-later, as a framework of its own that can be replaced | `https://gitlab.gnome.org/GNOME/glib` |
+| Linux, BusyBox, e2fsprogs, GNU tar | GPL-2.0, GPL-2.0, GPL-2.0, GPL-3.0-or-later | Debian's source packages of the versions in `packages/phone-image/vm/Dockerfile` |
+
+They run beside Jarvis's own code and are not part of it, except crate, libslirp and GLib, which the
+app links. **Before an app that contains them is released**, the release must carry their licence
+texts and a copy of the sources, as for Android.

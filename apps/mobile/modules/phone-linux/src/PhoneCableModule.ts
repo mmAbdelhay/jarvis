@@ -14,5 +14,5 @@ declare class PhoneCableNativeModule extends NativeModule<PhoneCableEvents> {
   close(): void;
 }
 
-/** Null on iOS, the browser and any build made before this module existed. */
+/** Null in the browser and any build made before this module existed. */
 export default requireOptionalNativeModule<PhoneCableNativeModule>("PhoneCable");

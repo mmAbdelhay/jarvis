@@ -1,11 +1,13 @@
 ---
 title: This phone
-description: "Run Jarvis on the Android phone itself, so work goes on with the laptop off, and bring your accounts, skills and programs along."
+description: "Run Jarvis on the phone or tablet itself, so work goes on with the laptop off, and bring your accounts, skills and programs along."
 ---
 
 # This phone
 
-An Android phone can be a Jarvis machine of its own: a Linux inside the app, with terminals, Claude Code, git, databases and a browser. You keep working with the laptop off, and send the work back later. It needs a 64-bit Android phone with a screen lock and about 6 GB free with every pack. It is not available on iOS or in the browser client.
+An Android phone, an iPhone or an iPad can be a Jarvis machine of its own: a Linux inside the app, with terminals, Claude Code, git, databases and a browser. You keep working with the laptop off, and send the work back later. It needs a screen lock and about 6 GB free with every pack: a 64-bit Android phone, or an iPhone or iPad with 4 GB of memory, iOS 17 and a Mac that installed Jarvis on it. It is not available in the browser client.
+
+This page says "phone" for all of them. What is different on an iPhone or iPad is under [iPhone and iPad](#iphone-and-ipad).
 
 ## Set it up
 
@@ -27,6 +29,19 @@ The laptop downloads each program from its maker's own site, checks it against t
 - A download that does not answer is tried at another official address. If none answers, press **Try again** or **Leave it out**.
 - When the cable comes out, plug it in again. It goes on where it stopped.
 - On Linux, your user may need permission for USB devices before Jarvis sees the phone.
+
+## iPhone and iPad
+
+1. Put Jarvis on the device from your Mac: [iPhone and iPad](ios-install.md#with-a-mac-from-jarvis-itself).
+2. On the Mac, open **Settings → Phones and tablets** and press **Work without this computer** beside the device.
+3. Go through the assistant as above and press **Send to this phone**. The cable is not needed: the same Wi-Fi is enough. Then press **Install** on the device.
+
+What is different from Android:
+
+- **The Mac allows Linux once each time Jarvis starts.** Apple lets no app run a Linux at full speed without that. It happens by itself in about 20 seconds: the device must be unlocked, and on the cable or on the same Wi-Fi as the Mac, with Jarvis running there. After that you can leave with the device. If iOS closes Jarvis while you are away, your work is saved, and goes on the next time the Mac is near.
+- **Linux pauses while you use another app or lock the screen.** It is saved in a few seconds. When you come back, the same programs go on, even if iOS closed Jarvis in between. A long build or a running Claude session does not go on in the background.
+- **People on phone** works only while Jarvis is on screen.
+- With a newer chip (A15, M2 and later) this has not been tried yet.
 
 ## Build your phone
 
