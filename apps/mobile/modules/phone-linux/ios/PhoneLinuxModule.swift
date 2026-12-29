@@ -37,7 +37,13 @@ public class PhoneLinuxModule: Module {
   private func leave() {
     guard let linux = Self.linux, task == .invalid else { return }
     task = UIApplication.shared.beginBackgroundTask { [weak self] in self?.settle() }
-    linux.leave { DispatchQueue.main.async { [weak self] in self?.settle() } }
+    let mine = task
+    // Asleep and safe. A moment more, in which its memory is given back to iOS.
+    linux.leave {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+        if self?.task == mine { self?.settle() }
+      }
+    }
   }
 
   private func settle() {

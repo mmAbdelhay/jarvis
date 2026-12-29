@@ -430,10 +430,10 @@ index 7a5550e..0684f5c 100644
              .name("crate-machine".into())
              .spawn(move || {
 diff --git a/crates/crate-host/src/ram.rs b/crates/crate-host/src/ram.rs
-index 1fc284b..4e03f74 100644
+index 1fc284b..0e887a5 100644
 --- a/crates/crate-host/src/ram.rs
 +++ b/crates/crate-host/src/ram.rs
-@@ -3,7 +3,13 @@
+@@ -3,7 +3,16 @@
  // file, You can obtain one at https://mozilla.org/MPL/2.0/.
  
  //! Guest RAM as an anonymous private mapping: pages cost nothing until the
@@ -445,19 +445,27 @@ index 1fc284b..4e03f74 100644
 +use std::os::fd::AsRawFd;
 +use std::os::unix::fs::{FileExt, OpenOptionsExt};
 +use std::path::Path;
++use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::{Arc, Mutex};
++use std::thread::JoinHandle;
  
  use crate_core::memory::RamBlock;
  use crate_core::{Error, Result};
-@@ -66,3 +72,109 @@ unsafe impl RamBlock for AnonymousRam {
+@@ -66,3 +75,157 @@ unsafe impl RamBlock for AnonymousRam {
          self.len
      }
  }
 +
 +/// Guest RAM shared with a file, which has some room after it for a note.
++///
++/// While the guest runs its pages are held in memory. Otherwise the system
++/// writes changed pages to the disk again and again, and each one is slow to
++/// write to after that: on an iPad some forty times slower than other memory.
 +pub struct FileRam {
 +    ptr: *mut u8,
 +    len: usize,
 +    file: File,
++    holding: Mutex<Option<(Arc<AtomicBool>, JoinHandle<()>)>>,
 +}
 +
 +// SAFETY: as for AnonymousRam.
@@ -510,7 +518,49 @@ index 1fc284b..4e03f74 100644
 +            ptr: ptr.cast(),
 +            len,
 +            file,
++            holding: Mutex::new(None),
 +        })
++    }
++
++    /// Holds every page in memory, a piece at a time on a thread of its own:
++    /// after a long sleep they may have to come from the disk first, and the
++    /// guest need not wait for that.
++    pub fn hold(&self) {
++        const PIECE: usize = 32 << 20;
++        let mut holding = self.holding.lock().unwrap();
++        if holding.is_some() {
++            return;
++        }
++        let go_on = Arc::new(AtomicBool::new(true));
++        let (start, len, asked) = (self.ptr as usize, self.len, go_on.clone());
++        let thread = std::thread::spawn(move || {
++            for at in (0..len).step_by(PIECE) {
++                if !asked.load(Ordering::Acquire) {
++                    return;
++                }
++                let piece = PIECE.min(len - at);
++                // SAFETY: inside the mapping, which `release` outlives: it
++                // joins this thread first.
++                if unsafe { libc::mlock((start + at) as *const libc::c_void, piece) } != 0 {
++                    crate_core::warn!(
++                        "holding guest memory: {}",
++                        std::io::Error::last_os_error()
++                    );
++                    return;
++                }
++            }
++        });
++        *holding = Some((go_on, thread));
++    }
++
++    /// Lets the system write the pages to the file and use their memory.
++    pub fn release(&self) {
++        if let Some((go_on, thread)) = self.holding.lock().unwrap().take() {
++            go_on.store(false, Ordering::Release);
++            let _ = thread.join();
++            // SAFETY: the whole mapping; pages not held are left as they are.
++            unsafe { libc::munlock(self.ptr.cast(), self.len) };
++        }
 +    }
 +
 +    pub fn read_note(&self, buf: &mut [u8]) -> std::io::Result<()> {
@@ -544,6 +594,7 @@ index 1fc284b..4e03f74 100644
 +
 +impl Drop for FileRam {
 +    fn drop(&mut self) {
++        self.release();
 +        // SAFETY: mapped in `open` with this length and not unmapped since.
 +        unsafe { libc::munmap(self.ptr.cast(), self.len) };
 +    }
@@ -632,7 +683,7 @@ index efc97ba..a735473 100644
              }
          }
 diff --git a/crates/crate-virt/src/lib.rs b/crates/crate-virt/src/lib.rs
-index c5322bb..e3db4da 100644
+index c5322bb..6884091 100644
 --- a/crates/crate-virt/src/lib.rs
 +++ b/crates/crate-virt/src/lib.rs
 @@ -34,11 +34,12 @@ use crate_devices::virtio::input::{Input, InputKind, Inputs};
@@ -708,7 +759,7 @@ index c5322bb..e3db4da 100644
              memory
                  .write(addr, data)
                  .map_err(|e| Error::Guest(format!("loading: {e}")))
-@@ -347,16 +370,29 @@ impl VirtMachine {
+@@ -347,16 +370,30 @@ impl VirtMachine {
              dtb.len()
          );
  
@@ -725,6 +776,7 @@ index c5322bb..e3db4da 100644
 +                    x: [entry.context, 0, 0, 0],
 +                };
 +            }
++            sleep.hold();
 +            psci.set_sleeper(sleep.clone());
 +        }
 +
@@ -742,7 +794,7 @@ index c5322bb..e3db4da 100644
              vtimer_ppi: VTIMER_PPI,
              ptimer_ppi: PTIMER_PPI,
              psci,
-@@ -368,6 +404,7 @@ impl VirtMachine {
+@@ -368,6 +405,7 @@ impl VirtMachine {
              displays,
              input: Arc::new(Inputs::new(keyboard, tablet)),
              dtb,
@@ -750,7 +802,7 @@ index c5322bb..e3db4da 100644
              _ram: ram,
          })
      }
-@@ -380,6 +417,15 @@ impl VirtMachine {
+@@ -380,6 +418,15 @@ impl VirtMachine {
          &self.dtb
      }
  
@@ -766,7 +818,7 @@ index c5322bb..e3db4da 100644
      /// Runs the machine on `backend` until it stops.
      pub fn run(&self, backend: &dyn CpuBackend) -> Result<StopReason> {
          backend.run(&self.board)
-@@ -675,6 +721,7 @@ mod tests {
+@@ -675,6 +722,7 @@ mod tests {
              raw_kernel: false,
              cpus,
              memory,
@@ -776,10 +828,10 @@ index c5322bb..e3db4da 100644
              cmdline: String::new(),
 diff --git a/crates/crate-virt/src/sleep.rs b/crates/crate-virt/src/sleep.rs
 new file mode 100644
-index 0000000..adec208
+index 0000000..8a46db0
 --- /dev/null
 +++ b/crates/crate-virt/src/sleep.rs
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,117 @@
 +// This Source Code Form is subject to the terms of the Mozilla Public
 +// License, v. 2.0. If a copy of the MPL was not distributed with this
 +// file, You can obtain one at https://mozilla.org/MPL/2.0/.
@@ -863,6 +915,11 @@ index 0000000..adec208
 +        })
 +    }
 +
++    /// From now on the guest runs.
++    pub fn hold(&self) {
++        self.ram.hold();
++    }
++
 +    fn cross_out(&self) -> std::io::Result<()> {
 +        self.ram.write_note(&[0; 16])
 +    }
@@ -875,12 +932,15 @@ index 0000000..adec208
 +                if let Some(told) = self.told.get() {
 +                    told(true);
 +                }
++                // Last: it takes the longest, and nothing depends on it.
++                self.ram.release();
 +            }
 +            Err(e) => error!("noting where the guest sleeps: {e}"),
 +        }
 +    }
 +
 +    fn awake(&self) {
++        self.ram.hold();
 +        if let Err(e) = self.cross_out() {
 +            error!("crossing out the note: {e}");
 +        }
