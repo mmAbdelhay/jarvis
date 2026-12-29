@@ -72,7 +72,7 @@ export function ConnectionBanner({
       </Text>
       {view.state === "closed" && <Text style={styles.retry}>{t(language, "common.retry")}</Text>}
       {model.pairAgain && (
-        <TouchableOpacity onPress={confirmPairAgain}>
+        <TouchableOpacity accessibilityRole="button" hitSlop={14} onPress={confirmPairAgain}>
           <Text style={styles.retry}>{t(language, "conn.pairAgain")}</Text>
         </TouchableOpacity>
       )}
@@ -112,6 +112,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.spacing.md,
   },
   text: {
+    // Wraps beside "Pair again" rather than pushing both off the screen.
+    flexShrink: 1,
     color: theme.colors.text,
     fontFamily: theme.font.body,
     fontSize: theme.font.size.sm,
