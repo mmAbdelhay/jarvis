@@ -66,6 +66,11 @@ export function createDriver(device, { now = Date.now, timeoutMs = 20_000 } = {}
       acted();
       return true;
     },
+    /** Back to the top of a page: a search that found nothing leaves it scrolled down. */
+    async top() {
+      for (let i = 0; i < 3; i += 1) await device.scroll("up");
+      acted();
+    },
     async type(text) {
       await device.type(text);
       acted();

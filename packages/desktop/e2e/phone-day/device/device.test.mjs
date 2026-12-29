@@ -5,6 +5,7 @@ import test from "node:test";
 import { inputText } from "./adb.mjs";
 import { createDriver, report } from "./driver.mjs";
 import { insideRepo, parseArgs } from "./run.mjs";
+import { home as goHome } from "./scenes.mjs";
 import { programResults } from "./smoke.mjs";
 import { center, find, labelOf, parse, screenFlags } from "./ui.mjs";
 
@@ -78,6 +79,16 @@ test("a main action two scrolls away is flagged, and a missing one fails the sce
   const gone = await driver.scene("gone", async () => driver.tap("Nowhere", { timeout: 1000 }));
   assert.equal(gone.ok, false);
   assert.match(report([far, gone], "dev.example.app"), /\| gone \| failed \|/);
+});
+
+test("home starts at its top, whatever was searched there before", async () => {
+  const { device, now } = fake([home]);
+  const scrolled = [];
+  device.scroll = async (way = "down") => scrolled.push(way);
+  device.openApp = async () => {};
+  const d = createDriver(device, { now });
+  await d.scene("home", () => goHome(d));
+  assert.deepEqual(scrolled, ["up", "up", "up"]);
 });
 
 test("the phone and the app must be named, and nothing is written into the repository", () => {
