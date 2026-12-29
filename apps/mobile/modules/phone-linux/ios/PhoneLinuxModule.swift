@@ -8,7 +8,7 @@ public class PhoneLinuxModule: Module {
   private static let linux: Linux? = makeLinux()
   private static let least: UInt64 = 3_500_000_000
   /// A short hop to another app and back stops nothing.
-  private static let grace = 8.0
+  private static let grace = 3.0
   private var leaving: DispatchWorkItem?
   private var task = UIBackgroundTaskIdentifier.invalid
 

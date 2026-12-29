@@ -68,7 +68,10 @@ esac
 # Goes on from the saved state and never comes back here. Nothing may have touched the disks yet.
 # A pack changes them, so it throws the saved state away first.
 if [ "$mode" = pack ]; then mkswap /dev/vdc > /dev/null
-else cat /sys/class/block/vdc/dev > /sys/power/resume 2>/dev/null; mkswap /dev/vdc > /dev/null
+else
+  # The Linux that goes on expects the console as it left it: able to wake it from its next sleep.
+  echo enabled > /sys/class/tty/ttyAMA0/power/wakeup
+  cat /sys/class/block/vdc/dev > /sys/power/resume 2>/dev/null; mkswap /dev/vdc > /dev/null
 fi
 swapon /dev/vdc
 

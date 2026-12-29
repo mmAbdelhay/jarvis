@@ -30,14 +30,18 @@ export type ProjectRow = {
   githubUser: string | null;
   /** Both machines know "Move work". */
   canMove: boolean;
-  /** Where it is being worked on, as last moved; undefined when it never was. */
-  at?: { side: Side; since: number };
+  /** Where it is being worked on, as last moved; undefined when it never was. `device`: on another
+   *  phone or tablet than this one, by the name the laptop knows. */
+  at?: { side: Side; since: number; device?: string };
   /** Set aside on this phone. */
   kept: Kept[];
 };
 
 /** The later word wins: a move cut before the first side heard leaves two. */
 export function placeOf(laptop: Place | null, phone: Place | null): ProjectRow["at"] {
+  if (laptop?.here === false && phone?.here !== true) {
+    return { side: "phone", since: laptop.at, device: laptop.device };
+  }
   const said = [
     ...(laptop === null ? [] : [{ side: laptop.here ? "laptop" : "phone", since: laptop.at }]),
     ...(phone === null ? [] : [{ side: phone.here ? "phone" : "laptop", since: phone.at }]),
@@ -113,9 +117,12 @@ export async function loadPhoneProjects(deps: Deps): Promise<ProjectRow[]> {
 /** The laptop takes work only for a project at Edit or above. */
 export const maySend = (level: PhoneAccessLevel): boolean => level === "edit" || level === "full";
 
-/** Which way a move goes: away from where the work is, and never back for a Read only one. */
+/** Which way a move goes: away from where the work is, and never back for a Read only one. What is
+ *  on another phone can only come from the laptop, as it was there last. */
 export const moveTo = (row: ProjectRow): Side =>
-  maySend(row.level) && (row.at?.side ?? (row.unsent > 0 ? "phone" : "laptop")) === "phone"
+  row.at?.device === undefined &&
+  maySend(row.level) &&
+  (row.at?.side ?? (row.unsent > 0 ? "phone" : "laptop")) === "phone"
     ? "laptop"
     : "phone";
 
@@ -126,7 +133,10 @@ export const movable = (rows: readonly ProjectRow[], to: Side): ProjectRow[] =>
       row.canMove &&
       (to === "phone"
         ? row.at?.side !== "phone"
-        : row.onPhone && maySend(row.level) && row.at?.side !== "laptop"),
+        : row.onPhone &&
+          maySend(row.level) &&
+          row.at?.side !== "laptop" &&
+          row.at?.device === undefined),
   );
 
 const RECENT_MS = 3 * 24 * 3_600_000;

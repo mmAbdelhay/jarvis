@@ -375,6 +375,10 @@ export const THIS_PHONE_STRINGS = {
     en: "Keep Jarvis open while copying. Android may pause it in the background; it carries on from where it stopped when you come back.",
     ar: "أبقِ Jarvis مفتوحًا أثناء النسخ. قد يوقفه أندرويد مؤقتًا في الخلفية، ثم يُكمل من حيث توقف عند عودتك.",
   },
+  "copies.background.ios": {
+    en: "Keep Jarvis open while copying. iOS stops it soon after you leave; it carries on from where it stopped when you come back.",
+    ar: "أبقِ Jarvis مفتوحًا أثناء النسخ. يوقفه iOS بعد مغادرتك بقليل، ثم يُكمل من حيث توقف عند عودتك.",
+  },
   "copies.needPhone": {
     en: "Set up Linux on this phone first.",
     ar: "أعدّ لينكس على هذا الهاتف أولًا.",

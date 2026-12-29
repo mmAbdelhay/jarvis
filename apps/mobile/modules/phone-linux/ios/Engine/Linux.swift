@@ -62,6 +62,7 @@ final class Linux {
   /// Linux says it is going to sleep twice: before it is written to the disk, and after.
   private var written = false
   private var leftScreen = false
+  private var knocks = 0
   private var onAsleep: [() -> Void] = []
 
   var listener: (([String: Any]) -> Void)?
@@ -600,10 +601,14 @@ final class Linux {
   func comeBack() {
     queue.async { [self] in
       leftScreen = false
+      knocks = 0
       guard machine != nil else { return }
       if sleep != .awake { wakeUp() } else { carrier.renew() }
     }
   }
+
+  /// About half a minute. After that it is turned off, so that it can be started again.
+  private static let mostKnocks = 60
 
   /// Still in memory: a key wakes it at once. Repeated, in case it is only just falling asleep.
   private func wakeUp() {
@@ -612,6 +617,12 @@ final class Linux {
       // From here on what is on the disk is old.
       markSaved(false)
       machine.wake()
+      knocks += 1
+      // Counted, not timed: iOS may stop Jarvis for hours between two of them.
+      if knocks > Self.mostKnocks {
+        log("did not wake")
+        return machine.kill()
+      }
     }
     queue.asyncAfter(deadline: .now() + 0.3) { [weak self] in
       guard let self, self.machine === machine, !self.leftScreen || !self.onEnd.isEmpty else { return }
