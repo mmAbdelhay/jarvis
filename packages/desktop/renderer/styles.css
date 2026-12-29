@@ -5321,6 +5321,8 @@
   text-transform: none;
 }
 
+.settings-remote-group > .settings-note:empty,
+.settings-remote-group > .settings-remote-pair-code:empty { display: none; }
 .settings-remote-more:not([open]) { display: block; }
 .settings-remote-more > summary { cursor: pointer; }
 .settings-remote-group > .settings-add { align-self: flex-start; }
@@ -5358,7 +5360,7 @@
 .settings-firebase-actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
 
 /* The one line in Settings that says what this machine is exposed to. */
-.settings-note--warning {
+.settings-note.settings-note--warning {
   color: var(--warn);
 }
 
