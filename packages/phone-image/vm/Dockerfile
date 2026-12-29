@@ -20,3 +20,5 @@ RUN set -e; release=$(ls /kernel/usr/lib/modules); mkdir -p /root-fs/bin /root-f
  gzip -9nc /kernel/boot/vmlinuz-* > /out/vmlinuz; echo "$release" > /out/release; wc -l < modules/order
 FROM scratch
 COPY --from=kit /out /
+# Only files to copy out, nothing here is run.
+USER 65534

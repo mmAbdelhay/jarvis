@@ -20,6 +20,7 @@ export function ActiveTable(props: {
   onAll(): void;
 }) {
   const rows = activeRows(props.sessions, props.counts);
+  const counted = rows.some((row) => row.counts !== undefined);
   return (
     <View style={styles.section} accessibilityLabel={t(props.language, "home.activeSessions")}>
       <View style={styles.header}>
@@ -61,14 +62,16 @@ export function ActiveTable(props: {
               <Text style={[styles.cell, styles.agent]} numberOfLines={1}>
                 {row.agentId}
               </Text>
-              <View style={styles.counts}>
-                {row.counts !== undefined && (
-                  <Text style={styles.countsText} numberOfLines={1}>
-                    <Text style={styles.added}>+{row.counts.insertions}</Text>{" "}
-                    <Text style={styles.removed}>−{row.counts.deletions}</Text>
-                  </Text>
-                )}
-              </View>
+              {counted && (
+                <View style={styles.counts}>
+                  {row.counts !== undefined && (
+                    <Text style={styles.countsText} numberOfLines={1}>
+                      <Text style={styles.added}>+{row.counts.insertions}</Text>{" "}
+                      <Text style={styles.removed}>−{row.counts.deletions}</Text>
+                    </Text>
+                  )}
+                </View>
+              )}
             </Pressable>
           ))
         )}
@@ -101,8 +104,9 @@ const styles = StyleSheet.create({
   dot: { width: 10, height: 10, borderRadius: theme.radius.full },
   rowTitle: { flex: 1, minWidth: 0, ...theme.type.rowTitle, color: theme.colors.text },
   cell: { ...theme.type.chip, fontFamily: theme.font.body, color: theme.colors.textMuted },
-  project: { width: 120 },
-  agent: { width: 110 },
+  // On an iPad held upright the table is narrow: the title keeps most of it.
+  project: { flex: 0.45, maxWidth: 120 },
+  agent: { flex: 0.35, maxWidth: 110 },
   counts: { width: 90, alignItems: "flex-end" },
   countsText: { ...theme.type.mono },
   added: { color: theme.colors.success },
