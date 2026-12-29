@@ -6,7 +6,7 @@ import { basename, join, relative, sep } from "node:path";
 import type { AgentConfig } from "@jarvis/core";
 import { isWithin } from "@jarvis/platform";
 import {
-  MAX_SECRET_BYTES,
+  MAX_SETUP_FILE_BYTES,
   type PartsList,
   SETUP_PARTS,
   type SetupChoices,
@@ -37,7 +37,6 @@ import { readTools, toolsFile } from "./phone-setup-tools.js";
 import type { SecretRun } from "./phone-secrets-run.js";
 
 export const MAX_SETUP_FILES = 4_000;
-export const MAX_SETUP_FILE_BYTES = MAX_SECRET_BYTES;
 export const MAX_SETUP_BYTES = 67_108_864;
 
 export type SetupDeps = {

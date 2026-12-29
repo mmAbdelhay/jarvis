@@ -240,7 +240,12 @@ function harness(config: JarvisConfig = sample()): { calls: Recorded[]; config: 
       <div id="settings-remote-web-qr-note"></div>
     </div>
     <div id="settings-remote-problem" hidden></div>
+    <div id="settings-remote-group-reach"></div>
+    <div id="settings-remote-group-notify"></div>
+    <div id="settings-remote-group-elsewhere"></div>
+    <div id="settings-remote-group-more"></div>
     <div id="settings-remote-pair-title"></div>
+    <div id="settings-remote-pair-reach"></div>
     <button id="settings-remote-new-code"></button>
     <div id="settings-remote-pair-note"></div>
     <div id="settings-remote-pair-code"></div>
@@ -2822,6 +2827,27 @@ describe("remote access section", () => {
     );
 
     expect(text("settings-remote-devices")).toContain("Pushed phone");
+  });
+
+  it.each([
+    ["100.64.0.1", "tailscale"],
+    ["192.168.1.20", "local"],
+    ["127.0.0.1", "this-machine"],
+  ] as const)("says what a phone needs before it scans a code for %s", async (host, kind) => {
+    const config = sample();
+    config.remote.enabled = true;
+    config.remote.bindAddress = host;
+    harness(config);
+    (window as unknown as { jarvis: Record<string, unknown> }).jarvis["remoteStatus"] = () =>
+      Promise.resolve(statusOf({ enabled: true, devices: [] }));
+    initSettings();
+    await openSettings();
+    await settle();
+
+    const reach = document.getElementById("settings-remote-pair-reach");
+    expect(reach?.hidden).toBe(false);
+    expect(reach?.textContent).toBe(MESSAGES.remotePairReach(kind, PRIMARY_LANGUAGE));
+    expect(reach?.classList.contains("settings-note--warning")).toBe(kind === "this-machine");
   });
 
   it("lists no paired devices, and says so", async () => {

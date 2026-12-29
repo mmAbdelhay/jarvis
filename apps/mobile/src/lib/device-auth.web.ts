@@ -10,7 +10,7 @@ import { loadPrefs } from "./prefs";
 import { filePrefsStore } from "./prefs-file";
 import { createWebDeviceAuth } from "./web-device-auth";
 
-export function createDeviceAuth(_prompt: () => string): DeviceAuth {
+export function createDeviceAuth(_prompt: () => string, _os: string): DeviceAuth {
   // A Jarvis window (machine view) always keeps its sign-in; anywhere else
   // the owner's own choice, unchanged.
   return createWebDeviceAuth(async () =>

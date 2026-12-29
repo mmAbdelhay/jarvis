@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect as tlsConnect, type TLSSocket } from "node:tls";
 import { setImmediate as yieldToLoop, setTimeout as delay } from "node:timers/promises";
-import { NATIVE_ORIGIN } from "@jarvis/wire";
+import { callInParts, NATIVE_ORIGIN, PART_CHANNEL } from "@jarvis/wire";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Bridge, RemoteStatus } from "./bridge.js";
 import { createBridge } from "./bridge.js";
@@ -29,6 +29,7 @@ import { connectDevice, openPinned, pairDevice, socketUrl } from "./probe-client
 import {
   CLOSE,
   encodeMessage,
+  MAX_TEXT_FRAME_BYTES,
   type PairingLink,
   parsePairingUri,
   PROTOCOL_VERSION,
@@ -159,7 +160,7 @@ describe("bridge.integration", () => {
       // is off, which every case here already is (sidecarProxy stays false
       // below).
       createProxy: () => undefined,
-      handle: async (channel, _args, device, blob) => {
+      handle: async (channel, args, device, blob) => {
         handleCalls += 1;
         lastDeviceId = device.id;
         if (channel === "projects:list") return { kind: "value", value: ["alpha", "beta"] };
@@ -168,6 +169,7 @@ describe("bridge.integration", () => {
           uploadedBlobs.push(blob ?? new Uint8Array());
           return { kind: "value", value: { sha256: sha256Hex(blob ?? new Uint8Array()) } };
         }
+        if (channel === "test:echo") return { kind: "value", value: args };
         return { kind: "unknown-channel" };
       },
       policies: TEST_POLICIES,
@@ -319,7 +321,7 @@ describe("bridge.integration", () => {
 
   it("connectDevice welcomes with the subscribable capabilities and calls/pushes round-trip", async () => {
     session = await connectDevice(link, credential);
-    expect(session.welcome.capabilities).toEqual(["metrics:update", "test:stream"]);
+    expect(session.welcome.capabilities).toEqual(["metrics:update", "rpc:part", "test:stream"]);
     // Phase 0: every connection opens locked until the owner logs in.
     expect(await session.call("projects:list")).toMatchObject({ t: "err", code: "locked" });
     expect(await session.call("auth:login", { password: OWNER_TEST_PASSWORD })).toMatchObject({
@@ -337,6 +339,27 @@ describe("bridge.integration", () => {
     bridge.push("metrics:update", { cpuPercent: 7 });
     const pushed = await session.nextPush("metrics:update", 5_000);
     expect(pushed.p).toEqual({ cpuPercent: 7 });
+  });
+
+  it("carries a file longer than a frame there and back over one connection", async () => {
+    const data = randomBytes(913_077).toString("base64");
+    expect(data.length).toBeGreaterThan(MAX_TEXT_FRAME_BYTES);
+    const call = async (channel: string, args: unknown[]) => {
+      const answer = await session.call(channel, ...args);
+      return answer.t === "res"
+        ? { ok: true as const, value: answer.v }
+        : { ok: false as const, error: { code: answer.code } };
+    };
+    const supported = session.welcome.capabilities.includes(PART_CHANNEL);
+    const result = await callInParts(call, "test:echo", [{ data }], undefined, supported);
+    expect(result.ok && (result.value as [{ data: string }])[0].data === data).toBe(true);
+    // The same connection still answers.
+    expect(await session.call("projects:list")).toMatchObject({ t: "res" });
+    // Neither a login nor another part travels inside parts.
+    for (const ch of ["auth:logout", "rpc:part", "rpc:rest"]) {
+      const inner = { id: 1, ch, i: 0, n: 1, d: "[]" };
+      expect(await session.call("rpc:part", inner)).toMatchObject({ code: "bad-request" });
+    }
   });
 
   it("[bite-proof: remove the per-key cap in outbox.ts; the dropped row fails or the test times out] " +

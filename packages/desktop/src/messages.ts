@@ -8207,6 +8207,32 @@ export const MESSAGES = {
     language === "ar"
       ? "ثبّت Tailscale على هذا الحاسوب وعلى الهاتف."
       : "Install Tailscale on this Mac and the phone.",
+  /** The headings that split the Remote access section. */
+  remoteGroup: (group: "reach" | "notify" | "elsewhere" | "more", language: "ar" | "en"): string =>
+    ({
+      reach: { en: "Where this computer can be reached", ar: "أين يمكن الوصول إلى هذا الكمبيوتر" },
+      notify: { en: "Notifications", ar: "الإشعارات" },
+      elsewhere: { en: "Browser and Tailscale access", ar: "الوصول من المتصفح وTailscale" },
+      more: { en: "More options", ar: "خيارات أخرى" },
+    })[group][language],
+  /** What a phone needs before it can use the pairing code. */
+  remotePairReach: (kind: "tailscale" | "local" | "this-machine", language: "ar" | "en"): string =>
+    ({
+      tailscale: {
+        en: "Before you scan: open the Tailscale app on the phone or tablet, sign in with the same account as this computer, and turn it on.",
+        ar: "قبل المسح: افتح تطبيق Tailscale على الهاتف أو الجهاز اللوحي، وسجّل الدخول بنفس حساب هذا الكمبيوتر، ثم شغّله.",
+      },
+      local: {
+        en: "Before you scan: connect the phone or tablet to the same Wi-Fi as this computer.",
+        ar: "قبل المسح: صِل الهاتف أو الجهاز اللوحي بنفس شبكة Wi-Fi الخاصة بهذا الكمبيوتر.",
+      },
+      "this-machine": {
+        en: "Phones and tablets can't reach this computer yet. Choose Tailscale or Local Wi-Fi below, then make a new code.",
+        ar: "لا يمكن للهواتف والأجهزة اللوحية الوصول إلى هذا الكمبيوتر بعد. اختر Tailscale أو شبكة Wi-Fi المحلية أدناه، ثم أنشئ رمزًا جديدًا.",
+      },
+    })[kind][language],
+  remoteVirtualNetwork: (language: "ar" | "en"): string =>
+    language === "ar" ? "شبكة افتراضية على هذا الكمبيوتر" : "Virtual network on this computer",
   remoteAdvancedLabel: (language: "ar" | "en"): string =>
     language === "ar" ? "خيارات متقدمة…" : "Advanced…",
   remoteOtherAddress: (language: "ar" | "en"): string =>

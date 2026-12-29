@@ -1345,9 +1345,7 @@
 
       <section class="settings-section" id="settings-section-remote">
         <div id="settings-remote-title" class="lbl"></div>
-        <!-- Phase 0: the owner account block (password, passkeys, sign out
-             everywhere) — built entirely by settings.ts (renderOwnerAccount). -->
-        <div id="settings-remote-owner" class="settings-remote-owner"></div>
+        <div id="settings-remote-problem" class="settings-note settings-note--warning" hidden></div>
         <div class="settings-field">
           <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by settings.ts (renderRemote), not baked into markup -->
           <label id="settings-remote-enabled-label" for="settings-remote-enabled"></label>
@@ -1358,151 +1356,172 @@
           <span id="settings-remote-state"></span>
         </div>
         <div id="settings-remote-enable-blocked" class="settings-note settings-note--warning" hidden></div>
-        <div class="settings-field">
-          <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by settings.ts (renderRemote), not baked into markup -->
-          <label id="settings-remote-idle-label" for="settings-remote-idle"></label>
-          <input id="settings-remote-idle" type="text" class="mono" autocomplete="off"
-                 inputmode="numeric" />
-        </div>
-        <div id="settings-remote-idle-note" class="settings-note"></div>
-        <!-- The bridge's own idle-timer status (RemoteStatus.idle, M12 Task
-             1) — rendered by renderRemotePairArea alongside the pairing
-             area, never from the draft. Hidden while there is nothing to
-             say (no status yet, or the timer has never fired/armed). -->
-        <div id="settings-remote-idle-state" class="settings-note" hidden></div>
-        <div class="settings-field">
-          <span id="settings-remote-reachable-label" class="settings-remote-group-label"></span>
-          <div id="settings-remote-choices" class="settings-remote-choices" role="radiogroup"
-               aria-labelledby="settings-remote-reachable-label"></div>
-        </div>
-        <div id="settings-remote-all-note" class="settings-note settings-note--warning" hidden></div>
-        <div class="settings-field">
-          <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by settings.ts (renderRemote), not baked into markup -->
-          <label id="settings-remote-port-label" for="settings-remote-port"></label>
-          <input id="settings-remote-port" type="text" class="mono" autocomplete="off"
-                 inputmode="numeric" />
-        </div>
-        <div id="settings-remote-port-note" class="settings-note"></div>
-        <div class="settings-field">
-          <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by settings.ts (renderRemote), not baked into markup -->
-          <label id="settings-remote-proxy-label" for="settings-remote-proxy"></label>
-          <span class="settings-switch">
-            <input id="settings-remote-proxy" type="checkbox" />
-            <span class="settings-switch-track" aria-hidden="true"></span>
-          </span>
-        </div>
-        <div id="settings-remote-proxy-note" class="settings-note"></div>
-        <div id="settings-remote-certificate" class="settings-note" hidden></div>
-        <!-- The Tailscale certificate row (settings.ts renderRemoteCertRow):
-             read from draft.remote.tls, not from the bridge's own live
-             status — unlike settings-remote-certificate above, which
-             describes what is actually being served right now. -->
-        <div class="settings-field">
-          <span id="settings-remote-cert-status" class="settings-note"></span>
-          <button id="settings-remote-cert-button" class="settings-add" type="button"></button>
-        </div>
-        <div id="settings-remote-cert-error" class="settings-note settings-note--warning" hidden></div>
-        <div id="settings-remote-cert-hint" class="settings-note" hidden></div>
-        <div class="settings-field">
-          <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by settings.ts (renderRemote), not baked into markup -->
-          <label id="settings-remote-push-label" for="settings-remote-push"></label>
-          <span class="settings-switch">
-            <input id="settings-remote-push" type="checkbox" />
-            <span class="settings-switch-track" aria-hidden="true"></span>
-          </span>
-        </div>
-        <div id="settings-remote-push-note" class="settings-note"></div>
-        <div class="settings-field">
-          <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by settings.ts (renderRemote), not baked into markup -->
-          <label id="settings-remote-push-projects-label" for="settings-remote-push-projects"></label>
-          <span class="settings-switch">
-            <input id="settings-remote-push-projects" type="checkbox" />
-            <span class="settings-switch-track" aria-hidden="true"></span>
-          </span>
-        </div>
-        <div id="settings-remote-push-projects-note" class="settings-note"></div>
-        <!-- Phone push through the user's own Firebase (push-firebase-settings.ts fills it in). -->
-        <section id="settings-remote-firebase" class="settings-remote-firebase"></section>
-        <!-- Phase 1: browser access. The switch is the draft (saved with the
-             rest); the state line, link and QR below it come from the
-             bridge's own status (settings.ts renderRemoteWeb). While a
-             pairing window is open the link and QR carry the pairing
-             secret, so they are cleared the moment it closes. -->
-        <div class="settings-field">
-          <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by settings.ts (renderRemote), not baked into markup -->
-          <label id="settings-remote-web-label" for="settings-remote-web"></label>
-          <span class="settings-switch">
-            <input id="settings-remote-web" type="checkbox" />
-            <span class="settings-switch-track" aria-hidden="true"></span>
-          </span>
-        </div>
-        <div id="settings-remote-web-note" class="settings-note"></div>
-        <div id="settings-remote-web-state" class="settings-note"></div>
-        <div id="settings-remote-web-access" hidden>
-          <div id="settings-remote-web-url" class="mono settings-remote-pair-code" dir="ltr"></div>
-          <button id="settings-remote-web-open" class="settings-add" type="button"></button>
-          <canvas id="settings-remote-web-qr" class="settings-remote-pair-qr" aria-hidden="true"></canvas>
-          <div id="settings-remote-web-qr-note" class="settings-note"></div>
-        </div>
-        <!-- Tailscale access. Unlike the switches above, this one acts at once
-             rather than with Save (settings.ts, tailnet-switch.ts); its state
-             line comes from the bridge's own status. -->
-        <div class="settings-field">
-          <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by settings.ts (renderRemote), not baked into markup -->
-          <label id="settings-remote-tailnet-label" for="settings-remote-tailnet"></label>
-          <span class="settings-switch">
-            <input id="settings-remote-tailnet" type="checkbox" />
-            <span class="settings-switch-track" aria-hidden="true"></span>
-          </span>
-        </div>
-        <div id="settings-remote-tailnet-note" class="settings-note"></div>
-        <div id="settings-remote-tailnet-state" class="settings-note"></div>
-        <div id="settings-remote-tailnet-background" class="settings-note settings-note--warning" hidden></div>
-        <div id="settings-remote-tailnet-confirm" hidden>
-          <div id="settings-remote-tailnet-confirm-text" class="settings-note settings-note--warning"></div>
-          <button id="settings-remote-tailnet-confirm-yes" class="settings-add" type="button"></button>
-          <button id="settings-remote-tailnet-confirm-no" class="settings-add" type="button"></button>
-        </div>
-        <div id="settings-remote-tailnet-result" class="settings-note settings-note--warning" hidden></div>
-        <div id="settings-remote-tailnet-command" class="mono settings-remote-pair-code" dir="ltr" hidden></div>
-        <div class="settings-field">
-          <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by settings.ts (renderRemote), not baked into markup -->
-          <label id="settings-remote-tailnet-relay-label" for="settings-remote-tailnet-relay"></label>
-          <span class="settings-switch">
-            <input id="settings-remote-tailnet-relay" type="checkbox" />
-            <span class="settings-switch-track" aria-hidden="true"></span>
-          </span>
-        </div>
-        <div id="settings-remote-tailnet-relay-note" class="settings-note"></div>
-        <div id="settings-remote-problem" class="settings-note settings-note--warning" hidden></div>
-        <div class="settings-section-head">
-          <div id="settings-remote-pair-title" class="lbl"></div>
-          <button id="settings-remote-new-code" class="settings-add settings-add--primary" type="button" disabled></button>
-        </div>
-        <div id="settings-remote-pair-note" class="settings-note"></div>
-        <!-- The pairing link itself: rendered ONLY while a pairing window is
-             open, and cleared on any other status (settings.ts renderRemote)
-             — it carries the pairing secret, so it never rides a title,
-             aria-label or console log, and select-all makes it a one-motion
-             copy onto the phone. -->
-        <div id="settings-remote-pair-code" class="mono settings-remote-pair-code" dir="ltr"></div>
-        <!-- The QR is the same pairing link, drawn as an image beside the
-             text (settings.ts renderRemotePairArea) — decorative, not a
-             second source of the secret, so it is hidden from assistive
-             tech; the text above remains the accessible/fallback form. -->
-        <canvas id="remote-pair-qr" class="settings-remote-pair-qr" aria-hidden="true" hidden></canvas>
-        <!-- The pinned certificate's last 4 hex characters — the phone
-             shows the same 4 characters on its confirm step (pair-flow.ts
-             fingerprintTail) so the person pairing can compare the two by
-             eye. Only the tail, never the fingerprint or the secret; drawn
-             and cleared in lockstep with the QR (settings.ts). -->
-        <div id="settings-remote-pair-fingerprint" class="settings-note"></div>
-        <div id="settings-remote-pair-expiry" class="settings-note"></div>
-        <button id="settings-remote-pair-cancel" class="settings-add" type="button" hidden></button>
-        <div id="settings-remote-devices-title" class="lbl"></div>
-        <div id="settings-remote-devices" class="settings-rows"></div>
         <div id="settings-remote-warning" class="settings-note settings-note--warning"></div>
-        <div id="settings-remote-no-credential" class="settings-note"></div>
+        <div class="settings-remote-group">
+          <div class="settings-section-head">
+            <div id="settings-remote-pair-title" class="lbl"></div>
+            <button id="settings-remote-new-code" class="settings-add settings-add--primary" type="button" disabled></button>
+          </div>
+          <!-- What a phone needs before it scans, from the address the code will carry. -->
+          <div id="settings-remote-pair-reach" class="settings-note" hidden></div>
+          <div id="settings-remote-pair-note" class="settings-note"></div>
+          <!-- The pairing link itself: rendered ONLY while a pairing window is
+               open, and cleared on any other status (settings.ts renderRemote)
+               — it carries the pairing secret, so it never rides a title,
+               aria-label or console log, and select-all makes it a one-motion
+               copy onto the phone. -->
+          <div id="settings-remote-pair-code" class="mono settings-remote-pair-code" dir="ltr"></div>
+          <!-- The QR is the same pairing link, drawn as an image beside the
+               text (settings.ts renderRemotePairArea) — decorative, not a
+               second source of the secret, so it is hidden from assistive
+               tech; the text above remains the accessible/fallback form. -->
+          <canvas id="remote-pair-qr" class="settings-remote-pair-qr" aria-hidden="true" hidden></canvas>
+          <!-- The pinned certificate's last 4 hex characters — the phone
+               shows the same 4 characters on its confirm step (pair-flow.ts
+               fingerprintTail) so the person pairing can compare the two by
+               eye. Only the tail, never the fingerprint or the secret; drawn
+               and cleared in lockstep with the QR (settings.ts). -->
+          <div id="settings-remote-pair-fingerprint" class="settings-note"></div>
+          <div id="settings-remote-pair-expiry" class="settings-note"></div>
+          <button id="settings-remote-pair-cancel" class="settings-add" type="button" hidden></button>
+          <div id="settings-remote-devices-title" class="lbl"></div>
+          <div id="settings-remote-devices" class="settings-rows"></div>
+        </div>
+        <div class="settings-remote-group">
+          <!-- Phase 0: the owner account block (password, passkeys, sign out
+               everywhere) — built entirely by settings.ts (renderOwnerAccount). -->
+          <div id="settings-remote-owner" class="settings-remote-owner"></div>
+        </div>
+        <div class="settings-remote-group">
+          <div id="settings-remote-group-reach" class="settings-remote-group-title"></div>
+          <div class="settings-field">
+            <span id="settings-remote-reachable-label" class="settings-remote-group-label"></span>
+            <div id="settings-remote-choices" class="settings-remote-choices" role="radiogroup"
+                 aria-labelledby="settings-remote-reachable-label"></div>
+          </div>
+          <div id="settings-remote-all-note" class="settings-note settings-note--warning" hidden></div>
+          <div id="settings-remote-no-credential" class="settings-note"></div>
+        </div>
+        <div class="settings-remote-group">
+          <div id="settings-remote-group-notify" class="settings-remote-group-title"></div>
+          <div class="settings-field">
+            <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by settings.ts (renderRemote), not baked into markup -->
+            <label id="settings-remote-push-label" for="settings-remote-push"></label>
+            <span class="settings-switch">
+              <input id="settings-remote-push" type="checkbox" />
+              <span class="settings-switch-track" aria-hidden="true"></span>
+            </span>
+          </div>
+          <div id="settings-remote-push-note" class="settings-note"></div>
+          <div class="settings-field">
+            <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by settings.ts (renderRemote), not baked into markup -->
+            <label id="settings-remote-push-projects-label" for="settings-remote-push-projects"></label>
+            <span class="settings-switch">
+              <input id="settings-remote-push-projects" type="checkbox" />
+              <span class="settings-switch-track" aria-hidden="true"></span>
+            </span>
+          </div>
+          <div id="settings-remote-push-projects-note" class="settings-note"></div>
+          <!-- Phone push through the user's own Firebase (push-firebase-settings.ts fills it in). -->
+          <section id="settings-remote-firebase" class="settings-remote-firebase"></section>
+        </div>
+        <div class="settings-remote-group">
+          <div id="settings-remote-group-elsewhere" class="settings-remote-group-title"></div>
+          <!-- Phase 1: browser access. The switch is the draft (saved with the
+               rest); the state line, link and QR below it come from the
+               bridge's own status (settings.ts renderRemoteWeb). While a
+               pairing window is open the link and QR carry the pairing
+               secret, so they are cleared the moment it closes. -->
+          <div class="settings-field">
+            <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by settings.ts (renderRemote), not baked into markup -->
+            <label id="settings-remote-web-label" for="settings-remote-web"></label>
+            <span class="settings-switch">
+              <input id="settings-remote-web" type="checkbox" />
+              <span class="settings-switch-track" aria-hidden="true"></span>
+            </span>
+          </div>
+          <div id="settings-remote-web-note" class="settings-note"></div>
+          <div id="settings-remote-web-state" class="settings-note"></div>
+          <div id="settings-remote-web-access" hidden>
+            <div id="settings-remote-web-url" class="mono settings-remote-pair-code" dir="ltr"></div>
+            <button id="settings-remote-web-open" class="settings-add" type="button"></button>
+            <canvas id="settings-remote-web-qr" class="settings-remote-pair-qr" aria-hidden="true"></canvas>
+            <div id="settings-remote-web-qr-note" class="settings-note"></div>
+          </div>
+          <!-- The Tailscale certificate row (settings.ts renderRemoteCertRow):
+               read from draft.remote.tls, not from the bridge's own live
+               status — unlike settings-remote-certificate above, which
+               describes what is actually being served right now. -->
+          <div class="settings-field">
+            <span id="settings-remote-cert-status" class="settings-note"></span>
+            <button id="settings-remote-cert-button" class="settings-add" type="button"></button>
+          </div>
+          <div id="settings-remote-cert-error" class="settings-note settings-note--warning" hidden></div>
+          <div id="settings-remote-cert-hint" class="settings-note" hidden></div>
+          <!-- Tailscale access. Unlike the switches above, this one acts at once
+               rather than with Save (settings.ts, tailnet-switch.ts); its state
+               line comes from the bridge's own status. -->
+          <div class="settings-field">
+            <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by settings.ts (renderRemote), not baked into markup -->
+            <label id="settings-remote-tailnet-label" for="settings-remote-tailnet"></label>
+            <span class="settings-switch">
+              <input id="settings-remote-tailnet" type="checkbox" />
+              <span class="settings-switch-track" aria-hidden="true"></span>
+            </span>
+          </div>
+          <div id="settings-remote-tailnet-note" class="settings-note"></div>
+          <div id="settings-remote-tailnet-state" class="settings-note"></div>
+          <div id="settings-remote-tailnet-background" class="settings-note settings-note--warning" hidden></div>
+          <div id="settings-remote-tailnet-confirm" hidden>
+            <div id="settings-remote-tailnet-confirm-text" class="settings-note settings-note--warning"></div>
+            <button id="settings-remote-tailnet-confirm-yes" class="settings-add" type="button"></button>
+            <button id="settings-remote-tailnet-confirm-no" class="settings-add" type="button"></button>
+          </div>
+          <div id="settings-remote-tailnet-result" class="settings-note settings-note--warning" hidden></div>
+          <div id="settings-remote-tailnet-command" class="mono settings-remote-pair-code" dir="ltr" hidden></div>
+        </div>
+        <!-- Set once or never: closed until asked for. -->
+        <details class="settings-remote-group settings-remote-more">
+          <summary id="settings-remote-group-more" class="settings-remote-group-title"></summary>
+          <div class="settings-field">
+            <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by settings.ts (renderRemote), not baked into markup -->
+            <label id="settings-remote-idle-label" for="settings-remote-idle"></label>
+            <input id="settings-remote-idle" type="text" class="mono" autocomplete="off"
+                   inputmode="numeric" />
+          </div>
+          <div id="settings-remote-idle-note" class="settings-note"></div>
+          <!-- The bridge's own idle-timer status (RemoteStatus.idle, M12 Task
+               1) — rendered by renderRemotePairArea alongside the pairing
+               area, never from the draft. Hidden while there is nothing to
+               say (no status yet, or the timer has never fired/armed). -->
+          <div id="settings-remote-idle-state" class="settings-note" hidden></div>
+          <div class="settings-field">
+            <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by settings.ts (renderRemote), not baked into markup -->
+            <label id="settings-remote-port-label" for="settings-remote-port"></label>
+            <input id="settings-remote-port" type="text" class="mono" autocomplete="off"
+                   inputmode="numeric" />
+          </div>
+          <div id="settings-remote-port-note" class="settings-note"></div>
+          <div class="settings-field">
+            <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by settings.ts (renderRemote), not baked into markup -->
+            <label id="settings-remote-proxy-label" for="settings-remote-proxy"></label>
+            <span class="settings-switch">
+              <input id="settings-remote-proxy" type="checkbox" />
+              <span class="settings-switch-track" aria-hidden="true"></span>
+            </span>
+          </div>
+          <div id="settings-remote-proxy-note" class="settings-note"></div>
+          <div id="settings-remote-certificate" class="settings-note" hidden></div>
+          <div class="settings-field">
+            <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by settings.ts (renderRemote), not baked into markup -->
+            <label id="settings-remote-tailnet-relay-label" for="settings-remote-tailnet-relay"></label>
+            <span class="settings-switch">
+              <input id="settings-remote-tailnet-relay" type="checkbox" />
+              <span class="settings-switch-track" aria-hidden="true"></span>
+            </span>
+          </div>
+          <div id="settings-remote-tailnet-relay-note" class="settings-note"></div>
+        </details>
       </section>
 
       <!-- Collaboration (C0a): built entirely by collab-settings.ts

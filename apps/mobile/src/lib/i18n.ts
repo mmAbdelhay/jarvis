@@ -556,8 +556,8 @@ export const STRINGS = {
     ar: "أو الصق رابط الاقتران",
   },
   "pair.linkInvalid": {
-    en: "That link isn't a valid pairing link.",
-    ar: "هذا الرابط ليس رابط اقتران صالحًا.",
+    en: "This isn't a Jarvis pairing code. On the computer, open Settings, Remote access, press New code, and scan the code shown there.",
+    ar: "هذا ليس رمز اقتران من Jarvis. على الكمبيوتر، افتح الإعدادات ثم الوصول عن بُعد، واضغط على رمز جديد وامسح الرمز الظاهر هناك.",
   },
   "pair.deviceName": {
     en: "Device name",
@@ -576,20 +576,36 @@ export const STRINGS = {
     ar: "بانتظار الموافقة على جهاز الكمبيوتر…",
   },
   "pair.denied": {
-    en: "Pairing was denied on the computer.",
-    ar: "تم رفض الاقتران على جهاز الكمبيوتر.",
+    en: "Pairing was refused on the computer. To try again, make a new code there and press Allow when it asks.",
+    ar: "تم رفض الاقتران على الكمبيوتر. للمحاولة مرة أخرى، أنشئ رمزًا جديدًا هناك واضغط على السماح عندما يسألك.",
   },
   "pair.expired": {
-    en: "Expired or wrong code — make a new one on the computer.",
-    ar: "انتهت الصلاحية أو الرمز غير صحيح — أنشئ رمزًا جديدًا على الكمبيوتر.",
+    en: "This code has expired or was already used. A code works once, for 2 minutes. On the computer, press New code and scan it.",
+    ar: "انتهت صلاحية هذا الرمز أو استُخدم من قبل. يعمل الرمز مرة واحدة ولمدة دقيقتين. على الكمبيوتر، اضغط على رمز جديد ثم امسحه.",
   },
   "pair.fingerprintMismatch": {
     en: "The computer's certificate didn't match the code — make a new code and try again. If this keeps happening, someone may be intercepting the connection.",
     ar: "شهادة الكمبيوتر لا تطابق الرمز — أنشئ رمزًا جديدًا وحاول مرة أخرى. إذا تكرر ذلك، فقد يكون هناك من يتنصت على الاتصال.",
   },
   "pair.unreachable": {
-    en: "Couldn't reach the computer. Check you're on the same network.",
-    ar: "تعذّر الوصول إلى الكمبيوتر. تأكد من أنك على نفس الشبكة.",
+    en: "Couldn't reach the computer. Check that Jarvis is open there, and that both devices are on the same network.",
+    ar: "تعذّر الوصول إلى الكمبيوتر. تأكد من أن Jarvis مفتوح عليه وأن الجهازين على نفس الشبكة.",
+  },
+  "pair.unreachable.tailscale": {
+    en: "Couldn't reach {host}, the computer's Tailscale address.\n1. Open the Tailscale app on this device and turn it on.\n2. Sign in with the same account as the computer.\n3. On the computer, press New code and scan it.",
+    ar: "تعذّر الوصول إلى {host}، وهو عنوان الكمبيوتر على Tailscale.\n1. افتح تطبيق Tailscale على هذا الجهاز وشغّله.\n2. سجّل الدخول بنفس حساب الكمبيوتر.\n3. على الكمبيوتر، اضغط على رمز جديد وامسحه.",
+  },
+  "pair.unreachable.local": {
+    en: "Couldn't reach {host}, the computer's Wi-Fi address.\n1. Connect this device to the same Wi-Fi as the computer.\n2. Check that the computer is awake, and that its firewall allows Jarvis.\n3. On the computer, press New code and scan it.",
+    ar: "تعذّر الوصول إلى {host}، وهو عنوان الكمبيوتر على شبكة Wi-Fi.\n1. صِل هذا الجهاز بنفس شبكة Wi-Fi الخاصة بالكمبيوتر.\n2. تأكد من أن الكمبيوتر يعمل وأن جدار الحماية يسمح لـ Jarvis.\n3. على الكمبيوتر، اضغط على رمز جديد وامسحه.",
+  },
+  "pair.unreachable.localIos": {
+    en: "Couldn't reach {host}, the computer's Wi-Fi address.\n1. Connect this device to the same Wi-Fi as the computer.\n2. In this device's Settings, open Privacy & Security, Local Network, and turn Jarvis on.\n3. Check that the computer is awake, and that its firewall allows Jarvis.\n4. On the computer, press New code and scan it.",
+    ar: "تعذّر الوصول إلى {host}، وهو عنوان الكمبيوتر على شبكة Wi-Fi.\n1. صِل هذا الجهاز بنفس شبكة Wi-Fi الخاصة بالكمبيوتر.\n2. في إعدادات هذا الجهاز، افتح الخصوصية والأمن ثم الشبكة المحلية وشغّل Jarvis.\n3. تأكد من أن الكمبيوتر يعمل وأن جدار الحماية يسمح لـ Jarvis.\n4. على الكمبيوتر، اضغط على رمز جديد وامسحه.",
+  },
+  "pair.unreachable.thisDevice": {
+    en: "This code only works on the computer itself.\n1. On the computer, open Settings, Remote access.\n2. Under Reachable on, choose Tailscale or Local Wi-Fi.\n3. Press New code and scan it.",
+    ar: "يعمل هذا الرمز على الكمبيوتر نفسه فقط.\n1. على الكمبيوتر، افتح الإعدادات ثم الوصول عن بُعد.\n2. تحت متاح على، اختر Tailscale أو شبكة Wi-Fi المحلية.\n3. اضغط على رمز جديد وامسحه.",
   },
   "pair.success": {
     en: "Paired successfully",
@@ -621,8 +637,8 @@ export const STRINGS = {
     ar: "يثبّت بصمة شهادة الكمبيوتر المحمول",
   },
   "pair.timeout": {
-    en: "No approval arrived in time — make a new code on the laptop.",
-    ar: "لم تصل الموافقة في الوقت المحدد — أنشئ رمزًا جديدًا على الكمبيوتر.",
+    en: "The computer was reached, but nobody pressed Allow there in time. On the computer, press New code, scan it, then press Allow.",
+    ar: "تم الوصول إلى الكمبيوتر، لكن لم يضغط أحد على السماح في الوقت المحدد. على الكمبيوتر، اضغط على رمز جديد وامسحه ثم اضغط على السماح.",
   },
   "pair.protocol": {
     en: "The laptop answered in a way this app doesn't understand — update Jarvis on both.",

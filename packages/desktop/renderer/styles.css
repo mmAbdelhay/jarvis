@@ -5302,8 +5302,65 @@
   padding-inline-start: var(--s3);
 }
 
+/* Remote access is one long section: a rule and a heading per part. */
+.settings-remote-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding-block-start: 18px;
+  border-block-start: 1px solid var(--hairline);
+}
+
+.settings-section .settings-remote-group > .settings-remote-group-title,
+.settings-section .settings-remote-group .settings-section-head > .lbl,
+.settings-section .settings-remote-owner > .lbl {
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.settings-remote-group > .settings-note:empty,
+.settings-remote-group > .settings-remote-pair-code:empty { display: none; }
+.settings-remote-more:not([open]) { display: block; }
+.settings-remote-more > summary { cursor: pointer; }
+.settings-remote-group > .settings-add { align-self: flex-start; }
+
+.settings-remote-owner {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s2);
+}
+
+.settings-remote-firebase { display: flex; flex-direction: column; gap: var(--s3); }
+.settings-remote-firebase ol { margin: 0; padding-inline-start: 20px; }
+.settings-remote-firebase li { padding-block: 2px; }
+
+.settings-firebase-file {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: var(--s2);
+  max-width: 640px;
+}
+
+.settings-firebase-file textarea {
+  grid-column: 1 / -1;
+  padding: 8px 10px;
+  color: var(--text);
+  font-size: 12px;
+  background: var(--ground);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  resize: vertical;
+}
+
+.settings-firebase-actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
+
 /* The one line in Settings that says what this machine is exposed to. */
-.settings-note--warning {
+.settings-note.settings-note--warning {
   color: var(--warn);
 }
 

@@ -59,6 +59,30 @@ describe("syncSecrets", () => {
     expect(args?.[0]).toMatchObject({ kept: ["mine"] });
   });
 
+  it("goes on with the rest when an older phone cannot take a long file", async () => {
+    const { deps, made } = cores(
+      { items: [item("long", "2"), item("next", "3")], unavailable: [], signInOnPhone: [] },
+      [],
+    );
+    const core = deps.core;
+    deps.core = async (side) => {
+      const { call } = await core(side);
+      return {
+        capabilities: () => [],
+        call: async (channel, args) =>
+          channel === "secrets:read" && args[0] === "long"
+            ? {
+                ok: true,
+                value: { ok: true, item: item("long", "2"), data: "A".repeat(1_217_436) },
+              }
+            : call(channel, args),
+      };
+    };
+    await syncSecrets(deps, "x");
+    expect(made("secrets:put")).toHaveLength(1);
+    expect(made("secrets:ack")).toHaveLength(1);
+  });
+
   it("stops at a laptop that refuses", async () => {
     const { deps, made } = cores({ ok: false, reason: "failed" }, []);
     await expect(syncSecrets(deps, "x")).rejects.toThrow("failed");

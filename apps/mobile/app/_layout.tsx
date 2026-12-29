@@ -192,7 +192,10 @@ function buildAppParts(firstRouter: ReturnType<typeof useRouter>): AppParts {
       clock: realClock,
       random: Math.random,
       client: CLIENT_STRING,
-      deviceAuth: createDeviceAuth(() => t(language.current ?? "en", "auth.biometricPrompt")),
+      deviceAuth: createDeviceAuth(
+        () => t(language.current ?? "en", "auth.biometricPrompt"),
+        Platform.OS,
+      ),
       // Browser: the stored token only signs in at page load; an idle lock
       // needs a passkey or the password.
       storedUnlockAtLaunchOnly: PLATFORM === "web",

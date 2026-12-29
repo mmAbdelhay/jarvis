@@ -37,6 +37,7 @@
 
 import type { AuditEvent, AuditLog } from "./audit.js";
 import { describeError } from "./io.js";
+import { createParts, PART_CHANNEL, REST_CHANNEL } from "@jarvis/wire";
 import type { Clock, SocketLike, Timers } from "./io.js";
 import { createRateLimiter, type RateLimiter } from "./limits.js";
 import { createOutbox, type Outbox } from "./outbox.js";
@@ -59,8 +60,10 @@ import {
   CLOSE,
   encodeMessage,
   HANDSHAKE_TIMEOUT_MS,
+  isChannel,
   isValidBlobShape,
   LOCKED_ALLOWED,
+  MAX_ARGS,
   MAX_BLOB_CHUNK_BYTES,
   MAX_MISSED_PONGS,
   parseAuthArgs,
@@ -273,6 +276,7 @@ export function createConnection(socket: SocketLike, deps: ConnectionDeps): Conn
   const subscribed = new Set<string>();
   const keyedSubscribed = new Set<string>();
   const limiter: RateLimiter = createRateLimiter(deps.now);
+  const parts = createParts(deps.now, MAX_ARGS);
   let outbox: Outbox | undefined;
 
   let missedPongs = 0;
@@ -507,6 +511,7 @@ export function createConnection(socket: SocketLike, deps: ConnectionDeps): Conn
       outbox?.purge(id.slice(0, split), id.slice(split + 1));
     }
     keyedSubscribed.clear();
+    parts.clear();
     // An upload in flight is refused now; its remaining frames are counted
     // and dropped so the stream stays in step.
     if (blobPhase.kind === "receiving") {
@@ -655,7 +660,11 @@ export function createConnection(socket: SocketLike, deps: ConnectionDeps): Conn
     // if it did, nothing past this point should reach the wire.
     deps.onOpen(connection);
     if (state.phase !== "open") return;
-    send({ t: "welcome", v: PROTOCOL_VERSION, capabilities: [...deps.policies.keys()].sort() });
+    send({
+      t: "welcome",
+      v: PROTOCOL_VERSION,
+      capabilities: [...deps.policies.keys(), PART_CHANNEL].sort(),
+    });
     armHeartbeat();
     let initial: AuthSession | undefined;
     try {
@@ -687,6 +696,21 @@ export function createConnection(socket: SocketLike, deps: ConnectionDeps): Conn
     }
     if (!unlocked) {
       sendErr(message.id, "locked");
+      return;
+    }
+    if (message.ch === PART_CHANNEL) {
+      const taken = parts.take(message.a[0], isChannel);
+      if (taken.kind === "refused") sendErr(message.id, taken.code);
+      else if (taken.kind === "more") deliverOutcome(message.id, { kind: "value", value: taken });
+      else if (isAuthChannel(taken.ch) || taken.ch === PART_CHANNEL || taken.ch === REST_CHANNEL) {
+        sendErr(message.id, "bad-request");
+      } else handleReq({ t: "req", id: message.id, ch: taken.ch, a: taken.a }, device, true);
+      return;
+    }
+    if (message.ch === REST_CHANNEL) {
+      const part = parts.rest(message.a[0], message.a[1]);
+      if (part === undefined) sendErr(message.id, "bad-request");
+      else deliverOutcome(message.id, { kind: "value", value: part });
       return;
     }
     handleReq(message, device);
@@ -730,7 +754,8 @@ export function createConnection(socket: SocketLike, deps: ConnectionDeps): Conn
       );
   }
 
-  function handleReq(message: ReqMessage, device: AuthenticatedDevice): void {
+  /** `inParts`: it came over PART_CHANNEL, so its answer may be fetched in parts too. */
+  function handleReq(message: ReqMessage, device: AuthenticatedDevice, inParts = false): void {
     const epoch = lockEpoch;
     let result: Promise<RequestOutcome>;
     try {
@@ -750,7 +775,7 @@ export function createConnection(socket: SocketLike, deps: ConnectionDeps): Conn
           sendErr(message.id, "locked");
           return;
         }
-        deliverOutcome(message.id, outcome);
+        deliverOutcome(message.id, outcome, inParts);
       },
       (error: unknown) => {
         deps.log(`connection: handle(${message.ch}) rejected: ${describeError(error)}`);
@@ -761,7 +786,7 @@ export function createConnection(socket: SocketLike, deps: ConnectionDeps): Conn
     );
   }
 
-  function deliverOutcome(id: number, outcome: RequestOutcome): void {
+  function deliverOutcome(id: number, outcome: RequestOutcome, inParts = false): void {
     if (outcome.kind !== "value") {
       sendErr(id, outcome.kind);
       return;
@@ -772,7 +797,8 @@ export function createConnection(socket: SocketLike, deps: ConnectionDeps): Conn
     // encoded, not for this fallback.
     let text: string;
     try {
-      text = encodeMessage({ t: "res", id, v: outcome.value ?? null });
+      const v = inParts ? parts.answer(outcome.value) : (outcome.value ?? null);
+      text = encodeMessage({ t: "res", id, v });
     } catch (error) {
       deps.log(`connection: encoding res ${id} failed: ${describeError(error)}`);
       sendErr(id, "internal");
@@ -995,6 +1021,7 @@ export function createConnection(socket: SocketLike, deps: ConnectionDeps): Conn
     clearExpiryTimer();
     blobPhase = { kind: "none" };
     auditedInputKeys.clear();
+    parts.clear();
     outbox?.dispose();
     socket.close(code, reason);
   }
@@ -1135,6 +1162,7 @@ export function createConnection(socket: SocketLike, deps: ConnectionDeps): Conn
     clearExpiryTimer();
     blobPhase = { kind: "none" };
     auditedInputKeys.clear();
+    parts.clear();
     outbox?.dispose();
     state = { phase: "closed", device };
     try {

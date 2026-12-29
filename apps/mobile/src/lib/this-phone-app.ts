@@ -70,7 +70,7 @@ export function createAppThisPhone(
   const controller = createThisPhoneController({
     linux: phoneLinux,
     secrets: expoSecureStore,
-    deviceAuth: createDeviceAuth(prompt),
+    deviceAuth: createDeviceAuth(prompt, Platform.OS),
     newPassword: () =>
       Array.from(secureRandomBytes(24), (b) => b.toString(16).padStart(2, "0")).join(""),
     machine: {

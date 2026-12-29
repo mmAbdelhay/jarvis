@@ -84,7 +84,7 @@ export const MAX_REQUESTS_PER_WINDOW = 200;
 const CHANNEL_PATTERN = /^[a-z][A-Za-z]*:[A-Za-z]+$/;
 const MAX_CHANNEL_LENGTH = 64;
 const MAX_SUB_TARGETS = 64;
-const MAX_ARGS = 64;
+export const MAX_ARGS = 64;
 const MAX_CLIENT_LENGTH = 128;
 
 export type InvalidFrame = { t: "invalid"; id: number | undefined; malformedBlob?: true };
@@ -93,7 +93,7 @@ function isSafeNonNegativeInt(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-function isChannel(value: unknown): value is string {
+export function isChannel(value: unknown): value is string {
   return (
     typeof value === "string" && value.length <= MAX_CHANNEL_LENGTH && CHANNEL_PATTERN.test(value)
   );

@@ -22,6 +22,7 @@ import {
   PROTOCOL_VERSION,
   REMOTE_ERROR_CODES,
   encodeMessage,
+  fitsFrame,
 } from "@jarvis/wire";
 import type { ClientMessage, RemoteErrorCode, ServerMessage, SubTarget } from "@jarvis/wire";
 import { UPLOAD_CHUNK_BYTES, base64ByteLength, splitBase64 } from "./base64-chunks";
@@ -542,7 +543,15 @@ export function createRpcClient(deps: RpcClientDeps): RpcClient {
   ): void {
     const id = nextRequestId++;
     const frame: ClientMessage = { t: "req", id, ch: channel, a: args };
-    socket?.send(encodeMessage(frame));
+    const text = encodeMessage(frame);
+    // The bridge answers a longer frame by ending the whole connection, and the same call made
+    // again after every reconnect would end the next one too.
+    if (!fitsFrame(text)) {
+      deps.log(`rpc: not sent, too long ch=${channel}`);
+      resolve({ ok: false, error: { kind: "unsupported" } });
+      return;
+    }
+    socket?.send(text);
     const timer = deps.clock.setTimeout(() => {
       inFlight.delete(id);
       resolve({ ok: false, error: { kind: "timeout" } });
