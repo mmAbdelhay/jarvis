@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { MAX_SETUP_FILE_BYTES } from "@jarvis/wire";
 import type { SecretContent, SecretsManifest, SetupChoices } from "@jarvis/wire";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type JarvisConfig, parseConfig } from "./config.js";
@@ -427,6 +428,20 @@ describe("terminal setup: laptop to phone", () => {
     expect(await asked()).toEqual([]);
     await w.store.duringPlugins(async () => add({ enabledPlugins: {}, model: "mine" }));
     expect(await asked()).toEqual([".config/claude-accounts/acme/settings.json"]);
+  });
+
+  it("carries a skill's file of several megabytes, and leaves out a larger one", async () => {
+    const w = setup("large");
+    const large = `// ${"é".repeat(3_000_000)}\n`;
+    put(join(w.from, ".claude-acme/skills/review/layout.mjs"), large);
+    put(join(w.from, ".claude-acme/skills/review/huge.mjs"), "x".repeat(MAX_SETUP_FILE_BYTES + 1));
+    await w.choose(w.everything);
+    const { manifest, results } = await w.sync();
+    const target = ".config/claude-accounts/acme/skills/review/layout.mjs";
+    expect(results[target]).toBe("written");
+    expect(read(join(w.phone, target)) === large).toBe(true);
+    expect((await w.store.state("lap")).held.find((h) => h.target === target)?.state).toBe("same");
+    expect(sent(manifest).filter((name) => name.endsWith("huge.mjs"))).toEqual([]);
   });
 
   it("brings the laptop's newer settings after a plugin was installed", async () => {

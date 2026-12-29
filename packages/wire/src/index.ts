@@ -3,6 +3,7 @@
 // (packages/wire/src/no-node-imports.test.ts asserts it).
 export * from "./protocol.js";
 export * from "./address.js";
+export * from "./parts.js";
 export * from "./file-upload.js";
 export * from "./pairing-link.js";
 export * from "./push.js";

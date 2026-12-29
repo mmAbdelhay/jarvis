@@ -3,6 +3,7 @@
 // time, one chunk in memory. The receiver says how much it has, so running a transfer again after
 // a lost connection or a restart carries on from there.
 
+import { PART_CHANNEL, callInParts } from "@jarvis/wire";
 import {
   type CopyFailed,
   type Read,
@@ -16,10 +17,10 @@ import {
   readSessionOffer,
   readSessionReceived,
 } from "./copy-replies";
-import type { RpcClient } from "./rpc-client";
+import type { CallOptions, RpcClient } from "./rpc-client";
 
 export type Side = "laptop" | "phone";
-export type Core = Pick<RpcClient, "call">;
+export type Core = Pick<RpcClient, "call"> & Partial<Pick<RpcClient, "capabilities">>;
 
 export type TransferJob = {
   project: string;
@@ -85,7 +86,7 @@ const CANCEL_CHECK_MS = 250;
 
 const wait = (attempt: number) => Math.min(MAX_WAIT_MS, 1000 * 2 ** (attempt - 1));
 
-/** One call, waited out when told to slow down or when the connection drops. A refusal throws. */
+/** One call, sent and answered in parts when it is long, waited out when told to slow down or when the connection drops. A refusal throws. */
 export async function askCore<T>(
   deps: Pick<TransferDeps, "core" | "sleep">,
   side: Side,
@@ -100,10 +101,18 @@ export async function askCore<T>(
   for (;;) {
     if (cancelled?.()) throw new TransferStopped();
     const core = await deps.core(side);
-    const result = await core.call(channel, args, {
+    const callOptions: CallOptions = {
       whenNotOpen: "reject",
       ...(timeoutMs === undefined ? {} : { timeoutMs }),
-    });
+    };
+    const supported = core.capabilities?.().includes(PART_CHANNEL) === true;
+    const result = await callInParts(
+      (ch, a, o?: CallOptions) => core.call(ch, a, o),
+      channel,
+      args,
+      callOptions,
+      supported,
+    );
     if (result.ok) {
       const parsed = read(result.value);
       if (parsed.ok) return parsed;

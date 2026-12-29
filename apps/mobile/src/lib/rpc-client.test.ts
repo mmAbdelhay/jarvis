@@ -253,6 +253,19 @@ describe("createRpcClient: requests", () => {
   });
 });
 
+describe("createRpcClient: a request longer than a frame", () => {
+  it("is refused here, and the connection stays", async () => {
+    const { client, transport } = createClientForTest();
+    client.connect(ENDPOINT, CREDENTIAL);
+    const socket = completeHandshake(transport);
+    const before = socket.sent.length;
+    const result = await client.call("secrets:put", ["é".repeat(600_000)]);
+    expect(result).toEqual({ ok: false, error: { kind: "unsupported" } });
+    expect(socket.sent).toHaveLength(before);
+    expect(client.state()).toBe("open");
+  });
+});
+
 describe("createRpcClient: request queue", () => {
   it("queues calls made before open and sends them in order once welcome arrives", () => {
     const { client, transport } = createClientForTest();

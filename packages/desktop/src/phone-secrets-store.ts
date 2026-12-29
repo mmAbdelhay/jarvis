@@ -20,6 +20,7 @@ import { isDeepStrictEqual } from "node:util";
 import { githubAccounts, isWithin, openSafeGit, type SafeGit } from "@jarvis/platform";
 import {
   MAX_SECRET_BYTES,
+  MAX_SETUP_FILE_BYTES,
   type SecretPutResult,
   type SecretRef,
   type SecretsHeld,
@@ -278,7 +279,7 @@ export function createSecretsStore(deps: SecretsStoreDeps) {
         if (path === undefined) return undefined;
         const info = await lstat(path).catch(() => undefined);
         if (info === undefined) return undefined;
-        if (!info.isFile() || info.size > MAX_SECRET_BYTES) return "other";
+        if (!info.isFile() || info.size > MAX_SETUP_FILE_BYTES) return "other";
         const there = sha(await readFile(path));
         return there === entry.here ? entry.sha256 : there;
       }
@@ -427,11 +428,12 @@ export function createSecretsStore(deps: SecretsStoreDeps) {
       return refused("invalid");
     }
     if (typeof target !== "string" || typeof sha256 !== "string") return refused("invalid");
-    if (typeof data !== "string" || data.length > Math.ceil(MAX_SECRET_BYTES / 3) * 4) {
+    const limit = kind === "setup" ? MAX_SETUP_FILE_BYTES : MAX_SECRET_BYTES;
+    if (typeof data !== "string" || data.length > Math.ceil(limit / 3) * 4) {
       return refused("too-large");
     }
     const content = Buffer.from(data, "base64");
-    if (content.length > MAX_SECRET_BYTES) return refused("too-large");
+    if (content.length > limit) return refused("too-large");
     if (sha(content) !== sha256) return refused("bad-hash");
     const entry: Entry = { id, kind: kind as Entry["kind"], target, sha256 };
     switch (kind) {

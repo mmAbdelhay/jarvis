@@ -5,6 +5,8 @@
 
 /** A project file, or a sign-in file, at most this big. */
 export const MAX_SECRET_BYTES = 1_048_576;
+/** A file of "Terminal setup". In base64 it stays under MAX_PARTED_CHARS. */
+export const MAX_SETUP_FILE_BYTES = 8_388_608;
 
 /** "setup" is "Terminal setup": `target` is a path under the phone's home (phone-setup-paths.ts). */
 export type SecretKind = "file" | "github" | "npm" | "composer" | "env" | "setup";

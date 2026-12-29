@@ -261,7 +261,7 @@ describe("createConnection: open", () => {
       {
         t: "welcome",
         v: PROTOCOL_VERSION,
-        capabilities: ["metrics:update", "sessions:update", "t:latest", "t:stream"],
+        capabilities: ["metrics:update", "rpc:part", "sessions:update", "t:latest", "t:stream"],
       },
     ]);
   });
