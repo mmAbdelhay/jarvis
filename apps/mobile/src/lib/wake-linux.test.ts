@@ -7,7 +7,7 @@ type Computer = {
   states?: string[];
   unlock?: string;
   answer?: unknown;
-  refuses?: boolean;
+  refuses?: "remote" | "timeout";
 };
 
 function world(computers: Record<string, Computer>, onScreen?: string) {
@@ -29,8 +29,8 @@ function world(computers: Record<string, Computer>, onScreen?: string) {
           state: next,
           async call(channel: string) {
             calls.push(`${id} ${channel}`);
-            return computer.refuses === true
-              ? { ok: false, error: {} }
+            return computer.refuses !== undefined
+              ? { ok: false, error: { kind: computer.refuses } }
               : { ok: true, value: computer.answer };
           },
         },
@@ -86,7 +86,8 @@ describe("asking the computers to allow Linux", () => {
   });
 
   it("takes an older Jarvis for one that cannot, and none for no computer", async () => {
-    expect(await askComputers(world({ a: { refuses: true } }).deps)).toBe("no-mac");
+    expect(await askComputers(world({ a: { refuses: "remote" } }).deps)).toBe("no-mac");
+    expect(await askComputers(world({ a: { refuses: "timeout" } }).deps)).toBe("failed");
     expect(await askComputers(world({ a: { answer: "?" } }).deps)).toBe("failed");
     expect(await askComputers(world({}).deps)).toBe("no-computer");
   });

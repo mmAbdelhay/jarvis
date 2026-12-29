@@ -38,7 +38,7 @@ import type { PairOutcome } from "./pairing";
 import type { PairingRecord } from "./pairing-record";
 import type { Credential } from "./rpc-client";
 import type { SecureStore } from "./secure-store";
-import type { WakeAnswer } from "./wake-linux";
+import { ANSWER_LIMIT_MS, type WakeAnswer } from "./wake-linux";
 import { THIS_PHONE_DEVICE_NAME } from "./this-phone";
 
 export const IMAGE_KEY = "jarvis.thisphone";
@@ -50,7 +50,8 @@ const RETRY_MS = 1_000;
 /** Left free after a pack, as the native side does (Logic.SPACE_MARGIN). */
 const SPACE_MARGIN = 256 * 1024 * 1024;
 /** A computer answers within this or not at all: its debugger takes most of a minute at worst. */
-const WAKE_LIMIT_MS = 180_000;
+const WAKE_LIMIT_MS = ANSWER_LIMIT_MS;
+const MOST_TRIES = 3;
 const WAKE_STEP_MS = 1_000;
 /** The Mac copies some gigabytes from the device first, once for each iOS version. */
 const PREPARE_LIMIT_MS = 90 * 60_000;
@@ -329,7 +330,9 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
     set({ busy: "waking" });
     let answer: WakeAnswer | undefined;
     let askedAt = deps.now();
+    let tries = 0;
     const ask = () => {
+      tries += 1;
       answer = undefined;
       askedAt = deps.now();
       void deps.askComputer().then(
@@ -355,6 +358,13 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
           ask();
           deadline = deps.now() + WAKE_LIMIT_MS;
         }
+        continue;
+      }
+      // The Mac was there and it did not work: that is often over by the next time.
+      const missed = answered === "failed" || answered === "not-asked" || answered === "on";
+      if (missed && tries < MOST_TRIES) {
+        ask();
+        deadline = deps.now() + WAKE_LIMIT_MS;
         continue;
       }
       if (answered !== undefined || deps.now() >= deadline) {

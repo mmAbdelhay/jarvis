@@ -251,6 +251,23 @@ describe("an iPad's Linux, which a computer has to allow", () => {
     expect(w.calls.filter((call) => call === "ask-computer")).toHaveLength(3);
   });
 
+  it("asks the Mac again when one try did not work, and gives up after three", async () => {
+    const w = world({ paired: true });
+    w.set({ status: "stopped", version: "1", saved: true });
+    w.answers.first = ["not-asked", "on"];
+    w.answers.asleepFor = 6;
+    expect(await w.controller.start()).toBe(true);
+    expect(w.calls.filter((call) => call === "ask-computer")).toHaveLength(3);
+
+    const never = world({ paired: true });
+    never.set({ status: "stopped", version: "1", saved: true });
+    never.answers.asleepFor = 99;
+    never.answers.computer = "failed";
+    expect(await never.controller.start()).toBe(false);
+    expect(never.calls.filter((call) => call === "ask-computer")).toHaveLength(3);
+    expect(never.controller.get().failure).toMatchObject({ key: "thisPhone.fail.wake" });
+  });
+
   it("goes on by itself once the person has unlocked the computer's screen", async () => {
     const w = world({ paired: true });
     w.set({ status: "stopped", version: "1", saved: true });

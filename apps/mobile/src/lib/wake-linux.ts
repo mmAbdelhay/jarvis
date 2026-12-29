@@ -26,6 +26,9 @@ export type WakeDeps = {
   sleep(ms: number): Promise<void>;
 };
 
+/** The Mac takes about half a minute, and minutes when it is busy. */
+export const ANSWER_LIMIT_MS = 200_000;
+
 /** The answer worth showing when none of them could: the closest to working comes first. */
 const TELLING: readonly WakeAnswer[] = [
   "preparing",
@@ -58,9 +61,12 @@ async function askOne(deps: WakeDeps, id: MachineId): Promise<WakeAnswer> {
       }
       await deps.sleep(STEP_MS);
     }
-    const result = await held.client.call("apple:wake", []);
-    // An older Jarvis there knows nothing of it.
-    if (!result.ok) return "no-mac";
+    const result = await held.client.call("apple:wake", [], { timeoutMs: ANSWER_LIMIT_MS });
+    if (!result.ok) {
+      const { kind } = result.error;
+      // An older Jarvis there knows nothing of it; any other error says nothing about the computer.
+      return kind === "remote" || kind === "unsupported" ? "no-mac" : "failed";
+    }
     return APPLE_WAKES.find((answer) => answer === result.value) ?? "failed";
   } finally {
     held.release();
