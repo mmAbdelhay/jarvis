@@ -20,6 +20,11 @@ const SKIPPED_LAN_PREFIXES = ["bridge", "vmnet", "utun"];
 // gets offered — just not preferred over these two.
 const PREFERRED_LAN_INTERFACES = ["en0", "en1"];
 
+/** A network a virtual machine or Docker made on this computer: no phone is on it. */
+export function isVirtualInterface(choice: BindChoice): boolean {
+  return choice.kind === "lan" && SKIPPED_LAN_PREFIXES.some((p) => choice.iface.startsWith(p));
+}
+
 export type PrimaryBindChoices = {
   /** The first `mesh` IPv4 choice, if this machine has one. */
   tailscale: BindChoice | undefined;

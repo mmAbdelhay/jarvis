@@ -17,7 +17,12 @@ import type { ReviewStatus } from "../src/review-service.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { PERSONAL_PROJECT } from "../src/personal.js";
 import type { BindChoice, OwnerStatus, RemoteDeviceStatus, RemoteStatus } from "@jarvis/remote";
-import { isMeshAddress, primaryBindChoices, proposedBindAddress } from "./remote-bind.js";
+import {
+  isMeshAddress,
+  isVirtualInterface,
+  primaryBindChoices,
+  proposedBindAddress,
+} from "./remote-bind.js";
 import { latestRemoteStatus, onRemoteStatusChange, withNameInBdi } from "./remote-status.js";
 import { remoteDeviceClient, remoteWebState, remoteWebUrl } from "../src/remote-web.js";
 import { encodeQr, qrToCanvas } from "./vendor/qr.js";
@@ -2390,6 +2395,9 @@ function renderRemote(): void {
     MESSAGES.remoteWebOpen(language);
   $("settings-remote-pair-title").textContent = MESSAGES.remotePairTitle(language);
   $("settings-remote-devices-title").textContent = MESSAGES.remoteDevicesTitle(language);
+  for (const group of ["reach", "notify", "elsewhere", "more"] as const) {
+    $(`settings-remote-group-${group}`).textContent = MESSAGES.remoteGroup(group, language);
+  }
   $("settings-remote-warning").textContent = MESSAGES.remoteWarning(language);
   $("settings-remote-no-credential").textContent = MESSAGES.remoteNoCredential(language);
   ($("settings-remote-pair-cancel") as HTMLButtonElement).textContent =
@@ -2971,6 +2979,7 @@ function renderRemotePairArea(): void {
     problem.textContent = MESSAGES.remoteProblem(status.problem, language);
   }
 
+  renderPairReach();
   renderRemoteCertificateNote(status);
   renderRemoteIdleState(status);
   renderRemoteWeb(status);
@@ -3237,6 +3246,25 @@ function applyDefaultBindSelection(): void {
   savedBaseline.remote.bindAddress = proposed;
 }
 
+/** What a phone needs before it scans. Read from the address in the code, so it
+ *  is right for the listener that is up, not for an address still being saved. */
+function renderPairReach(): void {
+  const el = $("settings-remote-pair-reach");
+  const status = remoteStatusCache ?? DEFAULT_REMOTE_STATUS;
+  const host = status.listening?.host ?? draft?.remote.bindAddress;
+  el.hidden = !status.enabled || host === undefined;
+  if (el.hidden || host === undefined) return;
+  const relayed = status.tailnet?.kind === "on";
+  const kind =
+    relayed || isMeshAddress(host)
+      ? "tailscale"
+      : host === "::1" || host.startsWith("127.")
+        ? "this-machine"
+        : "local";
+  el.classList.toggle("settings-note--warning", kind === "this-machine");
+  el.textContent = MESSAGES.remotePairReach(kind, PRIMARY_LANGUAGE);
+}
+
 function renderBindChoices(): void {
   if (draft === undefined) return;
   const address = draft.remote.bindAddress;
@@ -3259,6 +3287,7 @@ function renderBindChoices(): void {
     container.contains(activeElement);
   container.replaceChildren();
 
+  renderPairReach();
   const { tailscale, wifi, rest } = primaryBindChoices(bindChoiceList);
   const listed = bindChoiceList.some((choice) => choice.address === address);
   const otherChecked = otherBindPicked || !listed;
@@ -3459,7 +3488,9 @@ function bindChoiceCaption(choice: BindChoice, language: "ar" | "en"): Node {
   }
   const fragment = document.createDocumentFragment();
   fragment.append(
-    document.createTextNode(`${MESSAGES.remoteBindChoiceLabel(choice.kind, "", language)} — `),
+    document.createTextNode(
+      `${isVirtualInterface(choice) ? MESSAGES.remoteVirtualNetwork(language) : MESSAGES.remoteBindChoiceLabel(choice.kind, "", language)} — `,
+    ),
   );
   const iface = document.createElement("bdi");
   iface.textContent = choice.iface;

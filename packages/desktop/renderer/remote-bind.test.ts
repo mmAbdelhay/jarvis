@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BindChoice } from "@jarvis/remote";
-import { primaryBindChoices, proposedBindAddress } from "./remote-bind.js";
+import { isVirtualInterface, primaryBindChoices, proposedBindAddress } from "./remote-bind.js";
 
 function choice(address: string, iface: string, kind: BindChoice["kind"]): BindChoice {
   return { address, iface, kind };
@@ -110,5 +110,13 @@ describe("proposedBindAddress", () => {
   it("proposes nothing when no tailscale or wifi address exists", () => {
     const saved = { enabled: false, bindAddress: "127.0.0.1" };
     expect(proposedBindAddress(saved, "127.0.0.1", choices.slice(0, 1))).toBeUndefined();
+  });
+});
+
+describe("isVirtualInterface", () => {
+  it("is a network only this computer is on, never the Wi-Fi or Tailscale", () => {
+    expect(isVirtualInterface(choice("192.168.64.1", "bridge100", "lan"))).toBe(true);
+    expect(isVirtualInterface(choice("192.168.1.20", "en0", "lan"))).toBe(false);
+    expect(isVirtualInterface(choice("100.64.0.1", "utun4", "mesh"))).toBe(false);
   });
 });

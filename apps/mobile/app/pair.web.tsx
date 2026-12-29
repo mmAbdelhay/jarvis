@@ -38,8 +38,9 @@ import { takeClearFailedSignal } from "@/lib/clear-failed-signal";
 import { clientPlatformFor, clientStringFor } from "@/lib/client-platform";
 import { realClock } from "@/lib/clock";
 import { AuthCard, useAuthCardRootStyle } from "@/components/WidePanel";
-import { platformKey, t } from "@/lib/i18n";
+import { type Language, platformKey, t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
+import { type PairTarget, unreachableKey } from "@/lib/pair-failure";
 import {
   type AlreadyPairedCheck,
   canStartIntake,
@@ -85,7 +86,7 @@ type Phase =
   | { kind: "scan" }
   | ConfirmStep
   | { kind: "waiting"; join?: boolean }
-  | { kind: "error"; failure: ScreenFailure }
+  | { kind: "error"; failure: ScreenFailure; target?: PairTarget }
   | { kind: "success" };
 
 function errorKey(reason: ScreenFailure) {
@@ -114,6 +115,17 @@ function errorKey(reason: ScreenFailure) {
     case "host-needed":
       return "pair.protocol" as const;
   }
+}
+
+function errorText(
+  language: Language,
+  phase: { failure: ScreenFailure; target?: PairTarget },
+): string {
+  if (phase.failure === "unreachable" && phase.target !== undefined) {
+    const host = phase.target.name ?? phase.target.host;
+    return t(language, unreachableKey(phase.target, Platform.OS), { host });
+  }
+  return t(language, platformKey(errorKey(phase.failure), PLATFORM));
 }
 
 /** Removes the fragment from the address bar and the current history
@@ -352,6 +364,7 @@ function PairWebScreen() {
     async (link: PairingLink): Promise<void> => {
       const name = deviceNameRef.current.trim() || deviceNameFromUserAgent(navigator.userAgent);
       pendingLinkRef.current = null;
+      const target: PairTarget = { host: link.host, name: link.name };
       safeSetPhase({ kind: "waiting" });
       const outcome = await pair(
         { transport, clock: realClock, client: CLIENT_STRING, platform: PLATFORM },
@@ -359,7 +372,7 @@ function PairWebScreen() {
         name,
       );
       if (!outcome.ok) {
-        safeSetPhase({ kind: "error", failure: outcome.reason });
+        safeSetPhase({ kind: "error", failure: outcome.reason, target });
         return;
       }
       try {
@@ -574,9 +587,7 @@ function PairWebScreen() {
 
       {phase.kind === "error" && (
         <>
-          <Text style={styles.errorText}>
-            {t(language, platformKey(errorKey(phase.failure), PLATFORM))}
-          </Text>
+          <Text style={styles.errorText}>{errorText(language, phase)}</Text>
           <TouchableOpacity
             style={styles.button}
             onPress={
@@ -651,6 +662,6 @@ const styles = StyleSheet.create({
   errorText: {
     color: theme.colors.danger,
     fontSize: theme.font.size.md,
-    textAlign: "center",
+    textAlign: "auto",
   },
 });

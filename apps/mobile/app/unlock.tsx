@@ -7,6 +7,7 @@
 import { useIsFocused, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Platform,
   ActivityIndicator,
   BackHandler,
   StyleSheet,
@@ -127,7 +128,7 @@ function UnlockScreen() {
   // lock is untouched.
   const machineId = useMachineId();
   const deviceAuth = useMemo(
-    () => createDeviceAuth(() => t(language, "auth.biometricPrompt")),
+    () => createDeviceAuth(() => t(language, "auth.biometricPrompt"), Platform.OS),
     [language],
   );
   const [hasCache, setHasCache] = useState(false);

@@ -51,7 +51,7 @@ function makeField(prefix: string, secret: boolean, onReadFailed: () => void): F
   const label = make("label", { className: "settings-note" });
   label.htmlFor = `firebase-${prefix}`;
   const text = make("textarea", { id: `firebase-${prefix}`, className: "mono" });
-  text.rows = 4;
+  text.rows = 3;
   text.dir = "ltr";
   text.spellcheck = false;
   if (secret) text.setAttribute("autocomplete", "off");
@@ -111,24 +111,14 @@ export function mountFirebaseSettings(
   const messageLine = make("div", { id: "firebase-message", className: "settings-note" });
   messageLine.setAttribute("role", "status");
   const limits = make("div", { className: "settings-note" });
-  const actions = make("div");
+  const actions = make("div", { className: "settings-firebase-actions" });
+  const row = (field: Field): HTMLElement => {
+    const wrap = make("div", { className: "settings-firebase-file" });
+    wrap.append(field.label, field.choose, field.text, field.file);
+    return wrap;
+  };
   actions.append(save, test, remove);
-  root.append(
-    title,
-    steps,
-    config.label,
-    config.text,
-    config.choose,
-    config.file,
-    key.label,
-    key.text,
-    key.choose,
-    key.file,
-    actions,
-    status,
-    messageLine,
-    limits,
-  );
+  root.append(title, steps, row(config), row(key), actions, status, messageLine, limits);
 
   function render(): void {
     if (disposed) return;

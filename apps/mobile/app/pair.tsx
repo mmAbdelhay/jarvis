@@ -26,6 +26,7 @@ import { dialogs } from "@/lib/dialog";
 import { AuthCard, useAuthCardRootStyle } from "@/components/WidePanel";
 import { type Language, t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
+import { type PairTarget, unreachableKey } from "@/lib/pair-failure";
 import { nativeTransport } from "@/lib/native-transport";
 import {
   type ConfirmStep,
@@ -95,7 +96,7 @@ type Phase =
   | (ConfirmStep & { warnLink?: boolean })
   // `join`: nobody has an approval to give, so nothing asks for one.
   | { kind: "waiting"; join?: boolean }
-  | { kind: "error"; failure: ScreenFailure }
+  | { kind: "error"; failure: ScreenFailure; target?: PairTarget }
   | { kind: "success" };
 
 // Exhaustive: every `PairOutcome` failure reason and every screen-only
@@ -134,6 +135,17 @@ function errorKey(reason: ScreenFailure) {
     case "host-needed":
       return "pair.protocol" as const;
   }
+}
+
+function errorText(
+  language: Language,
+  phase: { failure: ScreenFailure; target?: PairTarget },
+): string {
+  if (phase.failure === "unreachable" && phase.target !== undefined) {
+    const host = phase.target.name ?? phase.target.host;
+    return t(language, unreachableKey(phase.target, Platform.OS), { host });
+  }
+  return t(language, errorKey(phase.failure));
 }
 
 // Wide layout: a centred card instead of a full-screen page (the logic
@@ -455,6 +467,7 @@ function PairScreen() {
       // this screen ever had — drop the ref immediately rather than wait
       // for the outcome.
       pendingLinkRef.current = null;
+      const target: PairTarget = { host: link.host, name: link.name };
       safeSetPhase({ kind: "waiting" });
       const outcome = await pair(
         { transport, clock: realClock, client: CLIENT_STRING, platform: PLATFORM },
@@ -462,7 +475,7 @@ function PairScreen() {
         name,
       );
       if (!outcome.ok) {
-        safeSetPhase({ kind: "error", failure: outcome.reason });
+        safeSetPhase({ kind: "error", failure: outcome.reason, target });
         return;
       }
       applyStep(
@@ -865,7 +878,7 @@ function PairScreen() {
 
       {phase.kind === "error" && (
         <>
-          <Text style={styles.errorText}>{t(language, errorKey(phase.failure))}</Text>
+          <Text style={styles.errorText}>{errorText(language, phase)}</Text>
           <TouchableOpacity style={styles.button} onPress={retry}>
             <Text style={styles.buttonText}>{t(language, "common.retry")}</Text>
           </TouchableOpacity>
@@ -999,6 +1012,6 @@ const styles = StyleSheet.create({
   errorText: {
     color: theme.colors.danger,
     fontSize: theme.font.size.md,
-    textAlign: "center",
+    textAlign: "auto",
   },
 });
