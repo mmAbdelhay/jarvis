@@ -416,9 +416,32 @@ describe("terminal setup: laptop to phone", () => {
       put(file, JSON.stringify({ ...JSON.parse(read(file)), ...more }, null, 2));
     await w.store.duringPlugins(async () => add({ extraKnownMarketplaces: { market: {} } }));
     expect(await asked()).toEqual([]);
-    expect((await w.sync()).results).not.toContain("conflict");
+    expect(Object.values((await w.sync()).results)).not.toContain("conflict");
+    expect(await asked()).toEqual([]);
+    // Claude writes the keys back in an order of its own.
+    await w.store.duringPlugins(async () => {
+      const keys = Object.entries(JSON.parse(read(file)) as object).reverse();
+      expect(keys.length).toBeGreaterThan(2);
+      put(file, JSON.stringify({ ...Object.fromEntries(keys), enabledPlugins: { a: true } }));
+    });
+    expect(await asked()).toEqual([]);
     await w.store.duringPlugins(async () => add({ enabledPlugins: {}, model: "mine" }));
     expect(await asked()).toEqual([".config/claude-accounts/acme/settings.json"]);
+  });
+
+  it("brings the laptop's newer settings after a plugin was installed", async () => {
+    const w = setup("plugins-newer");
+    await w.choose(w.everything);
+    await w.sync();
+    const target = ".config/claude-accounts/acme/settings.json";
+    const file = join(w.phone, target);
+    await w.store.duringPlugins(async () =>
+      put(file, JSON.stringify({ ...JSON.parse(read(file)), enabledPlugins: { a: true } })),
+    );
+    const mine = join(w.from, ".claude-acme/settings.json");
+    put(mine, JSON.stringify({ ...JSON.parse(read(mine)), model: "newer" }));
+    expect((await w.sync()).results[target]).toBe("written");
+    expect(JSON.parse(read(file)).model).toBe("newer");
   });
 
   it("keeps an edit made on the phone, removes what is unticked, and wipes", async () => {

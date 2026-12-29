@@ -16,6 +16,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { githubAccounts, isWithin, openSafeGit, type SafeGit } from "@jarvis/platform";
 import {
   MAX_SECRET_BYTES,
@@ -92,10 +93,10 @@ const refused = (reason: string): never => {
 const isToolsTarget = (target: string) => target.startsWith(`${SETUP_DIR}/tools/`);
 
 /** An account's settings without what installing a plugin writes there. */
-function withoutPlugins(text: string): string | undefined {
+function withoutPlugins(text: string): object | undefined {
   try {
     const { enabledPlugins, extraKnownMarketplaces, ...rest } = JSON.parse(text);
-    return JSON.stringify(rest);
+    return rest;
   } catch {
     return undefined;
   }
@@ -512,7 +513,11 @@ export function createSecretsStore(deps: SecretsStoreDeps) {
         const record = await load();
         const found = sourceOf(record, name);
         const before = Object.hasOwn(found.items, entry.id) ? found.items[entry.id] : undefined;
-        const there = await current({ ...entry, keys: before?.keys ?? entry.keys });
+        const there = await current({
+          ...entry,
+          keys: before?.keys ?? entry.keys,
+          ...(before?.here === undefined ? {} : { sha256: before.sha256, here: before.here }),
+        });
         const same = there === entry.sha256;
         if (!same && replace !== true && there !== undefined && there !== before?.sha256) {
           // Changed here, or here before anything was sent: the user chooses.
@@ -526,7 +531,9 @@ export function createSecretsStore(deps: SecretsStoreDeps) {
           return { result: "conflict" as const };
         }
         if (!same) await write(entry, content, before?.keys ?? []);
-        found.items[entry.id] = entry;
+        // Sent again while it is as a plugin's install left it: that stays known.
+        const here = same ? before?.here : undefined;
+        found.items[entry.id] = here === undefined ? entry : { ...entry, here };
         found.updatedAt = now();
         await save(record);
         return { result: same ? ("same" as const) : ("written" as const) };
@@ -560,7 +567,10 @@ export function createSecretsStore(deps: SecretsStoreDeps) {
             const after = await readText(path);
             if (after === undefined || after === text) continue;
             const rest = withoutPlugins(after);
-            if (rest !== undefined && rest === withoutPlugins(text)) entry.here = sha(after);
+            // Whatever the order of the keys: Claude writes them back in its own.
+            if (rest !== undefined && isDeepStrictEqual(rest, withoutPlugins(text))) {
+              entry.here = sha(after);
+            }
           }
         }
         await save(record);
