@@ -225,6 +225,27 @@ export function createWorkHandlers(deps: WorkMoveDeps): Record<WorkChannel, Hand
     if (blocked.length > 0) refuse("in-the-way", { detail: blocked.slice(0, 20).join("\n") });
   }
 
+  /** The saved copies this project's working tree was emptied into. */
+  const asideOf = async (project: string) =>
+    (await store.read()).kept.flatMap((entry) => (entry.project === project ? [entry.work] : []));
+
+  /** A move that failed after this side's own changes were set aside leaves them as they were.
+   *  When even that cannot be done, the saved copy stays in the list. */
+  async function putBack(git: SafeGit, project: string, id: string): Promise<void> {
+    const entry = (await store.read()).kept.find((k) => k.id === id && k.project === project);
+    if (entry === undefined) return;
+    try {
+      const { blocked } = await landWork(git, entry.branch, entry.head, entry.work);
+      if (blocked.length > 0) return;
+      await store.update((draft) => {
+        draft.kept = draft.kept.filter((other) => other.id !== id);
+      });
+      await dropRef(git, ref(entry.kind, id));
+    } catch {
+      // Still in the list.
+    }
+  }
+
   /** A handler's answer is data, whoever asks (copy-common.ts). */
   const handler =
     <T extends object>(work: (origin: Origin, args: readonly unknown[]) => Promise<T>): Handler =>
@@ -382,7 +403,8 @@ export function createWorkHandlers(deps: WorkMoveDeps): Record<WorkChannel, Hand
           return finish(branch);
         }
         await onABranch(git);
-        let plan = await planLanding(git, branch, head, work);
+        const plans = async () => planLanding(git, branch, head, work, await asideOf(project));
+        let plan = await plans();
         if (plan.kind === "both" && plan.why === "mid-merge") refuse("mid-merge");
         if (plan.kind === "both" && input["beside"] !== true) {
           return { result: "both", why: plan.why as "dirty" | "newer" | "in-use" };
@@ -404,12 +426,17 @@ export function createWorkHandlers(deps: WorkMoveDeps): Record<WorkChannel, Hand
             });
             if (!(await clearWork(git, own.work))) refuse("dirty");
           }
-          plan = await planLanding(git, branch, head, work);
-          if (plan.kind === "both" && plan.why === "dirty") refuse("dirty");
         }
-        const name = plan.kind === "both" ? await freeName(git, branch) : branch;
-        await put(git, name, head, work);
-        return finish(name, mine);
+        try {
+          if (mine !== undefined) plan = await plans();
+          if (plan.kind === "both" && plan.why === "dirty") refuse("dirty");
+          const name = plan.kind === "both" ? await freeName(git, branch) : branch;
+          await put(git, name, head, work);
+          return await finish(name, mine);
+        } catch (error) {
+          if (mine !== undefined) await putBack(git, project, mine);
+          throw error;
+        }
       });
     }),
 
@@ -517,7 +544,13 @@ export function createWorkHandlers(deps: WorkMoveDeps): Record<WorkChannel, Hand
         }
         if (stateOf(await agentsIn(project, git)) !== "idle") refuse("busy");
         await onABranch(git);
-        const plan = await planLanding(git, entry.branch, entry.head, entry.work);
+        const plan = await planLanding(
+          git,
+          entry.branch,
+          entry.head,
+          entry.work,
+          await asideOf(project),
+        );
         if (plan.kind === "both" && plan.why === "mid-merge") refuse("mid-merge");
         if (plan.kind === "both" && plan.why === "dirty") refuse("dirty");
         const taken = new Set((await localBranches(git)).map((b) => b.name));

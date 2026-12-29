@@ -398,6 +398,34 @@ describe("changes on both sides", () => {
     expect((await overview(laptop)).kept.some((k) => k.kind === "saved")).toBe(false);
   });
 
+  it("sets an ignore file aside without tripping over what it hid", async () => {
+    put(laptop.dir(), "video/.gitignore", "out/\n");
+    put(laptop.dir(), "video/out/one.mp3", "sound\n");
+    const done = await move("phone", { beside: true });
+    expect(done).toMatchObject({ branch: "feat/total", saved: true, cleared: true });
+    expect(read(laptop.dir(), "total.js")).toBe("phone\n");
+    expect(read(laptop.dir(), "video/out/one.mp3")).toBe("sound\n");
+    const kept = (await overview(laptop)).kept.find((k) => k.kind === "saved")!;
+    git(laptop.dir(), "add", "total.js", "notes.txt");
+    git(laptop.dir(), "commit", "-qm", "the phone's");
+    expect(await laptop.as(DESKTOP_ORIGIN, "move:restore", "shop", kept.id)).not.toHaveProperty(
+      "reason",
+    );
+    expect(read(laptop.dir(), "video/.gitignore")).toBe("out/\n");
+    expect(read(laptop.dir(), "total.js")).toBe("laptop\n");
+  });
+
+  it("puts this side's changes back when the move fails after all", async () => {
+    put(phone.dir(), "new/file.txt", "phone\n");
+    put(laptop.dir(), ".git/info/exclude", "new\n");
+    put(laptop.dir(), "new/file.txt", "laptop\n");
+    const before = status(laptop.dir());
+    await expect(move("phone", { beside: true })).rejects.toMatchObject({ reason: "in-the-way" });
+    expect(status(laptop.dir())).toBe(before);
+    expect(read(laptop.dir(), "total.js")).toBe("laptop\n");
+    expect((await overview(laptop)).kept.some((k) => k.kind === "saved")).toBe(false);
+  });
+
   it("gives commits on both sides a branch each", async () => {
     git(laptop.dir(), "commit", "-qam", "laptop's own");
     git(phone.dir(), "commit", "-qam", "phone's own");

@@ -2,7 +2,7 @@
 // branch points at, the staged files and then the whole working tree, so it travels in a bundle
 // and never shows in a branch's history. Only files git reports as changed are read, and settings
 // files (.env and the like) are left out by name before anything reads them.
-import { copyFile, lstat, mkdtemp, rm, rmdir, unlink, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
@@ -210,6 +210,63 @@ export async function clearWork(git: SafeGit, work: string): Promise<boolean> {
   return true;
 }
 
+/** Fits any system's limit on a command's length. */
+const PATHS_AT_ONCE = 200;
+
+/**
+ * Which of `paths` the ignore files inside `works` hide. A saved copy can hold a new .gitignore:
+ * once that is out of the working tree, what it hid shows up as if somebody had just added it.
+ */
+async function hiddenBy(
+  git: SafeGit,
+  works: readonly string[],
+  paths: readonly string[],
+): Promise<Set<string>> {
+  const hidden = new Set<string>();
+  // git would answer these in quotes; they go on counting as changes.
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: that is what git quotes.
+  const plain = paths.filter((path) => !/[\x00-\x1f\x7f"\\]/.test(path));
+  if (plain.length === 0) return hidden;
+  const store = resolve(
+    git.root,
+    (await git.out(["rev-parse", "--git-common-dir"])).replace(/\r?\n$/, ""),
+  );
+  for (const work of new Set(works)) {
+    const listed = await git.run(["ls-tree", "-r", "-z", "--name-only", work]);
+    if (listed.code !== 0) continue;
+    const ignores = listed.stdout
+      .split("\0")
+      .filter((path) => path === ".gitignore" || path.endsWith("/.gitignore"));
+    if (ignores.length === 0) continue;
+    const dir = await mkdtemp(join(tmpdir(), "jarvis-ignores-"));
+    try {
+      for (const path of ignores) {
+        const text = await git.out(["cat-file", "blob", `${work}:${path}`]);
+        await mkdir(dirname(join(dir, path)), { recursive: true });
+        await writeFile(join(dir, path), text);
+      }
+      const there = ["-C", dir, `--git-dir=${store}`, `--work-tree=${dir}`];
+      for (let at = 0; at < plain.length; at += PATHS_AT_ONCE) {
+        const some = plain.slice(at, at + PATHS_AT_ONCE);
+        const quiet = ["-c", "core.quotePath=false"];
+        // 1: none of them is ignored.
+        const found = await git.run([
+          ...quiet,
+          ...there,
+          "check-ignore",
+          "--no-index",
+          "--",
+          ...some,
+        ]);
+        for (const path of found.stdout.split(/\r?\n/)) if (path !== "") hidden.add(path);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+  return hidden;
+}
+
 export type LandPlan =
   /** `kept`: this side already has all of `head`, and maybe more. */
   | { kind: "create" | "forward" | "kept" }
@@ -217,18 +274,26 @@ export type LandPlan =
    *  `in-use`: another worktree has the branch. */
   | { kind: "both"; why: "dirty" | "newer" | "in-use" | "mid-merge" };
 
-/** What landing `head` and `work` on `branch` would mean here. Changes nothing. */
+/** What landing `head` and `work` on `branch` would mean here. Changes nothing. `aside`: saved
+ *  copies taken out of this working tree, whose ignore files went with them. */
 export async function planLanding(
   git: SafeGit,
   branch: string,
   head: string,
   work: string | null,
+  aside: readonly string[] = [],
 ): Promise<LandPlan> {
   if (await inTheMiddle(git)) return { kind: "both", why: "mid-merge" };
   const changed = (await changes(git)).filter(
     ({ path }) => !path.endsWith("/") && !isSettingsFile(path),
   );
-  if (changed.length > 0) return { kind: "both", why: "dirty" };
+  if (changed.length > 0) {
+    const added = changed.filter(({ index }) => index === "?").map(({ path }) => path);
+    const hidden = await hiddenBy(git, [...(work === null ? [] : [work]), ...aside], added);
+    if (added.length < changed.length || added.some((path) => !hidden.has(path))) {
+      return { kind: "both", why: "dirty" };
+    }
+  }
   const found = await git.run(["rev-parse", "-q", "--verify", `refs/heads/${branch}`]);
   if (found.code !== 0) return { kind: "create" };
   const here = found.stdout.trim();
