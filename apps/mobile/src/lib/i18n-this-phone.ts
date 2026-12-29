@@ -38,6 +38,10 @@ export const THIS_PHONE_STRINGS = {
     en: "iOS allows Linux only after your Mac has said yes. Keep this phone unlocked and Jarvis open; it takes up to a minute.",
     ar: "لا يسمح iOS بتشغيل لينكس إلا بعد موافقة جهاز Mac. أبقِ هذا الهاتف غير مقفل وJarvis مفتوحًا؛ يستغرق الأمر دقيقة على الأكثر.",
   },
+  "thisPhone.prepareHint": {
+    en: "Your Mac is getting Apple's files for Linux on this phone: about 7 GB, once for each iOS version. It goes on by itself. Keep this phone unlocked, Jarvis open and the cable in.",
+    ar: "يحضر جهاز Mac ملفات Apple التي يحتاجها لينكس على هذا الهاتف: نحو 7 غيغابايت، مرة واحدة لكل إصدار من iOS. سيتابع تلقائيًا. أبقِ هذا الهاتف غير مقفل وJarvis مفتوحًا والكابل موصولًا.",
+  },
   "thisPhone.state.starting": { en: "Starting", ar: "جارٍ التشغيل" },
   "thisPhone.state.running": { en: "Running", ar: "قيد التشغيل" },
   "thisPhone.state.failed": { en: "Stopped with an error", ar: "توقف بسبب خطأ" },
@@ -47,6 +51,7 @@ export const THIS_PHONE_STRINGS = {
   "thisPhone.phase.finish": { en: "Finishing", ar: "جارٍ الإنهاء" },
   "thisPhone.busy.configuring": { en: "Setting up Jarvis", ar: "جارٍ إعداد Jarvis" },
   "thisPhone.busy.waking": { en: "Waiting for your Mac", ar: "بانتظار جهاز Mac" },
+  "thisPhone.busy.preparing": { en: "Your Mac is preparing", ar: "جهاز Mac يستعد" },
   "thisPhone.busy.starting": { en: "Starting Jarvis", ar: "جارٍ تشغيل Jarvis" },
   "thisPhone.busy.pairing": { en: "Connecting to the app", ar: "جارٍ الربط بالتطبيق" },
   "thisPhone.busy.signing-in": { en: "Signing in", ar: "جارٍ تسجيل الدخول" },

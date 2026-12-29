@@ -178,9 +178,9 @@ function Body({ controller, state }: { controller: ThisPhoneController; state: T
           {t(language, installed ? "thisPhone.battery" : "thisPhone.intro")}
         </Text>
         <Text style={styles.meta}>{t(language, "thisPhone.protection")}</Text>
-        {busy === "waking" && (
+        {(busy === "waking" || busy === "preparing") && (
           <Text style={styles.meta} accessibilityLiveRegion="polite">
-            {t(language, "thisPhone.wakeHint")}
+            {t(language, busy === "waking" ? "thisPhone.wakeHint" : "thisPhone.prepareHint")}
           </Text>
         )}
       </View>

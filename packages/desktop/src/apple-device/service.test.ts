@@ -35,6 +35,9 @@ function setup(over: { mac?: boolean; app?: () => Promise<string> } = {}) {
     xcode: 0,
     copy: { code: 0, out: "" },
     launch: { code: 0, out: "" },
+    /** The iPad's iOS; Xcode has its files once it was asked. */
+    ios: {} as Record<string, string>,
+    files: Promise.resolve(),
     /** Runs while the service waits. */
     asleep: async () => {},
   };
@@ -61,12 +64,21 @@ function setup(over: { mac?: boolean; app?: () => Promise<string> } = {}) {
       await writeFile(args.at(-1) ?? "", JSON.stringify({ result: { runningProcesses } }));
       return ok;
     }
+    if (args.includes("-prepareDeviceSupport")) {
+      await world.files;
+      return ok;
+    }
     if (args[0] === "python3") return { code: 0, out: "jarvis:on" };
     if (args.includes("list")) {
       const device = {
         connectionProperties: { pairingState: "paired", transportType: "wired" },
-        deviceProperties: { name: "Sam's iPad", developerModeStatus: "enabled" },
-        hardwareProperties: { udid: UDID, deviceType: "iPad", reality: "physical" },
+        deviceProperties: { name: "Sam's iPad", developerModeStatus: "enabled", ...world.ios },
+        hardwareProperties: {
+          udid: UDID,
+          deviceType: "iPad",
+          reality: "physical",
+          productType: "iPad8,9",
+        },
       };
       const result = { devices: world.plugged ? [device] : [] };
       await writeFile(args.at(-1) ?? "", JSON.stringify({ result }));
@@ -254,6 +266,32 @@ describe("iPhone and iPad", () => {
     world.plugged = false;
     expect(await call("apple:wake", [], far)).toBe("not-here");
     expect(await setup({ mac: false }).call("apple:wake", [], far)).toBe("no-mac");
+  });
+
+  it("gets Apple's files for the iOS version first, and says so", async () => {
+    const { world, install, calls, call, view } = setup();
+    const attached = () => calls.filter((c) => c[1] === "python3").length;
+    const fetched = () => calls.filter((c) => c.includes("-prepareDeviceSupport")).length;
+    let arrive = () => {};
+    world.files = new Promise((done) => {
+      arrive = done;
+    });
+    world.ios = { osVersionNumber: "27.2.1", osBuildUpdate: "24B156" };
+    await install();
+    // While Jarvis is being put there, not when Linux is waiting for it.
+    await vi.waitFor(() => expect(fetched()).toBe(1), { interval: 2 });
+    expect((await view()).devices[0]?.preparing).toBe(true);
+    expect(await call("apple:wake", [], far)).toBe("preparing");
+    expect(attached()).toBe(0);
+    arrive();
+    await vi.waitFor(async () => expect(await call("apple:wake", [], far)).toBe("on"), {
+      interval: 2,
+    });
+    expect((await view()).devices[0]).not.toHaveProperty("preparing");
+    // A new iOS version needs its own.
+    world.ios = { osVersionNumber: "27.3", osBuildUpdate: "24C64" };
+    expect(await call("apple:wake", [], far)).toBe("preparing");
+    expect(fetched()).toBe(2);
   });
 
   it("reminds once, the day before", async () => {

@@ -6,7 +6,6 @@ import { join } from "node:path";
 import {
   APPLE_RENEW_DAYS,
   type AppleDevice,
-  type ApplePlugged,
   type AppleRun,
   type AppleTeam,
   type AppleView,
@@ -15,6 +14,7 @@ import {
 } from "@jarvis/wire";
 import type { Handler, Origin } from "../dispatch.js";
 import { AppleError, bundleOf, copyToDevice, openOnDevice, signApp } from "./install.js";
+import { createAppleSupport } from "./support.js";
 import { listDevices, NO_ANSWER, parseTeams, type ReachedDevice, type Run } from "./tools.js";
 import { wakeLinux } from "./wake.js";
 
@@ -80,6 +80,7 @@ export function createAppleDevices(deps: {
   let timer: NodeJS.Timeout | undefined;
   let waking: Promise<AppleWake> | undefined;
   const ended = new AbortController();
+  const support = createAppleSupport({ run: deps.run, home: deps.home });
 
   const own = (origin: Origin) => {
     if (!deps.mac || origin.kind === "remote") throw new Error("apple: not allowed");
@@ -140,10 +141,11 @@ export function createAppleDevices(deps: {
       xcode: ready,
       teams: found,
       plugged,
-      devices: state.devices.map(({ remindedFor: _told, ...device }) => ({
-        ...device,
-        here: plugged.some(({ udid }) => udid === device.udid),
-      })),
+      devices: state.devices.map(({ remindedFor: _told, ...device }) => {
+        const reached = plugged.find(({ udid }) => udid === device.udid);
+        const preparing = reached !== undefined && support.preparing(reached);
+        return { ...device, here: reached !== undefined, ...(preparing ? { preparing } : {}) };
+      }),
       autoRenew: state.autoRenew,
       ...(run === undefined ? {} : { run }),
     };
@@ -161,7 +163,12 @@ export function createAppleDevices(deps: {
     }
   }
 
-  function install(device: ApplePlugged, team: AppleTeam): Promise<void> {
+  /** Asked for early, so that Linux does not have to wait for it later. */
+  async function prepare(device: ReachedDevice): Promise<void> {
+    if (!(await support.ready(device))) void support.prepare(device, ended.signal);
+  }
+
+  function install(device: ReachedDevice, team: AppleTeam): Promise<void> {
     const { udid } = device;
     const own = new AbortController();
     const { signal } = own;
@@ -190,6 +197,7 @@ export function createAppleDevices(deps: {
         ...state,
         devices: [...state.devices.filter((d) => d.udid !== udid), entry],
       }));
+      void prepare(device).catch(() => undefined);
       // A renewal keeps the trust, and must not open the app over what the person is doing.
       if (!before) await trusted(bundleOf(team), udid, signal);
       run = { udid, step: "done" };
@@ -215,7 +223,7 @@ export function createAppleDevices(deps: {
     const claim = new AbortController();
     // Taken before the first wait, so a second press cannot start a second one.
     running = claim;
-    let device: ApplePlugged | undefined;
+    let device: ReachedDevice | undefined;
     let team: AppleTeam | undefined;
     try {
       device = (await listDevices(deps.run)).find((d) => d.udid === udid);
@@ -269,6 +277,11 @@ export function createAppleDevices(deps: {
     let answer: AppleWake = "not-here";
     for (const device of await reached()) {
       if (only !== undefined && device.udid !== only) continue;
+      if (!(await support.ready(device))) {
+        void support.prepare(device, ended.signal);
+        answer = "preparing";
+        continue;
+      }
       answer = await wakeLinux(deps.run, device, ended.signal);
       if (answer === "on") return answer;
     }

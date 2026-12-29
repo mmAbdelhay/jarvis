@@ -42,8 +42,8 @@ export function parseTeams(json: string): AppleTeam[] {
   return [...teams.values()];
 }
 
-/** `productType`: Apple's name for the hardware, such as "iPad8,9". */
-export type ReachedDevice = ApplePlugged & { productType: string };
+/** `productType`: Apple's name for the hardware, such as "iPad8,9". `os`, `build`: its iOS. */
+export type ReachedDevice = ApplePlugged & { productType: string; os: string; build: string };
 
 /** iPhones and iPads the Mac can reach now, over the cable or Wi-Fi. */
 export function parseDevices(json: string): ReachedDevice[] {
@@ -68,6 +68,8 @@ export function parseDevices(json: string): ReachedDevice[] {
         udid,
         kind: deviceType,
         productType: text(hardware["productType"]),
+        os: text(device["osVersionNumber"]),
+        build: text(device["osBuildUpdate"]),
         name: text(device["name"]) || deviceType,
         model: text(hardware["marketingName"]) || deviceType,
         trusted: connection["pairingState"] === "paired",

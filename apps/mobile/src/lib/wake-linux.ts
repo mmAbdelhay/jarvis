@@ -26,7 +26,14 @@ export type WakeDeps = {
 };
 
 /** The answer worth showing when none of them could: the closest to working comes first. */
-const TELLING: readonly WakeAnswer[] = ["failed", "not-asked", "closed", "not-here", "no-mac"];
+const TELLING: readonly WakeAnswer[] = [
+  "preparing",
+  "failed",
+  "not-asked",
+  "closed",
+  "not-here",
+  "no-mac",
+];
 
 async function askOne(deps: WakeDeps, id: MachineId): Promise<WakeAnswer> {
   const held = await deps.borrow(id);

@@ -8682,6 +8682,10 @@ export const MESSAGES = {
         "Plug the device in to this Mac with the cable and unlock it, then press Renew now.",
       ),
       renew: say("جدّد الآن", "Renew now"),
+      preparing: say(
+        "يحضر Xcode ملفات Apple التي يحتاجها لينكس على هذا الجهاز: نحو 7 غيغابايت، مرة واحدة لكل إصدار من iOS. أبقِ الجهاز غير مقفل وموصولًا بالكابل.",
+        "Xcode is getting Apple's files that Linux on this device needs: about 7 GB, once for each iOS version. Keep the device unlocked and on the cable.",
+      ),
       renewing: say(
         "جارٍ التجديد. أبقِ الجهاز موصولًا، نحو دقيقة.",
         "Renewing. Keep the device connected, about 1 minute.",

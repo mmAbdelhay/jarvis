@@ -51,11 +51,15 @@ const SPACE_MARGIN = 256 * 1024 * 1024;
 /** A computer answers within this or not at all: its debugger takes most of a minute at worst. */
 const WAKE_LIMIT_MS = 180_000;
 const WAKE_STEP_MS = 1_000;
+/** The Mac gets some gigabytes from Apple first, once for each iOS version. */
+const PREPARE_LIMIT_MS = 90 * 60_000;
+const ASK_AGAIN_MS = 10_000;
 /** Longer than any short command the screens run. */
 const BUSY_LIMIT_MS = 120_000;
 
 export type ThisPhoneBusy =
   | "waking"
+  | "preparing"
   | "installing"
   | "configuring"
   | "starting"
@@ -323,19 +327,34 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
     if (linux.awake()) return;
     set({ busy: "waking" });
     let answer: AppleWake | "no-computer" | undefined;
-    void deps.askComputer().then(
-      (got) => {
-        answer = got;
-      },
-      () => {
-        answer = "failed";
-      },
-    );
-    const deadline = deps.now() + WAKE_LIMIT_MS;
+    let askedAt = deps.now();
+    const ask = () => {
+      answer = undefined;
+      askedAt = deps.now();
+      void deps.askComputer().then(
+        (got) => {
+          answer = got;
+        },
+        () => {
+          answer = "failed";
+        },
+      );
+    };
+    ask();
+    const start = deps.now();
+    let deadline = start + WAKE_LIMIT_MS;
     for (;;) {
       // Read before the wait, so that an "on" is given one more chance to be seen here.
       const answered = answer;
       if (await linux.wake(WAKE_STEP_MS)) return;
+      if (answered === "preparing" && deps.now() < start + PREPARE_LIMIT_MS) {
+        set({ busy: "preparing" });
+        if (deps.now() - askedAt >= ASK_AGAIN_MS) {
+          ask();
+          deadline = deps.now() + WAKE_LIMIT_MS;
+        }
+        continue;
+      }
       if (answered !== undefined || deps.now() >= deadline) {
         const known =
           answered === "no-computer" || answered === "no-mac" || answered === "not-here";

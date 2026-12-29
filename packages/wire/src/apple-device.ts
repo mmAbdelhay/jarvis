@@ -48,6 +48,8 @@ export type AppleDevice = {
   /** When Apple's permission ends, in ms. */
   expires: number;
   here: boolean;
+  /** Xcode is getting what Linux needs for its iOS version. */
+  preparing?: boolean;
 };
 
 export type AppleView = {
@@ -66,8 +68,17 @@ export type AppleView = {
 
 /** What became of switching Linux on in the Jarvis open on an iPhone or iPad. `no-mac`: this
  *  computer cannot. `not-here`: the Mac does not reach the device. `closed`: Jarvis is not open there.
- *  `not-asked`: it is open and did not ask. */
-export const APPLE_WAKES = ["on", "no-mac", "not-here", "closed", "not-asked", "failed"] as const;
+ *  `not-asked`: it is open and did not ask. `preparing`: Xcode is still getting what it needs for
+ *  this iOS version, so ask again. */
+export const APPLE_WAKES = [
+  "on",
+  "no-mac",
+  "not-here",
+  "closed",
+  "not-asked",
+  "preparing",
+  "failed",
+] as const;
 export type AppleWake = (typeof APPLE_WAKES)[number];
 
 const DAY_MS = 24 * 60 * 60 * 1000;

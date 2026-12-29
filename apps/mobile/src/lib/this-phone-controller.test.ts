@@ -57,6 +57,8 @@ function world(over: { paired?: boolean; installed?: boolean } = {}) {
     /** iPhone and iPad: allowed after this many waits. */
     asleepFor: 0,
     computer: "on" as Awaited<ReturnType<ThisPhoneDeps["askComputer"]>>,
+    /** Answers before that one. */
+    first: [] as Awaited<ReturnType<ThisPhoneDeps["askComputer"]>>[],
     /** The computer never answers. */
     computerHangs: false,
   };
@@ -176,7 +178,9 @@ function world(over: { paired?: boolean; installed?: boolean } = {}) {
     free: () => answers.free,
     askComputer: () => {
       calls.push("ask-computer");
-      return answers.computerHangs ? new Promise(() => {}) : Promise.resolve(answers.computer);
+      return answers.computerHangs
+        ? new Promise(() => {})
+        : Promise.resolve(answers.first.shift() ?? answers.computer);
     },
     async download(name, _source, onProgress, signal) {
       calls.push(`download ${name} ${state.status}`);
@@ -232,6 +236,29 @@ describe("an iPad's Linux, which a computer has to allow", () => {
     });
     w.answers.asleepFor = 1;
     expect(await w.controller.retry()).toBe(true);
+  });
+
+  it("waits while the Mac gets Apple's files, and asks again by itself", async () => {
+    const w = world({ paired: true });
+    w.set({ status: "stopped", version: "1", saved: true });
+    w.answers.first = ["preparing", "preparing"];
+    // Asked at once, after 10 s and after 20 s.
+    w.answers.asleepFor = 22;
+    const busy: (string | undefined)[] = [];
+    w.controller.subscribe((next) => busy.push(next.busy));
+    expect(await w.controller.start()).toBe(true);
+    expect(busy).toContain("preparing");
+    expect(w.calls.filter((call) => call === "ask-computer")).toHaveLength(3);
+  });
+
+  it("says why when the Mac goes away while it prepares", async () => {
+    const w = world({ paired: true });
+    w.set({ status: "stopped", version: "1", saved: true });
+    w.answers.first = ["preparing"];
+    w.answers.computer = "not-here";
+    w.answers.asleepFor = 9_999;
+    expect(await w.controller.start()).toBe(false);
+    expect(w.controller.get().failure?.key).toBe("thisPhone.fail.wake.not-here");
   });
 
   it("gives up on a computer that never answers", async () => {

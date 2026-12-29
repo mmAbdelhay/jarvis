@@ -25,13 +25,16 @@ describe("Apple's tools", () => {
   });
 
   it("reads the devices that can be reached now", () => {
-    expect(list(device())).toEqual([
+    const ios = { osVersionNumber: "27.2.1", osBuildUpdate: "24B156" };
+    expect(list(device({ d: ios }))).toEqual([
       {
         udid: "00001111-000A11112222333A",
         kind: "iPad",
         name: "Sam's iPad",
         model: "iPad Pro",
         productType: "iPad8,9",
+        os: "27.2.1",
+        build: "24B156",
         trusted: true,
         developerMode: true,
         wired: true,

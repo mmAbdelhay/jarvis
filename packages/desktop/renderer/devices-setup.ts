@@ -150,6 +150,7 @@ export async function renderDevices(host: HTMLElement): Promise<void> {
       );
       return card;
     }
+    if (device.preparing === true) card.append(bar(undefined), note(text.preparing));
     if (device.here && asked === device.udid) asked = undefined;
     if (run?.step === "stopped") {
       card.append(...trouble(run));
