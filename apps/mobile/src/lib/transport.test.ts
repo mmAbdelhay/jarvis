@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { nativeTransport, setNativeModuleForTests } from "./native-transport";
+import { iosNamedTransport, nativeTransport, setNativeModuleForTests } from "./native-transport";
 import type { NativeSocketModule, PinnedSocketEvents } from "./native-transport";
 import type { Trust, TransportEvent } from "./transport";
 import { socketUrl } from "./transport";
@@ -34,6 +34,7 @@ describe("socketUrl", () => {
 // directly by the test rather than by real native events.
 class FakeNativeModule implements NativeSocketModule {
   openCalls: Array<{ url: string; fingerprintHex: string }> = [];
+  openNamedCalls: string[] = [];
   sendCalls: Array<{ id: number; text: string }> = [];
   sendBinaryCalls: Array<{ id: number; base64: string }> = [];
   closeCalls: Array<{ id: number; code: number; reason: string }> = [];
@@ -45,6 +46,11 @@ class FakeNativeModule implements NativeSocketModule {
 
   open(url: string, fingerprintHex: string): number {
     this.openCalls.push({ url, fingerprintHex });
+    return this.nextId++;
+  }
+
+  openNamed(url: string): number {
+    this.openNamedCalls.push(url);
     return this.nextId++;
   }
 
@@ -90,6 +96,34 @@ const PIN_TRUST: Trust = { kind: "pin", fingerprint: VALID_FINGERPRINT };
 
 afterEach(() => {
   setNativeModuleForTests(undefined);
+});
+
+describe("iosNamedTransport.open", () => {
+  it("dials the name natively and forwards both ways", () => {
+    const fake = new FakeNativeModule();
+    setNativeModuleForTests(fake);
+    const events: TransportEvent[] = [];
+    const url = "wss://mac.tail.ts.net:7717/rpc";
+    const socket = iosNamedTransport.open(url, { kind: "system" }, (e) => events.push(e));
+    expect(fake.openNamedCalls).toEqual([url]);
+    fake.fireOnOpen(1);
+    fake.fireOnMessage(1, "hi");
+    socket.send("hello");
+    fake.fireOnClose(1, 1006, "transport");
+    expect(fake.sendCalls).toEqual([{ id: 1, text: "hello" }]);
+    expect(events.map((e) => e.kind)).toEqual(["open", "message", "close"]);
+  });
+
+  it("refuses an address with no name, and a pinned certificate", async () => {
+    const fake = new FakeNativeModule();
+    setNativeModuleForTests(fake);
+    const events: TransportEvent[] = [];
+    iosNamedTransport.open("wss://192.168.1.5:7717/rpc", { kind: "system" }, (e) => events.push(e));
+    iosNamedTransport.open("wss://mac.tail.ts.net:7717/rpc", PIN_TRUST, (e) => events.push(e));
+    await Promise.resolve();
+    expect(fake.openNamedCalls).toEqual([]);
+    expect(events.filter((e) => e.kind === "close")).toHaveLength(2);
+  });
 });
 
 describe("nativeTransport.open", () => {

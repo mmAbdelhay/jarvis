@@ -16,6 +16,8 @@ export type PinnedSocketEvents = {
 
 declare class PinnedSocketNativeModule extends NativeModule<PinnedSocketEvents> {
   open(url: string, fingerprintHex: string): number;
+  /** iOS only. */
+  openNamed(url: string): number;
   send(id: number, text: string): void;
   sendBinary(id: number, base64: string): void;
   close(id: number, code: number, reason: string): void;

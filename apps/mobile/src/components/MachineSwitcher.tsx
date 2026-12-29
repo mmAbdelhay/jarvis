@@ -32,7 +32,7 @@ import {
   tapSwitcherRow,
   webSwitcherRows,
 } from "@/lib/machine-switcher";
-import { nativeTransport } from "@/lib/native-transport";
+import { iosNamedTransport, nativeTransport } from "@/lib/native-transport";
 import { loadPrefs, setMachineLinks } from "@/lib/prefs";
 import { filePrefsStore } from "@/lib/prefs-file";
 import { useConnectionStore, useMachineId, useRpcClient } from "@/lib/rpc-context";
@@ -60,7 +60,7 @@ const PLATFORM = clientPlatformFor(Platform.OS);
 // store, a pinned one through the native socket.
 const transport = createAppTransport(PLATFORM, {
   pin: nativeTransport,
-  system: systemTransportFor(PLATFORM),
+  system: Platform.OS === "ios" ? iosNamedTransport : systemTransportFor(PLATFORM),
 });
 
 const ONLINE_KEY: Record<MachineOnline, MessageKey> = {

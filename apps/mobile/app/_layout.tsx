@@ -63,7 +63,7 @@ import { ThisPhoneContext, useThisPhone } from "@/lib/this-phone-context";
 import type { ThisPhoneController } from "@/lib/this-phone-controller";
 import { clearTodosCache, dropSharedTodos } from "@/lib/todos-shared";
 import { createNativeNotificationsAdapter } from "@/lib/native-notifications";
-import { nativeTransport } from "@/lib/native-transport";
+import { iosNamedTransport, nativeTransport } from "@/lib/native-transport";
 import { NotificationTapHost } from "@/lib/notification-tap-host";
 import { filePrefsStore } from "@/lib/prefs-file";
 import { createAppPhoneUpdateStore } from "@/lib/phone-update-app";
@@ -115,7 +115,7 @@ const notifications = createNativeNotificationsAdapter();
 // browser build always dials through `systemTransport` (createAppTransport).
 const transport = createAppTransport(PLATFORM, {
   pin: nativeTransport,
-  system: systemTransportFor(PLATFORM),
+  system: Platform.OS === "ios" ? iosNamedTransport : systemTransportFor(PLATFORM),
 });
 
 const log = (line: string): void => console.log(line);

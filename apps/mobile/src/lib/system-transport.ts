@@ -56,7 +56,7 @@ function hostOf(url: string): string | undefined {
   return hostAndPort.slice(0, colonIndex);
 }
 
-function isSystemTarget(url: string, trust: Trust): boolean {
+export function isSystemTarget(url: string, trust: Trust): boolean {
   if (trust.kind !== "system") return false;
   const host = hostOf(url);
   return host !== undefined && isHostname(host);

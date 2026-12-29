@@ -11,7 +11,7 @@ import type { MachineId } from "@/lib/machine-index";
 import { probeMachine } from "@/lib/machine-probe";
 import type { MachineSessions } from "@/lib/machine-sessions";
 import { machineStore } from "@/lib/machine-store-instance";
-import { nativeTransport } from "@/lib/native-transport";
+import { iosNamedTransport, nativeTransport } from "@/lib/native-transport";
 import { systemTransportFor } from "@/lib/system-transport";
 import { theme } from "@/lib/theme";
 import { THIS_PHONE_ID, isThisPhone } from "@/lib/this-phone";
@@ -25,7 +25,7 @@ const RETURN_PROBE_MS = 30_000;
 const PLATFORM = clientPlatformFor(Platform.OS);
 const transport = createAppTransport(PLATFORM, {
   pin: nativeTransport,
-  system: systemTransportFor(PLATFORM),
+  system: Platform.OS === "ios" ? iosNamedTransport : systemTransportFor(PLATFORM),
 });
 
 export type Offer = { text: string; action: string; onAction(): void; onDismiss(): void };

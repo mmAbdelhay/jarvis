@@ -27,7 +27,7 @@ import { AuthCard, useAuthCardRootStyle } from "@/components/WidePanel";
 import { type Language, t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { type PairTarget, unreachableKey } from "@/lib/pair-failure";
-import { nativeTransport } from "@/lib/native-transport";
+import { iosNamedTransport, nativeTransport } from "@/lib/native-transport";
 import {
   type ConfirmStep,
   type JoinFailure,
@@ -71,7 +71,7 @@ const PLATFORM = clientPlatformFor(Platform.OS);
 // always dials through `systemTransport` (createAppTransport).
 const transport = createAppTransport(PLATFORM, {
   pin: nativeTransport,
-  system: systemTransportFor(PLATFORM),
+  system: Platform.OS === "ios" ? iosNamedTransport : systemTransportFor(PLATFORM),
 });
 
 type PairFailureReason = Exclude<PairOutcome, { ok: true }>["reason"];
