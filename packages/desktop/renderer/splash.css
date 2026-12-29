@@ -1,0 +1,109 @@
+/* The window shown while the app starts (splash.html). */
+body {
+  box-sizing: border-box;
+  height: 100vh;
+  margin: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  background: #0b0d12;
+  border: 1px solid #23283a;
+  color: #f4f5f7;
+  font-family: Manrope, system-ui, sans-serif;
+  user-select: none;
+  cursor: default;
+}
+
+.logo {
+  display: block;
+  flex: none;
+}
+
+.word {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.24em;
+  /* The space after the last letter, taken back so the word is truly centred. */
+  margin-right: -0.24em;
+  animation: rise 0.45s 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.line {
+  width: 144px;
+  height: 2px;
+  border-radius: 2px;
+  background: #1f2433;
+  overflow: hidden;
+  animation: rise 0.45s 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.run {
+  width: 48px;
+  height: 2px;
+  border-radius: 2px;
+  background: #45c8dc;
+  /* Where it rests when nothing moves. */
+  transform: translateX(48px);
+  animation: run 1.1s 0.9s ease-in-out infinite both;
+}
+
+/* Out of the flow, so its arrival moves nothing. */
+.slow {
+  position: absolute;
+  bottom: 24px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: #9aa1b2;
+  animation: appear 0.3s 2s both;
+}
+
+.draw {
+  animation: draw 0.7s cubic-bezier(0.6, 0, 0.2, 1) both;
+}
+
+@keyframes draw {
+  from {
+    stroke-dashoffset: 1.01;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes run {
+  from {
+    transform: translateX(-48px);
+  }
+  to {
+    transform: translateX(144px);
+  }
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .draw,
+  .word,
+  .line,
+  .run {
+    animation: none;
+  }
+
+  /* Still waits its 2 seconds, then is simply there. */
+  .slow {
+    animation-duration: 0s;
+  }
+}

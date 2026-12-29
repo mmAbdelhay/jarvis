@@ -62,6 +62,8 @@ describe("electron-builder.yml", () => {
       "renderer/index.html",
       "renderer/popout.html",
       "renderer/styles.css",
+      "renderer/splash.html",
+      "renderer/splash.css",
       "renderer/vendor/**/*",
       "package.json",
     ]);
@@ -111,6 +113,8 @@ describe("electron-builder.yml", () => {
       "renderer/index.html",
       "renderer/popout.html",
       "renderer/styles.css",
+      "renderer/splash.html",
+      "renderer/splash.css",
       "renderer/vendor/**/*",
     ]) {
       expect(c.files).toContain(glob);

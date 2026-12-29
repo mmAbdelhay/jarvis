@@ -40,6 +40,9 @@ directories:
 # own (popout.ts). Like index.html it is loaded from the source tree
 # (main.ts's pop-out windows) and reads its script from dist/renderer/popout.js.
 #
+# renderer/splash.html (and splash.css) is the window shown while the app
+# starts (splash-window.ts). It has no script.
+#
 # The .ts sources under renderer/ are deliberately excluded: they are build
 # inputs, they include the test files, and nothing at runtime reads them.
 files:
@@ -47,6 +50,8 @@ files:
   - "renderer/index.html"
   - "renderer/popout.html"
   - "renderer/styles.css"
+  - "renderer/splash.html"
+  - "renderer/splash.css"
   - "renderer/vendor/**/*"
   - "package.json"
   # Test output and TypeScript declarations are dead weight in a shipped
@@ -245,6 +250,8 @@ mac:
     - "renderer/index.html"
     - "renderer/popout.html"
     - "renderer/styles.css"
+    - "renderer/splash.html"
+    - "renderer/splash.css"
     - "renderer/vendor/**/*"
     - "package.json"
     - "!dist/**/*.test.js"
@@ -306,6 +313,8 @@ win:
     - "renderer/index.html"
     - "renderer/popout.html"
     - "renderer/styles.css"
+    - "renderer/splash.html"
+    - "renderer/splash.css"
     - "renderer/vendor/**/*"
     - "package.json"
     - "!dist/**/*.test.js"
@@ -363,6 +372,8 @@ linux:
     - "renderer/index.html"
     - "renderer/popout.html"
     - "renderer/styles.css"
+    - "renderer/splash.html"
+    - "renderer/splash.css"
     - "renderer/vendor/**/*"
     - "package.json"
     - "!dist/**/*.test.js"

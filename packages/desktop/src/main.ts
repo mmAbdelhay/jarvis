@@ -6,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { scanProjects } from "./projects-scan.js";
+import { createSplash } from "./splash-window.js";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   BrowserWindow,
@@ -876,6 +877,23 @@ app.whenReady().then(async () => {
     ),
   );
 
+  // Something on screen from here until the main window shows (splash-window.ts).
+  const splash = createSplash({
+    platform: process.platform,
+    page: fileURLToPath(new URL("../../renderer/splash.html", import.meta.url)),
+    createWindow(options) {
+      const window = new BrowserWindow(options);
+      // macOS cancels a quit while any window is unclosable.
+      app.once("before-quit", () => {
+        if (!window.isDestroyed()) window.setClosable(true);
+      });
+      return window;
+    },
+    reducedMotion: () => systemPreferences.getAnimationSettings().prefersReducedMotion,
+    setTimer: setTimeout,
+    log: (line) => console.error(line),
+  });
+
   widevineReady = components
     .whenReady()
     .then(() => {
@@ -997,6 +1015,7 @@ app.whenReady().then(async () => {
         return answer.response === 0;
       },
       async chooseFallback(failure) {
+        splash.hide();
         const answer = await dialog.showMessageBox({
           type: "error",
           buttons: [MESSAGES.daemonRunInApp(language), MESSAGES.daemonQuit(language)],
@@ -1047,6 +1066,7 @@ app.whenReady().then(async () => {
         appWindow?.webContents.reload();
       },
       async showError(title, body) {
+        splash.hide();
         dialog.showErrorBox(title, body);
       },
       relaunch({ inApp }) {
@@ -1436,6 +1456,7 @@ app.whenReady().then(async () => {
     // separate macOS fullscreen Space (see the BrowserWindow options above).
     window.maximize();
     window.show();
+    splash.finish();
     updater
       .start()
       .catch((error: unknown) => console.error(`updater: start failed: ${errorMessage(error)}`));
@@ -1483,6 +1504,7 @@ app.whenReady().then(async () => {
 
     await client.announceStartup();
   } catch (error) {
+    splash.hide();
     dialog.showErrorBox("Jarvis failed to start", errorMessage(error));
     app.quit();
   }
