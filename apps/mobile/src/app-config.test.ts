@@ -79,6 +79,24 @@ describe("app.config.ts", () => {
     expect(LATIN_LETTER.test(text as string)).toBe(true);
   });
 
+  test("the splash is the J at 128 on the theme's ground", () => {
+    const options = findPlugin("expo-splash-screen")?.[1];
+    expect(options).toEqual({
+      image: "./assets/splash-icon.png",
+      imageWidth: 128,
+      backgroundColor: theme.colors.ground,
+    });
+    // One character per byte. The IHDR chunk: width, height, colour type 6 (RGBA: nothing
+    // behind the J).
+    const png = readFileSync(
+      fileURLToPath(new URL("../assets/splash-icon.png", import.meta.url)),
+      "latin1",
+    );
+    const uint32 = (at: number) =>
+      [0, 1, 2, 3].reduce((sum, i) => sum * 256 + png.charCodeAt(at + i), 0);
+    expect([uint32(16), uint32(20), png.charCodeAt(25)]).toEqual([1024, 1024, 6]);
+  });
+
   test("the existing plugins are still present", () => {
     const names = (config.plugins ?? []).map((plugin) =>
       Array.isArray(plugin) ? plugin[0] : plugin,

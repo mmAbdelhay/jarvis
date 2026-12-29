@@ -2896,6 +2896,7 @@ export const STRINGS = {
     en: "This phone holds 16 machines. Unpair one first",
     ar: "يحمل هذا الهاتف 16 جهازًا. ألغِ اقتران أحدها أولًا",
   },
+  "splash.opening": { en: "Opening your workspace…", ar: "جارٍ فتح مساحة عملك…" },
   ...CHAT_STRINGS,
   ...PHONE2_STRINGS,
   ...TASK_STRINGS,
