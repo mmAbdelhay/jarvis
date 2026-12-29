@@ -48,7 +48,11 @@ function engine(out) {
   }
   run("git", ["-C", source, "fetch", "-q", "--depth", "1", "origin", ENGINE_COMMIT]);
   run("git", ["-C", source, "checkout", "-q", "-f", ENGINE_COMMIT]);
-  run("git", ["-C", source, "apply", join(ios, "patches/access-flag.patch")]);
+  // `checkout -f` leaves files a patch added.
+  run("git", ["-C", source, "clean", "-q", "-f", "crates"]);
+  for (const patch of ["access-flag.patch", "sleep-in-a-file.patch"]) {
+    run("git", ["-C", source, "apply", join(ios, "patches", patch)]);
+  }
   const headers = join(cache, "headers/CrateEngine");
   rmSync(join(cache, "headers"), { recursive: true, force: true });
   mkdirSync(headers, { recursive: true });

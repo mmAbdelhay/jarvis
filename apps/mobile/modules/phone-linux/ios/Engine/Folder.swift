@@ -1,7 +1,8 @@
 import Foundation
 
 /// What is kept on the device. `system.img` is replaced by every update; `user.img` holds the
-/// person's work and survives them; `saved.img` holds a Linux that was put to sleep.
+/// person's work and survives them; `memory.img` is the memory of Linux, awake or asleep; `saved.img`
+/// is its room for when that runs short.
 struct Folder {
   let base: URL
 
@@ -9,6 +10,7 @@ struct Folder {
   var newSystem: URL { base.appendingPathComponent("system.new.img") }
   var user: URL { base.appendingPathComponent("user.img") }
   var saved: URL { base.appendingPathComponent("saved.img") }
+  var memory: URL { base.appendingPathComponent("memory.img") }
   var archive: URL { base.appendingPathComponent("download.part") }
   private var pointer: URL { base.appendingPathComponent("installed") }
   private var note: URL { base.appendingPathComponent("last.json") }
@@ -50,7 +52,7 @@ struct Folder {
     }
   }
 
-  /// How Linux was last left. `saved` only once all of it is on the disk.
+  /// How Linux was last left. `saved` only while it is asleep in its memory file.
   struct Last: Codable, Equatable {
     var argv: [String]
     var env: [String: String]
@@ -58,7 +60,15 @@ struct Folder {
     var cpus: Int
     var kit: String
     var saved = false
+    /// The memory file is only whole until the device restarts.
+    var session: String? = Folder.session
   }
+
+  static let session: String? = {
+    var bytes = [CChar](repeating: 0, count: 64)
+    var size = bytes.count
+    return sysctlbyname("kern.bootsessionuuid", &bytes, &size, nil, 0) == 0 ? String(cString: bytes) : nil
+  }()
 
   var last: Last? {
     get { (try? Data(contentsOf: note)).flatMap { try? JSONDecoder().decode(Last.self, from: $0) } }

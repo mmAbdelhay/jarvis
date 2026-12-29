@@ -6,6 +6,10 @@ import Foundation
 final class Machine {
   struct Options {
     var memoryMiB: Int
+    /// Its memory, which iOS keeps when it closes Jarvis.
+    var memory: String
+    /// Go on from the Linux asleep in that file.
+    var goOn: Bool
     var cpus: Int
     var kernel: String
     var initrd: String
@@ -28,16 +32,19 @@ final class Machine {
   private var printed = Data()
   private let onLine: (Data) -> Void
   private let onPrinted: (String) -> Void
+  private let onAsleep: () -> Void
   private let onEnd: (End) -> Void
   private var ended = false
 
   init(
     _ options: Options, region: crate_code_region, queue: DispatchQueue,
-    onLine: @escaping (Data) -> Void, onPrinted: @escaping (String) -> Void, onEnd: @escaping (End) -> Void
+    onLine: @escaping (Data) -> Void, onPrinted: @escaping (String) -> Void, onAsleep: @escaping () -> Void,
+    onEnd: @escaping (End) -> Void
   ) throws {
     self.queue = queue
     self.onLine = onLine
     self.onPrinted = onPrinted
+    self.onAsleep = onAsleep
     self.onEnd = onEnd
     guard let config = crate_config_new("virt") else { throw Failed.start("no such machine") }
     defer { crate_config_free(config) }
@@ -47,6 +54,7 @@ final class Machine {
     try ask(crate_config_set_cpu_backend(config, CRATE_CPU_JIT))
     try ask(crate_config_set_cpus(config, UInt32(options.cpus)))
     try ask(crate_config_set_memory(config, UInt64(options.memoryMiB) << 20))
+    try ask(crate_config_set_memory_file(config, options.memory, options.goOn))
     if region.size > 0 {
       try ask(crate_config_set_jit_region(config, region.executable, region.writable, region.size))
     }
@@ -76,8 +84,10 @@ final class Machine {
     try ask(crate_config_add_console(config, CRATE_CONSOLE_SERIAL, &callbacks, &serial))
     try ask(crate_config_add_console(config, CRATE_CONSOLE_VIRTIO, &callbacks, &line))
     try ask(crate_config_set_state_callback(config, { context, state, reason in
-      guard let context, state == CRATE_STATE_STOPPED else { return }
+      guard let context else { return }
       let machine = Unmanaged<Machine>.fromOpaque(context).takeUnretainedValue()
+      if state == CRATE_STATE_PAUSED { machine.queue.async { if !machine.ended { machine.onAsleep() } } }
+      guard state == CRATE_STATE_STOPPED else { return }
       let end: End
       switch reason {
       case CRATE_STOP_ERROR: end = .broken(String(cString: crate_last_error()))

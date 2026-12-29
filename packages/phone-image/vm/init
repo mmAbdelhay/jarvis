@@ -3,7 +3,7 @@
 # (jarvis.mode): install an image, add a pack, or run.
 #
 # Disks, in the order the app adds them: vda the image (replaced by every update), vdb the person's
-# own files (kept), vdc the saved state, vdd the archive being installed.
+# own files (kept), vdc room for when memory runs short, vdd the archive being installed.
 /bin/busybox mkdir -p /proc /sys /dev /mnt /user /sbin /usr/bin /usr/sbin
 /bin/busybox --install -s /bin
 export PATH=/bin
@@ -53,7 +53,6 @@ unpack() {
 
 case $mode in
   install)
-    mkswap /dev/vdc > /dev/null
     format /dev/vda && mount -o $OPTIONS /dev/vda /mnt || fail disk
     mkfifo /unpack
     unpack || fail "$(tail -n 1 /tar.log | tr -cd 'A-Za-z0-9 .,:/_-' | cut -c 1-200)"
@@ -65,14 +64,7 @@ case $mode in
     ;;
 esac
 
-# Goes on from the saved state and never comes back here. Nothing may have touched the disks yet.
-# A pack changes them, so it throws the saved state away first.
-if [ "$mode" = pack ]; then mkswap /dev/vdc > /dev/null
-else
-  # The Linux that goes on expects the console as it left it: able to wake it from its next sleep.
-  echo enabled > /sys/class/tty/ttyAMA0/power/wakeup
-  cat /sys/class/block/vdc/dev > /sys/power/resume 2>/dev/null; mkswap /dev/vdc > /dev/null
-fi
+mkswap /dev/vdc > /dev/null
 swapon /dev/vdc
 
 check /dev/vda && mount -o $OPTIONS /dev/vda /mnt || fail disk

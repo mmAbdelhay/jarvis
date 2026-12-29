@@ -7,9 +7,6 @@ public class PhoneLinuxModule: Module {
   #if PHONE_LINUX
   private static let linux: Linux? = makeLinux()
   private static let least: UInt64 = 3_500_000_000
-  /// A short hop to another app and back stops nothing.
-  private static let grace = 1.5
-  private var leaving: DispatchWorkItem?
   private var task = UIBackgroundTaskIdentifier.invalid
 
   private static func makeLinux() -> Linux? {
@@ -40,9 +37,7 @@ public class PhoneLinuxModule: Module {
   private func leave() {
     guard let linux = Self.linux, task == .invalid else { return }
     task = UIApplication.shared.beginBackgroundTask { [weak self] in self?.settle() }
-    let work = DispatchWorkItem { linux.leave { DispatchQueue.main.async { [weak self] in self?.settle() } } }
-    leaving = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + Self.grace, execute: work)
+    linux.leave { DispatchQueue.main.async { [weak self] in self?.settle() } }
   }
 
   private func settle() {
@@ -52,8 +47,6 @@ public class PhoneLinuxModule: Module {
   }
 
   private func comeBack() {
-    leaving?.cancel()
-    leaving = nil
     Self.linux?.comeBack()
     settle()
   }

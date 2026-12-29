@@ -17,7 +17,6 @@ import {
   writeSync,
 } from "node:fs";
 import { connect } from "node:net";
-import { totalmem } from "node:os";
 import { ReadStream } from "node:tty";
 import { pathToFileURL } from "node:url";
 
@@ -192,9 +191,9 @@ export async function handle(request, deps) {
       return {};
     case "packs":
       return { packs: deps.packs() };
-    case "save":
-      // Answered first: nothing can be said once Linux is being saved.
-      setTimeout(() => deps.save(request.how), 0);
+    case "sleep":
+      // Answered first: nothing can be said once Linux is falling asleep.
+      setTimeout(() => deps.sleep(), 0);
       return {};
     case "off":
       await deps.program.stop();
@@ -389,27 +388,21 @@ function main() {
           ]),
       );
     },
-    save(how) {
+    sleep() {
       const put = (file, text) => writeFileSync(file, text);
       try {
-        // Files Linux can read again are not worth saving time for.
-        put("/proc/sys/vm/drop_caches", "1");
-        // As large as it is: making it smaller first is slower than writing it.
-        put("/sys/power/image_size", String(totalmem()));
-        put("/sys/power/resume", readFileSync("/sys/class/block/vdc/dev", "utf8"));
-        // "suspend": written to its disk and then asleep in memory, so it goes on at once when the
-        // iPad kept the app, and from the disk when it did not.
-        put("/sys/power/disk", how === "suspend" ? "suspend" : "shutdown");
+        // In its memory, which the app keeps in a file: it goes on from there in this app or the next.
+        put("/sys/power/mem_sleep", "deep");
         put("/sys/class/tty/ttyAMA0/power/wakeup", "enabled");
         put("/proc/sys/kernel/printk", "7");
         // Comes back when Linux goes on, however long that takes.
-        put("/sys/power/state", "disk");
+        put("/sys/power/state", "mem");
         put("/proc/sys/kernel/printk", "3");
         tell({ ev: "woke" });
         // iOS may have closed Jarvis meanwhile, and the new one has heard of none.
         ports.forget();
       } catch (error) {
-        tell({ ev: "save-failed", why: String(error.message).slice(0, 200) });
+        tell({ ev: "sleep-failed", why: String(error.message).slice(0, 200) });
       }
     },
     off() {

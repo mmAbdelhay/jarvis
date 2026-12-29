@@ -6,7 +6,8 @@ import Foundation
 ///
 /// Different here: Linux is a whole virtual computer, it needs a computer to switch it on once for
 /// each launch of Jarvis (CodeMemory), and iOS may close Jarvis at any time in the background. So
-/// Linux is saved to the disk whenever Jarvis leaves the screen, and goes on from there.
+/// its memory is a file that outlives Jarvis: Linux sleeps whenever Jarvis leaves the screen, and
+/// goes on from there.
 final class Linux {
   struct Kit {
     var kernel: String
@@ -59,8 +60,6 @@ final class Linux {
 
   private enum Sleep { case awake, falling, asleep }
   private var sleep = Sleep.awake
-  /// Linux says it is going to sleep twice: before it is written to the disk, and after.
-  private var written = false
   private var leftScreen = false
   private var knocks = 0
   private var onAsleep: [() -> Void] = []
@@ -313,31 +312,46 @@ final class Linux {
 
   // MARK: - The virtual computer
 
-  private func boot(_ mode: String, system: URL, extra: String = "", archive: Bool = false) throws {
+  /// Whether it goes on from where it was, instead of starting.
+  @discardableResult
+  private func boot(_ mode: String, system: URL, extra: String = "", archive: Bool = false) throws -> Bool {
     guard machine == nil else { throw Failed.busy("Linux is still on") }
     guard let region = CodeMemory.shared.region else { throw Failed.asleep() }
     try folder.disk(folder.user, Folder.userBytes)
-    let kept = mode == "run" ? folder.last.flatMap { $0.saved && $0.kit == kit.release ? $0 : nil } : nil
-    let memory = kept?.memoryMiB ?? memoryMiB
-    // Room for all of its memory, and to spare when it runs short.
+    let kept = folder.last.flatMap {
+      mode == "run" && $0.saved && $0.kit == kit.release && $0.session != nil && $0.session == Folder.session ? $0 : nil
+    }
     try folder.disk(folder.saved, Int64(memoryMiB * 2) << 20)
     var disks: [(path: String, readOnly: Bool)] = [(system.path, false), (folder.user.path, false), (folder.saved.path, false)]
     if archive { disks.append((folder.archive.path, true)) }
     ready = false
     sleep = .awake
     let started = Date()
-    machine = try Machine(
-      Machine.Options(
-        memoryMiB: memory, cpus: kept?.cpus ?? cpus, kernel: kit.kernel, initrd: kit.initrd,
-        // Off screen iOS runs this some ten times slower, and packing what is saved takes longest.
-        commandLine: "console=ttyAMA0 rdinit=/init panic=1 hibernate=nocompress jarvis.mode=\(mode) \(extra)", disks: disks),
-      region: region, queue: queue,
-      onLine: { [weak self] data in
-        guard let self, let event = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
-        self.heard(event, started)
-      },
-      onPrinted: { [weak self] line in self?.printed(line) },
-      onEnd: { [weak self] end in self?.ended(end) })
+    func make(_ goOn: Bool) throws -> Machine {
+      try Machine(
+        Machine.Options(
+          memoryMiB: goOn ? kept?.memoryMiB ?? memoryMiB : memoryMiB, memory: folder.memory.path, goOn: goOn,
+          cpus: goOn ? kept?.cpus ?? cpus : cpus, kernel: kit.kernel, initrd: kit.initrd,
+          commandLine: "console=ttyAMA0 rdinit=/init panic=1 jarvis.mode=\(mode) \(extra)", disks: disks),
+        region: region, queue: queue,
+        onLine: { [weak self] data in
+          guard let self, let event = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+          self.heard(event, started)
+        },
+        onPrinted: { [weak self] line in self?.log(line) },
+        onAsleep: { [weak self] in self?.slept() },
+        onEnd: { [weak self] end in self?.ended(end) })
+    }
+    if kept != nil {
+      do {
+        machine = try make(true)
+        // From here on it changes again.
+        markSaved(false)
+        return true
+      } catch { log("cannot go on: \(error)") }
+    }
+    machine = try make(false)
+    return false
   }
 
   private func heard(_ event: [String: Any], _ started: Date) {
@@ -369,8 +383,8 @@ final class Linux {
         turnOffWhenIdle()
       }
       changed()
-    case "save-failed":
-      log("saving failed: \(event["why"] ?? "")")
+    case "sleep-failed":
+      log("sleeping failed: \(event["why"] ?? "")")
       sleep = .awake
       fellAsleep()
     default: break
@@ -391,15 +405,13 @@ final class Linux {
     }
   }
 
-  private func printed(_ line: String) {
-    log(line)
-    // Everything is on the disk and Linux has stopped: iOS may close Jarvis now.
-    if sleep == .falling, line.contains("Image saving done") { written = true }
-    if sleep == .falling, written, line.contains("Suspending console") {
-      sleep = .asleep
-      markSaved(true)
-      fellAsleep()
-    }
+  /// Linux has stopped and its memory is the file's: iOS may close Jarvis now.
+  private func slept() {
+    guard sleep == .falling else { return }
+    log("asleep")
+    sleep = .asleep
+    markSaved(true)
+    fellAsleep()
   }
 
   private func markSaved(_ saved: Bool) {
@@ -489,13 +501,11 @@ final class Linux {
         failure = nil
         wanted = true
         run = .starting
-        let saved = folder.last?.saved == true
-        if machine == nil { try boot("run", system: folder.system) }
-        if !saved { folder.last = Folder.Last(argv: argv, env: env, memoryMiB: memoryMiB, cpus: cpus, kit: kit.release) }
+        let goesOn = machine == nil ? try boot("run", system: folder.system) : false
+        if !goesOn { folder.last = Folder.Last(argv: argv, env: env, memoryMiB: memoryMiB, cpus: cpus, kit: kit.release) }
         changed()
         done(nil)
         whenReady { [self] error in
-          markSaved(false)
           // Gone on from where it was saved: the program is already there.
           if error != nil || run == .running { return }
           ask(["op": "start", "argv": argv, "env": env]) { [self] _, error in
@@ -562,6 +572,7 @@ final class Linux {
         folder.packs = [:]
         folder.delete(folder.system)
         folder.delete(folder.saved)
+        folder.delete(folder.memory)
         if userData { folder.delete(folder.user) }
         failure = nil
         removing = false
@@ -588,9 +599,8 @@ final class Linux {
     guard sleep == .awake, machine != nil else { return }
     if !wanted { return off {} }
     sleep = .falling
-    written = false
     ready = false
-    tell(["op": "save", "how": "suspend"])
+    tell(["op": "sleep"])
   }
 
   private func fellAsleep() {
@@ -615,7 +625,7 @@ final class Linux {
   private func wakeUp() {
     guard sleep != .awake, let machine else { return }
     if sleep == .asleep {
-      // From here on what is on the disk is old.
+      // From here on it changes again.
       markSaved(false)
       machine.wake()
       knocks += 1

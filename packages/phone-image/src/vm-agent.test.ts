@@ -165,12 +165,12 @@ describe("what the app may ask", () => {
   it("answers before it saves, since nothing can be said during that", async () => {
     vi.useFakeTimers();
     try {
-      const save = vi.fn();
-      const said = await answer('{"id":6,"op":"save","how":"suspend"}', deps({ save }));
+      const sleep = vi.fn();
+      const said = await answer('{"id":6,"op":"sleep"}', deps({ sleep }));
       expect(said).toEqual({ id: 6, ok: true });
-      expect(save).not.toHaveBeenCalled();
+      expect(sleep).not.toHaveBeenCalled();
       vi.runAllTimers();
-      expect(save).toHaveBeenCalledWith("suspend");
+      expect(sleep).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();
     }

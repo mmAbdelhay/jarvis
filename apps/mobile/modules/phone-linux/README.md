@@ -109,12 +109,14 @@ Under the app's `Application Support/linux` (never in a backup):
 |---|---|
 | `system.img` | the image. **Replaced by every update** |
 | `user.img` | `/root` and `/var/lib/jarvis`. Survives updates |
-| `saved.img` | the running Linux, put away. Present only while there is one to go on from |
+| `memory.img` | the memory of Linux, 2 GB reserved. Awake or asleep, it is this file |
+| `saved.img` | room for when that memory runs short |
 | `linux.log` | what Linux printed last |
 
-- **In the background** iOS gives the app about 30 s. After 8 s Linux writes itself to `saved.img`
-  and stays asleep in memory. Back in the app it goes on at once; if iOS closed the app, it goes on
-  from the file with the same programs running.
+- **In the background** iOS gives the app about 30 s, at about a tenth of the speed: too little to
+  write a running Linux to the disk. So its memory is a file from the start, and leaving the app only
+  puts Linux to sleep. Back in the app it goes on at once; if iOS closed the app, it goes on from
+  the file with the same programs running. Restarting the device ends them.
 - **Servers in Linux** are reached at `127.0.0.1` on the device. Linux dials out to the app for
   each connection, with a key made for that one, because iOS closes what a sleeping app listens on.
 - **Disks do not shrink:** what is deleted in Linux is used again by Linux, not given back to iOS.
