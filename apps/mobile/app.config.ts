@@ -128,6 +128,20 @@ const config: ExpoConfig = {
       // review N4).
       NSLocalNetworkUsageDescription:
         "Jarvis connects to the paired computer over your local network. / يتصل Jarvis بالكمبيوتر المقترن عبر شبكتك المحلية.",
+      // iOS counts Wi-Fi addresses as local, but not Tailscale's. Without
+      // these exceptions it drops the connection to a computer's Tailscale
+      // address (-1200) even after pinned-socket accepted its certificate.
+      // The certificate is still pinned; every other address keeps the
+      // system's own rules.
+      NSAppTransportSecurity: {
+        NSAllowsArbitraryLoads: false,
+        NSAllowsLocalNetworking: true,
+        NSExceptionDomains: {
+          "100.64.0.0/10": { NSExceptionAllowsInsecureHTTPLoads: true },
+          "fd7a:115c:a1e0::/48": { NSExceptionAllowsInsecureHTTPLoads: true },
+          "ts.net": { NSExceptionAllowsInsecureHTTPLoads: true, NSIncludesSubdomains: true },
+        },
+      },
     },
   },
   android: {
