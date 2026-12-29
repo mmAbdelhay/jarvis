@@ -60,15 +60,26 @@ struct Folder {
     var cpus: Int
     var kit: String
     var saved = false
-    /// The memory file is only whole until the device restarts.
-    var session: String? = Folder.session
+    /// When it fell asleep.
+    var slept: Moment?
   }
 
-  static let session: String? = {
-    var bytes = [CChar](repeating: 0, count: 64)
-    var size = bytes.count
-    return sysctlbyname("kern.bootsessionuuid", &bytes, &size, nil, 0) == 0 ? String(cString: bytes) : nil
-  }()
+  /// The memory file is only whole until the device restarts, and iOS does not tell an app which
+  /// start this is. So both clocks have to agree: the one since the start has not gone back, and the
+  /// start was before that moment.
+  struct Moment: Codable, Equatable {
+    var time: Double
+    var sinceStart: Double
+
+    static func now() -> Moment {
+      Moment(
+        time: Date().timeIntervalSince1970, sinceStart: Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1e9)
+    }
+
+    func sameStart(_ now: Moment = .now()) -> Bool {
+      now.sinceStart >= sinceStart && now.time - now.sinceStart < time
+    }
+  }
 
   var last: Last? {
     get { (try? Data(contentsOf: note)).flatMap { try? JSONDecoder().decode(Last.self, from: $0) } }

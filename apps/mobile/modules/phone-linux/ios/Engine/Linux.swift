@@ -319,7 +319,7 @@ final class Linux {
     guard let region = CodeMemory.shared.region else { throw Failed.asleep() }
     try folder.disk(folder.user, Folder.userBytes)
     let kept = folder.last.flatMap {
-      mode == "run" && $0.saved && $0.kit == kit.release && $0.session != nil && $0.session == Folder.session ? $0 : nil
+      mode == "run" && $0.saved && $0.kit == kit.release && $0.slept?.sameStart() == true ? $0 : nil
     }
     try folder.disk(folder.saved, Int64(memoryMiB * 2) << 20)
     var disks: [(path: String, readOnly: Bool)] = [(system.path, false), (folder.user.path, false), (folder.saved.path, false)]
@@ -417,6 +417,7 @@ final class Linux {
   private func markSaved(_ saved: Bool) {
     guard var last = folder.last else { return }
     last.saved = saved
+    last.slept = saved ? .now() : nil
     folder.last = last
   }
 
