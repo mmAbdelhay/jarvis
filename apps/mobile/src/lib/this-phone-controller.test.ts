@@ -56,6 +56,7 @@ function world(over: { paired?: boolean; installed?: boolean } = {}) {
     stoppedMeanwhile: false,
     /** iPhone and iPad: allowed after this many waits. */
     asleepFor: 0,
+    ownerPassed: false,
     computer: "on" as Awaited<ReturnType<ThisPhoneDeps["askComputer"]>>,
     /** Answers before that one. */
     first: [] as Awaited<ReturnType<ThisPhoneDeps["askComputer"]>>[],
@@ -176,8 +177,9 @@ function world(over: { paired?: boolean; installed?: boolean } = {}) {
       calls.push(`discard ${source}`);
     },
     free: () => answers.free,
-    askComputer: () => {
+    askComputer: (ownerPassed) => {
       calls.push("ask-computer");
+      if (answers.ownerPassed) ownerPassed();
       return answers.computerHangs
         ? new Promise(() => {})
         : Promise.resolve(answers.first.shift() ?? answers.computer);
@@ -621,6 +623,56 @@ describe("signing in from the lock screen", () => {
     const seen: string[] = [];
     expect(await w.controller.signIn(auth("password-required", seen))).toBe("unlocked");
     expect(w.calls).toEqual([]);
+  });
+
+  describe("after the owner was checked to ask a computer for this Linux", () => {
+    async function started() {
+      const w = world({ paired: true, installed: true });
+      w.secrets.values.set(PASSWORD_KEY, PASSWORD);
+      w.answers.ownerPassed = true;
+      w.answers.asleepFor = 1;
+      expect(await w.controller.start()).toBe(true);
+      expect(w.calls).toContain("ask-computer");
+      w.calls.length = 0;
+      return w;
+    }
+
+    it("opens it without a second check, once", async () => {
+      const w = await started();
+      const how: unknown[] = [];
+      const stored = {
+        unlockWithStoredRefresh: async (checked?: { checked: true }) => {
+          how.push(checked);
+          return "unlocked" as const;
+        },
+        unlockWithPassword: async () => "failed" as const,
+      };
+      await w.controller.signIn(stored);
+      await w.controller.signIn(stored);
+      expect(how).toEqual([{ checked: true }, undefined]);
+    });
+
+    it("does not check again for the kept password", async () => {
+      const w = await started();
+      const seen: string[] = [];
+      expect(await w.controller.signIn(auth("no-stored-token", seen))).toBe("unlocked");
+      expect(w.calls).toEqual([]);
+      expect(seen).toEqual([PASSWORD]);
+    });
+
+    it("checks whoever comes back to the app", async () => {
+      const w = await started();
+      w.controller.left();
+      expect(await w.controller.signIn(auth("no-stored-token", []))).toBe("unlocked");
+      expect(w.calls).toEqual(["device-check"]);
+    });
+
+    it("checks again when it was a while ago", async () => {
+      const w = await started();
+      await w.deps.sleep(300_000);
+      expect(await w.controller.signIn(auth("no-stored-token", []))).toBe("unlocked");
+      expect(w.calls).toEqual(["device-check"]);
+    });
   });
 
   it("stays out on a phone with no screen lock", async () => {

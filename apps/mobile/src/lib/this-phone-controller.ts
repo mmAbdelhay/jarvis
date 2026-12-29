@@ -58,6 +58,8 @@ const PREPARE_LIMIT_MS = 90 * 60_000;
 const ASK_AGAIN_MS = 10_000;
 /** Longer than any short command the screens run. */
 const BUSY_LIMIT_MS = 120_000;
+/** How long the check made to ask a computer still counts: a busy one takes minutes to answer. */
+const OWNER_PASSED_MS = 300_000;
 
 export type ThisPhoneBusy =
   | "waking"
@@ -119,8 +121,8 @@ export type ThisPhoneDeps = {
     signal: AbortSignal,
   ): Promise<{ file: string; sha256: string }>;
   /** Asks the person's computers to allow Linux here (iPhone and iPad). "no-computer": none of
-   *  them answered. */
-  askComputer(): Promise<WakeAnswer>;
+   *  them answered. `ownerPassed`: the owner was checked on the way. */
+  askComputer(ownerPassed: () => void): Promise<WakeAnswer>;
   /** Bytes free for the app. */
   free(): number;
 };
@@ -149,6 +151,8 @@ export type ThisPhoneController = {
   remove(options: { deleteWork: boolean }): Promise<boolean>;
   retry(): Promise<boolean>;
   cancelInstall(): void;
+  /** The app went to the background: who comes back is checked again. */
+  left(): void;
   /** At app start: Android ends the Linux with the app, so what was left running starts again. */
   resumeOnOpen(): Promise<void>;
   services(): Promise<PhoneService[] | undefined>;
@@ -199,6 +203,8 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
   linux.subscribe((next) =>
     set(next.status === "installing" ? { linux: next } : { linux: next, packs: linux.packs() }),
   );
+
+  let ownerPassedAt: number | undefined;
 
   async function readSaved(): Promise<void> {
     let image: ImageSpec | undefined;
@@ -335,14 +341,18 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
       tries += 1;
       answer = undefined;
       askedAt = deps.now();
-      void deps.askComputer().then(
-        (got) => {
-          answer = got;
-        },
-        () => {
-          answer = "failed";
-        },
-      );
+      void deps
+        .askComputer(() => {
+          ownerPassedAt = deps.now();
+        })
+        .then(
+          (got) => {
+            answer = got;
+          },
+          () => {
+            answer = "failed";
+          },
+        );
     };
     ask();
     const start = deps.now();
@@ -772,13 +782,19 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
         return false;
       }
     },
+    left() {
+      ownerPassedAt = undefined;
+    },
     async signIn(auth) {
-      // Raises the device-owner check itself whenever there is a stored login.
-      const stored = await auth.unlockWithStoredRefresh();
+      // Checked a moment ago to start this Linux: not again to open it. Counts once.
+      const passed = ownerPassedAt !== undefined && deps.now() - ownerPassedAt < OWNER_PASSED_MS;
+      ownerPassedAt = undefined;
+      // Else raises the device-owner check itself whenever there is a stored login.
+      const stored = await auth.unlockWithStoredRefresh(passed ? { checked: true } : undefined);
       if (stored !== "no-stored-token" && stored !== "password-required") return stored;
       if (!(await deps.deviceAuth.hasPasscode())) return "no-stored-token";
       // A refused login was read only after the check had passed.
-      if (stored === "no-stored-token") {
+      if (stored === "no-stored-token" && !passed) {
         try {
           await deviceCheck();
         } catch {

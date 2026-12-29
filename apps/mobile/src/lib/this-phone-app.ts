@@ -67,7 +67,7 @@ export function createAppThisPhone(
   prompt: () => string,
 ): ThisPhoneController | undefined {
   if (!phoneLinux.supported) return undefined;
-  return createThisPhoneController({
+  const controller = createThisPhoneController({
     linux: phoneLinux,
     secrets: expoSecureStore,
     deviceAuth: createDeviceAuth(prompt),
@@ -123,7 +123,7 @@ export function createAppThisPhone(
     sleep,
     log,
     // The Mac that is setting this device up is there already, and may not be paired yet.
-    askComputer: async () =>
+    askComputer: async (ownerPassed) =>
       (await cable?.wake()) ??
       askComputers({
         async computers() {
@@ -140,6 +140,7 @@ export function createAppThisPhone(
         },
         borrow: (id) => sessions.borrow(id),
         onScreen: (id) => sessions.current().id === id,
+        ownerPassed,
         now: () => Date.now(),
         sleep,
       }),
@@ -170,6 +171,10 @@ export function createAppThisPhone(
       }
     },
   });
+  AppState.addEventListener("change", (next) => {
+    if (next === "background") controller.left();
+  });
+  return controller;
 }
 
 /** Listens for a laptop on the USB cable from the start: Android may open the app for one. */

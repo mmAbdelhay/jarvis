@@ -16,6 +16,7 @@ function world(computers: Record<string, Computer>, onScreen?: string) {
   const deps: WakeDeps = {
     computers: async () => Object.keys(computers) as MachineId[],
     onScreen: (id) => id === onScreen,
+    ownerPassed: () => calls.push("owner passed"),
     now: () => time,
     sleep: async (ms) => {
       time += ms;
@@ -58,7 +59,13 @@ describe("asking the computers to allow Linux", () => {
   it("signs in on a locked one, once it did not open by itself", async () => {
     const w = world({ a: { states: ["connecting", "locked"], answer: "on" } });
     expect(await askComputers(w.deps)).toBe("on");
-    expect(w.calls[0]).toBe("a unlock");
+    expect(w.calls.slice(0, 2)).toEqual(["a unlock", "owner passed"]);
+  });
+
+  it("does not take a declined check for a passed one", async () => {
+    const w = world({ a: { states: ["locked"], unlock: "cancelled", answer: "on" } });
+    expect(await askComputers(w.deps)).toBe("no-computer");
+    expect(w.calls).toEqual(["a unlock", "a release"]);
   });
 
   it("leaves the unlocking of the one on screen to its own screen", async () => {

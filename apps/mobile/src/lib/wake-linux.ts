@@ -22,6 +22,8 @@ export type WakeDeps = {
   borrow(id: MachineId): Promise<Borrowed | undefined>;
   /** That computer is on screen, where its own unlock screen asks the person. */
   onScreen(id: MachineId): boolean;
+  /** The owner of this device was checked to sign in to a computer. */
+  ownerPassed(): void;
   now(): number;
   sleep(ms: number): Promise<void>;
 };
@@ -54,6 +56,7 @@ async function askOne(deps: WakeDeps, id: MachineId): Promise<WakeAnswer> {
       if (state === "locked" && !asked && waited >= RESUME_GRACE_MS && !deps.onScreen(id)) {
         asked = true;
         if ((await held.authSession.unlockWithStoredRefresh()) !== "unlocked") return "no-computer";
+        deps.ownerPassed();
         continue;
       }
       if (waited >= (state === "locked" || asked ? UNLOCK_LIMIT_MS : CONNECT_LIMIT_MS)) {
