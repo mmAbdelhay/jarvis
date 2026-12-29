@@ -81,6 +81,21 @@ test("a main action two scrolls away is flagged, and a missing one fails the sce
   assert.match(report([far, gone], "dev.example.app"), /\| gone \| failed \|/);
 });
 
+test("a screen the phone could not read is asked for again, and is not the app's wait", async () => {
+  const { device, now } = fake(["", "", "", home]);
+  const dump = device.dump;
+  let reads = 0;
+  device.dump = async () => {
+    const text = await dump();
+    reads += 1;
+    return text;
+  };
+  const d = createDriver(device, { now, timeoutMs: 1000 });
+  const result = await d.scene("read", () => d.tap("People"));
+  assert.equal(result.ok, true);
+  assert.equal(reads, 4);
+});
+
 test("home starts at its top, whatever was searched there before", async () => {
   const { device, now } = fake([home]);
   const scrolled = [];
