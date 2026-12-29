@@ -132,6 +132,26 @@ describe("setting up a phone over the cable", () => {
     );
   });
 
+  it("allows Linux when an iPad asks, and says when this way cannot", async () => {
+    const ask = (wake?: () => Promise<"on">) => {
+      const phone = new FakePhone((message, self) => {
+        if (message === "data") return;
+        if (message.t === "hello") self.say({ ...HELLO, id: message.id });
+        else if (message.t === "offer") self.say({ t: "wake" });
+        else if (message.t === "woke") self.say({ t: "ready" });
+      });
+      Object.assign(phone.port, { wake });
+      return { phone, ...start([phone]) };
+    };
+    const woke = ({ phone }: ReturnType<typeof ask>) => phone.heard.find((m) => m.t === "woke");
+    const mac = ask(async () => "on");
+    expect(await mac.outcome).toEqual({ ok: true });
+    expect(woke(mac)).toEqual({ t: "woke", answer: "on" });
+    const other = ask();
+    await other.outcome;
+    expect(woke(other)).toEqual({ t: "woke", answer: "no-mac" });
+  });
+
   it("does not take an earlier run's answer for this one's", async () => {
     const old = Buffer.from(JSON.stringify({ ...HELLO, id: "old", linux: null }));
     const phone = new FakePhone(agreeable, Buffer.concat([cableFrame("J", old.length), old]));

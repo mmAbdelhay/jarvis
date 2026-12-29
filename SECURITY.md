@@ -162,6 +162,16 @@ In scope, roughly:
   credential (injected server-side per Electron's `login` event, or by the
   proxy) reaching a phone, a log, or any origin other than the loopback
   DbGate instance it belongs to.
+- Linux on an iPhone or iPad, which its Mac allows and installs
+  (`packages/desktop/src/apple-device/`). A paired phone may call `apple:wake`,
+  the only `apple:` channel open to it: the Mac then attaches Apple's debugger
+  for a moment to Jarvis on the devices listed in `apple-devices.json`, and to
+  nothing else. The image goes over Apple's own connection to the device. The
+  app listens on port 7729 only after the Mac left a one-time key in the app's
+  own folder, for at most 10 minutes, and drops anyone who does not say that
+  key first. In scope: a paired phone attaching to another program or another
+  device, or passing anything on to Apple's tools; reaching that port without
+  the key; and installing an image whose checksum the person did not accept.
 
 ## Collaboration (GitHub identity and invites)
 

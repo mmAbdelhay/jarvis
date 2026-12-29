@@ -107,6 +107,17 @@ describe("where the work is, and which way it moves", () => {
     expect(placeOf(place(true, 1), place(true, 9))?.side).toBe("phone");
   });
 
+  it("names the other phone when the work is on neither the laptop nor here", () => {
+    const there = { here: false, device: "Sara's phone", at: 9 };
+    const at = { side: "phone", since: 9, device: "Sara's phone" };
+    expect(placeOf(there, null)).toEqual(at);
+    expect(placeOf(there, place(false, 3))).toEqual(at);
+    const elsewhere = row({ project: "there", at: { ...at, side: "phone" } });
+    expect(moveTo(elsewhere)).toBe("phone");
+    expect(movable([elsewhere], "phone")).toEqual([]);
+    expect(movable([elsewhere], "laptop")).toEqual([]);
+  });
+
   it("goes away from where the work is, and never back for Read only", () => {
     expect(moveTo(row({}))).toBe("phone");
     expect(moveTo(row({ at: { side: "phone", since: 1 } }))).toBe("laptop");

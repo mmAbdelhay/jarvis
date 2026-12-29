@@ -15,6 +15,10 @@ version and the downloads. This file is the index.
   an iPhone or iPad and Jarvis signs the app with your own free Apple Account, installs it, shows
   the days left and renews it every week when the device is connected. Android starts here too. See
   [iPhone and iPad](docs/guide/ios-install.md).
+- **iPhone and iPad work without the laptop too:** the same Linux runs inside Jarvis, sent from your
+  Mac by cable or over Wi-Fi. The Mac allows it once each time Jarvis starts, by itself. Work is saved
+  when you leave the app and goes on when you return, even after iOS closed it. See
+  [This phone](docs/guide/this-phone.md#iphone-and-ipad).
 - **Set up a phone** (Settings → Phones and tablets): an assistant asks what you use the phone for, your
   laptop builds the phone's Linux from the makers' own downloads, and sends it over the charging
   cable. No Docker, no developer settings, no files to pick. See

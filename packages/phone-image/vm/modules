@@ -1,0 +1,20 @@
+# Loaded at every start, with whatever they need.
+virtio_mmio
+virtio_blk
+virtio_net
+virtio_rng
+ext4
+overlay
+tun
+veth
+bridge
+br_netfilter
+nf_tables
+nft_compat
+nft_chain_nat
+nft_ct
+nft_masq
+xt_MASQUERADE
+xt_addrtype
+xt_conntrack
+xt_nat

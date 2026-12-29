@@ -19,6 +19,7 @@ export async function home(d) {
     await d.key("BACK");
   }
   await d.tap(HOME);
+  await d.top();
 }
 
 export async function say(d, text) {

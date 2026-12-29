@@ -173,6 +173,13 @@ export async function setUpOverCable(
           return { ok: false, why: "failed", detail: message.reason };
         case "ready":
           return { ok: true };
+        case "wake":
+          // Not waited for: the phone goes on by itself, and can still say that it failed.
+          void (port.wake?.() ?? Promise.resolve("no-mac" as const))
+            .catch(() => "failed" as const)
+            .then((answer) => say(port, { t: "woke", answer }))
+            .catch(() => undefined);
+          break;
         case "installed":
           if (!installed.includes(message.part)) installed.push(message.part);
           break;

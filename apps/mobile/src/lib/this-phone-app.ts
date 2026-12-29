@@ -22,6 +22,7 @@ import {
   parseManifest,
   parsePackManifest,
 } from "./jarvis-phone";
+import { t } from "./i18n";
 import { probeMachine } from "./machine-probe";
 import type { MachineSessions } from "./machine-sessions";
 import { machineStore, openMachineStore } from "./machine-store-instance";
@@ -31,14 +32,16 @@ import { HASH_CHUNK_BYTES, sha256Hex } from "./phone-update";
 import { secureRandomBytes } from "./random-bytes";
 import { createRpcClient } from "./rpc-client";
 import { expoSecureStore } from "./secure-store";
-import { THIS_PHONE_ID } from "./this-phone";
+import { THIS_PHONE_ID, isThisPhone } from "./this-phone";
 import { type ThisPhoneController, createThisPhoneController } from "./this-phone-controller";
 import { passwordLogin } from "./this-phone-login";
+import { askComputers } from "./wake-linux";
 
 const CLIENT_STRING = clientStringFor(Platform.OS, Constants.expoConfig?.version ?? "0.0.0");
 const PLATFORM = clientPlatformFor(Platform.OS);
 const LOOK_EVERY_MS = 3_000;
 const log = (line: string): void => console.log(line);
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 async function* chunksOf(file: File): AsyncIterable<Uint8Array> {
   const handle = file.open();
@@ -56,13 +59,15 @@ async function* chunksOf(file: File): AsyncIterable<Uint8Array> {
   }
 }
 
+let cable: CableSetup | undefined;
+
 /** Null wherever the phone cannot run Linux: nothing of This phone appears there. */
 export function createAppThisPhone(
-  sessions: Pick<MachineSessions, "addAndSwitch" | "forget" | "retryNow">,
+  sessions: Pick<MachineSessions, "addAndSwitch" | "borrow" | "current" | "forget" | "retryNow">,
   prompt: () => string,
 ): ThisPhoneController | undefined {
   if (!phoneLinux.supported) return undefined;
-  return createThisPhoneController({
+  const controller = createThisPhoneController({
     linux: phoneLinux,
     secrets: expoSecureStore,
     deviceAuth: createDeviceAuth(prompt),
@@ -96,7 +101,7 @@ export function createAppThisPhone(
         deviceName,
       );
       if (!outcome.ok) return outcome;
-      return { ...outcome, record: { ...outcome.record, laptopName: "This phone" } };
+      return { ...outcome, record: { ...outcome.record, laptopName: t("en", "thisPhone.title") } };
     },
     login: (record, credential, password) =>
       passwordLogin(
@@ -115,8 +120,30 @@ export function createAppThisPhone(
     probe: async (record) =>
       (await probeMachine({ transport: nativeTransport, clock: realClock }, record)) === "online",
     now: () => Date.now(),
-    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep,
     log,
+    // The Mac that is setting this device up is there already, and may not be paired yet.
+    askComputer: async (ownerPassed) =>
+      (await cable?.wake()) ??
+      askComputers({
+        async computers() {
+          await openMachineStore();
+          const held = (await machineStore.listReadable())
+            .filter(({ id }) => !isThisPhone(id))
+            .sort((a, b) => b.record.pairedAt - a.record.pairedAt);
+          const online = await Promise.all(
+            held.map(({ record }) =>
+              probeMachine({ transport: nativeTransport, clock: realClock }, record),
+            ),
+          );
+          return held.filter((_, at) => online[at] === "online").map(({ id }) => id);
+        },
+        borrow: (id) => sessions.borrow(id),
+        onScreen: (id) => sessions.current().id === id,
+        ownerPassed,
+        now: () => Date.now(),
+        sleep,
+      }),
     async discard(source) {
       // The picker's copy only: a file the user put somewhere stays theirs.
       if (source.startsWith(Paths.cache.uri)) new File(source).delete();
@@ -144,6 +171,10 @@ export function createAppThisPhone(
       }
     },
   });
+  AppState.addEventListener("change", (next) => {
+    if (next === "background") controller.left();
+  });
+  return controller;
 }
 
 /** Listens for a laptop on the USB cable from the start: Android may open the app for one. */
@@ -159,6 +190,7 @@ export function createAppCableSetup(phone: ThisPhoneController): CableSetup | un
   const look = () => {
     if (AppState.currentState === "active") void setup.look();
   };
+  cable = setup;
   look();
   // Android says a cable came in only to the app it opens for it, not to one already open.
   setInterval(look, LOOK_EVERY_MS);

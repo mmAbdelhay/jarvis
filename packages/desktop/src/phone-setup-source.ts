@@ -17,6 +17,7 @@ import {
 } from "@jarvis/wire";
 import { isSafeAgentId } from "./copy-agents.js";
 import { cleanJson, cleanToml, pluginScript } from "./phone-setup-content.js";
+import { importedFiles } from "./phone-setup-instructions.js";
 import {
   agentTarget,
   GIT_TARGET,
@@ -90,6 +91,9 @@ const FILES: Record<SetupCli, Partial<Record<SetupPart, string>>> = {
     tools: "mcp-config.json",
   },
 };
+
+/** Claude reads every Markdown file in it, as if it stood in CLAUDE.md. */
+const RULES = "rules";
 
 const HOME_VARIABLE: Record<SetupCli, string> = {
   claude: "CLAUDE_CONFIG_DIR",
@@ -225,7 +229,7 @@ function rewriter(home: string, folders: Folder[]): (text: string) => string {
   return (text) => pairs.reduce((next, [from, to]) => next.replace(from, () => to), text);
 }
 
-type Found = { path: string; full: string; problem?: "outside" };
+export type Found = { path: string; full: string; problem?: "outside" };
 
 /** Every file under `root/start`, links followed only while they stay inside `root`. */
 export async function walk(root: string, start: string): Promise<Found[]> {
@@ -307,7 +311,8 @@ export async function planSetup(deps: SetupDeps, choices: SetupChoices): Promise
   let bytes = 0;
   const send = (target: string, body: string | Buffer, name: string) => {
     const content = Buffer.from(body as string);
-    if (!isSetupTarget(target)) return;
+    // A rule may import a file that another part carries.
+    if (!isSetupTarget(target) || items.some((item) => item.target === target)) return;
     if (items.length >= MAX_SETUP_FILES || bytes + content.length > MAX_SETUP_BYTES) {
       skip(name, "over-cap");
       return;
@@ -392,9 +397,10 @@ export async function planSetup(deps: SetupDeps, choices: SetupChoices): Promise
       const file = FILES[folder.cli][part];
       if (file === undefined) continue;
       const full = part === "tools" ? toolsPath(folder, root) : join(root, file.replace(/\/$/, ""));
-      if ((await lstat(full).catch(() => undefined)) !== undefined) {
-        present.push(part);
-      }
+      const there = async (path: string) =>
+        (await lstat(path).catch(() => undefined)) !== undefined;
+      const rules = part === "instructions" && folder.cli === "claude";
+      if ((await there(full)) || (rules && (await there(join(root, RULES))))) present.push(part);
     }
     // Below the account's own instructions, in the copy only: every CLI reads that file, and
     // nothing of it comes back to the laptop.
@@ -450,7 +456,15 @@ export async function planSetup(deps: SetupDeps, choices: SetupChoices): Promise
         continue;
       }
       const file = FILES[folder.cli][part] as string;
-      for (const found of await walk(root, file.replace(/\/$/, ""))) {
+      const files = await walk(root, file.replace(/\/$/, ""));
+      if (part === "instructions" && folder.cli === "claude") {
+        const main = files.find((entry) => entry.problem === undefined);
+        const imported = main === undefined ? [] : await importedFiles(root, deps.home, main.full);
+        const rules = (await walk(root, RULES)).filter((entry) => entry.path.endsWith(".md"));
+        files.push(...rules);
+        files.push(...imported.filter((i) => !rules.some((entry) => entry.path === i.path)));
+      }
+      for (const found of files) {
         const name = `${folder.id}: ${found.path}`;
         if (isCredentialName(basename(found.path))) continue;
         if (found.problem !== undefined) {
@@ -484,7 +498,7 @@ export async function planSetup(deps: SetupDeps, choices: SetupChoices): Promise
           else send(target, clean.text, name);
         } else if (looksSecret(source)) {
           skip(name, "secret");
-        } else if (part === "instructions") {
+        } else if (part === "instructions" && found.path === file) {
           instruct(rewrite(source), name);
         } else {
           send(target, rewrite(source), name);

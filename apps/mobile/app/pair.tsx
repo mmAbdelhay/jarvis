@@ -742,6 +742,8 @@ function PairScreen() {
           style={styles.scanScroll}
           contentContainerStyle={styles.scanContent}
           keyboardShouldPersistTaps="handled"
+          // iPhone and iPad: the field being typed in stays above the keyboard.
+          automaticallyAdjustKeyboardInsets
         >
           <View style={styles.scanArea}>
             {permission === null ? null : permission.granted ? (

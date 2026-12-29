@@ -53,12 +53,20 @@ export function ProjectCard(props: {
       </View>
       {row.at !== undefined && !live && (
         <View style={styles.row}>
-          <MachineTag side={row.at.side} />
+          <MachineTag
+            side={row.at.side}
+            {...(row.at.device === undefined ? {} : { name: row.at.device })}
+          />
           <Text style={[styles.line, { flexShrink: 1 }]}>
-            {t(language, `move.at.${row.at.side}`)}{" "}
+            {t(language, row.at.device === undefined ? `move.at.${row.at.side}` : "move.at.other")}{" "}
             {t(language, "move.since", { when: new Date(row.at.since).toLocaleString(language) })}
           </Text>
         </View>
+      )}
+      {row.at?.device !== undefined && !live && (
+        <Text style={styles.meta}>
+          {t(language, "move.at.otherNote", { device: row.at.device })}
+        </Text>
       )}
       {row.state !== undefined && (
         <Text style={row.at === undefined ? styles.line : styles.meta}>

@@ -1,9 +1,12 @@
 {
-  "platforms": ["android"],
+  "platforms": ["android", "ios"],
   "android": {
     "modules": [
       "expo.modules.phonelinux.PhoneLinuxModule",
       "expo.modules.phonelinux.PhoneCableModule"
     ]
+  },
+  "ios": {
+    "modules": ["PhoneLinuxModule", "PhoneCableModule"]
   }
 }

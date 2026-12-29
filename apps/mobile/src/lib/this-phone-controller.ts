@@ -38,6 +38,7 @@ import type { PairOutcome } from "./pairing";
 import type { PairingRecord } from "./pairing-record";
 import type { Credential } from "./rpc-client";
 import type { SecureStore } from "./secure-store";
+import { ANSWER_LIMIT_MS, type WakeAnswer } from "./wake-linux";
 import { THIS_PHONE_DEVICE_NAME } from "./this-phone";
 
 export const IMAGE_KEY = "jarvis.thisphone";
@@ -48,10 +49,21 @@ const READY_LIMIT_MS = 90_000;
 const RETRY_MS = 1_000;
 /** Left free after a pack, as the native side does (Logic.SPACE_MARGIN). */
 const SPACE_MARGIN = 256 * 1024 * 1024;
+/** A computer answers within this or not at all: its debugger takes most of a minute at worst. */
+const WAKE_LIMIT_MS = ANSWER_LIMIT_MS;
+const MOST_TRIES = 3;
+const WAKE_STEP_MS = 1_000;
+/** The Mac copies some gigabytes from the device first, once for each iOS version. */
+const PREPARE_LIMIT_MS = 90 * 60_000;
+const ASK_AGAIN_MS = 10_000;
 /** Longer than any short command the screens run. */
 const BUSY_LIMIT_MS = 120_000;
+/** How long the check made to ask a computer still counts: a busy one takes minutes to answer. */
+const OWNER_PASSED_MS = 300_000;
 
 export type ThisPhoneBusy =
+  | "waking"
+  | "preparing"
   | "installing"
   | "configuring"
   | "starting"
@@ -108,6 +120,9 @@ export type ThisPhoneDeps = {
     onProgress: (done: number, total: number) => void,
     signal: AbortSignal,
   ): Promise<{ file: string; sha256: string }>;
+  /** Asks the person's computers to allow Linux here (iPhone and iPad). "no-computer": none of
+   *  them answered. `ownerPassed`: the owner was checked on the way. */
+  askComputer(ownerPassed: () => void): Promise<WakeAnswer>;
   /** Bytes free for the app. */
   free(): number;
 };
@@ -123,8 +138,8 @@ export type ThisPhoneController = {
   /** Nothing of anybody's is on this phone: no Linux, and no work kept from one. */
   nothingKept(): Promise<boolean>;
   /** Installs if nothing is, then configures, starts, pairs and signs in, each only if needed. */
-  /** `unattended`: the test build's install link, which no one is at the phone to unlock for.
-   *  Retrying from the screen asks again. */
+  /** `unattended`: no one may be there to unlock: the test build's install link, or a setup from the
+   *  computer, whose yes has asked already. Retrying from the screen asks again. */
   setUp(image?: ImageSpec, how?: { unattended: boolean }): Promise<boolean>;
   update(image: ImageSpec): Promise<boolean>;
   addPack(name: PackName, pack: ImageSpec, how?: { unattended: boolean }): Promise<boolean>;
@@ -136,6 +151,11 @@ export type ThisPhoneController = {
   remove(options: { deleteWork: boolean }): Promise<boolean>;
   retry(): Promise<boolean>;
   cancelInstall(): void;
+  /** Asks for the screen lock before a setup that ends without anyone there, if there is work here
+   *  to protect. False when declined. */
+  confirmOwner(): Promise<boolean>;
+  /** The app went to the background: who comes back is checked again. */
+  left(): void;
   /** At app start: Android ends the Linux with the app, so what was left running starts again. */
   resumeOnOpen(): Promise<void>;
   services(): Promise<PhoneService[] | undefined>;
@@ -186,6 +206,8 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
   linux.subscribe((next) =>
     set(next.status === "installing" ? { linux: next } : { linux: next, packs: linux.packs() }),
   );
+
+  let ownerPassedAt: number | undefined;
 
   async function readSaved(): Promise<void> {
     let image: ImageSpec | undefined;
@@ -311,7 +333,63 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
     }
   }
 
+  /** iPhone and iPad: Linux waits for a computer once per launch of the app. */
+  async function allow(): Promise<void> {
+    if (linux.awake()) return;
+    set({ busy: "waking" });
+    let answer: WakeAnswer | undefined;
+    let askedAt = deps.now();
+    let tries = 0;
+    const ask = () => {
+      tries += 1;
+      answer = undefined;
+      askedAt = deps.now();
+      void deps
+        .askComputer(() => {
+          ownerPassedAt = deps.now();
+        })
+        .then(
+          (got) => {
+            answer = got;
+          },
+          () => {
+            answer = "failed";
+          },
+        );
+    };
+    ask();
+    const start = deps.now();
+    let deadline = start + WAKE_LIMIT_MS;
+    for (;;) {
+      // Read before the wait, so that an "on" is given one more chance to be seen here.
+      const answered = answer;
+      if (await linux.wake(WAKE_STEP_MS)) return;
+      const later = answered === "preparing" || answered === "locked";
+      if (later && deps.now() < start + PREPARE_LIMIT_MS) {
+        set({ busy: answered === "preparing" ? "preparing" : "waking" });
+        if (deps.now() - askedAt >= ASK_AGAIN_MS) {
+          ask();
+          deadline = deps.now() + WAKE_LIMIT_MS;
+        }
+        continue;
+      }
+      // The Mac was there and it did not work: that is often over by the next time.
+      const missed = answered === "failed" || answered === "not-asked" || answered === "on";
+      if (missed && tries < MOST_TRIES) {
+        ask();
+        deadline = deps.now() + WAKE_LIMIT_MS;
+        continue;
+      }
+      if (answered !== undefined || deps.now() >= deadline) {
+        const known =
+          answered === "no-computer" || answered === "no-mac" || answered === "not-here";
+        throw new StepFailed(known ? `thisPhone.fail.wake.${answered}` : "thisPhone.fail.wake");
+      }
+    }
+  }
+
   async function install(image: ImageSpec): Promise<void> {
+    await allow();
     if (running()) await linux.stop();
     set({ busy: "installing" });
     try {
@@ -326,7 +404,9 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
     await deps.discard(image.source).catch(() => {});
   }
 
-  async function configure(password: string, created: boolean): Promise<void> {
+  /** Whether the home is a new one, which knows no pairing yet. */
+  async function configure(password: string, created: boolean): Promise<boolean> {
+    await allow();
     set({ busy: "configuring" });
     const result = parseSetup(await linux.run(setupCommand(password), SETUP_TIMEOUT_MS));
     if (!result.ok) throw new StepFailed("thisPhone.fail.setup", result.message);
@@ -336,9 +416,11 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
       await secrets.delete(PASSWORD_KEY);
       throw new StepFailed("thisPhone.fail.unknownPassword");
     }
+    return result.password === "set";
   }
 
   async function startLinux(): Promise<void> {
+    await allow();
     set({ busy: "starting" });
     if (!running()) await linux.start(PROGRAM, RUN_ARGS);
     const deadline = deps.now() + READY_LIMIT_MS;
@@ -425,7 +507,7 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
     if (needsInstall && image === undefined) throw new StepFailed("thisPhone.fail.image");
     let password = await secrets.get(PASSWORD_KEY);
     const held = await deps.machine.held();
-    const pairing = held === undefined || options.repair;
+    let pairing = held === undefined || options.repair;
     // A kept password means kept work, which a new image or a new pairing could reach.
     if (password !== undefined && (needsInstall || pairing) && options.unattended !== true) {
       await deviceCheck();
@@ -434,17 +516,25 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
       await save({ image });
       await install(image);
     }
-    if (options.repair && held !== undefined) {
+    const forget = async () => {
       if (!(await deps.machine.forget("refused"))) throw new StepFailed("thisPhone.fail.pair");
       set({ paired: false });
-    }
+    };
+    if (options.repair && held !== undefined) await forget();
     const created = password === undefined;
     if (created) {
       password = deps.newPassword();
       // Kept before it is used: a kill in between must not lose it.
       await secrets.set(PASSWORD_KEY, password);
     }
-    if (needsInstall || pairing || created) await configure(password as string, created);
+    if (needsInstall || pairing || created) {
+      const fresh = await configure(password as string, created);
+      // iOS keeps an app's keys when it is deleted: this pairing is with a home that is gone.
+      if (fresh && !pairing) {
+        await forget();
+        pairing = true;
+      }
+    }
     await save({ keepRunning: true });
     await startLinux();
     if (pairing) await pairAndSignIn(password as string);
@@ -538,6 +628,8 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
   }
 
   async function putIn(packs: readonly NamedPack[], startAgain: boolean): Promise<void> {
+    await allow();
+    set({ busy: "installing" });
     // Its files are replaced under it, so nothing may be running from them.
     if (running()) await linux.stop();
     const restart = async () => {
@@ -682,7 +774,10 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
     async usage() {
       if (!installed()) return {};
       try {
-        return parseUsage(await linux.run(USAGE_COMMAND, USAGE_TIMEOUT_MS));
+        const usage = parseUsage(await linux.run(USAGE_COMMAND, USAGE_TIMEOUT_MS));
+        if (usage.freeKb === undefined) return usage;
+        // An iPad's Linux has disks larger than the iPad itself.
+        return { ...usage, freeKb: Math.min(usage.freeKb, Math.floor(deps.free() / 1024)) };
       } catch {
         return {};
       }
@@ -700,13 +795,27 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
         return false;
       }
     },
+    async confirmOwner() {
+      try {
+        if ((await secrets.get(PASSWORD_KEY)) !== undefined) await deviceCheck();
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    left() {
+      ownerPassedAt = undefined;
+    },
     async signIn(auth) {
-      // Raises the device-owner check itself whenever there is a stored login.
-      const stored = await auth.unlockWithStoredRefresh();
+      // Checked a moment ago to start this Linux: not again to open it. Counts once.
+      const passed = ownerPassedAt !== undefined && deps.now() - ownerPassedAt < OWNER_PASSED_MS;
+      ownerPassedAt = undefined;
+      // Else raises the device-owner check itself whenever there is a stored login.
+      const stored = await auth.unlockWithStoredRefresh(passed ? { checked: true } : undefined);
       if (stored !== "no-stored-token" && stored !== "password-required") return stored;
       if (!(await deps.deviceAuth.hasPasscode())) return "no-stored-token";
       // A refused login was read only after the check had passed.
-      if (stored === "no-stored-token") {
+      if (stored === "no-stored-token" && !passed) {
         try {
           await deviceCheck();
         } catch {

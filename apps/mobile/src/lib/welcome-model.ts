@@ -139,13 +139,13 @@ export function headlineWords(
 }
 
 /** Where "no pairing found" sends the app (the layout's redirect): never on top of the welcome
- *  itself, otherwise the welcome while unseen, else the pairing screen. */
+ *  itself, nor of the screen a setup from the computer just opened; otherwise the welcome while unseen, else the pairing screen. */
 export function pairRouteFor(input: {
   pathname: string;
   welcomeSeen: boolean;
   welcomeApplies: boolean;
 }): "/welcome" | "/pair" | undefined {
-  if (input.pathname === "/welcome") return undefined;
+  if (input.pathname === "/welcome" || input.pathname === "/this-phone") return undefined;
   const route = launchRoute({
     machineStored: false,
     welcomeSeen: input.welcomeSeen,

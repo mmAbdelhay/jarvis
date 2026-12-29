@@ -1,0 +1,126 @@
+#!/bin/busybox sh
+# The first program of Jarvis's Linux on an iPhone or iPad. The app starts it in one of three ways
+# (jarvis.mode): install an image, add a pack, or run.
+#
+# Disks, in the order the app adds them: vda the image (replaced by every update), vdb the person's
+# own files (kept), vdc room for when memory runs short, vdd the archive being installed.
+/bin/busybox mkdir -p /proc /sys /dev /mnt /user /sbin /usr/bin /usr/sbin
+/bin/busybox --install -s /bin
+export PATH=/bin
+# Written in full: busybox prefers its own mke2fs and tar, which cannot do what is needed here.
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs dev /dev
+echo 3 > /proc/sys/kernel/printk
+exec 2> /dev/console
+while read -r module; do insmod "/modules/$module" 2>/dev/null; done < /modules/order
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -b /dev/vdc ] && break; sleep 0.2; done
+
+mode= bytes=0 pack=
+for word in $(cat /proc/cmdline); do
+  case $word in
+    jarvis.mode=*) mode=${word#*=} ;;
+    jarvis.bytes=*) bytes=${word#*=} ;;
+    jarvis.pack=*) pack=${word#*=} ;;
+  esac
+done
+
+stty raw -echo < /dev/hvc0
+say() { printf '%s\n' "$1" > /dev/hvc0; }
+off() { sync; umount -r /mnt /user 2>/dev/null; poweroff -f; }
+fail() { say "{\"ev\":\"failed\",\"why\":\"$1\"}"; off; }
+
+format() {
+  # Inode tables are written when needed, never in the background: the file on the iPad only grows
+  # with what is in it.
+  /bin/mke2fs -t ext4 -F -q -i 32768 -m 0 -E lazy_itable_init=1,lazy_journal_init=1 "$1" > /dev/null
+}
+check() { /bin/e2fsck -p "$1" > /dev/null 2>&1; [ $? -lt 4 ] || { /bin/e2fsck -y "$1" > /dev/null 2>&1; [ $? -lt 4 ]; }; }
+OPTIONS=noatime,noinit_itable
+
+unpack() {
+  head -c "$bytes" /dev/vdd > /unpack 2>/dev/null &
+  reader=$!
+  gzip -dc < /unpack | /bin/tar -x -p --numeric-owner -C /mnt "$@" 2> /tar.log &
+  tar=$!
+  while kill -0 $tar 2>/dev/null; do
+    at=$(sed -n 's/^pos:[^0-9]*//p' /proc/$reader/fdinfo/3 2>/dev/null)
+    [ -n "$at" ] && say "{\"ev\":\"unpack\",\"done\":$at}"
+    sleep 1
+  done
+  wait $tar
+}
+
+case $mode in
+  install)
+    format /dev/vda && mount -o $OPTIONS /dev/vda /mnt || fail disk
+    mkfifo /unpack
+    unpack || fail "$(tail -n 1 /tar.log | tr -cd 'A-Za-z0-9 .,:/_-' | cut -c 1-200)"
+    [ -x /mnt/usr/bin/env ] || fail "the archive is not a Linux system"
+    say '{"ev":"finish"}'
+    sync; umount /mnt || fail disk
+    say '{"ev":"installed"}'
+    off
+    ;;
+esac
+
+mkswap /dev/vdc > /dev/null
+swapon /dev/vdc
+
+check /dev/vda && mount -o $OPTIONS /dev/vda /mnt || fail disk
+if [ "$(dd if=/dev/vdb bs=1 skip=1080 count=2 2>/dev/null | hexdump -e '1/2 "%x"')" != ef53 ]; then
+  format /dev/vdb || fail disk
+fi
+check /dev/vdb && mount -o $OPTIONS /dev/vdb /user || fail disk
+
+if [ "$mode" = pack ]; then
+  mkfifo /unpack
+  # So the merge, and the caches built after it, run again.
+  rm -f "/mnt/var/lib/jarvis-phone/applied/$pack"
+  unpack --keep-directory-symlink || fail "$(tail -n 1 /tar.log | tr -cd 'A-Za-z0-9 .,:/_-' | cut -c 1-200)"
+  say '{"ev":"finish"}'
+fi
+
+mkdir -p /user/data /mnt/root /mnt/var/lib/jarvis /mnt/proc /mnt/sys /mnt/dev /mnt/run /mnt/tmp
+if [ ! -d /user/home ]; then
+  rm -rf /user/home.new
+  cp -a /mnt/root /user/home.new && mv /user/home.new /user/home || fail disk
+fi
+mount -o bind /user/home /mnt/root
+mount -o bind /user/data /mnt/var/lib/jarvis
+rm -rf /mnt/tmp/* /mnt/tmp/.[!.]*
+chmod 1777 /mnt/tmp
+
+ip link set lo up
+ip addr add 10.0.2.15/24 dev eth0 && ip link set eth0 up && ip route add default via 10.0.2.2
+rm -f /mnt/etc/resolv.conf
+echo 'nameserver 10.0.2.3' > /mnt/etc/resolv.conf
+printf '127.0.0.1 localhost jarvis\n::1 localhost\n' > /mnt/etc/hosts
+echo jarvis > /mnt/etc/hostname
+hostname jarvis
+# As in the app itself: a server here is reached by its own number, whatever it listens on.
+echo 1 > /proc/sys/vm/overcommit_memory
+echo 1048576 > /proc/sys/fs/inotify/max_user_watches
+
+mount -t tmpfs -o mode=755 run /mnt/run
+mkdir /mnt/run/jarvis-vm
+cp /bin/busybox /agent.mjs /mnt/run/jarvis-vm/
+mount -o move /proc /mnt/proc
+mount -o move /sys /mnt/sys
+mount -o move /dev /mnt/dev
+mkdir -p /mnt/dev/pts /mnt/dev/shm
+mount -t devpts -o mode=620,ptmxmode=666 devpts /mnt/dev/pts
+mount -t tmpfs shm /mnt/dev/shm
+mount -t cgroup2 cgroup /mnt/sys/fs/cgroup
+[ -e /mnt/dev/fd ] || ln -s /proc/self/fd /mnt/dev/fd
+
+# The shell stays the first program: it clears away what others leave behind.
+cat > /mnt/run/jarvis-vm/first <<'FIRST'
+ulimit -n 65536
+export HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8
+while :; do
+  node /run/jarvis-vm/agent.mjs < /dev/null > /dev/ttyAMA0 2>&1
+  /run/jarvis-vm/busybox sleep 1
+done
+FIRST
+exec switch_root /mnt /run/jarvis-vm/busybox sh /run/jarvis-vm/first

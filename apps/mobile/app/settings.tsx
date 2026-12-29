@@ -166,6 +166,7 @@ function SettingsScreen() {
 
   const content = (
     <View
+      style={wide && styles.wideSections}
       onLayout={(event) => {
         sectionsY.current = event.nativeEvent.layout.y;
         scrollToUpdates();
@@ -222,6 +223,7 @@ function SettingsScreen() {
         ref={scrollRef}
         style={[styles.container, { direction: wideLayout.direction }]}
         contentContainerStyle={styles.wideContent}
+        automaticallyAdjustKeyboardInsets
       >
         <Text style={styles.wideTitle} accessibilityRole="header">
           {t(language, "settings.title")}
@@ -251,6 +253,7 @@ function SettingsScreen() {
       ref={scrollRef}
       style={styles.container}
       contentContainerStyle={[styles.phoneContent, { paddingTop: insets.top + 8 }]}
+      automaticallyAdjustKeyboardInsets
     >
       <View style={styles.header}>
         <TouchableOpacity
@@ -271,6 +274,7 @@ function SettingsScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: theme.colors.background },
   wideContent: { paddingHorizontal: 32, paddingVertical: 28, paddingBottom: 40, gap: 20 },
+  wideSections: { gap: 16 },
   wideTitle: { color: theme.colors.text, fontSize: 26, fontFamily: theme.font.extrabold },
   phoneContent: { paddingHorizontal: 20, paddingBottom: 34, gap: 8 },
   header: { flexDirection: "row", alignItems: "center", marginStart: -8, marginBottom: 4 },

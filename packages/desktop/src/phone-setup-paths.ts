@@ -32,6 +32,11 @@ const ACCOUNT = new RegExp(
   `^(\\.(claude|codex|copilot)|\\.config/(claude|codex|copilot)-accounts/${ID})/(CLAUDE\\.md|AGENTS\\.md|copilot-instructions\\.md|settings\\.json|keybindings\\.json|config\\.toml|(skills|commands|agents|prompts)/.+)$`,
 );
 
+/** Claude's rules, and what its CLAUDE.md imports: Markdown only, not the history or a plugin. */
+const RULE = new RegExp(
+  `^(\\.claude|\\.config/claude-accounts/${ID})/(?!(projects|plugins)/)([^./][^/]*/)*[^./][^/]*\\.md$`,
+);
+
 const FOLDER = new RegExp(
   `^(\\.(claude|codex|copilot)|\\.config/(claude|codex|copilot)-accounts/${ID})$`,
 );
@@ -47,7 +52,7 @@ export const isPictureOrFont = (path: string) =>
 export function isSetupTarget(target: string): boolean {
   if (target.length > 500 || /[\p{Cc}\\]/u.test(target)) return false;
   if (FIXED.test(target)) return true;
-  if (!ACCOUNT.test(target)) return false;
+  if (!ACCOUNT.test(target) && !RULE.test(target)) return false;
   return (
     target.split("/").every((part) => part !== "" && part !== "." && part !== "..") &&
     !isCredentialName(target.slice(target.lastIndexOf("/") + 1))

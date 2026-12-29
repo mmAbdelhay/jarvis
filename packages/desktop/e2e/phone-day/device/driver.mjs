@@ -10,9 +10,22 @@ export function createDriver(device, { now = Date.now, timeoutMs = 20_000 } = {}
   const screen = device.screen();
   let record;
   let lastAction = now();
+  /** Time spent on answers that held no screen. It does not count as waiting for the app. */
+  let unread = 0;
+
+  /** The phone reads a screen only when it holds still: no answer says nothing about the screen. */
+  async function read() {
+    for (let i = 0; ; i += 1) {
+      const asked = now();
+      const dump = await device.dump();
+      if (dump.includes("<node") || i === 5) return dump;
+      await device.sleep(1000);
+      unread += now() - asked;
+    }
+  }
 
   async function look() {
-    const nodes = parse(await device.dump());
+    const nodes = parse(await read());
     for (const flag of screenFlags(nodes, screen)) {
       record.flags.set(`${flag.kind} ${flag.what}`, flag);
     }
@@ -22,7 +35,7 @@ export function createDriver(device, { now = Date.now, timeoutMs = 20_000 } = {}
   /** Waits for `pattern`, scrolling down when the screen has more; counts a wait over 2 s. */
   async function seek(pattern, { optional = false, main = false, timeout = timeoutMs } = {}) {
     const since = lastAction;
-    const deadline = now() + timeout;
+    const deadline = now() + timeout - unread;
     let scrolls = 0;
     for (;;) {
       // A dump takes a second or two itself, so the wait is measured to when it began.
@@ -44,7 +57,7 @@ export function createDriver(device, { now = Date.now, timeoutMs = 20_000 } = {}
         await device.scroll();
         scrolls += 1;
         record.scrolls += 1;
-      } else if (now() >= deadline) {
+      } else if (now() - unread >= deadline) {
         if (optional) return undefined;
         throw new Missing(`nothing on screen is called ${pattern}`);
       } else {
@@ -65,6 +78,11 @@ export function createDriver(device, { now = Date.now, timeoutMs = 20_000 } = {}
       record.taps += 1;
       acted();
       return true;
+    },
+    /** Back to the top of a page: a search that found nothing leaves it scrolled down. */
+    async top() {
+      for (let i = 0; i < 3; i += 1) await device.scroll("up");
+      acted();
     },
     async type(text) {
       await device.type(text);

@@ -23,7 +23,10 @@ declare class PhoneLinuxNativeModule extends NativeModule<PhoneLinuxEvents> {
   stop(): Promise<void>;
   run(command: string, timeoutMs: number): Promise<Record<string, unknown>>;
   remove(userData: boolean): Promise<void>;
+  /** iPhone and iPad only. */
+  isAwake?(): boolean;
+  wake?(timeoutMs: number): Promise<boolean>;
 }
 
-/** Null on iOS, the browser and any build made before this module existed. */
+/** Null in the browser and any build made before this module existed. */
 export default requireOptionalNativeModule<PhoneLinuxNativeModule>("PhoneLinux");

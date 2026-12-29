@@ -98,7 +98,11 @@ function Screen() {
           onBack={() => (router.canGoBack() ? router.back() : router.replace("/"))}
         />
       )}
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
+      >
         {field(repo, setRepo, t(language, "github.repo"), t(language, "github.repoExample"))}
         {field(name, setName, t(language, "github.name"), t(language, "github.nameExample"))}
         {accounts.length > 1 && (

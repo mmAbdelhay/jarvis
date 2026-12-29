@@ -150,6 +150,7 @@ export async function renderDevices(host: HTMLElement): Promise<void> {
       );
       return card;
     }
+    if (device.preparing === true) card.append(bar(undefined), note(text.preparing));
     if (device.here && asked === device.udid) asked = undefined;
     if (run?.step === "stopped") {
       card.append(...trouble(run));
@@ -163,6 +164,7 @@ export async function renderDevices(host: HTMLElement): Promise<void> {
     }
     card.append(
       actions(
+        ...(left > 0 ? [button(text.linux, () => go({ at: "ios", step: 5 }))] : []),
         primary(text.renew, () => {
           if (!device.here) {
             asked = device.udid;
@@ -481,8 +483,10 @@ export async function renderDevices(host: HTMLElement): Promise<void> {
       account,
       yourDevice,
       install,
-      () => connect(text.pairedIos, () => go({ at: "home" }), text.done),
+      () => connect(text.pairedIos, () => go({ at: "ios", step: 5 }), text.next),
+      () => [note(text.linuxIosIntro), actions(button(text.notNow, () => go({ at: "home" })))],
     ][step]?.();
+    if (step === 5) return [flow(text.iosTitle, text.iosSteps, step, parts ?? []), linux()];
     return [flow(text.iosTitle, text.iosSteps, step, parts ?? [])];
   }
 
@@ -505,19 +509,23 @@ export async function renderDevices(host: HTMLElement): Promise<void> {
         wrap(...connect(text.pairedAndroid, () => go({ at: "android", step: 2 }), text.next)),
       ];
     }
-    const linux = el("div", "settings-rows phone-secrets");
-    void renderPhoneLinux(linux);
     return [
       wrap(note(text.linuxIntro), actions(button(text.notNow, () => go({ at: "home" })))),
-      linux,
+      linux(),
     ];
+  }
+
+  function linux(): HTMLElement {
+    const node = el("div", "settings-rows phone-secrets");
+    void renderPhoneLinux(node);
+    return node;
   }
 
   // ---- Drawing --------------------------------------------------------------------------------
 
   function draw(force = false): void {
     // The Linux card keeps its own time, and holds what is being typed.
-    const alone = place.at === "android" && place.step === 2;
+    const alone = place.at !== "home" && place.step === (place.at === "ios" ? 5 : 2);
     const { devices, pairing } = latestRemoteStatus() ?? {};
     const days = view.devices.map(({ expires }) => daysLeft(expires));
     const now = alone ? "linux" : JSON.stringify([place, view, days, devices, pairing]);

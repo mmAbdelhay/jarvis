@@ -8682,6 +8682,10 @@ export const MESSAGES = {
         "Plug the device in to this Mac with the cable and unlock it, then press Renew now.",
       ),
       renew: say("جدّد الآن", "Renew now"),
+      preparing: say(
+        "ينسخ Xcode ملفات النظام من هذا الجهاز، وهي لازمة لتشغيل لينكس عليه: نحو 7 غيغابايت و5 دقائق، مرة واحدة لكل إصدار من iOS. أبقِ الجهاز غير مقفل وموصولًا بالكابل.",
+        "Xcode is copying system files from this device, which it needs to switch Linux on: about 7 GB and 5 minutes, once for each iOS version. Keep the device unlocked and on the cable.",
+      ),
       renewing: say(
         "جارٍ التجديد. أبقِ الجهاز موصولًا، نحو دقيقة.",
         "Renewing. Keep the device connected, about 1 minute.",
@@ -8705,8 +8709,15 @@ export const MESSAGES = {
       stop: say("إيقاف", "Stop"),
       iosTitle: say("تجهيز آيفون أو آيباد", "Set up an iPhone or iPad"),
       iosSteps: ar
-        ? ["هذا الـMac", "حساب Apple", "جهازك", "التثبيت", "الاتصال"]
-        : ["This Mac", "Apple Account", "Your device", "Install", "Connect"],
+        ? ["هذا الـMac", "حساب Apple", "جهازك", "التثبيت", "الاتصال", "العمل بدون هذا الحاسوب"]
+        : [
+            "This Mac",
+            "Apple Account",
+            "Your device",
+            "Install",
+            "Connect",
+            "Work without this computer",
+          ],
       notMac: say(
         "أدوات Apple تعمل على Mac فقط. بدونه، يشرح الدليل طريقة أخرى مجانية بتطبيق SideStore:",
         "Apple's tools run only on a Mac. Without one, the guide shows another free way, with the SideStore app:",
@@ -8869,6 +8880,10 @@ export const MESSAGES = {
         "اختياري. يمكن للهاتف أيضًا تشغيل Claude والطرفيات ومشاريعك وحده وهذا الحاسوب مغلق.",
         "Optional. The phone can also run Claude, terminals and your projects by itself while this computer is off.",
       ),
+      linuxIosIntro: say(
+        "اختياري. يمكن للجهاز أيضًا تشغيل Claude والطرفيات ومشاريعك وحده. لا يسمح iOS بذلك إلا بعد موافقة هذا الـMac في كل مرة يُفتح فيها Jarvis من جديد: يحدث ذلك تلقائيًا عبر الكابل أو شبكة Wi-Fi نفسها. وعند استخدامك تطبيقًا آخر يُحفظ العمل ويتوقف مؤقتًا.",
+        "Optional. The device can also run Claude, terminals and your projects by itself. iOS allows that only after this Mac says yes, each time Jarvis is started anew: it happens by itself over the cable or the same Wi-Fi. While you use another app the work is saved and pauses.",
+      ),
       notNow: say("ليس الآن", "Not now"),
       reminder: (device: string, n: number): { title: string; body: string } => ({
         title: n <= 0 ? say("توقف Jarvis", "Jarvis stopped") : say("جدّد Jarvis", "Renew Jarvis"),
@@ -8967,8 +8982,8 @@ export const MESSAGES = {
       back: ar ? "رجوع" : "Back",
       plugTitle: ar ? "صِل هاتفك" : "Plug in your phone",
       plugNote: ar
-        ? "استخدم كابل الشحن، وافتح قفل الهاتف. لا حاجة إلى أي إعدادات للمطورين."
-        : "Use the charging cable and unlock the phone. No developer settings are needed.",
+        ? "استخدم كابل الشحن، وافتح قفل الهاتف. لا حاجة إلى أي إعدادات للمطورين. يكفي iPhone أو iPad شبكة Wi-Fi نفسها."
+        : "Use the charging cable and unlock the phone. No developer settings are needed. For an iPhone or iPad the same Wi-Fi is enough.",
       needsApp: ar
         ? "يجب أن يكون Jarvis مثبّتًا على الهاتف أولًا. امسح الرمز بالهاتف ونزّل ملف APK وثبّته."
         : "The phone needs the Jarvis app first. Scan the code with it, download the APK and install it.",

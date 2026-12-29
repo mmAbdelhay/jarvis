@@ -22,8 +22,8 @@ export const WELCOME_STRINGS = {
     ar: "تصلك المكالمات والموافقات والرسائل ما دام جارفيس متصلًا في الخلفية. يظهر إشعار هادئ يبيّن أنه يعمل.",
   },
   "welcome.lead.pair": {
-    en: "Open Jarvis on your computer → Settings → Phone, then scan the code.",
-    ar: "افتح جارفيس على حاسوبك ← الإعدادات ← الهاتف، ثم امسح الرمز.",
+    en: "Open Jarvis on your computer → Settings → Phones and tablets, then scan the code.",
+    ar: "افتح جارفيس على حاسوبك ← الإعدادات ← الهواتف والأجهزة اللوحية، ثم امسح الرمز.",
   },
   "welcome.getStarted": { en: "Get started", ar: "ابدأ" },
   "welcome.allowNotifications": { en: "Allow notifications", ar: "السماح بالإشعارات" },

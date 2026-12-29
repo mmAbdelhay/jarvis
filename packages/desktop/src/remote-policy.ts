@@ -767,6 +767,9 @@ export const CHANNEL_POLICY = {
   "apple:cancel": "desktop-only",
   "apple:forget": "desktop-only",
   "apple:autoRenew": "desktop-only",
+  // Remote: only the iPhone or iPad itself knows that its Linux waits to be allowed. All it can
+  // reach is the Jarvis this Mac put on a device of the person's own.
+  "apple:wake": "remote",
   "phoneSetup:view": "desktop-only",
   "phoneSetup:build": "desktop-only",
   "phoneSetup:send": "desktop-only",
@@ -1219,6 +1222,7 @@ export const REMOTE_EFFECT = {
   "people:handback": "mutate",
   "people:take": "mutate",
   "people:wipe": "mutate",
+  "apple:wake": "mutate",
   "secrets:manifest": "read",
   "secrets:accounts": "read",
   "secrets:read": "mutate",

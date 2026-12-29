@@ -736,6 +736,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     appleCancel: vi.fn(),
     appleForget: vi.fn(),
     appleAutoRenew: vi.fn(),
+    appleWake: vi.fn(),
     phoneSetupView: vi.fn(),
     phoneSetupBuild: vi.fn(),
     phoneSetupSend: vi.fn(),

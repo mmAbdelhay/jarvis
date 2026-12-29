@@ -43,11 +43,12 @@ export function adbDevice(serial, app, out) {
       sh(`input keyevent KEYCODE_${name}`);
       await sleep(400);
     },
-    async scroll() {
+    async scroll(way = "down") {
       const { width, height } = this.screen();
-      sh(
-        `input swipe ${width >> 1} ${Math.round(height * 0.7)} ${width >> 1} ${Math.round(height * 0.3)} 250`,
+      const [from, to] = (way === "up" ? [0.3, 0.7] : [0.7, 0.3]).map((at) =>
+        Math.round(height * at),
       );
+      sh(`input swipe ${width >> 1} ${from} ${width >> 1} ${to} 250`);
       await sleep(400);
     },
     async openApp() {

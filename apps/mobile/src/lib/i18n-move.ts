@@ -11,6 +11,11 @@ export const MOVE_STRINGS = {
   "move.allToLaptop": { en: "Move everything to the laptop", ar: "انقل كل شيء إلى الحاسوب" },
   "move.at.phone": { en: "You are working on it here", ar: "تعمل عليه هنا" },
   "move.at.laptop": { en: "You are working on it on the laptop", ar: "تعمل عليه على الحاسوب" },
+  "move.at.other": { en: "You are working on it there", ar: "تعمل عليه هناك" },
+  "move.at.otherNote": {
+    en: "To bring its newest work here, first move it to the laptop on {device}.",
+    ar: "لإحضار أحدث عمل إلى هنا، انقله أولًا إلى الحاسوب من \u2068{device}\u2069.",
+  },
   "move.since": { en: "since {when}", ar: "منذ {when}" },
   "move.oldLaptop": {
     en: "Moving work needs a newer Jarvis on the laptop.",

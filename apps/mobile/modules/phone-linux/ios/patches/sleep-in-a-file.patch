@@ -1,0 +1,985 @@
+diff --git a/crates/crate-core/src/cpu.rs b/crates/crate-core/src/cpu.rs
+index 5dfac01..20c6c44 100644
+--- a/crates/crate-core/src/cpu.rs
++++ b/crates/crate-core/src/cpu.rs
+@@ -87,6 +87,11 @@ pub trait CpuWaker: Send + Sync {
+ pub trait CpuInterrupts: Send + Sync {
+     fn irq_pending(&self, cpu: usize) -> bool;
+     fn fiq_pending(&self, cpu: usize) -> bool;
++    /// Whether a device wants a machine that sleeps in its memory awake: an
++    /// enabled device interrupt is pending, whatever the CPUs' own state.
++    fn wake_pending(&self) -> bool {
++        self.irq_pending(0)
++    }
+     /// `None` if the register is not the controller's.
+     fn read_sysreg(&self, cpu: usize, reg: SysReg) -> Option<u64>;
+     /// `false` if the register is not the controller's.
+diff --git a/crates/crate-core/src/psci.rs b/crates/crate-core/src/psci.rs
+index 78d338d..359b9c7 100644
+--- a/crates/crate-core/src/psci.rs
++++ b/crates/crate-core/src/psci.rs
+@@ -9,7 +9,7 @@
+ //! Version 1.0, with the calls Linux needs. CPU_SUSPEND is not offered, so the
+ //! guest idles with WFI, which the backends already wait on.
+ 
+-use std::sync::{Arc, Condvar, Mutex};
++use std::sync::{Arc, Condvar, Mutex, OnceLock};
+ 
+ use crate::run::{RunControl, StopReason};
+ 
+@@ -25,10 +25,13 @@ pub const MIGRATE_INFO_TYPE: u32 = 0x8400_0006;
+ pub const SYSTEM_OFF: u32 = 0x8400_0008;
+ pub const SYSTEM_RESET: u32 = 0x8400_0009;
+ pub const PSCI_FEATURES: u32 = 0x8400_000a;
++pub const SYSTEM_SUSPEND_32: u32 = 0x8400_000e;
++pub const SYSTEM_SUSPEND_64: u32 = 0xc400_000e;
+ 
+ pub const SUCCESS: i64 = 0;
+ pub const NOT_SUPPORTED: i64 = -1;
+ pub const INVALID_PARAMETERS: i64 = -2;
++pub const DENIED: i64 = -3;
+ pub const ALREADY_ON: i64 = -4;
+ pub const ON_PENDING: i64 = -5;
+ 
+@@ -52,6 +55,18 @@ pub enum Effect {
+     CpuOff,
+     /// SYSTEM_OFF or SYSTEM_RESET: the machine has been told to stop.
+     Stop,
++    /// SYSTEM_SUSPEND: the machine sleeps in its memory until a device
++    /// interrupts it; the CPU then starts at the entry.
++    Suspend(CpuEntry),
++}
++
++/// Told when the machine falls asleep in its memory and when it wakes, both
++/// on the last CPU's thread, outside guest code.
++pub trait Sleeper: Send + Sync {
++    /// Every other CPU is off and nothing but the entry and the devices'
++    /// registers is needed, besides memory, to go on.
++    fn asleep(&self, entry: CpuEntry);
++    fn awake(&self);
+ }
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+@@ -66,6 +81,8 @@ pub struct Psci {
+     power: Mutex<Vec<Power>>,
+     cond: Condvar,
+     run: Arc<RunControl>,
++    /// Set for a machine that can sleep; SYSTEM_SUSPEND is offered only then.
++    sleeper: OnceLock<Arc<dyn Sleeper>>,
+ }
+ 
+ /// The affinity fields of an MPIDR (Aff3 in bits 39:32, Aff2 to Aff0 in 23:0).
+@@ -83,6 +100,7 @@ impl Psci {
+             power: Mutex::new(power),
+             cond: Condvar::new(),
+             run,
++            sleeper: OnceLock::new(),
+         });
+         let weak = Arc::downgrade(&psci);
+         psci.run.on_stop(move || {
+@@ -94,6 +112,15 @@ impl Psci {
+         psci
+     }
+ 
++    /// Lets the guest suspend the whole machine. Before it runs, once.
++    pub fn set_sleeper(&self, sleeper: Arc<dyn Sleeper>) {
++        let _ = self.sleeper.set(sleeper);
++    }
++
++    pub fn sleeper(&self) -> Option<&Arc<dyn Sleeper>> {
++        self.sleeper.get()
++    }
++
+     fn cpu_of(&self, mpidr: u64) -> Option<usize> {
+         self.mpidrs
+             .iter()
+@@ -123,14 +150,31 @@ impl Psci {
+                 self.run.stop(StopReason::Reset);
+                 (SUCCESS, Effect::Stop)
+             }
+-            PSCI_FEATURES => (Self::features(args[1] as u32), Effect::Continue),
++            SYSTEM_SUSPEND_32 | SYSTEM_SUSPEND_64 if self.sleeper.get().is_some() => {
++                let power = self.power.lock().unwrap();
++                let alone = power
++                    .iter()
++                    .enumerate()
++                    .all(|(c, p)| c == cpu || *p == Power::Off);
++                if alone {
++                    let entry = CpuEntry {
++                        pc: args[1],
++                        context: args[2],
++                    };
++                    (SUCCESS, Effect::Suspend(entry))
++                } else {
++                    (DENIED, Effect::Continue)
++                }
++            }
++            PSCI_FEATURES => (self.features(args[1] as u32), Effect::Continue),
+             _ => (NOT_SUPPORTED, Effect::Continue),
+         };
+         (ret as u64, effect)
+     }
+ 
+-    fn features(function: u32) -> i64 {
++    fn features(&self, function: u32) -> i64 {
+         match function {
++            SYSTEM_SUSPEND_32 | SYSTEM_SUSPEND_64 if self.sleeper.get().is_some() => SUCCESS,
+             PSCI_VERSION | CPU_OFF | CPU_ON_32 | CPU_ON_64 | AFFINITY_INFO_32
+             | AFFINITY_INFO_64 | MIGRATE_INFO_TYPE | SYSTEM_OFF | SYSTEM_RESET | PSCI_FEATURES => {
+                 SUCCESS
+@@ -236,6 +280,30 @@ mod tests {
+         assert_eq!(p.call(0, [AFFINITY_INFO_64 as u64, 1, 0, 0]).0, 1);
+     }
+ 
++    #[test]
++    fn suspends_only_with_a_sleeper_and_only_the_last_cpu() {
++        struct Nothing;
++        impl Sleeper for Nothing {
++            fn asleep(&self, _: CpuEntry) {}
++            fn awake(&self) {}
++        }
++        let p = psci();
++        let ask = [PSCI_FEATURES as u64, SYSTEM_SUSPEND_64 as u64, 0, 0];
++        let suspend = [SYSTEM_SUSPEND_64 as u64, 0x4000_1000, 9, 0];
++        assert_eq!(p.call(0, ask).0 as i64, NOT_SUPPORTED);
++        assert_eq!(p.call(0, suspend).0 as i64, NOT_SUPPORTED);
++        p.set_sleeper(Arc::new(Nothing));
++        assert_eq!(p.call(0, ask).0 as i64, SUCCESS);
++        p.call(0, [CPU_ON_64 as u64, 1, 0, 0]);
++        assert_eq!(p.call(0, suspend), (DENIED as u64, Effect::Continue));
++        p.call(1, [CPU_OFF as u64, 0, 0, 0]);
++        let entry = CpuEntry {
++            pc: 0x4000_1000,
++            context: 9,
++        };
++        assert_eq!(p.call(0, suspend), (0, Effect::Suspend(entry)));
++    }
++
+     #[test]
+     fn system_off_stops_the_machine_and_releases_waiters() {
+         let run = Arc::new(RunControl::new());
+diff --git a/crates/crate-devices/src/gicv3.rs b/crates/crate-devices/src/gicv3.rs
+index 849fff4..54b87be 100644
+--- a/crates/crate-devices/src/gicv3.rs
++++ b/crates/crate-devices/src/gicv3.rs
+@@ -106,6 +106,33 @@ impl Irq {
+         self.latch || (!self.edge && self.level)
+     }
+ 
++    fn pack(&self) -> u64 {
++        let flags = [
++            self.enabled,
++            self.latch,
++            self.active,
++            self.edge,
++            self.group1,
++        ];
++        flags
++            .iter()
++            .rev()
++            .fold(self.priority as u64, |v, &f| v << 1 | f as u64)
++    }
++
++    fn unpack(word: u64) -> Self {
++        let flag = |n: u32| word >> n & 1 != 0;
++        Irq {
++            enabled: flag(0),
++            latch: flag(1),
++            level: false,
++            active: flag(2),
++            edge: flag(3),
++            group1: flag(4),
++            priority: (word >> 5) as u8,
++        }
++    }
++
+     fn set_level(&mut self, level: bool) {
+         if self.edge && level && !self.level {
+             self.latch = true;
+@@ -355,6 +382,61 @@ impl GicV3 {
+         Arc::new(Redistributors(self.clone()))
+     }
+ 
++    /// Everything the guest set, to go on in another process.
++    pub fn save(&self) -> Vec<u64> {
++        let state = self.state.lock().unwrap();
++        let mut out = vec![state.ctlr as u64, state.spis.len() as u64];
++        out.extend(state.spis.iter().map(Irq::pack));
++        out.extend(&state.routes);
++        out.push(state.cpus.len() as u64);
++        for c in &state.cpus {
++            out.extend(c.private.iter().map(Irq::pack));
++            let flags = [c.asleep, c.igrpen0, c.igrpen1, c.eoi_mode, c.cbpr];
++            out.push(flags.iter().rev().fold(0, |v, &f| v << 1 | f as u64));
++            out.push(c.pmr as u64 | (c.bpr0 as u64) << 8 | (c.bpr1 as u64) << 16);
++            out.push(c.ap[0] as u64 | (c.ap[1] as u64) << 32);
++        }
++        out
++    }
++
++    /// Takes what `save` gave, from a machine of the same shape. Input lines
++    /// start low: the devices raise theirs again. False if it does not fit.
++    pub fn load(&self, words: &[u64]) -> bool {
++        let mut state = self.state.lock().unwrap();
++        let (spis, cpus) = (state.spis.len(), state.cpus.len());
++        if words.len() != 3 + 2 * spis + cpus * (PRIVATE + 3)
++            || words[1] != spis as u64
++            || words[2 + 2 * spis] != cpus as u64
++        {
++            return false;
++        }
++        state.ctlr = words[0] as u32;
++        for i in 0..spis {
++            state.spis[i] = Irq::unpack(words[2 + i]);
++            state.routes[i] = words[2 + spis + i];
++        }
++        for (c, w) in state
++            .cpus
++            .iter_mut()
++            .zip(words[3 + 2 * spis..].chunks(PRIVATE + 3))
++        {
++            for (irq, &word) in c.private.iter_mut().zip(w) {
++                *irq = Irq::unpack(word);
++            }
++            let flag = |n: u32| w[PRIVATE] >> n & 1 != 0;
++            c.asleep = flag(0);
++            c.igrpen0 = flag(1);
++            c.igrpen1 = flag(2);
++            c.eoi_mode = flag(3);
++            c.cbpr = flag(4);
++            c.pmr = w[PRIVATE + 1] as u8;
++            c.bpr0 = (w[PRIVATE + 1] >> 8) as u8;
++            c.bpr1 = (w[PRIVATE + 1] >> 16) as u8;
++            c.ap = [w[PRIVATE + 2] as u32, (w[PRIVATE + 2] >> 32) as u32];
++        }
++        true
++    }
++
+     pub fn spi_count(&self) -> usize {
+         self.state.lock().unwrap().spis.len()
+     }
+@@ -765,6 +847,11 @@ impl CpuInterrupts for GicV3 {
+         true
+     }
+ 
++    fn wake_pending(&self) -> bool {
++        let state = self.state.lock().unwrap();
++        state.spis.iter().any(|irq| irq.enabled && irq.pending())
++    }
++
+     fn set_waker(&self, waker: Arc<dyn CpuWaker>) {
+         *self.waker.write().unwrap() = Some(waker);
+     }
+@@ -998,6 +1085,23 @@ mod tests {
+         assert_eq!(gic.distributor().read(0x0304, 4), 0);
+     }
+ 
++    #[test]
++    fn goes_on_from_what_was_saved() {
++        let (a, _) = gic(2);
++        linux_init(&a);
++        a.set_spi(3, true);
++        let saved = a.save();
++        let (b, _) = gic(2);
++        assert!(b.load(&saved));
++        assert!(!b.wake_pending(), "lines start low");
++        b.set_spi(3, true);
++        assert_eq!(b.wake_pending(), a.wake_pending());
++        assert_eq!(b.irq_pending(0), a.irq_pending(0));
++        assert_eq!(b.save(), saved);
++        assert!(!gic(1).0.load(&saved), "another shape");
++        assert!(!b.load(&saved[..9]));
++    }
++
+     #[test]
+     fn sgis_reach_the_cpus_named() {
+         let (gic, woken) = gic(4);
+diff --git a/crates/crate-devices/src/pl011.rs b/crates/crate-devices/src/pl011.rs
+index a06b565..01fefad 100644
+--- a/crates/crate-devices/src/pl011.rs
++++ b/crates/crate-devices/src/pl011.rs
+@@ -136,6 +136,30 @@ impl Pl011 {
+         taken
+     }
+ 
++    /// The registers the guest set, to go on in another process.
++    pub fn save(&self) -> [u64; 9] {
++        let s = self.state.lock().unwrap();
++        [
++            s.imsc, s.cr, s.lcr_h, s.ibrd, s.fbrd, s.ifls, s.ilpr, s.dmacr, s.latched,
++        ]
++        .map(u64::from)
++    }
++
++    pub fn load(&self, words: &[u64; 9]) {
++        let mut s = self.state.lock().unwrap();
++        let w = words.map(|w| w as u32);
++        s.imsc = w[0];
++        s.cr = w[1];
++        s.lcr_h = w[2];
++        s.ibrd = w[3];
++        s.fbrd = w[4];
++        s.ifls = w[5];
++        s.ilpr = w[6];
++        s.dmacr = w[7];
++        s.latched = w[8];
++        self.update_irq(&mut s);
++    }
++
+     fn update_irq(&self, state: &mut State) {
+         let level = state.ris() & state.imsc != 0;
+         if level != state.line {
+diff --git a/crates/crate-ffi/src/config.rs b/crates/crate-ffi/src/config.rs
+index 0d77236..7cd80c8 100644
+--- a/crates/crate-ffi/src/config.rs
++++ b/crates/crate-ffi/src/config.rs
+@@ -82,6 +82,7 @@ pub struct Config {
+     pub(crate) backend: Backend,
+     pub(crate) cpus: usize,
+     pub(crate) memory: u64,
++    pub(crate) memory_file: Option<(PathBuf, bool)>,
+     pub(crate) jit_region: Option<AppRegion>,
+     pub(crate) jit_size: Option<usize>,
+     pub(crate) kernel: Option<PathBuf>,
+@@ -175,6 +176,7 @@ pub unsafe extern "C" fn crate_config_new(machine: *const c_char) -> *mut Config
+         backend: Backend::Auto,
+         cpus: 1,
+         memory: 1 << 30,
++        memory_file: None,
+         jit_region: None,
+         jit_size: None,
+         kernel: None,
+@@ -380,6 +382,29 @@ fn path_arg(s: *const c_char, what: &str) -> Result<PathBuf, Status> {
+     unsafe { path(s, what) }
+ }
+ 
++/// `crate_config_set_memory_file`.
++///
++/// # Safety
++///
++/// As for `crate_config_set_kernel`.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn crate_config_set_memory_file(
++    config: *mut Config,
++    file: *const c_char,
++    go_on: bool,
++) -> Status {
++    // SAFETY: the caller's contract.
++    unsafe {
++        with(config, |c| match path(file, "memory file") {
++            Ok(p) => {
++                c.memory_file = Some((p, go_on));
++                Status::Ok
++            }
++            Err(status) => status,
++        })
++    }
++}
++
+ /// `crate_config_set_cmdline`.
+ ///
+ /// # Safety
+diff --git a/crates/crate-ffi/src/machine.rs b/crates/crate-ffi/src/machine.rs
+index 7a5550e..0684f5c 100644
+--- a/crates/crate-ffi/src/machine.rs
++++ b/crates/crate-ffi/src/machine.rs
+@@ -29,6 +29,7 @@ use crate::{Status, fail, fail_with, guarded, panic_message};
+ // crate_state
+ const STATE_CREATED: c_int = 0;
+ const STATE_RUNNING: c_int = 1;
++const STATE_PAUSED: c_int = 2;
+ const STATE_STOPPED: c_int = 3;
+ // crate_stop_reason
+ const STOP_NONE: c_int = 0;
+@@ -173,6 +174,12 @@ fn build(config: &Config) -> Result<(VirtMachine, Vec<Arc<AppDisplay>>), Status>
+         .kernel
+         .clone()
+         .ok_or_else(|| fail(Status::InvalidArgument, "no kernel"))?;
++    if config.memory_file.is_some() && config.backend != Backend::Jit {
++        return Err(fail(
++            Status::Unsupported,
++            "a memory file needs the jit CPU backend",
++        ));
++    }
+     let mut disks: Vec<Arc<dyn crate_core::block::BlockBackend>> = Vec::new();
+     for disk in &config.disks {
+         let flush = if disk.flags & DISK_FULL_FLUSH != 0 {
+@@ -224,6 +231,10 @@ fn build(config: &Config) -> Result<(VirtMachine, Vec<Arc<AppDisplay>>), Status>
+     let virt = VirtMachine::new(VirtConfig {
+         cpus: config.cpus,
+         memory: config.memory,
++        memory_file: config
++            .memory_file
++            .clone()
++            .map(|(path, go_on)| crate_virt::MemoryFile { path, go_on }),
+         kernel,
+         raw_kernel: false,
+         initrd: config.initrd.clone(),
+@@ -327,6 +338,13 @@ pub unsafe extern "C" fn crate_machine_start(machine: *mut Machine) -> Status {
+         *RUNNING.lock().unwrap() = Some(Arc::downgrade(&m.virt.board().run));
+         let virt = m.virt.clone();
+         let shared = m.shared.clone();
++        {
++            let shared = m.shared.clone();
++            virt.on_sleep(move |asleep| {
++                let state = if asleep { STATE_PAUSED } else { STATE_RUNNING };
++                shared.set(state, STOP_NONE);
++            });
++        }
+         let spawned = std::thread::Builder::new()
+             .name("crate-machine".into())
+             .spawn(move || {
+diff --git a/crates/crate-host/src/ram.rs b/crates/crate-host/src/ram.rs
+index 1fc284b..0e887a5 100644
+--- a/crates/crate-host/src/ram.rs
++++ b/crates/crate-host/src/ram.rs
+@@ -3,7 +3,16 @@
+ // file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ 
+ //! Guest RAM as an anonymous private mapping: pages cost nothing until the
+-//! guest touches them.
++//! guest touches them. Or as a file: what the guest wrote is then the
++//! system's to keep, and outlives this process without having to be saved.
++
++use std::fs::{File, OpenOptions};
++use std::os::fd::AsRawFd;
++use std::os::unix::fs::{FileExt, OpenOptionsExt};
++use std::path::Path;
++use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::{Arc, Mutex};
++use std::thread::JoinHandle;
+ 
+ use crate_core::memory::RamBlock;
+ use crate_core::{Error, Result};
+@@ -66,3 +75,157 @@ unsafe impl RamBlock for AnonymousRam {
+         self.len
+     }
+ }
++
++/// Guest RAM shared with a file, which has some room after it for a note.
++///
++/// While the guest runs its pages are held in memory. Otherwise the system
++/// writes changed pages to the disk again and again, and each one is slow to
++/// write to after that: on an iPad some forty times slower than other memory.
++pub struct FileRam {
++    ptr: *mut u8,
++    len: usize,
++    file: File,
++    holding: Mutex<Option<(Arc<AtomicBool>, JoinHandle<()>)>>,
++}
++
++// SAFETY: as for AnonymousRam.
++unsafe impl Send for FileRam {}
++// SAFETY: as for Send.
++unsafe impl Sync for FileRam {}
++
++impl FileRam {
++    pub const NOTE: usize = 64 << 10;
++
++    /// `keep`: with what the file holds; otherwise emptied first. `len` is a
++    /// multiple of the host's page size.
++    pub fn open(path: &Path, len: usize, keep: bool) -> Result<Self> {
++        let io = |e| Error::io(format!("the memory file {}", path.display()), e);
++        let file = OpenOptions::new()
++            .read(true)
++            .write(true)
++            .create(!keep)
++            .truncate(!keep)
++            .mode(0o600)
++            .open(path)
++            .map_err(io)?;
++        let total = (len + Self::NOTE) as u64;
++        if keep {
++            if file.metadata().map_err(io)?.len() != total {
++                return Err(Error::InvalidArgument(format!(
++                    "{} holds other memory",
++                    path.display()
++                )));
++            }
++        } else {
++            reserve(&file, total).map_err(io)?;
++            file.set_len(total).map_err(io)?;
++        }
++        // SAFETY: a fresh mapping aliases nothing; the file is this value's.
++        let ptr = unsafe {
++            libc::mmap(
++                std::ptr::null_mut(),
++                len,
++                libc::PROT_READ | libc::PROT_WRITE,
++                libc::MAP_SHARED,
++                file.as_raw_fd(),
++                0,
++            )
++        };
++        if ptr == libc::MAP_FAILED {
++            return Err(io(std::io::Error::last_os_error()));
++        }
++        Ok(FileRam {
++            ptr: ptr.cast(),
++            len,
++            file,
++            holding: Mutex::new(None),
++        })
++    }
++
++    /// Holds every page in memory, a piece at a time on a thread of its own:
++    /// after a long sleep they may have to come from the disk first, and the
++    /// guest need not wait for that.
++    pub fn hold(&self) {
++        const PIECE: usize = 32 << 20;
++        let mut holding = self.holding.lock().unwrap();
++        if holding.is_some() {
++            return;
++        }
++        let go_on = Arc::new(AtomicBool::new(true));
++        let (start, len, asked) = (self.ptr as usize, self.len, go_on.clone());
++        let thread = std::thread::spawn(move || {
++            for at in (0..len).step_by(PIECE) {
++                if !asked.load(Ordering::Acquire) {
++                    return;
++                }
++                let piece = PIECE.min(len - at);
++                // SAFETY: inside the mapping, which `release` outlives: it
++                // joins this thread first.
++                if unsafe { libc::mlock((start + at) as *const libc::c_void, piece) } != 0 {
++                    crate_core::warn!(
++                        "holding guest memory: {}",
++                        std::io::Error::last_os_error()
++                    );
++                    return;
++                }
++            }
++        });
++        *holding = Some((go_on, thread));
++    }
++
++    /// Lets the system write the pages to the file and use their memory.
++    pub fn release(&self) {
++        if let Some((go_on, thread)) = self.holding.lock().unwrap().take() {
++            go_on.store(false, Ordering::Release);
++            let _ = thread.join();
++            // SAFETY: the whole mapping; pages not held are left as they are.
++            unsafe { libc::munlock(self.ptr.cast(), self.len) };
++        }
++    }
++
++    pub fn read_note(&self, buf: &mut [u8]) -> std::io::Result<()> {
++        self.file.read_exact_at(buf, self.len as u64)
++    }
++
++    pub fn write_note(&self, bytes: &[u8]) -> std::io::Result<()> {
++        self.file.write_all_at(bytes, self.len as u64)
++    }
++}
++
++/// Room on the disk, now: a page that finds none later would end the process.
++fn reserve(file: &File, bytes: u64) -> std::io::Result<()> {
++    #[cfg(any(target_os = "macos", target_os = "ios"))]
++    {
++        let mut ask = libc::fstore_t {
++            fst_flags: libc::F_ALLOCATEALL,
++            fst_posmode: libc::F_PEOFPOSMODE,
++            fst_offset: 0,
++            fst_length: bytes as libc::off_t,
++            fst_bytesalloc: 0,
++        };
++        // SAFETY: the descriptor is open and `ask` outlives the call.
++        if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &mut ask) } == -1 {
++            return Err(std::io::Error::last_os_error());
++        }
++    }
++    let _ = (file, bytes);
++    Ok(())
++}
++
++impl Drop for FileRam {
++    fn drop(&mut self) {
++        self.release();
++        // SAFETY: mapped in `open` with this length and not unmapped since.
++        unsafe { libc::munmap(self.ptr.cast(), self.len) };
++    }
++}
++
++// SAFETY: as for AnonymousRam.
++unsafe impl RamBlock for FileRam {
++    fn as_ptr(&self) -> *mut u8 {
++        self.ptr
++    }
++    fn len(&self) -> usize {
++        self.len
++    }
++}
+diff --git a/crates/crate-hvf/src/vcpu.rs b/crates/crate-hvf/src/vcpu.rs
+index 3fc7773..905e6e6 100644
+--- a/crates/crate-hvf/src/vcpu.rs
++++ b/crates/crate-hvf/src/vcpu.rs
+@@ -603,7 +603,8 @@ impl<'a> Vcpu<'a> {
+         Ok(match effect {
+             Effect::Continue => Flow::Continue,
+             Effect::CpuOff => Flow::CpuOff,
+-            Effect::Stop => Flow::Stop,
++            // Never offered here: only the translator can go on from a file.
++            Effect::Stop | Effect::Suspend(_) => Flow::Stop,
+         })
+     }
+ 
+diff --git a/crates/crate-jit/src/backend.rs b/crates/crate-jit/src/backend.rs
+index efc97ba..a735473 100644
+--- a/crates/crate-jit/src/backend.rs
++++ b/crates/crate-jit/src/backend.rs
+@@ -1204,6 +1204,7 @@ const SCTLR_RESET: u64 = 0x30d0_0800;
+ enum Flow {
+     Stop,
+     CpuOff,
++    Suspend(crate_core::psci::CpuEntry),
+ }
+ 
+ impl Cpu {
+@@ -1536,6 +1537,7 @@ impl Cpu {
+                 match effect {
+                     Effect::Stop => return Some(Flow::Stop),
+                     Effect::CpuOff => return Some(Flow::CpuOff),
++                    Effect::Suspend(entry) => return Some(Flow::Suspend(entry)),
+                     Effect::Continue => self.state.pc = self.state.next_pc,
+                 }
+             }
+@@ -2189,9 +2191,7 @@ impl Cpu {
+                     top.join(" ")
+                 );
+             }
+-            match flow {
+-                Flow::Stop => return,
+-                Flow::CpuOff => {
++            if let Flow::Suspend(_) | Flow::CpuOff = flow {
+                     if self.vtimer_line {
+                         board.lines.set_ppi(self.cpu, board.vtimer_ppi, false);
+                     }
+@@ -2201,7 +2201,26 @@ impl Cpu {
+                     if let Some(smp) = self.smp() {
+                         smp.alarm().set(self.cpu, None);
+                     }
+-                    crate_core::debug!("CPU {} off", self.cpu);
++            }
++            match flow {
++                Flow::Stop => return,
++                Flow::CpuOff => crate_core::debug!("CPU {} off", self.cpu),
++                Flow::Suspend(entry) => {
++                    crate_core::debug!("asleep; goes on at {:#x}", entry.pc);
++                    let sleeper = board.psci.sleeper();
++                    if let Some(s) = sleeper {
++                        s.asleep(entry);
++                    }
++                    while !board.interrupts.wake_pending() {
++                        if board.run.is_stopped() {
++                            return;
++                        }
++                        std::thread::sleep(std::time::Duration::from_millis(20));
++                    }
++                    if let Some(s) = sleeper {
++                        s.awake();
++                    }
++                    start = Some((entry.pc, [entry.context, 0, 0, 0]));
+                 }
+             }
+         }
+diff --git a/crates/crate-virt/src/lib.rs b/crates/crate-virt/src/lib.rs
+index c5322bb..6884091 100644
+--- a/crates/crate-virt/src/lib.rs
++++ b/crates/crate-virt/src/lib.rs
+@@ -34,11 +34,12 @@ use crate_devices::virtio::input::{Input, InputKind, Inputs};
+ use crate_devices::virtio::mmio::VirtioMmio;
+ use crate_devices::virtio::{VirtioDevice, block::Block, net::Net};
+ use crate_devices::{pl011, pl011::Pl011, pl031, pl031::Pl031};
+-use crate_host::ram::AnonymousRam;
++use crate_host::ram::{AnonymousRam, FileRam};
+ 
+ pub mod boot;
+ pub mod fdt;
+ pub mod layout;
++pub mod sleep;
+ 
+ use layout::*;
+ 
+@@ -99,6 +100,8 @@ pub struct VirtConfig {
+     pub cpus: usize,
+     /// Bytes of RAM, a multiple of 2 MiB.
+     pub memory: u64,
++    /// Keep RAM in a file, which lets the guest suspend the machine.
++    pub memory_file: Option<MemoryFile>,
+     pub kernel: PathBuf,
+     /// Load the kernel as a raw, position-independent binary at 2 MiB into RAM
+     /// rather than parsing it as a Linux Image (for bare-metal payloads such as
+@@ -115,6 +118,12 @@ pub struct VirtConfig {
+     pub input: InputConfig,
+ }
+ 
++pub struct MemoryFile {
++    pub path: PathBuf,
++    /// Go on from the machine asleep in it instead of starting the kernel.
++    pub go_on: bool,
++}
++
+ enum ConsoleHandle {
+     Serial(Arc<Pl011>),
+     Virtio(ConsoleInput),
+@@ -126,6 +135,7 @@ pub struct VirtMachine {
+     displays: Vec<GpuControl>,
+     input: Arc<Inputs>,
+     dtb: Vec<u8>,
++    sleep: Option<Arc<sleep::Sleep>>,
+     _ram: Arc<dyn RamBlock>,
+ }
+ 
+@@ -212,7 +222,16 @@ impl VirtMachine {
+             initrd.as_ref().map(|i| i.len() as u64),
+         )?;
+ 
+-        let ram: Arc<dyn RamBlock> = Arc::new(AnonymousRam::new(config.memory as usize)?);
++        let going_on = config.memory_file.as_ref().is_some_and(|f| f.go_on);
++        let kept = config
++            .memory_file
++            .as_ref()
++            .map(|f| FileRam::open(&f.path, config.memory as usize, f.go_on).map(Arc::new))
++            .transpose()?;
++        let ram: Arc<dyn RamBlock> = match &kept {
++            Some(file) => file.clone(),
++            None => Arc::new(AnonymousRam::new(config.memory as usize)?),
++        };
+         let window = (venus == 1)
+             .then(|| HostWindow::new(GPU_WINDOW_BASE, GPU_WINDOW_SIZE))
+             .transpose()?;
+@@ -221,6 +240,10 @@ impl VirtMachine {
+             window.iter().cloned().collect(),
+         )?);
+         let load = |addr: u64, data: &[u8]| {
++            // A guest that goes on has its memory already.
++            if going_on {
++                return Ok(());
++            }
+             memory
+                 .write(addr, data)
+                 .map_err(|e| Error::Guest(format!("loading: {e}")))
+@@ -347,16 +370,30 @@ impl VirtMachine {
+             dtb.len()
+         );
+ 
++        let sleep = kept.map(|ram| sleep::Sleep::new(ram, gic.clone(), uart.clone(), config.cpus));
++        let mut boot = BootState {
++            pc: placement.kernel,
++            x: [placement.dtb, 0, 0, 0],
++        };
++        if let Some(sleep) = &sleep {
++            if going_on {
++                let entry = sleep.go_on()?;
++                boot = BootState {
++                    pc: entry.pc,
++                    x: [entry.context, 0, 0, 0],
++                };
++            }
++            sleep.hold();
++            psci.set_sleeper(sleep.clone());
++        }
++
+         let board = Board {
+             memory,
+             mmio,
+             interrupts: gic,
+             lines,
+             mpidrs,
+-            boot: BootState {
+-                pc: placement.kernel,
+-                x: [placement.dtb, 0, 0, 0],
+-            },
++            boot,
+             vtimer_ppi: VTIMER_PPI,
+             ptimer_ppi: PTIMER_PPI,
+             psci,
+@@ -368,6 +405,7 @@ impl VirtMachine {
+             displays,
+             input: Arc::new(Inputs::new(keyboard, tablet)),
+             dtb,
++            sleep,
+             _ram: ram,
+         })
+     }
+@@ -380,6 +418,15 @@ impl VirtMachine {
+         &self.dtb
+     }
+ 
++    /// Called with true once the machine sleeps in its memory file and this
++    /// process may end, and with false before it runs again. Once, before it
++    /// runs.
++    pub fn on_sleep(&self, told: impl Fn(bool) + Send + Sync + 'static) {
++        if let Some(sleep) = &self.sleep {
++            let _ = sleep.told.set(Box::new(told));
++        }
++    }
++
+     /// Runs the machine on `backend` until it stops.
+     pub fn run(&self, backend: &dyn CpuBackend) -> Result<StopReason> {
+         backend.run(&self.board)
+@@ -675,6 +722,7 @@ mod tests {
+             raw_kernel: false,
+             cpus,
+             memory,
++            memory_file: None,
+             kernel: "/nonexistent".into(),
+             initrd: None,
+             cmdline: String::new(),
+diff --git a/crates/crate-virt/src/sleep.rs b/crates/crate-virt/src/sleep.rs
+new file mode 100644
+index 0000000..8a46db0
+--- /dev/null
++++ b/crates/crate-virt/src/sleep.rs
+@@ -0,0 +1,117 @@
++// This Source Code Form is subject to the terms of the Mozilla Public
++// License, v. 2.0. If a copy of the MPL was not distributed with this
++// file, You can obtain one at https://mozilla.org/MPL/2.0/.
++
++//! A machine that sleeps in its memory, with that memory in a file. Falling
++//! asleep only writes a note behind it: where the guest goes on and the few
++//! registers its drivers expect to keep. Another process can then go on from
++//! the file. The note is crossed out before the guest runs again, so a file
++//! whose machine was not asleep is never gone on from.
++
++use std::sync::{Arc, OnceLock};
++
++use crate_core::psci::{CpuEntry, Sleeper};
++use crate_core::{Error, Result, error};
++use crate_devices::gicv3::GicV3;
++use crate_devices::pl011::Pl011;
++use crate_host::ram::FileRam;
++
++const MAGIC: u64 = u64::from_le_bytes(*b"crateSL1");
++const WORDS: usize = FileRam::NOTE / 8;
++const HEAD: usize = 7;
++const UART: usize = 9;
++
++type Told = Box<dyn Fn(bool) + Send + Sync>;
++
++pub struct Sleep {
++    ram: Arc<FileRam>,
++    gic: Arc<GicV3>,
++    uart: Arc<Pl011>,
++    cpus: u64,
++    pub(crate) told: OnceLock<Told>,
++}
++
++impl Sleep {
++    pub fn new(ram: Arc<FileRam>, gic: Arc<GicV3>, uart: Arc<Pl011>, cpus: usize) -> Arc<Self> {
++        Arc::new(Sleep {
++            ram,
++            gic,
++            uart,
++            cpus: cpus as u64,
++            told: OnceLock::new(),
++        })
++    }
++
++    fn note(&self, entry: CpuEntry) -> Vec<u8> {
++        let gic = self.gic.save();
++        let mut words = vec![MAGIC, 1, self.cpus, entry.pc, entry.context, gic.len() as u64];
++        words.push(0);
++        words.extend(self.uart.save());
++        words.extend(gic);
++        words.iter().flat_map(|w| w.to_le_bytes()).collect()
++    }
++
++    /// Puts the registers back and crosses the note out: where to go on.
++    pub fn go_on(&self) -> Result<CpuEntry> {
++        let mut bytes = vec![0; FileRam::NOTE];
++        self.ram
++            .read_note(&mut bytes)
++            .map_err(|e| Error::io("the memory file's note", e))?;
++        let words: Vec<u64> = bytes
++            .chunks_exact(8)
++            .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
++            .collect();
++        let refuse = || Error::InvalidArgument("the memory file holds no sleeping machine".into());
++        let len = words[5] as usize;
++        if words[0] != MAGIC
++            || words[1] != 1
++            || words[2] != self.cpus
++            || len > WORDS - HEAD - UART
++            || !self.gic.load(&words[HEAD + UART..HEAD + UART + len])
++        {
++            return Err(refuse());
++        }
++        self.uart
++            .load(words[HEAD..HEAD + UART].try_into().map_err(|_| refuse())?);
++        self.cross_out()
++            .map_err(|e| Error::io("the memory file's note", e))?;
++        Ok(CpuEntry {
++            pc: words[3],
++            context: words[4],
++        })
++    }
++
++    /// From now on the guest runs.
++    pub fn hold(&self) {
++        self.ram.hold();
++    }
++
++    fn cross_out(&self) -> std::io::Result<()> {
++        self.ram.write_note(&[0; 16])
++    }
++}
++
++impl Sleeper for Sleep {
++    fn asleep(&self, entry: CpuEntry) {
++        match self.ram.write_note(&self.note(entry)) {
++            Ok(()) => {
++                if let Some(told) = self.told.get() {
++                    told(true);
++                }
++                // Last: it takes the longest, and nothing depends on it.
++                self.ram.release();
++            }
++            Err(e) => error!("noting where the guest sleeps: {e}"),
++        }
++    }
++
++    fn awake(&self) {
++        self.ram.hold();
++        if let Err(e) = self.cross_out() {
++            error!("crossing out the note: {e}");
++        }
++        if let Some(told) = self.told.get() {
++            told(false);
++        }
++    }
++}
+diff --git a/include/crate.h b/include/crate.h
+index 00d687b..2b81bf9 100644
+--- a/include/crate.h
++++ b/include/crate.h
+@@ -98,6 +98,17 @@ crate_status crate_config_set_cpus(crate_config *config, uint32_t count);
+ /* A multiple of 2 MiB, from 64 MiB up to 63 GiB on virt. */
+ crate_status crate_config_set_memory(crate_config *config, uint64_t bytes);
+ 
++/* Keeps guest memory in this file rather than in the process, and lets the
++ * guest suspend to its memory (PSCI SYSTEM_SUSPEND). Once it has, the state
++ * callback says CRATE_STATE_PAUSED, and the process may end without losing
++ * anything: a machine of the same shape made with go_on set goes on from the
++ * file instead of starting the kernel. Console input wakes a machine that
++ * sleeps; the callback says CRATE_STATE_RUNNING. The file is only good until
++ * the device restarts. Needs CRATE_CPU_JIT. Creating the machine reserves the
++ * whole size on the disk, and fails if there is no machine asleep to go on
++ * from. */
++crate_status crate_config_set_memory_file(crate_config *config, const char *path, bool go_on);
++
+ /* Executable memory for the translator.
+  *
+  * On a Mac or Linux crate gets its own by default: a region mapped twice (once
+diff --git a/tools/crate-run/src/main.rs b/tools/crate-run/src/main.rs
+index 03939e1..2f08f6b 100644
+--- a/tools/crate-run/src/main.rs
++++ b/tools/crate-run/src/main.rs
+@@ -405,6 +405,7 @@ fn run(args: Args) -> Result<StopReason> {
+     let machine = Arc::new(VirtMachine::new(VirtConfig {
+         cpus: args.cpus,
+         memory: args.memory_mib << 20,
++        memory_file: None,
+         kernel: args.kernel.clone(),
+         raw_kernel: args.raw,
+         initrd: args.initrd.clone(),

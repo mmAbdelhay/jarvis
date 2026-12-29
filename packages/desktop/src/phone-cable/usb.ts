@@ -1,7 +1,7 @@
 // The USB side of the phone cable: finds phones, asks one to switch to Android's accessory mode,
 // and moves bytes. No developer setting on the phone is involved.
 import { createRequire } from "node:module";
-import { CABLE_IDENTITY } from "@jarvis/wire";
+import { type AppleWake, CABLE_IDENTITY } from "@jarvis/wire";
 
 type Setup = {
   requestType: "vendor";
@@ -61,6 +61,8 @@ export type CablePort = {
   read(): Promise<Uint8Array>;
   write(data: Uint8Array): Promise<void>;
   close(): Promise<void>;
+  /** An iPhone or iPad only: allows Linux in the app at the other end. */
+  wake?(): Promise<AppleWake>;
 };
 
 export type CableUsb = {

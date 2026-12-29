@@ -152,7 +152,11 @@ function Body({ controller, state }: { controller: ThisPhoneController; state: T
     });
 
   return (
-    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    <ScrollView
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets
+    >
       <View style={styles.card}>
         <View style={styles.row}>
           <View
@@ -178,6 +182,11 @@ function Body({ controller, state }: { controller: ThisPhoneController; state: T
           {t(language, installed ? "thisPhone.battery" : "thisPhone.intro")}
         </Text>
         <Text style={styles.meta}>{t(language, "thisPhone.protection")}</Text>
+        {(busy === "waking" || busy === "preparing") && (
+          <Text style={styles.meta} accessibilityLiveRegion="polite">
+            {t(language, busy === "waking" ? "thisPhone.wakeHint" : "thisPhone.prepareHint")}
+          </Text>
+        )}
       </View>
 
       {state.failure !== undefined && (
@@ -226,7 +235,12 @@ function Body({ controller, state }: { controller: ThisPhoneController; state: T
       {action === "start" && (
         <Button
           tone="primary"
-          label={t(language, "thisPhone.start")}
+          label={t(
+            language,
+            linux.status === "stopped" && linux.saved === true
+              ? "thisPhone.goOn"
+              : "thisPhone.start",
+          )}
           onPress={() => void controller.start()}
         />
       )}

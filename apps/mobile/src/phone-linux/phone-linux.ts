@@ -1,6 +1,6 @@
 /**
  * The typed face of modules/phone-linux. Takes the native module as a parameter, so it can be
- * tested without one, and answers "unsupported" wherever there is none (iOS, the browser, another
+ * tested without one, and answers "unsupported" wherever there is none (the browser, another
  * processor). `index.ts` binds it to the real module.
  */
 
@@ -22,8 +22,9 @@ export type PhoneLinuxState =
       /** The pack being added to the image; absent when the image itself is installing. */
       pack?: string;
     }
-  /** `byPerson`: with the notification's Stop, which the app need not have been open to see. */
-  | { status: "stopped"; version: string | null; byPerson?: true }
+  /** `byPerson`: with the notification's Stop, which the app need not have been open to see.
+   *  `saved`: put away as it ran, on an iPhone or iPad, and it goes on from there. */
+  | { status: "stopped"; version: string | null; byPerson?: true; saved?: true }
   | { status: "starting" | "running"; version: string | null }
   | { status: "failed"; code: FailureCode; reason: string; version: string | null };
 
@@ -80,11 +81,17 @@ export interface NativePhoneLinux {
   stop(): Promise<void>;
   run(command: string, timeoutMs: number): Promise<unknown>;
   remove(userData: boolean): Promise<void>;
+  isAwake?(): boolean;
+  wake?(timeoutMs: number): Promise<boolean>;
   addListener(event: "onStateChange", listener: (state: unknown) => void): { remove(): void };
 }
 
 export interface PhoneLinux {
   readonly supported: boolean;
+  /** iOS lets Linux run only once a computer has allowed it for this launch. True on Android. */
+  awake(): boolean;
+  /** Waits that long for a computer to allow it. */
+  wake(timeoutMs: number): Promise<boolean>;
   state(): PhoneLinuxState;
   /** Called on every change, install progress included. Returns the unsubscribe. */
   subscribe(listener: (state: PhoneLinuxState) => void): () => void;
@@ -126,7 +133,12 @@ export function parseState(raw: unknown): PhoneLinuxState {
     case "not-installed":
       return { status: map.status };
     case "stopped":
-      return { status: "stopped", version, ...(map.byPerson === true ? { byPerson: true } : {}) };
+      return {
+        status: "stopped",
+        version,
+        ...(map.byPerson === true ? { byPerson: true } : {}),
+        ...(map.saved === true ? { saved: true } : {}),
+      };
     case "starting":
     case "running":
       return { status: map.status, version };
@@ -176,6 +188,8 @@ export function createPhoneLinux(native: NativePhoneLinux | null): PhoneLinux {
   const refuse = () => Promise.reject(new PhoneLinuxUnsupported());
   return {
     supported: module !== null,
+    awake: () => module?.isAwake?.() ?? true,
+    wake: (timeoutMs) => module?.wake?.(timeoutMs) ?? Promise.resolve(true),
     state: () => (module ? parseState(module.state()) : { status: "unsupported" }),
     subscribe(listener) {
       const subscription = module?.addListener("onStateChange", (raw) => listener(parseState(raw)));

@@ -619,6 +619,8 @@ export const INVOKE_CHANNELS = {
   appleCancel: "apple:cancel",
   appleForget: "apple:forget",
   appleAutoRenew: "apple:autoRenew",
+  // Asked by the app on an iPhone or iPad: switch its Linux on.
+  appleWake: "apple:wake",
   phoneSetupView: "phoneSetup:view",
   phoneSetupBuild: "phoneSetup:build",
   phoneSetupSend: "phoneSetup:send",
