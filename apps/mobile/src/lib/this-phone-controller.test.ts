@@ -38,7 +38,8 @@ function world(over: { paired?: boolean; installed?: boolean } = {}) {
     for (const listener of listeners) listener(next);
   };
   const answers = {
-    setup: (): RunResult => json({ ok: true, password: "set" }),
+    // A home that is there already keeps its password.
+    setup: (): RunResult => json({ ok: true, password: over.paired === true ? "kept" : "set" }),
     pair: (): RunResult => json({ ok: true, link: "jarvis://pair?link" }),
     passcode: true,
     authenticate: true,
@@ -378,6 +379,23 @@ describe("from nothing to a connected machine", () => {
     expect(await w.controller.setUp(image)).toBe(false);
     expect(w.controller.get().failure?.key).toBe("thisPhone.fail.lock");
     expect(w.calls).toEqual([]);
+  });
+
+  it("pairs again when the app was deleted and installed again, which keeps its keys on iOS", async () => {
+    const w = world({ paired: true });
+    w.secrets.values.set(PASSWORD_KEY, PASSWORD);
+    w.answers.setup = () => json({ ok: true, password: "set" });
+    expect(await w.controller.setUp(image)).toBe(true);
+    expect(w.calls.slice(3)).toEqual([
+      "setup",
+      "forget refused",
+      "start jarvis-phone run",
+      "pair-command",
+      "pair jarvis://pair?link",
+      "login true",
+      "add tokens=true",
+    ]);
+    expect(w.controller.get().paired).toBe(true);
   });
 
   it("does not take over a home whose password it does not hold", async () => {

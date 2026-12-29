@@ -404,7 +404,8 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
     await deps.discard(image.source).catch(() => {});
   }
 
-  async function configure(password: string, created: boolean): Promise<void> {
+  /** Whether the home is a new one, which knows no pairing yet. */
+  async function configure(password: string, created: boolean): Promise<boolean> {
     await allow();
     set({ busy: "configuring" });
     const result = parseSetup(await linux.run(setupCommand(password), SETUP_TIMEOUT_MS));
@@ -415,6 +416,7 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
       await secrets.delete(PASSWORD_KEY);
       throw new StepFailed("thisPhone.fail.unknownPassword");
     }
+    return result.password === "set";
   }
 
   async function startLinux(): Promise<void> {
@@ -505,7 +507,7 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
     if (needsInstall && image === undefined) throw new StepFailed("thisPhone.fail.image");
     let password = await secrets.get(PASSWORD_KEY);
     const held = await deps.machine.held();
-    const pairing = held === undefined || options.repair;
+    let pairing = held === undefined || options.repair;
     // A kept password means kept work, which a new image or a new pairing could reach.
     if (password !== undefined && (needsInstall || pairing) && options.unattended !== true) {
       await deviceCheck();
@@ -514,17 +516,25 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
       await save({ image });
       await install(image);
     }
-    if (options.repair && held !== undefined) {
+    const forget = async () => {
       if (!(await deps.machine.forget("refused"))) throw new StepFailed("thisPhone.fail.pair");
       set({ paired: false });
-    }
+    };
+    if (options.repair && held !== undefined) await forget();
     const created = password === undefined;
     if (created) {
       password = deps.newPassword();
       // Kept before it is used: a kill in between must not lose it.
       await secrets.set(PASSWORD_KEY, password);
     }
-    if (needsInstall || pairing || created) await configure(password as string, created);
+    if (needsInstall || pairing || created) {
+      const fresh = await configure(password as string, created);
+      // iOS keeps an app's keys when it is deleted: this pairing is with a home that is gone.
+      if (fresh && !pairing) {
+        await forget();
+        pairing = true;
+      }
+    }
     await save({ keepRunning: true });
     await startLinux();
     if (pairing) await pairAndSignIn(password as string);
