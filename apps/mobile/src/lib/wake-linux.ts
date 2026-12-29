@@ -13,7 +13,8 @@ const UNLOCK_LIMIT_MS = 60_000;
 const RESUME_GRACE_MS = 2_000;
 const STEP_MS = 250;
 
-export type WakeAnswer = AppleWake | "no-computer";
+/** `locked`: its unlock screen is open here and the person has not come to it yet, so ask again. */
+export type WakeAnswer = AppleWake | "no-computer" | "locked";
 
 export type WakeDeps = {
   /** The computers that answer now, the newest pairing first. */
@@ -28,6 +29,7 @@ export type WakeDeps = {
 /** The answer worth showing when none of them could: the closest to working comes first. */
 const TELLING: readonly WakeAnswer[] = [
   "preparing",
+  "locked",
   "failed",
   "not-asked",
   "closed",
@@ -52,7 +54,7 @@ async function askOne(deps: WakeDeps, id: MachineId): Promise<WakeAnswer> {
         continue;
       }
       if (waited >= (state === "locked" || asked ? UNLOCK_LIMIT_MS : CONNECT_LIMIT_MS)) {
-        return "no-computer";
+        return state === "locked" && deps.onScreen(id) ? "locked" : "no-computer";
       }
       await deps.sleep(STEP_MS);
     }

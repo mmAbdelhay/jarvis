@@ -17,6 +17,7 @@ import {
   writeSync,
 } from "node:fs";
 import { connect } from "node:net";
+import { totalmem } from "node:os";
 import { ReadStream } from "node:tty";
 import { pathToFileURL } from "node:url";
 
@@ -393,6 +394,8 @@ function main() {
       try {
         // Files Linux can read again are not worth saving time for.
         put("/proc/sys/vm/drop_caches", "1");
+        // As large as it is: making it smaller first is slower than writing it.
+        put("/sys/power/image_size", String(totalmem()));
         put("/sys/power/resume", readFileSync("/sys/class/block/vdc/dev", "utf8"));
         // "suspend": written to its disk and then asleep in memory, so it goes on at once when the
         // iPad kept the app, and from the disk when it did not.

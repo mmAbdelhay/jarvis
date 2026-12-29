@@ -329,7 +329,8 @@ final class Linux {
     machine = try Machine(
       Machine.Options(
         memoryMiB: memory, cpus: kept?.cpus ?? cpus, kernel: kit.kernel, initrd: kit.initrd,
-        commandLine: "console=ttyAMA0 rdinit=/init panic=1 jarvis.mode=\(mode) \(extra)", disks: disks),
+        // Off screen iOS runs this some ten times slower, and packing what is saved takes longest.
+        commandLine: "console=ttyAMA0 rdinit=/init panic=1 hibernate=nocompress jarvis.mode=\(mode) \(extra)", disks: disks),
       region: region, queue: queue,
       onLine: { [weak self] data in
         guard let self, let event = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }

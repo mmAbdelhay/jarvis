@@ -251,6 +251,15 @@ describe("an iPad's Linux, which a computer has to allow", () => {
     expect(w.calls.filter((call) => call === "ask-computer")).toHaveLength(3);
   });
 
+  it("goes on by itself once the person has unlocked the computer's screen", async () => {
+    const w = world({ paired: true });
+    w.set({ status: "stopped", version: "1", saved: true });
+    w.answers.first = ["locked"];
+    w.answers.asleepFor = 12;
+    expect(await w.controller.start()).toBe(true);
+    expect(w.calls.filter((call) => call === "ask-computer")).toHaveLength(2);
+  });
+
   it("says why when the Mac goes away while it prepares", async () => {
     const w = world({ paired: true });
     w.set({ status: "stopped", version: "1", saved: true });

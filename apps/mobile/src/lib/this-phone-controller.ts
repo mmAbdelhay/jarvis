@@ -3,7 +3,7 @@
 // half way goes on from where it was. The phone's screen lock stands in for the owner password the
 // user never sees: once there is work to protect, nothing that reaches it runs without the check.
 
-import type { AppleWake, AuthTokens } from "@jarvis/wire";
+import type { AuthTokens } from "@jarvis/wire";
 import type { Packs, PhoneLinux, PhoneLinuxState } from "../phone-linux/phone-linux";
 import type { AuthSession, DeviceAuth, UnlockOutcome } from "./auth-session";
 import type { MessageKey } from "./i18n";
@@ -38,6 +38,7 @@ import type { PairOutcome } from "./pairing";
 import type { PairingRecord } from "./pairing-record";
 import type { Credential } from "./rpc-client";
 import type { SecureStore } from "./secure-store";
+import type { WakeAnswer } from "./wake-linux";
 import { THIS_PHONE_DEVICE_NAME } from "./this-phone";
 
 export const IMAGE_KEY = "jarvis.thisphone";
@@ -118,7 +119,7 @@ export type ThisPhoneDeps = {
   ): Promise<{ file: string; sha256: string }>;
   /** Asks the person's computers to allow Linux here (iPhone and iPad). "no-computer": none of
    *  them answered. */
-  askComputer(): Promise<AppleWake | "no-computer">;
+  askComputer(): Promise<WakeAnswer>;
   /** Bytes free for the app. */
   free(): number;
 };
@@ -326,7 +327,7 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
   async function allow(): Promise<void> {
     if (linux.awake()) return;
     set({ busy: "waking" });
-    let answer: AppleWake | "no-computer" | undefined;
+    let answer: WakeAnswer | undefined;
     let askedAt = deps.now();
     const ask = () => {
       answer = undefined;
@@ -347,8 +348,9 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
       // Read before the wait, so that an "on" is given one more chance to be seen here.
       const answered = answer;
       if (await linux.wake(WAKE_STEP_MS)) return;
-      if (answered === "preparing" && deps.now() < start + PREPARE_LIMIT_MS) {
-        set({ busy: "preparing" });
+      const later = answered === "preparing" || answered === "locked";
+      if (later && deps.now() < start + PREPARE_LIMIT_MS) {
+        set({ busy: answered === "preparing" ? "preparing" : "waking" });
         if (deps.now() - askedAt >= ASK_AGAIN_MS) {
           ask();
           deadline = deps.now() + WAKE_LIMIT_MS;

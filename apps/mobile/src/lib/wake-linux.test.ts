@@ -68,6 +68,12 @@ describe("asking the computers to allow Linux", () => {
     expect(w.calls).not.toContain("a unlock");
   });
 
+  it("says that the one on screen waits for the person, however long that takes", async () => {
+    const w = world({ a: { states: ["locked"], answer: "on" }, b: { answer: "no-mac" } }, "a");
+    expect(await askComputers(w.deps)).toBe("locked");
+    expect(w.calls).not.toContain("a unlock");
+  });
+
   it("tells the answer closest to working, and lets every one go", async () => {
     const w = world({
       a: { answer: "no-mac" },
