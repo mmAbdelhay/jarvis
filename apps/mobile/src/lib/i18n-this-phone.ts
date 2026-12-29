@@ -555,7 +555,34 @@ export const THIS_PHONE_STRINGS = {
     ar: "تعذّر على هذا الهاتف تنفيذ ذلك.",
   },
   "phone.home.laptop": { en: "This phone", ar: "هذا الهاتف" },
-  "phone.settings.theLaptop": { en: "This phone", ar: "هذا الهاتف" },
+  "phone.home.terminalConfirm": {
+    en: "Open a terminal for {project} on this phone?",
+    ar: "فتح طرفية لمشروع \u2066{project}\u2069 على هذا الهاتف؟",
+  },
+  "phone.activity.unsupported": {
+    en: "The Linux on this phone is too old to show Activity.",
+    ar: "لينكس على هذا الهاتف أقدم من أن يعرض النشاط.",
+  },
+  "phone.activity.loadFailed": { en: "Couldn't load your Activity.", ar: "تعذّر تحميل النشاط." },
+  "phone.inbox.loadFailed": {
+    en: "Couldn't load your Inbox.",
+    ar: "تعذّر تحميل صندوق الوارد.",
+  },
+  "phone.changes.noOpenSessions": {
+    en: "Changes shows the sessions that are open on this phone, and none is open right now. Sessions you have finished are in Sessions.",
+    ar: "تعرض التغييرات الجلسات المفتوحة على هذا الهاتف، ولا توجد جلسة مفتوحة الآن. الجلسات المنتهية في قسم الجلسات.",
+  },
+  "phone.settings.notifications.connected": {
+    en: "On while Jarvis is open on this phone",
+    ar: "مفعّلة أثناء فتح Jarvis على هذا الهاتف",
+  },
+  "phone.call.err.load": { en: "Couldn't load calls.", ar: "تعذّر تحميل المكالمات." },
+  "phone.chat.file.saved": {
+    en: "Saved {name} on this phone: {path}",
+    ar: "حُفظ \u2066{name}\u2069 على هذا الهاتف: \u2066{path}\u2069",
+  },
+  // Beside "This device", which is the app itself.
+  "phone.settings.theLaptop": { en: "Linux", ar: "لينكس" },
   "phone.settings.saveToLaptop": { en: "Save", ar: "حفظ" },
   "phone.settings.pairedLaptop": { en: "This phone's Linux", ar: "لينكس على هذا الهاتف" },
   "phone.settings.unpairConfirm": {

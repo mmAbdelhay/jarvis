@@ -166,6 +166,7 @@ function SettingsScreen() {
 
   const content = (
     <View
+      style={wide && styles.wideSections}
       onLayout={(event) => {
         sectionsY.current = event.nativeEvent.layout.y;
         scrollToUpdates();
@@ -273,6 +274,7 @@ function SettingsScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: theme.colors.background },
   wideContent: { paddingHorizontal: 32, paddingVertical: 28, paddingBottom: 40, gap: 20 },
+  wideSections: { gap: 16 },
   wideTitle: { color: theme.colors.text, fontSize: 26, fontFamily: theme.font.extrabold },
   phoneContent: { paddingHorizontal: 20, paddingBottom: 34, gap: 8 },
   header: { flexDirection: "row", alignItems: "center", marginStart: -8, marginBottom: 4 },
