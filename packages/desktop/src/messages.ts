@@ -8683,8 +8683,8 @@ export const MESSAGES = {
       ),
       renew: say("جدّد الآن", "Renew now"),
       preparing: say(
-        "يحضر Xcode ملفات Apple التي يحتاجها لينكس على هذا الجهاز: نحو 7 غيغابايت، مرة واحدة لكل إصدار من iOS. أبقِ الجهاز غير مقفل وموصولًا بالكابل.",
-        "Xcode is getting Apple's files that Linux on this device needs: about 7 GB, once for each iOS version. Keep the device unlocked and on the cable.",
+        "ينسخ Xcode ملفات النظام من هذا الجهاز، وهي لازمة لتشغيل لينكس عليه: نحو 7 غيغابايت و5 دقائق، مرة واحدة لكل إصدار من iOS. أبقِ الجهاز غير مقفل وموصولًا بالكابل.",
+        "Xcode is copying system files from this device, which it needs to switch Linux on: about 7 GB and 5 minutes, once for each iOS version. Keep the device unlocked and on the cable.",
       ),
       renewing: say(
         "جارٍ التجديد. أبقِ الجهاز موصولًا، نحو دقيقة.",

@@ -39,8 +39,8 @@ export const THIS_PHONE_STRINGS = {
     ar: "لا يسمح iOS بتشغيل لينكس إلا بعد موافقة جهاز Mac. أبقِ هذا الهاتف غير مقفل وJarvis مفتوحًا؛ يستغرق الأمر دقيقة على الأكثر.",
   },
   "thisPhone.prepareHint": {
-    en: "Your Mac is getting Apple's files for Linux on this phone: about 7 GB, once for each iOS version. It goes on by itself. Keep this phone unlocked, Jarvis open and the cable in.",
-    ar: "يحضر جهاز Mac ملفات Apple التي يحتاجها لينكس على هذا الهاتف: نحو 7 غيغابايت، مرة واحدة لكل إصدار من iOS. سيتابع تلقائيًا. أبقِ هذا الهاتف غير مقفل وJarvis مفتوحًا والكابل موصولًا.",
+    en: "Your Mac is copying system files from this phone, which it needs to switch Linux on: about 5 minutes, once for each iOS version. Linux starts by itself after that. Keep this phone unlocked, Jarvis open and the cable in.",
+    ar: "ينسخ جهاز Mac ملفات النظام من هذا الهاتف، وهي لازمة لتشغيل لينكس: نحو 5 دقائق، مرة واحدة لكل إصدار من iOS. بعدها يبدأ لينكس تلقائيًا. أبقِ هذا الهاتف غير مقفل وJarvis مفتوحًا والكابل موصولًا.",
   },
   "thisPhone.state.starting": { en: "Starting", ar: "جارٍ التشغيل" },
   "thisPhone.state.running": { en: "Running", ar: "قيد التشغيل" },

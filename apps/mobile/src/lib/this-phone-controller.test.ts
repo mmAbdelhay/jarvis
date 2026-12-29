@@ -238,7 +238,7 @@ describe("an iPad's Linux, which a computer has to allow", () => {
     expect(await w.controller.retry()).toBe(true);
   });
 
-  it("waits while the Mac gets Apple's files, and asks again by itself", async () => {
+  it("waits while the Mac copies the system files, and asks again by itself", async () => {
     const w = world({ paired: true });
     w.set({ status: "stopped", version: "1", saved: true });
     w.answers.first = ["preparing", "preparing"];

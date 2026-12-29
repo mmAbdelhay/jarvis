@@ -268,7 +268,7 @@ describe("iPhone and iPad", () => {
     expect(await setup({ mac: false }).call("apple:wake", [], far)).toBe("no-mac");
   });
 
-  it("gets Apple's files for the iOS version first, and says so", async () => {
+  it("copies the files of the iOS version first, and says so", async () => {
     const { world, install, calls, call, view } = setup();
     const attached = () => calls.filter((c) => c[1] === "python3").length;
     const fetched = () => calls.filter((c) => c.includes("-prepareDeviceSupport")).length;

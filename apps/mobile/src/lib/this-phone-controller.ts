@@ -51,7 +51,7 @@ const SPACE_MARGIN = 256 * 1024 * 1024;
 /** A computer answers within this or not at all: its debugger takes most of a minute at worst. */
 const WAKE_LIMIT_MS = 180_000;
 const WAKE_STEP_MS = 1_000;
-/** The Mac gets some gigabytes from Apple first, once for each iOS version. */
+/** The Mac copies some gigabytes from the device first, once for each iOS version. */
 const PREPARE_LIMIT_MS = 90 * 60_000;
 const ASK_AGAIN_MS = 10_000;
 /** Longer than any short command the screens run. */
