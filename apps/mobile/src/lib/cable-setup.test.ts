@@ -59,6 +59,7 @@ function world(over: Partial<ThisPhoneState> = {}) {
       return () => watching.delete(watch);
     },
     load: async () => {},
+    confirmOwner: vi.fn(async () => true),
     setUp: vi.fn(async () => {
       become({
         linux: { status: "installing", phase: "unpack", done: 5, total: 10, version: "1" },
@@ -169,7 +170,7 @@ describe("setting this phone up over the cable", () => {
     const w = world();
     w.hello();
     w.offer(PHP, BASE);
-    w.setup.accept();
+    await w.setup.accept();
     await until(() => expect(w.said.at(-1)).toEqual({ t: "want", sha256: BASE.sha256, at: 0 }));
     w.event("copied", 60);
     expect(w.setup.get()).toMatchObject({ step: "copying", part: "base", done: 60, total: 150 });
@@ -182,6 +183,7 @@ describe("setting this phone up over the cable", () => {
     await until(() => expect(w.setup.get().step).toBe("done"));
     expect(w.phone.setUp).toHaveBeenCalledWith(
       expect.objectContaining({ source: "file:///cache/cable/base", sha256: BASE.sha256 }),
+      { unattended: true },
     );
     // One yes and one screen lock are enough for both.
     expect(w.phone.addPacks).toHaveBeenCalledWith(
@@ -208,7 +210,7 @@ describe("setting this phone up over the cable", () => {
     const w = world();
     w.hello();
     w.offer(BASE);
-    w.setup.accept();
+    await w.setup.accept();
     await until(() => expect(w.kinds()).toContain("want"));
     w.pullOut();
     expect(w.setup.get().step).toBe("waiting");
@@ -226,11 +228,39 @@ describe("setting this phone up over the cable", () => {
     const w = world();
     w.hello();
     w.offer(BASE);
-    w.setup.accept();
+    await w.setup.accept();
     await until(() => expect(w.kinds()).toContain("want"));
     w.offer(BASE, PHP);
     expect(w.said.at(-1)).toMatchObject({ t: "failed" });
     expect(w.setup.get().step).toBe("copying");
+  });
+
+  it("asks for the screen lock at the yes, and copies nothing without it", async () => {
+    const w = world();
+    w.hello();
+    w.offer(BASE);
+    w.phone.confirmOwner.mockResolvedValueOnce(false);
+    await w.setup.accept();
+    expect(w.setup.get().step).toBe("asking");
+    expect(w.kinds()).toEqual(["hello"]);
+
+    // Two taps are one question.
+    await Promise.all([w.setup.accept(), w.setup.accept()]);
+    expect(w.phone.confirmOwner).toHaveBeenCalledTimes(2);
+    expect(w.setup.get().step).toBe("copying");
+  });
+
+  it("takes the yes for what was on screen only", async () => {
+    const w = world();
+    w.hello();
+    w.offer(BASE);
+    w.phone.confirmOwner.mockImplementationOnce(async () => {
+      w.offer(BASE, PHP);
+      return true;
+    });
+    await w.setup.accept();
+    expect(w.setup.get().step).toBe("asking");
+    expect(w.kinds()).not.toContain("accepted");
   });
 
   it("skips what is already installed and what was copied before", async () => {
@@ -238,11 +268,11 @@ describe("setting this phone up over the cable", () => {
     w.here.set(PHP.sha256, PHP.bytes);
     w.hello();
     w.offer(BASE, PHP);
-    w.setup.accept();
+    await w.setup.accept();
     await until(() => expect(w.setup.get().step).toBe("done"));
     expect(w.kinds()).not.toContain("want");
     expect(w.phone.setUp).not.toHaveBeenCalled();
-    expect(w.phone.addPacks).toHaveBeenCalledWith(expect.anything(), { unattended: false });
+    expect(w.phone.addPacks).toHaveBeenCalledWith(expect.anything(), { unattended: true });
   });
 
   it("finishes what an earlier try left before it says the phone is set up", async () => {
@@ -250,15 +280,14 @@ describe("setting this phone up over the cable", () => {
     w.here.set(PHP.sha256, PHP.bytes);
     w.hello();
     w.offer(BASE, PHP);
-    w.setup.accept();
+    await w.setup.accept();
     await until(() => expect(w.said.at(-1)).toEqual({ t: "ready" }));
-    // The packs asked for the screen lock already.
     expect(w.phone.setUp).toHaveBeenCalledWith(undefined, { unattended: true });
 
     w.become({ paired: false });
     w.phone.setUp.mockResolvedValue(false);
     w.offer(BASE);
-    w.setup.accept();
+    await w.setup.accept();
     await until(() => expect(w.setup.get().step).toBe("failed"));
     expect(w.said.at(-1)).toMatchObject({ t: "failed" });
   });
@@ -283,7 +312,7 @@ describe("setting this phone up over the cable", () => {
     w.here.set(BASE.sha256, BASE.bytes);
     w.hello();
     w.offer(BASE);
-    w.setup.accept();
+    await w.setup.accept();
     await until(() => expect(w.setup.get().step).toBe("failed"));
     expect(w.said.at(-1)).toEqual({ t: "failed", reason: "no space" });
   });

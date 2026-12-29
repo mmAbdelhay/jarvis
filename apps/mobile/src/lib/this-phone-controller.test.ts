@@ -675,6 +675,17 @@ describe("signing in from the lock screen", () => {
     });
   });
 
+  it("asks before a setup from the computer only where there is work to protect", async () => {
+    const w = world({ paired: true, installed: true });
+    w.answers.authenticate = false;
+    expect(await w.controller.confirmOwner()).toBe(true);
+    expect(w.calls).toEqual([]);
+    w.secrets.values.set(PASSWORD_KEY, PASSWORD);
+    expect(await w.controller.confirmOwner()).toBe(false);
+    w.answers.authenticate = true;
+    expect(await w.controller.confirmOwner()).toBe(true);
+  });
+
   it("stays out on a phone with no screen lock", async () => {
     const w = world({ paired: true, installed: true });
     w.secrets.values.set(PASSWORD_KEY, PASSWORD);

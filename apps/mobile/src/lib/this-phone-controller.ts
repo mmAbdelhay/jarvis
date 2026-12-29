@@ -138,8 +138,8 @@ export type ThisPhoneController = {
   /** Nothing of anybody's is on this phone: no Linux, and no work kept from one. */
   nothingKept(): Promise<boolean>;
   /** Installs if nothing is, then configures, starts, pairs and signs in, each only if needed. */
-  /** `unattended`: the test build's install link, which no one is at the phone to unlock for.
-   *  Retrying from the screen asks again. */
+  /** `unattended`: no one may be there to unlock: the test build's install link, or a setup from the
+   *  computer, whose yes has asked already. Retrying from the screen asks again. */
   setUp(image?: ImageSpec, how?: { unattended: boolean }): Promise<boolean>;
   update(image: ImageSpec): Promise<boolean>;
   addPack(name: PackName, pack: ImageSpec, how?: { unattended: boolean }): Promise<boolean>;
@@ -151,6 +151,9 @@ export type ThisPhoneController = {
   remove(options: { deleteWork: boolean }): Promise<boolean>;
   retry(): Promise<boolean>;
   cancelInstall(): void;
+  /** Asks for the screen lock before a setup that ends without anyone there, if there is work here
+   *  to protect. False when declined. */
+  confirmOwner(): Promise<boolean>;
   /** The app went to the background: who comes back is checked again. */
   left(): void;
   /** At app start: Android ends the Linux with the app, so what was left running starts again. */
@@ -778,6 +781,14 @@ export function createThisPhoneController(deps: ThisPhoneDeps): ThisPhoneControl
       try {
         const result = await linux.run(secretsWipeCommand(source), USAGE_TIMEOUT_MS);
         return parseServiceAction(result).ok;
+      } catch {
+        return false;
+      }
+    },
+    async confirmOwner() {
+      try {
+        if ((await secrets.get(PASSWORD_KEY)) !== undefined) await deviceCheck();
+        return true;
       } catch {
         return false;
       }

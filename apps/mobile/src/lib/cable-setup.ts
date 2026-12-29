@@ -58,7 +58,10 @@ const keyOf = (parts: readonly CablePart[]) => parts.map((part) => part.sha256).
 
 export function createCableSetup(deps: {
   native: NativeCable;
-  phone: Pick<ThisPhoneController, "get" | "subscribe" | "load" | "setUp" | "addPacks">;
+  phone: Pick<
+    ThisPhoneController,
+    "get" | "subscribe" | "load" | "setUp" | "addPacks" | "confirmOwner"
+  >;
   app: string;
   free(): number;
   log(line: string): void;
@@ -73,6 +76,7 @@ export function createCableSetup(deps: {
   let copying: { part: CablePart; before: number } | undefined;
   let arrived: ((path: string) => void) | undefined;
   let working = false;
+  let confirming = false;
   let woke: ((answer: AppleWake) => void) | undefined;
 
   const set = (next: CableSetupState) => {
@@ -146,25 +150,24 @@ export function createCableSetup(deps: {
         }
         before += part.bytes;
       }
+      // The screen lock was asked for at the yes: minutes later nobody may be there.
+      const how = { unattended: true };
       const base = ready.find(({ part }) => part.name === "base");
       const packs = ready.filter(({ part }) => part.name !== "base");
       if (base !== undefined) {
         set({ step: "installing", laptop, part: "base" });
-        if (!(await phone.setUp(base.image))) throw new Error(why());
+        if (!(await phone.setUp(base.image, how))) throw new Error(why());
       }
       if (packs.length > 0) {
         const named = packs.map(({ part, image }) => ({
           name: part.name as PackName,
           pack: image,
         }));
-        // The system that went in a moment ago asked for the screen lock already.
-        const how = { unattended: base !== undefined };
         if (!(await phone.addPacks(named, how))) throw new Error(why());
       }
       // An earlier try may have put the system in and failed after it: here is not yet set up.
       const now = phone.get();
       if (!now.paired || now.linux.status !== "running") {
-        const how = { unattended: ready.length > 0 };
         if (!(await phone.setUp(undefined, how))) throw new Error(why());
       }
       for (const part of parts) await say({ t: "installed", part: part.name });
@@ -303,9 +306,15 @@ export function createCableSetup(deps: {
         woke = undefined;
       });
     },
-    accept(): void {
-      if (state.step !== "asking") return;
-      accepted = keyOf(offered);
+    async accept(): Promise<void> {
+      if (state.step !== "asking" || confirming) return;
+      const offer = keyOf(offered);
+      confirming = true;
+      const passed = await phone.confirmOwner();
+      confirming = false;
+      // Another offer may have come in under the question.
+      if (!passed || state.step !== "asking" || keyOf(offered) !== offer) return;
+      accepted = offer;
       void say({ t: "accepted" });
       void install();
     },
