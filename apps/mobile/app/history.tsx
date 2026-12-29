@@ -174,6 +174,7 @@ function HistoryScreen(props: {
     <ScrollView
       style={styles.container}
       contentContainerStyle={wide ? styles.wideContent : styles.content}
+      automaticallyAdjustKeyboardInsets
       refreshControl={
         <RefreshControl
           refreshing={refreshing}

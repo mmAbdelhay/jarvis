@@ -429,6 +429,7 @@ export function ApiScreen({ project }: { project: string }) {
     <ScrollView
       style={styles.container}
       keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets
       contentContainerStyle={styles.content}
       refreshControl={
         <RefreshControl

@@ -152,7 +152,11 @@ function Body({ controller, state }: { controller: ThisPhoneController; state: T
     });
 
   return (
-    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    <ScrollView
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets
+    >
       <View style={styles.card}>
         <View style={styles.row}>
           <View

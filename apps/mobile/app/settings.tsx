@@ -222,6 +222,7 @@ function SettingsScreen() {
         ref={scrollRef}
         style={[styles.container, { direction: wideLayout.direction }]}
         contentContainerStyle={styles.wideContent}
+        automaticallyAdjustKeyboardInsets
       >
         <Text style={styles.wideTitle} accessibilityRole="header">
           {t(language, "settings.title")}
@@ -251,6 +252,7 @@ function SettingsScreen() {
       ref={scrollRef}
       style={styles.container}
       contentContainerStyle={[styles.phoneContent, { paddingTop: insets.top + 8 }]}
+      automaticallyAdjustKeyboardInsets
     >
       <View style={styles.header}>
         <TouchableOpacity
