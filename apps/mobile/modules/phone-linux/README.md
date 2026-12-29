@@ -5,7 +5,7 @@ Jarvis's own Linux on the device, from the same image on both systems. The TypeS
 
 - **Android** (arm64, Android 10 or later): proot, an installed image, and one foreground service
   that runs one program. The sections up to "Licences and source" are about it.
-- **iPhone and iPad** (iOS 17 or later, more than 3.5 GB of memory): a small virtual computer
+- **iPhone and iPad** (iOS 18 or later, more than 3.5 GB of memory): a small virtual computer
   inside the app. See [the last section](#iphone-and-ipad).
 
 ## Folders

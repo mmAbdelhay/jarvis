@@ -13,7 +13,8 @@ public class PhoneLinuxModule: Module {
   private var task = UIBackgroundTaskIdentifier.invalid
 
   private static func makeLinux() -> Linux? {
-    guard #available(iOS 17, *), ProcessInfo.processInfo.physicalMemory > least,
+    // The network parts need iOS 18.
+    guard #available(iOS 18, *), ProcessInfo.processInfo.physicalMemory > least,
       let kit = Bundle(for: PhoneLinuxModule.self).url(forResource: "PhoneLinuxKit", withExtension: "bundle"),
       let release = try? String(contentsOf: kit.appendingPathComponent("release"), encoding: .utf8),
       let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first

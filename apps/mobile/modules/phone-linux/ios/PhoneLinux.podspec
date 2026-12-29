@@ -24,6 +24,8 @@ Pod::Spec.new do |s|
     s.source_files = '*.swift', 'Engine/**/*.{h,c,swift}'
     s.public_header_files = 'Engine/CodeRegion.h'
     s.vendored_frameworks = 'Frameworks/Crate.xcframework', 'Frameworks/slirp.xcframework', 'Frameworks/glib.xcframework'
+    # Built for iOS 18: on an older one the app has to open without them.
+    s.weak_frameworks = 'slirp', 'glib'
     s.resource_bundles = { 'PhoneLinuxKit' => ['Kit/*'] }
     s.pod_target_xcconfig = { 'OTHER_SWIFT_FLAGS' => '$(inherited) -DPHONE_LINUX' }
   else

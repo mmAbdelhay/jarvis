@@ -5,7 +5,7 @@ description: "Run Jarvis on the phone or tablet itself, so work goes on with the
 
 # This phone
 
-An Android phone, an iPhone or an iPad can be a Jarvis machine of its own: a Linux inside the app, with terminals, Claude Code, git, databases and a browser. You keep working with the laptop off, and send the work back later. It needs a screen lock and about 6 GB free with every pack: a 64-bit Android phone, or an iPhone or iPad with 4 GB of memory, iOS 17 and a Mac that installed Jarvis on it. It is not available in the browser client.
+An Android phone, an iPhone or an iPad can be a Jarvis machine of its own: a Linux inside the app, with terminals, Claude Code, git, databases and a browser. You keep working with the laptop off, and send the work back later. It needs a screen lock and about 6 GB free with every pack: a 64-bit Android phone, or an iPhone or iPad with 4 GB of memory, iOS 18 and a Mac that installed Jarvis on it. It is not available in the browser client.
 
 This page says "phone" for all of them. What is different on an iPhone or iPad is under [iPhone and iPad](#iphone-and-ipad).
 
