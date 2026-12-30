@@ -274,10 +274,6 @@ function PairScreen() {
   }, []);
 
   useEffect(() => {
-    void requestPermission();
-  }, [requestPermission]);
-
-  useEffect(() => {
     let cancelled = false;
     void (async () => {
       const name = Device.deviceName ?? Device.modelName;
@@ -567,8 +563,11 @@ function PairScreen() {
     const url = takePairingLink();
     if (url !== null) {
       intake(url, "link");
+      return;
     }
-  }, [phase, intake]);
+    // Only for scanning: a link needs no camera.
+    void requestPermission();
+  }, [phase, intake, requestPermission]);
 
   // A warm-start link (the app already running, on this screen) arrives
   // through the same holder — `+native-intent.tsx` stashes it and notifies
