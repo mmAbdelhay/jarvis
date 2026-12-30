@@ -32,11 +32,9 @@ import {
   tapSwitcherRow,
   webSwitcherRows,
 } from "@/lib/machine-switcher";
-import { iosNamedTransport, nativeTransport } from "@/lib/native-transport";
 import { loadPrefs, setMachineLinks } from "@/lib/prefs";
 import { filePrefsStore } from "@/lib/prefs-file";
 import { useConnectionStore, useMachineId, useRpcClient } from "@/lib/rpc-context";
-import { systemTransportFor } from "@/lib/system-transport";
 import { isThisPhone } from "@/lib/this-phone";
 import { useThisPhone, useThisPhoneState } from "@/lib/this-phone-context";
 import { linuxWaitKey, statusKey } from "@/lib/this-phone-view";
@@ -45,7 +43,7 @@ import { theme } from "@/lib/theme";
 import type { Side } from "@/lib/transfer";
 import { useTransfers } from "@/lib/transfers-context";
 import { type WhereView, running } from "@/lib/where";
-import { createAppTransport } from "@/lib/trust-routing-transport";
+import { computerTransport } from "@/lib/computer-transport";
 import {
   addMachineLink,
   type MachineLink,
@@ -58,10 +56,7 @@ import {
 const PLATFORM = clientPlatformFor(Platform.OS);
 // As in _layout.tsx and pair.tsx: a named pairing goes through the OS trust
 // store, a pinned one through the native socket.
-const transport = createAppTransport(PLATFORM, {
-  pin: nativeTransport,
-  system: Platform.OS === "ios" ? iosNamedTransport : systemTransportFor(PLATFORM),
-});
+const transport = computerTransport;
 
 const ONLINE_KEY: Record<MachineOnline, MessageKey> = {
   checking: "machines.checking",

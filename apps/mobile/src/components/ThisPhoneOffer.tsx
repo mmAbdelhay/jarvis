@@ -1,8 +1,7 @@
 // The one unobtrusive offer under the status bar: This phone while the laptop does not answer,
 // and the laptop again once it does (this-phone-offer.ts).
 import { useEffect, useState } from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
-import { clientPlatformFor } from "@/lib/client-platform";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { realClock } from "@/lib/clock";
 import type { ConnectionStore } from "@/lib/connection-store";
 import { t } from "@/lib/i18n";
@@ -11,22 +10,16 @@ import type { MachineId } from "@/lib/machine-index";
 import { probeMachine } from "@/lib/machine-probe";
 import type { MachineSessions } from "@/lib/machine-sessions";
 import { machineStore } from "@/lib/machine-store-instance";
-import { iosNamedTransport, nativeTransport } from "@/lib/native-transport";
-import { systemTransportFor } from "@/lib/system-transport";
 import { theme } from "@/lib/theme";
 import { THIS_PHONE_ID, isThisPhone } from "@/lib/this-phone";
 import { useThisPhoneState } from "@/lib/this-phone-context";
 import { downSince, offerFor, offerMemory } from "@/lib/this-phone-offer";
-import { createAppTransport } from "@/lib/trust-routing-transport";
+import { computerTransport } from "@/lib/computer-transport";
 
 const TICK_MS = 5_000;
 const RETURN_PROBE_MS = 30_000;
 
-const PLATFORM = clientPlatformFor(Platform.OS);
-const transport = createAppTransport(PLATFORM, {
-  pin: nativeTransport,
-  system: Platform.OS === "ios" ? iosNamedTransport : systemTransportFor(PLATFORM),
-});
+const transport = computerTransport;
 
 export type Offer = { text: string; action: string; onAction(): void; onDismiss(): void };
 

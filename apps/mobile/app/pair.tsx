@@ -27,7 +27,6 @@ import { AuthCard, useAuthCardRootStyle } from "@/components/WidePanel";
 import { type Language, t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { type PairTarget, unreachableKey } from "@/lib/pair-failure";
-import { iosNamedTransport, nativeTransport } from "@/lib/native-transport";
 import {
   type ConfirmStep,
   type JoinFailure,
@@ -58,10 +57,9 @@ import { joinMachine, pair, type PairOutcome, withHost } from "@/lib/pairing";
 import { subscribePairingLink, takePairingLink } from "@/lib/pairing-link-holder";
 import { leavePairScreen } from "@/lib/scope-routing";
 import { screenHeaderModel } from "@/lib/screen-header";
-import { systemTransportFor } from "@/lib/system-transport";
 import { theme } from "@/lib/theme";
 import { useThisPhone } from "@/lib/this-phone-context";
-import { createAppTransport } from "@/lib/trust-routing-transport";
+import { computerTransport } from "@/lib/computer-transport";
 
 const CLIENT_STRING = clientStringFor(Platform.OS, Constants.expoConfig?.version ?? "0.0.0");
 const PLATFORM = clientPlatformFor(Platform.OS);
@@ -69,10 +67,7 @@ const PLATFORM = clientPlatformFor(Platform.OS);
 // through `systemTransport` (OS trust store), one without pins natively
 // through `nativeTransport`, exactly as before. Task 13: the browser build
 // always dials through `systemTransport` (createAppTransport).
-const transport = createAppTransport(PLATFORM, {
-  pin: nativeTransport,
-  system: Platform.OS === "ios" ? iosNamedTransport : systemTransportFor(PLATFORM),
-});
+const transport = computerTransport;
 
 type PairFailureReason = Exclude<PairOutcome, { ok: true }>["reason"];
 // Screen-only conditions (I5, Important-1): `pair()` itself either
