@@ -1,6 +1,8 @@
 import type { GitDiffHunk, GitDiffLine, GitFileChange, GitFileDiff } from "@jarvis/core";
 import type { ChangesView, GitViewResult } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { chooseRepositories } from "./repository-picker.js";
+import { action, t } from "./context-ui.js";
 import { fileIcon } from "./file-icons.js";
 import { detectLanguage, formatAgo } from "./format.js";
 import { toSideBySide } from "./sidebyside.js";
@@ -66,10 +68,33 @@ function renderStaleNotice(view: ChangesView): void {
 function renderHeader(view: ChangesView): void {
   const owner = view.session.projectKey && contextFor(view.session.projectKey);
   setText($("changes-project"), owner ? contextPath(owner) : view.session.project);
-  setText($("changes-path"), view.session.projectPath);
+  const { repository, projectKey, projectPath } = view.session;
+  setText($("changes-path"), repository?.name ?? projectPath);
+  $("changes-path").title = projectPath;
   setText($("changes-branch"), view.changes.branch);
   $("changes-add").textContent = `+${view.changes.insertions}`;
   $("changes-del").textContent = `−${view.changes.deletions}`;
+  if (repository && projectKey) {
+    $("changes-by").replaceChildren(
+      action(
+        t("Switch repository", "تبديل المستودع"),
+        () =>
+          void chooseRepositories(projectKey, {
+            kind: "changes",
+            sessionId: repository.source,
+            open: openChanges,
+          }),
+        "scope-link",
+      ),
+    );
+    renderStaleNotice(view);
+    return;
+  }
+  if (view.session.id.startsWith("project:")) {
+    setText($("changes-by"), "");
+    renderStaleNotice(view);
+    return;
+  }
   // I2: routed through messages.ts's writtenBy(), not an inline
   // English-only template literal — this is user-facing chrome in an
   // Arabic-primary app. formatAgo's own output is localised the same way.

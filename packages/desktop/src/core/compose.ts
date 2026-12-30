@@ -45,6 +45,11 @@ import {
 } from "node:fs/promises";
 import { homedir, hostname, networkInterfaces, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import {
+  createRepositoryTools,
+  configuredRepositories,
+  checkoutPath,
+} from "../repository-tools.js";
 import { gitSession } from "../git-session.js";
 import { createNodePhoneBrowser } from "../phone-browser-node.js";
 import { type CopyContext, createExclusive } from "../copy-common.js";
@@ -1060,6 +1065,11 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     codeServer,
     projects: config.projects,
     editors: config.editors,
+    repositoryRoots: (key) =>
+      configuredRepositories(config, key).map((r) => ({
+        name: r.name,
+        path: () => checkoutPath(r.path),
+      })),
     realPath: (path) => realpathSync(path),
     language: PRIMARY_LANGUAGE,
   });
@@ -1345,6 +1355,17 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   });
 
   const terminal = createTerminalHandlers({
+    rootForTab: (id, cwd) => {
+      const name = workspace
+        .state()
+        .tabs.find((tab) => tab.id === id && tab.kind === "terminal")?.project;
+      if (!name || !Object.hasOwn(config.projects, name)) return;
+      const repositories = configuredRepositories(config, name);
+      if (!repositories.length)
+        return config.projects[name] === cwd ? { name, dir: cwd } : undefined;
+      const repo = repositories.find((r) => checkoutPath(r.path) === cwd);
+      return repo ? { name, dir: cwd, detail: repo.name } : undefined;
+    },
     shells,
     openTerminalTab: (project, label) => workspace.openTerminal(project, label),
     setTabCwd: (tabId, cwd) => workspace.patchTerminal(tabId, { cwd }),
@@ -2753,6 +2774,16 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     language: PRIMARY_LANGUAGE,
   });
 
+  const repositories = createRepositoryTools({
+    config,
+    agents: () => registry.list(),
+    sessions,
+    history: () => sessionStore.history(),
+    worktrees: sessionWorktrees,
+    git,
+    terminal,
+    language: PRIMARY_LANGUAGE,
+  });
   const claudeTerminal = createClaudeTerminal({
     shell: platform === "win32" ? "powershell" : "posix",
     agents: () => registry.list(),
@@ -2776,7 +2807,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     }),
     worktrees: sessionWorktrees,
     sessions: {
-      get: (id) => gitSession(id, (own) => sessions.get(own), externalSessions, config.projects),
+      get: (id) =>
+        id.startsWith("repository:")
+          ? repositories.gitTarget(id)
+          : gitSession(id, (own) => sessions.get(own), externalSessions, config.projects),
     },
     language: PRIMARY_LANGUAGE,
     refresh: () => changeTracker.refresh(),
@@ -4984,6 +5018,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     refreshSessions,
     sessionTranscript,
     sessionResume,
+    repositories,
     claudeTerminal,
     voice: {
       setTarget: (id) => {

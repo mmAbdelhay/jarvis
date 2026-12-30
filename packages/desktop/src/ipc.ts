@@ -420,6 +420,7 @@ export type GitViewResult<T> =
 // The spec requires the Changes view to "name the session that produced" the
 // diff, so the session travels with the changes rather than being looked up
 // separately by the renderer.
+type GitSession = Session & { repository?: { name: string; source?: string } };
 export type ChangesView = {
   session: {
     id: string;
@@ -428,6 +429,7 @@ export type ChangesView = {
      *  Workspace tab is opened under (a pull request, from this view).
      *  Absent for a session in no configured project. */
     projectKey?: string;
+    repository?: GitSession["repository"];
     projectPath: string;
     agentId: string;
     lastActivityAt: number;
@@ -466,7 +468,7 @@ export type GitHandlerDeps = {
   /** A session's own worktree: what it is of, merging back, removing it.
    *  Absent, each answers with a failure. */
   worktrees?: GitWorktrees | undefined;
-  sessions: { get(id: string): Session | undefined };
+  sessions: { get(id: string): GitSession | undefined };
   /** The user's configured primary language, used for every failure string. */
   language: "ar" | "en";
   /** ChangeTracker.refresh — called after anything that mutates the repo. */
@@ -498,7 +500,7 @@ export function createGitHandlers(deps: GitHandlerDeps): GitHandlers {
     return fail(MESSAGES.invalidArgument(deps.language));
   }
 
-  function repoFor(sessionId: string): Session | undefined {
+  function repoFor(sessionId: string): GitSession | undefined {
     return deps.sessions.get(sessionId);
   }
 
@@ -570,6 +572,7 @@ export function createGitHandlers(deps: GitHandlerDeps): GitHandlers {
             ...(session.project !== null && session.project !== ""
               ? { projectKey: session.project }
               : {}),
+            ...(session.repository ? { repository: session.repository } : {}),
             projectPath: session.projectPath,
             agentId: session.agentId,
             lastActivityAt: session.lastActivityAt,
@@ -1052,6 +1055,9 @@ export type RendererApi = {
   claudeNames(): Promise<string[]>;
   /** Opens a terminal tab for `project`, as openTerminal does, and starts the
    *  agent called `name` (one of claudeNames) in it. */
+  repositoryTools(
+    input: import("./repository-tools.js").RepositoryRequest,
+  ): Promise<import("./repository-tools.js").RepositoryResult>;
   openClaude(project: string, name: string): Promise<GitViewResult<string>>;
   /** Opens a terminal tab for `project` and starts its shell. The new tab
    *  arrives through the ordinary workspace:update; the value is its id
@@ -2832,6 +2838,7 @@ export type EditorHandlerDeps = {
   projects: Readonly<Record<string, string>>;
   /** Per-project editor roots, from config. Empty for most projects. */
   editors: Readonly<EditorsConfig>;
+  repositoryRoots?: (key: string) => { name: string; path: () => string | undefined }[];
   /** `fs.realpathSync`, for `file` containment. Absent means a `file` is
    *  always refused: a path that cannot be resolved is not proven inside. */
   realPath?: (path: string) => string;
@@ -2846,7 +2853,10 @@ export function createEditorHandlers(deps: EditorHandlerDeps): EditorHandlers {
   return {
     async roots(project) {
       if (!isString(project)) return [];
-      return (deps.editors[project] ?? []).map((entry) => entry.name);
+      const declared = (deps.editors[project] ?? []).map((entry) => entry.name);
+      return [
+        ...new Set([...declared, ...(deps.repositoryRoots?.(project) ?? []).map((r) => r.name)]),
+      ];
     },
 
     async open(project, rootName, file) {
@@ -2881,17 +2891,26 @@ export function createEditorHandlers(deps: EditorHandlerDeps): EditorHandlers {
       // does not declare is refused here rather than joined onto the
       // project path — that is what keeps a renderer-supplied string from
       // ever becoming a directory code-server is rooted at.
+      let root = projectPath;
       let folder = projectPath;
       if (rootName !== undefined) {
         const declared = isString(rootName)
           ? deps.editors[project]?.find((entry) => entry.name === rootName)
           : undefined;
-        if (declared === undefined) return fail(MESSAGES.editorUnavailable(deps.language));
-        folder = join(projectPath, declared.path);
+        if (declared) folder = join(projectPath, declared.path);
+        else {
+          const checkout = deps
+            .repositoryRoots?.(project)
+            .find((r) => r.name === rootName)
+            ?.path();
+          if (!checkout) return fail(MESSAGES.editorUnavailable(deps.language));
+          root = checkout;
+          folder = checkout;
+        }
       }
 
       try {
-        const result = await deps.codeServer.open(projectPath, folder);
+        const result = await deps.codeServer.open(root, folder);
         // One bilingual headline for the user; the manager's own detail
         // ("did not become ready in time") goes to the console rather than
         // being surfaced raw — or, as it was, dropped entirely.
@@ -3199,7 +3218,7 @@ export function createResumeInTerminalHandler(
   return async (sessionId, selectedProject) => {
     if (!isString(sessionId)) return refuse();
     const session = deps.history().find((candidate) => candidate.id === sessionId);
-    if (session === undefined) return refuse();
+    if (session === undefined || session.repositories) return refuse();
 
     const agent = deps.agents[session.agentId];
     if (agent === undefined) return refuse();
@@ -3832,7 +3851,12 @@ export type TerminalChips = {
   runtime: string | undefined;
 };
 
+type TerminalRoot = { name: string; dir: string; detail?: string };
+
 export type TerminalHandlerDeps = {
+  /** A shared checkout can't identify an environment. Use the owning tab
+   * to resolve linked repositories before falling back to path matching. */
+  rootForTab?: (tabId: string, cwd: string) => TerminalRoot | undefined;
   shells: ShellManager;
   /** Opens the tab itself and returns its id — TabHost.openTerminal,
    *  injected so these handlers stay testable without a window. `label`
@@ -4135,7 +4159,9 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
    * `listDir` and `openFile` — both need "which project owns this pane";
    * `openFile` needs the name too, to attribute the editor tab it opens.
    */
-  function projectFor(paneCwd: string): { name: string; dir: string } | undefined {
+  function projectFor(paneCwd: string, paneKey: string): TerminalRoot | undefined {
+    const configured = deps.rootForTab?.(paneKey.split(":")[0] ?? paneKey, paneCwd);
+    if (configured) return configured;
     const owner = (cwd: string, place: (dir: string) => string) => {
       let found: { name: string; dir: string } | undefined;
       for (const [name, dir] of Object.entries(deps.projects)) {
@@ -4168,7 +4194,7 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
     if (!isString(paneKey)) return undefined;
     const paneCwd = directories.get(paneKey) ?? directoryOf(paneKey.split(":")[0] ?? paneKey);
     if (paneCwd === undefined) return undefined;
-    return projectFor(paneCwd)?.dir;
+    return projectFor(paneCwd, paneKey)?.dir;
   }
 
   // The runtime probe's result, per directory — not per pane, so two panes
@@ -4208,11 +4234,11 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
    * failure this whole feature forbids. Only a path that was never
    * supplied falls back to the map — see `chips`.
    */
-  function liveCwd(start: string, path: unknown): string | undefined {
+  function liveCwd(start: string, path: unknown, paneKey: string): string | undefined {
     if (!isString(path)) return undefined;
     const files = deps.files;
     if (files === undefined) return undefined;
-    const project = projectFor(start);
+    const project = projectFor(start, paneKey);
     if (project === undefined) return undefined;
     return resolveWithin(project.dir, path, files.realPath);
   }
@@ -4360,7 +4386,7 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
       if (remote === true) {
         const files = deps.files;
         if (files === undefined) return [];
-        const project = projectFor(start ?? cwd);
+        const project = projectFor(start ?? cwd, paneKey);
         if (project === undefined) return [];
         if (resolveWithin(project.dir, cwd, files.realPath) === undefined) return [];
         // Not just "absolute or ~/" (a relative prefix like `../../../etc/`
@@ -4425,7 +4451,7 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
       // An unknown key is a shell this process never started, and it gets
       // nothing.
       if (paneCwd === undefined) return [];
-      const project = projectFor(paneCwd);
+      const project = projectFor(paneCwd, paneKey);
       if (project === undefined) return [];
       // A relative path is taken from the project's root — how a paired
       // phone, which never learns the laptop's absolute paths, browses. It
@@ -4524,7 +4550,7 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
       if (files === undefined || editor === undefined) return fail();
       const paneCwd = directories.get(paneKey) ?? directoryOf(paneKey.split(":")[0] ?? paneKey);
       if (paneCwd === undefined) return fail();
-      const project = projectFor(paneCwd);
+      const project = projectFor(paneCwd, paneKey);
       if (project === undefined) return fail();
       // The project's own directory, resolved. `project.dir` comes raw out
       // of jarvis.yaml while everything below is a realpath, and
@@ -4557,7 +4583,7 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
       try {
         const result = await editor.open(root, root);
         if (!result.ok) return fail();
-        editor.openTab(project.name, withOpenFilePayload(result.url, target), undefined);
+        editor.openTab(project.name, withOpenFilePayload(result.url, target), project.detail);
         return { ok: true, value: undefined };
       } catch {
         // A code-server that failed to start is a click that opens
@@ -4579,7 +4605,7 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
       if (files === undefined || editor === undefined) return fail();
       const paneCwd = directories.get(paneKey) ?? directoryOf(paneKey.split(":")[0] ?? paneKey);
       if (paneCwd === undefined) return fail();
-      const project = projectFor(paneCwd);
+      const project = projectFor(paneCwd, paneKey);
       if (project === undefined) return fail();
       const root = resolveWithin(project.dir, project.dir, files.realPath);
       if (root === undefined) return fail();
@@ -4601,7 +4627,9 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
         // The "./" keeps a folder's tab apart from an `editors:` root of the
         // same name ("web" is the root's detail, "./web" the folder's).
         const detail =
-          target === root ? undefined : `./${relative(root, target).split(sep).join("/")}`;
+          target === root
+            ? project.detail
+            : `./${project.detail ? `${project.detail}/` : ""}${relative(root, target).split(sep).join("/")}`;
         editor.openTab(project.name, url.toString(), detail);
         return { ok: true, value: undefined };
       } catch {
@@ -4754,7 +4782,7 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
       if (path === undefined) {
         cwd = start;
       } else {
-        const live = liveCwd(start, path);
+        const live = liveCwd(start, path, paneKey);
         if (live === undefined) return undefined;
         cwd = live;
       }
@@ -4786,8 +4814,9 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
       if (start === undefined) return undefined;
       const reported = lastOsc7(deps.shells.log(paneKey));
       if (reported === undefined) return start;
-      if (projectFor(start) === undefined) return isAbsolute(reported) ? reported : undefined;
-      return liveCwd(start, reported);
+      if (projectFor(start, paneKey) === undefined)
+        return isAbsolute(reported) ? reported : undefined;
+      return liveCwd(start, reported, paneKey);
     },
 
     lastKeystrokeAt(paneKey) {

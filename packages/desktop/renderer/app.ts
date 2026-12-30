@@ -1,3 +1,4 @@
+import { chooseRepositories, multipleRepositories } from "./repository-picker.js";
 import { openMoveWorkFor, wireMoveWork } from "./move-work.js";
 import {
   contextFor,
@@ -391,7 +392,7 @@ window.jarvis.onSessions((sessions) => {
   // from whatever the user is reading.
   const toOpen = sessionToAutoOpen(previous, sessions, !hadFirstSessionsUpdate);
   hadFirstSessionsUpdate = true;
-  if (toOpen !== undefined) void openSession(toOpen);
+  if (toOpen !== undefined && !toOpen.repositories) void openSession(toOpen);
 });
 window.jarvis.onTurn((turn) => {
   renderTurn(turn);
@@ -708,6 +709,10 @@ function wireNav(): void {
     // With no session chosen yet, the most recently active one is the one
     // the user just spoke about.
     const key = contextKey();
+    if (multipleRepositories(key)) {
+      void chooseRepositories(key, { kind: "changes", open: openChanges });
+      return;
+    }
     const latest = latestSessions
       .filter((s) => !key || s.project === key)
       .sort((a, b) => b.lastActivityAt - a.lastActivityAt)[0];
@@ -1848,7 +1853,13 @@ function buildSessionRow(session: Session): HTMLElement {
       event.stopPropagation();
       if (session.project && !enterContext(session.project)) return;
       closeHistoryOverlay();
-      void openChanges(session.id);
+      if (session.repositories && session.project)
+        void chooseRepositories(session.project, {
+          kind: "changes",
+          sessionId: session.id,
+          open: openChanges,
+        });
+      else void openChanges(session.id);
     });
     diffBadge.classList.add("session__diff--clickable");
     head.append(diffBadge);

@@ -7,6 +7,7 @@ import { TREE_SCALE_DEFAULT } from "../src/tree-scale.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { PERSONAL_PROJECT, isPersonalProject } from "../src/personal.js";
 import { PROJECT_GIT_PREFIX } from "../src/git-session.js";
+import { chooseRepositories, multipleRepositories, agentTitle } from "./repository-picker.js";
 import { openChanges } from "./changes.js";
 import { detectLanguage } from "./format.js";
 import { initApi, renderApi } from "./api.js";
@@ -627,6 +628,23 @@ export function openWorkspaceTab(tabId: string): boolean {
 export function workspaceCommands(): Command[] {
   const list: Command[] = [];
   const workspace = () => document.getElementById("nav-workspace")?.click();
+  const project = selectedProject();
+  if (multipleRepositories(project)) {
+    for (const kind of ["agent", "changes", "terminal"] as const)
+      list.push({
+        label:
+          kind === "agent"
+            ? agentTitle()
+            : kind === "changes"
+              ? t("Git changes", "تغييرات Git")
+              : t("Open terminal", "فتح الطرفية"),
+        hint: t("Choose repositories", "اختيار المستودعات"),
+        run: () => {
+          if (kind === "terminal") workspace();
+          void openChosenTab({ project, kind });
+        },
+      });
+  }
   for (const key of configuredProjects ?? []) {
     const context = contextFor(key);
     if (!context) continue;
@@ -707,8 +725,10 @@ async function selectProjectChrome(project: string): Promise<void> {
   }
   select.value = project;
   publishContext(project);
-  if (scopedWindow()) renderTabs();
-  renderWhereStrip();
+  // hideAllTabs does not change activeTabId or guarantee a state push.
+  // Redraw local panes immediately, including when this environment is empty.
+  if (scopedWindow()) renderSelectedWorkspace(latest);
+  else renderWhereStrip();
   // The menu lists one project's roots; leaving it up over another project
   // would open a root the selector no longer shows.
   closeEditorMenu();
@@ -1559,7 +1579,10 @@ export function initWorkspace(projects: string[]): void {
     $(id).addEventListener("pointerenter", () => preWarm(kind));
     $(id).addEventListener("focus", () => preWarm(kind));
   }
-  $("workspace-open-terminal").addEventListener("click", () => void openTerminal());
+  $("workspace-open-terminal").addEventListener(
+    "click",
+    () => void openChosenTab({ kind: "terminal", project: selectedProject() }),
+  );
   $("workspace-open-api").addEventListener("click", () => void openApi());
   $("workspace-open-docker").addEventListener("click", () => void openDocker());
   $("workspace-open-room").addEventListener("click", () => void openRoom());
@@ -1681,7 +1704,8 @@ export async function newTabItems(project: string): Promise<NewTabItem[]> {
   const unread = roomSummary(project)?.unread ?? 0;
 
   const items: NewTabItem[] = [];
-  if (claudes.length > 0) items.push({ kind: "claude", names: claudes });
+  if (multipleRepositories(project)) items.push({ kind: "agent" });
+  else if (claudes.length > 0) items.push({ kind: "claude", names: claudes });
   items.push({ kind: "terminal" });
   // No roots still has an editor: the project's own directory.
   if (roots !== undefined) {
@@ -1713,6 +1737,14 @@ export async function openChosenTab(choice: NewTabChoice): Promise<void> {
   const { project, kind, name } = choice;
   if (scopedWindow() && project !== selectedProject()) return;
   if (project !== selectedProject()) await switchToProject(project);
+  if (multipleRepositories(project)) {
+    if (kind === "agent") {
+      const { openSession } = await import("./session-view.js");
+      return chooseRepositories(project, { kind, open: openSession });
+    }
+    if (kind === "changes") return chooseRepositories(project, { kind, open: openChanges });
+    if (kind === "terminal") return chooseRepositories(project, { kind });
+  }
   if (kind !== "editor" && kind !== "database" && kind !== "cluster") return openChoice(choice);
 
   const key = JSON.stringify([project, kind, name]);
@@ -2405,7 +2437,10 @@ export function renderWorkspace(state: WorkspaceState): void {
   // the tab is still new to it on the render after.
   const { options } = $("workspace-project") as HTMLSelectElement;
   followedActiveTabId = options.length === 0 ? undefined : state.activeTabId;
+  renderSelectedWorkspace(state);
+}
 
+function renderSelectedWorkspace(state: WorkspaceState): void {
   const selected = selectedProject();
   // The project switcher's own leading edge picks up the selected project's
   // colour, the same palette a tab chip's top band uses — colorFor never

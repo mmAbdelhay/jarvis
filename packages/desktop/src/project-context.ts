@@ -13,7 +13,25 @@ export type Environment = {
   sharedConnections?: string[];
   databaseLinks?: DatabaseLink[];
 };
-export type ContextProject = { name: string; environments: Environment[] };
+export type Repository = { id: string; name: string; path: string };
+export type ContextProject = {
+  name: string;
+  environments: Environment[];
+  additionalRepositories?: Repository[];
+};
+
+export function projectRepositories(folder: string, project: ContextProject): Repository[] {
+  const name = folder.split(/[\\/]/).filter(Boolean).at(-1) ?? project.name;
+  return [{ id: "primary", name, path: folder }, ...(project.additionalRepositories ?? [])];
+}
+
+export function validRepositoryPath(folder: string) {
+  return /^(?:~?\/|[a-z]:[\\/]|\\\\)/i.test(folder) && !/[\0\r\n]/.test(folder);
+}
+
+export function repositoryPathKey(folder: string) {
+  return folder.replaceAll("\\", "/").replace(/\/+$/, "");
+}
 export type Organization = { id: string; name: string; projects: ContextProject[] };
 export type ProjectContexts = { version: 1; organizations: Organization[] };
 export type Context = {
@@ -166,7 +184,29 @@ export function parseProjectContexts(
           return env;
         });
         if (!environments.length) throw new Error("A project must have an environment");
-        return { name: text(p["name"]), environments };
+        const project: ContextProject = { name: text(p["name"]), environments };
+        if (p["additionalRepositories"] !== undefined) {
+          const [primary] = projectRepositories(path ?? "", project);
+          const ids = new Set(["primary"]);
+          const folders = new Set([repositoryPathKey(path ?? "")]);
+          project.additionalRepositories = named(p["additionalRepositories"], (r) => {
+            const id = text(r["id"]);
+            const name = text(r["name"]).trim();
+            const folder = text(r["path"]).trim();
+            if (
+              !/^[a-zA-Z0-9_-]{1,80}$/.test(id) ||
+              ids.has(id) ||
+              (primary && sameName([primary], name))
+            )
+              throw new Error("Duplicate or invalid repository name or ID");
+            if (!validRepositoryPath(folder) || folders.has(repositoryPathKey(folder)))
+              throw new Error("Duplicate or invalid repository folder");
+            ids.add(id);
+            folders.add(repositoryPathKey(folder));
+            return { id, name, path: folder };
+          });
+        }
+        return project;
       }),
     };
   });

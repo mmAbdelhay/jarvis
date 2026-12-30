@@ -1,3 +1,4 @@
+import { chooseRepositories, multipleRepositories, agentTitle } from "./repository-picker.js";
 import { openChanges } from "./changes.js";
 import { t } from "./context-ui.js";
 import { contextPath } from "../src/project-context.js";
@@ -375,6 +376,12 @@ export async function renderSessionTable(): Promise<void> {
 
   const request = ++tableRequest;
   const key = contextKey();
+  const start = $("session-start-agent");
+  if (start) {
+    start.hidden = !multipleRepositories(key);
+    start.textContent = agentTitle();
+    start.onclick = () => void chooseRepositories(key, { kind: "agent", open: openSession });
+  }
   if (key) {
     if (currentId !== undefined) releaseVoice();
     currentId = undefined;
@@ -605,7 +612,12 @@ function buildSessionTableRow(session: Session): HTMLElement {
 
   const summary = document.createElement("div");
   summary.className = "session-summary";
-  const text = session.summary === "" ? "No prompt recorded" : session.summary;
+  const text =
+    session.repositories && (!session.summary || /^[\d;?]+[A-Za-z]$/.test(session.summary))
+      ? t("Agent session", "جلسة الوكيل")
+      : session.summary === ""
+        ? "No prompt recorded"
+        : session.summary;
   const language = detectLanguage(text);
   summary.dir = language === "ar" ? "rtl" : "ltr";
   summary.classList.toggle("arabic", language === "ar");
@@ -618,7 +630,9 @@ function buildSessionTableRow(session: Session): HTMLElement {
   label.className = "session-chip";
   label.textContent = sessionProject(session);
   meta.append(label);
-  if (session.projectPath !== "") meta.append(detail(session.projectPath));
+  if (session.repositories)
+    meta.append(detail(session.repositories.map((r) => r.name).join(" + ")));
+  else if (session.projectPath !== "") meta.append(detail(session.projectPath));
   if (session.branch !== undefined && session.branch !== "") meta.append(detail(session.branch));
 
   main.append(summary, meta);
@@ -711,7 +725,7 @@ function buildSessionTableRow(session: Session): HTMLElement {
       event.stopPropagation();
       void resumeInTerminal(session.id);
     });
-    rowActions.append(resume);
+    if (!session.repositories) rowActions.append(resume);
     if (contextKey()) {
       const changes = document.createElement("button");
       changes.type = "button";
@@ -720,7 +734,13 @@ function buildSessionTableRow(session: Session): HTMLElement {
       changes.addEventListener("click", (event) => {
         event.stopPropagation();
         releaseVoice();
-        void openChanges(session.id);
+        if (session.repositories && session.project)
+          void chooseRepositories(session.project, {
+            kind: "changes",
+            sessionId: session.id,
+            open: openChanges,
+          });
+        else void openChanges(session.id);
       });
       rowActions.append(changes);
     }
@@ -1310,7 +1330,9 @@ async function runSessionsRefresh(
 
 function renderHeader(session: Session): void {
   setText($("session-view-project"), sessionProject(session));
-  setText($("session-view-path"), session.projectPath);
+  const path = $("session-view-path");
+  setText(path, session.repositories?.map((r) => r.name).join(" + ") ?? session.projectPath);
+  if (path) path.title = session.repositories?.map((r) => r.path).join("\n") ?? session.projectPath;
   const state = $("session-view-state");
   if (state !== null) state.textContent = session.state;
   const agent = $("session-view-agent");
@@ -1522,8 +1544,8 @@ function renderResume(session: Session): void {
   const button = $("session-resume");
   if (button === null) return;
   const ended = session.state === "done" || session.state === "dead";
-  button.hidden = !ended;
-  if (!ended) return;
+  button.hidden = !ended || !!session.repositories;
+  if (!ended || session.repositories) return;
   // The same path as the table's own Resume: one way to continue a
   // session, reachable from either screen.
   button.onclick = () => {

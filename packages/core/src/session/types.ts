@@ -18,6 +18,8 @@ export function isSessionState(value: string): value is SessionState {
   return (SESSION_STATES as readonly string[]).includes(value);
 }
 
+export type SessionRepository = { id: string; name: string; path: string };
+
 export type Session = {
   id: string;
   /**
@@ -34,6 +36,8 @@ export type Session = {
    */
   project: string | null;
   projectPath: string;
+  /** Ordered, resolved checkout paths at launch. The first is the process cwd. */
+  repositories?: SessionRepository[];
   agentId: string;
   model?: string;
   state: SessionState;
@@ -293,6 +297,8 @@ export type StreamSnapshot = {
 export type StartInput = {
   project: string;
   projectPath: string;
+  /** Ordered, resolved checkout paths at launch. The first is the process cwd. */
+  repositories?: SessionRepository[];
   agent: AgentConfig;
   /** Start under this id instead of a minted one; `resume` resumes that
    *  conversation rather than starting a new one with the id. */

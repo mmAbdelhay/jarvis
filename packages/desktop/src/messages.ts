@@ -2248,6 +2248,7 @@ export const MESSAGES = {
       room: ["Room", "غرفة"],
       database: ["Database", "قاعدة بيانات"],
       api: ["API", "واجهة API"],
+      agent: ["Start agent", "بدء وكيل"],
       changes: ["Git changes", "تغييرات Git"],
       cluster: ["Cluster", "عنقود"],
       docker: ["Docker", "حاويات Docker"],

@@ -6,6 +6,7 @@ import type { MenuItemConstructorOptions } from "electron";
 // tested with no Electron.
 
 export const NEW_TAB_KINDS = [
+  "agent",
   "claude",
   "terminal",
   "editor",

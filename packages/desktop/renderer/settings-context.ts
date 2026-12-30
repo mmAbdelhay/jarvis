@@ -1,6 +1,10 @@
 import type { JarvisConfig } from "../src/config.js";
 import {
   type Context,
+  type Repository,
+  projectRepositories,
+  validRepositoryPath,
+  repositoryPathKey,
   type Organization,
   type ContextProject,
   type Environment,
@@ -33,6 +37,105 @@ function inputField(title: string, initial = "") {
   input.dir = "auto";
   label.append(input);
   return { label, input };
+}
+
+function editRepository(options: Options, project: ContextProject, repo?: Repository) {
+  const title = repo ? t("Edit repository", "تعديل المستودع") : t("Add repository", "إضافة مستودع");
+  const dialog = element("dialog", "scope-dialog");
+  dialog.setAttribute("aria-label", title);
+  const form = element("form", "scope-form");
+  const name = inputField(t("Name", "الاسم"), repo?.name);
+  const folder = inputField(t("Repository folder", "مجلد المستودع"), repo?.path);
+  const row = element("div", "scope-inline");
+  folder.input.placeholder = "~/projects/…";
+  row.append(folder.input, options.browse(folder.input));
+  folder.label.append(row);
+  const error = element("div", "scope-error");
+  error.setAttribute("role", "alert");
+  const controls = element("div", "scope-controls");
+  const submit = element("button", "settings-add scope-primary", repo ? t("Save", "حفظ") : title);
+  submit.type = "submit";
+  controls.append(
+    action(t("Cancel", "إلغاء"), () => dialog.close(), "settings-add"),
+    submit,
+  );
+  form.append(
+    element("h2", "", title),
+    element(
+      "div",
+      "scope-note",
+      `${project.name} · ${t("Shared by all environments", "مشترك بين جميع البيئات")}`,
+    ),
+    name.label,
+    folder.label,
+    error,
+    controls,
+  );
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    const value = name.input.value.trim();
+    const path = folder.input.value.trim();
+    const others = projectRepositories(
+      options.config.projects[projectKey(project) ?? ""] ?? "",
+      project,
+    ).filter((r) => r !== repo);
+    if (!value || sameName(others, value)) {
+      error.textContent = t("Choose a unique repository name.", "اختر اسماً فريداً للمستودع.");
+      name.input.focus();
+      return;
+    }
+    if (
+      !validRepositoryPath(path) ||
+      others.some((r) => repositoryPathKey(r.path) === repositoryPathKey(path))
+    ) {
+      error.textContent = t(
+        "Use a different folder with a full path or ~/…",
+        "استخدم مجلداً آخر بمسار كامل أو ~/…",
+      );
+      folder.input.focus();
+      return;
+    }
+    if (repo) Object.assign(repo, { name: value, path });
+    else {
+      project.additionalRepositories ??= [];
+      project.additionalRepositories.push({ id: crypto.randomUUID(), name: value, path });
+    }
+    dialog.close();
+    options.changed();
+  };
+  dialog.append(form);
+  dialog.onclose = () => dialog.remove();
+  document.body.append(dialog);
+  dialog.showModal();
+  name.input.select();
+}
+
+function repositories(options: Options, project: ContextProject) {
+  const list = element("div", "scope-field");
+  for (const repo of project.additionalRepositories ?? []) {
+    const row = element("div", "scope-inline");
+    const edit = action(repo.name, () => editRepository(options, project, repo));
+    edit.prepend(icon("folder"));
+    edit.append(element("small", "scope-note", repo.path));
+    const remove = action(
+      t("Unlink", "فصل"),
+      () => {
+        project.additionalRepositories =
+          project.additionalRepositories?.filter((r) => r !== repo) ?? [];
+        if (!project.additionalRepositories.length) delete project.additionalRepositories;
+        options.changed();
+      },
+      "scope-link scope-danger",
+    );
+    remove.title = t(
+      "Remove from this project. Files stay on disk.",
+      "إزالة من المشروع مع إبقاء الملفات على القرص.",
+    );
+    row.append(edit, remove);
+    list.append(row);
+  }
+  list.append(addRow(t("Add repository", "إضافة مستودع"), () => editRepository(options, project)));
+  return list;
 }
 
 function editDialog(
@@ -97,8 +200,8 @@ function editDialog(
           "div",
           "scope-note",
           t(
-            "Shares the checkout. Starts with separate tabs and no connections.",
-            "مجلد العمل مشترك. تبدأ البيئة بألسنة مستقلة وبدون اتصالات.",
+            "Shares project repositories. Starts with separate tabs and no connections.",
+            "مستودعات المشروع مشتركة. تبدأ البيئة بألسنة مستقلة وبدون اتصالات.",
           ),
         ),
       );
@@ -411,7 +514,17 @@ export function renderContextSettings(options: Options): boolean {
     parent.append(picker);
     content.append(
       parent,
+      element("h3", "", t("Repositories", "المستودعات")),
+      element(
+        "div",
+        "scope-note",
+        t(
+          "The primary folder and linked repositories are shared by all environments.",
+          "تتشارك جميع البيئات المجلد الأساسي والمستودعات المرتبطة.",
+        ),
+      ),
       options.projectRow(project),
+      repositories(options, project),
       element("h3", "", t("Environments", "البيئات")),
     );
     for (const e of project.environments)

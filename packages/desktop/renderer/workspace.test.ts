@@ -13,11 +13,13 @@ import { FakeFitAddon, FakeTerminal } from "./terminal-double.js";
 vi.mock("./vendor/xterm.mjs", () => ({ Terminal: FakeTerminal }));
 vi.mock("./vendor/addon-fit.mjs", () => ({ FitAddon: FakeFitAddon }));
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { contextKey, setContextConfig, startupContext } from "./context-switcher.js";
 import { setPoppedTabs } from "./popped.js";
 import type { NewTabChoice } from "../src/new-tab-menu.js";
 import { setRoomSummaries } from "./room-summary.js";
 import { showView } from "./views.js";
 import {
+  switchToProject,
   applyWorkspaceLayout,
   focusTerminalPane,
   initWorkspace,
@@ -4784,9 +4786,30 @@ describe("the vertical layout", () => {
 });
 
 describe("the main window's environment selector", () => {
+  it("hides the previous terminal immediately when switching to an empty environment", async () => {
+    harness();
+    setPoppedTabs([]);
+    document.body.insertAdjacentHTML("afterbegin", '<button id="window-context"></button>');
+    try {
+      initWorkspace(["shop", "stage"]);
+      await switchToProject("shop");
+      renderWorkspace({
+        tabs: [tab({ id: "shop-terminal", kind: "terminal", project: "shop" })],
+        activeTabId: "shop-terminal",
+      });
+      expect($("workspace-terminal").hidden).toBe(false);
+      await switchToProject("stage");
+      expect($("workspace-terminal").hidden).toBe(true);
+      expect($("workspace-stage").hidden).toBe(false);
+      await switchToProject("shop");
+      expect($("workspace-terminal").hidden).toBe(false);
+    } finally {
+      document.getElementById("window-context")?.remove();
+      localStorage.clear();
+    }
+  });
+
   it("keeps late tab pushes out of the selected workspace and restores the last safe context", async () => {
-    const { contextKey, setContextConfig, startupContext } = await import("./context-switcher.js");
-    const { switchToProject } = await import("./workspace.js");
     const calls = harness();
     document.body.insertAdjacentHTML("afterbegin", '<button id="window-context"></button>');
     localStorage.clear();

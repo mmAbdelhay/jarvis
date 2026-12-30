@@ -133,7 +133,7 @@ export function openPanel(
     if (event.target === dialog) dialog.close();
   });
   dialog.addEventListener("keydown", (e) => {
-    if (!["ArrowUp", "ArrowDown"].includes(e.key)) return;
+    if (e.target instanceof HTMLSelectElement || !["ArrowUp", "ArrowDown"].includes(e.key)) return;
     const buttons = [...dialog.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
     const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
     e.preventDefault();

@@ -11,7 +11,7 @@ import {
 // Bumped whenever the table shape changes. Each bump adds a migration
 // branch below instead of dropping and recreating the table, so an
 // existing db always opens without losing rows.
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 /**
  * Sqlite-backed `SessionStore` — this is `platform`'s one and only OS-facing
@@ -45,8 +45,8 @@ export function createSqliteSessionStore(dbPath: string): SessionStore {
   const upsertStmt = db.prepare(`
     INSERT INTO sessions (
       id, project, projectPath, agentId, model, state, summary,
-      startedAt, lastActivityAt, endedAt, exitCode
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      startedAt, lastActivityAt, endedAt, exitCode, repositories
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       project = excluded.project,
       projectPath = excluded.projectPath,
@@ -57,7 +57,8 @@ export function createSqliteSessionStore(dbPath: string): SessionStore {
       startedAt = excluded.startedAt,
       lastActivityAt = excluded.lastActivityAt,
       endedAt = excluded.endedAt,
-      exitCode = excluded.exitCode
+      exitCode = excluded.exitCode,
+      repositories = excluded.repositories
   `);
 
   // The importer's write for a session SessionManager is currently
@@ -72,7 +73,9 @@ export function createSqliteSessionStore(dbPath: string): SessionStore {
   // choosing a state for a session that is alive.
   const importOwnedStmt = db.prepare(`
     UPDATE sessions
-    SET project = ?, projectPath = ?, agentId = ?, model = ?, summary = ?,
+    SET project = CASE WHEN repositories IS NULL THEN ? ELSE project END,
+        projectPath = CASE WHEN repositories IS NULL THEN ? ELSE projectPath END,
+        agentId = CASE WHEN repositories IS NULL THEN ? ELSE agentId END, model = ?, summary = ?,
         startedAt = ?, lastActivityAt = ?, branch = ?
     WHERE id = ?
   `);
@@ -88,9 +91,9 @@ export function createSqliteSessionStore(dbPath: string): SessionStore {
       startedAt, lastActivityAt, endedAt, exitCode, branch, transcriptPath
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
-      project = excluded.project,
-      projectPath = excluded.projectPath,
-      agentId = excluded.agentId,
+      project = CASE WHEN sessions.repositories IS NULL THEN excluded.project ELSE sessions.project END,
+      projectPath = CASE WHEN sessions.repositories IS NULL THEN excluded.projectPath ELSE sessions.projectPath END,
+      agentId = CASE WHEN sessions.repositories IS NULL THEN excluded.agentId ELSE sessions.agentId END,
       model = excluded.model,
       summary = excluded.summary,
       startedAt = excluded.startedAt,
@@ -119,7 +122,8 @@ export function createSqliteSessionStore(dbPath: string): SessionStore {
   // becomes a real null, not the underlying value.
   const historyStmt = db.prepare(`
     SELECT s.id AS id,
-           CASE WHEN o.project IS NULL THEN s.project
+           s.repositories AS repositories,
+           CASE WHEN s.repositories IS NOT NULL OR o.project IS NULL THEN s.project
                 WHEN o.project = '' THEN NULL
                 ELSE o.project END AS project,
            s.projectPath AS projectPath,
@@ -183,6 +187,7 @@ export function createSqliteSessionStore(dbPath: string): SessionStore {
         session.lastActivityAt,
         session.endedAt ?? null,
         session.exitCode ?? null,
+        session.repositories ? JSON.stringify(session.repositories) : null,
       );
     },
     upsertImported(session: Session, options: { owned: boolean }): void {
@@ -492,6 +497,14 @@ function migrate(db: DatabaseSync): void {
       `);
     }
 
+    if (version < 6) {
+      addColumnIfMissing(
+        db,
+        "sessions",
+        "ALTER TABLE sessions ADD COLUMN repositories TEXT",
+        "repositories",
+      );
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (error) {
@@ -531,6 +544,25 @@ function reconcileStaleSessions(db: DatabaseSync): void {
 // `project: undefined` (rendered as the literal string "undefined") or an
 // `undefined` `startedAt` that turns into `NaN` the first time it's used
 // in arithmetic.
+function readRepositories(value: unknown): Session["repositories"] {
+  if (typeof value !== "string") return;
+  try {
+    const rows: unknown = JSON.parse(value);
+    if (
+      Array.isArray(rows) &&
+      rows.length &&
+      rows.every(
+        (r) =>
+          r && typeof r.id === "string" && typeof r.name === "string" && typeof r.path === "string",
+      )
+    )
+      return rows;
+  } catch {
+    // Malformed optional metadata must not prevent loading other sessions.
+  }
+  return;
+}
+
 function rowToSession(raw: unknown): Session {
   if (typeof raw !== "object" || raw === null) {
     throw new Error("sessions.db returned a non-object row");
@@ -567,10 +599,12 @@ function rowToSession(raw: unknown): Session {
   const transcriptPath =
     typeof transcriptRaw === "string" && transcriptRaw !== "" ? transcriptRaw : null;
 
+  const repositories = readRepositories(row["repositories"]);
   return {
     id,
     project,
     projectPath,
+    ...(repositories ? { repositories } : {}),
     agentId,
     ...(model === null ? {} : { model }),
     state,

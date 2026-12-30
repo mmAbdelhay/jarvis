@@ -142,6 +142,7 @@ export const CHANNEL_POLICY = {
   // The project tree's "Claude session" (claude-terminal.ts). The phone has
   // no such menu; it opens a terminal and types.
   "claude:names": "desktop-only",
+  "repository:tools": "desktop-only",
   "claude:open": "desktop-only",
   "terminal:openFolder": "desktop-only",
   // The desktop's Chat view of a pane running Claude, Copilot or Codex

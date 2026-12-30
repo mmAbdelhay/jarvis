@@ -234,6 +234,7 @@ export const INVOKE_CHANNELS = {
   openChat: "chat:open",
   chatNames: "chat:names",
   claudeNames: "claude:names",
+  repositoryTools: "repository:tools",
   openClaude: "claude:open",
   openTerminal: "terminal:open",
   suggestCompletions: "terminal:suggest",

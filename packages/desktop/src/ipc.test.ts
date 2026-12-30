@@ -1074,6 +1074,27 @@ describe("editor handlers", () => {
     };
   }
 
+  it("opens linked editor roots only by their name in the active project", async () => {
+    const opened: string[][] = [];
+    const handlers = createEditorHandlers({
+      codeServer: codeServer({
+        open: async (root, folder) => {
+          opened.push([root, folder ?? ""]);
+          return { ok: true, url: "http://127.0.0.1:9001" };
+        },
+      }),
+      projects: { store: "/shop", other: "/other" },
+      editors: {},
+      repositoryRoots: (key) => (key === "store" ? [{ name: "Portal", path: () => "/web" }] : []),
+      language: "en",
+    });
+    expect(await handlers.roots("store")).toEqual(["Portal"]);
+    expect((await handlers.open("other", "Portal")).ok).toBe(false);
+    expect((await handlers.open("store", "/web")).ok).toBe(false);
+    expect((await handlers.open("store", "Portal")).ok).toBe(true);
+    expect(opened).toEqual([["/web", "/web"]]);
+  });
+
   it("opens the project's editor and returns its URL", async () => {
     const handlers = createEditorHandlers({
       codeServer: codeServer({
