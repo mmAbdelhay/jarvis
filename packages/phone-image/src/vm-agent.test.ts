@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import {
   answer,
+  baseEnv,
   join,
   lines,
   listening,
@@ -129,6 +130,14 @@ describe("the one long-lived program", () => {
     expect(w.program.busy).toBe(false);
     expect(w.events.at(-1)).toEqual({ ev: "program", run: "idle" });
     await w.program.stop();
+  });
+});
+
+describe("what every program starts with", () => {
+  it("tells OpenSSL what the processor can do, so that it does not try", () => {
+    expect(baseEnv(undefined)).toMatchObject({ HOME: "/root", OPENSSL_armcap: "0x3d" });
+    expect(baseEnv(undefined)).not.toHaveProperty("TZ");
+    expect(baseEnv("Africa/Cairo").TZ).toBe("Africa/Cairo");
   });
 });
 

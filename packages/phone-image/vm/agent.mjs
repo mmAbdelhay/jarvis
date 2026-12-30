@@ -106,6 +106,23 @@ const lastLine = (text) =>
     .slice(0, 400) ?? "";
 
 /**
+ * What every program here starts with. OpenSSL built into a program with musl, as in Codex, tries
+ * the processor's instructions one by one to see which are there. One that the device does not
+ * have closes the whole app, so it is told: NEON, AES, SHA-1, SHA-256 and PMULL, which they all have.
+ */
+export function baseEnv(zone) {
+  return {
+    HOME: "/root",
+    TERM: "xterm-256color",
+    PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    LANG: "C.UTF-8",
+    TMPDIR: "/tmp",
+    OPENSSL_armcap: "0x3d",
+    ...(zone ? { TZ: zone } : {}),
+  };
+}
+
+/**
  * The one long-lived program. deps: launch(argv, env) → { exited: Promise<code>, onOutput(fn),
  * end(): Promise }, tell(event), log(chunk), now(), sleep(ms).
  */
@@ -252,14 +269,6 @@ function main() {
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   let zone;
   let groups = 0;
-  const base = () => ({
-    HOME: "/root",
-    TERM: "xterm-256color",
-    PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-    LANG: "C.UTF-8",
-    TMPDIR: "/tmp",
-    ...(zone ? { TZ: zone } : {}),
-  });
 
   /** In a group of its own, so whatever it starts can be ended with it. */
   const launch = (argv, env) => {
@@ -270,7 +279,7 @@ function main() {
       ["-c", 'echo $$ > "$0/cgroup.procs" && exec "$@"', group, ...argv],
       {
         cwd: "/root",
-        env: { ...base(), ...env },
+        env: { ...baseEnv(zone), ...env },
         detached: true,
         stdio: ["ignore", "pipe", "pipe"],
       },
