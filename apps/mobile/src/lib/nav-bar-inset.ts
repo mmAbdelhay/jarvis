@@ -13,7 +13,11 @@ export function navBarReserve(platform: string, bottomInset: number): number {
   return Number.isFinite(bottomInset) ? Math.max(0, bottomInset) : 0;
 }
 
-/** The insets every screen below the reserve sees. */
+/** The insets every screen below the reserve sees. On its side a phone has the bar, and the
+ *  camera's cut-out, at the left or right. */
 export function insetsBelowReserve(platform: string, insets: EdgeInsets): EdgeInsets {
-  return navBarReserve(platform, insets.bottom) > 0 ? { ...insets, bottom: 0 } : insets;
+  const taken = [insets.bottom, insets.left, insets.right].some(
+    (inset) => navBarReserve(platform, inset) > 0,
+  );
+  return taken ? { ...insets, bottom: 0, left: 0, right: 0 } : insets;
 }

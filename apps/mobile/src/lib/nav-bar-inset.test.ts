@@ -21,6 +21,12 @@ describe("insetsBelowReserve", () => {
     expect(insetsBelowReserve("android", insets)).toEqual({ ...insets, bottom: 0 });
   });
 
+  it("does the same for a bar at the side of a phone on its side", () => {
+    const side = { top: 24, right: 48, bottom: 0, left: 30 };
+    expect(insetsBelowReserve("android", side)).toEqual({ top: 24, right: 0, bottom: 0, left: 0 });
+    expect(insetsBelowReserve("ios", side)).toBe(side);
+  });
+
   it("keeps insets unchanged on ios and when there is no nav bar", () => {
     expect(insetsBelowReserve("ios", insets)).toBe(insets);
     const none = { ...insets, bottom: 0 };

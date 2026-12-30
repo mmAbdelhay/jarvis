@@ -17,11 +17,21 @@ export function NavBarInset(props: { children: ReactNode }) {
   const insets = useSafeAreaInsets();
   const reserve = navBarReserve(Platform.OS, insets.bottom);
   const inner = useMemo(() => insetsBelowReserve(Platform.OS, insets), [insets]);
-  if (reserve === 0) return <>{props.children}</>;
+  const left = navBarReserve(Platform.OS, insets.left);
+  const right = navBarReserve(Platform.OS, insets.right);
+  if (inner === insets) return <>{props.children}</>;
   return (
     // The strip under the content takes the tab bar's colour, so the main
     // tabs read as one bar and other screens get a plain system-bar strip.
-    <View style={{ flex: 1, paddingBottom: reserve, backgroundColor: theme.colors.surfaceDim }}>
+    <View
+      style={{
+        flex: 1,
+        paddingBottom: reserve,
+        paddingLeft: left,
+        paddingRight: right,
+        backgroundColor: theme.colors.surfaceDim,
+      }}
+    >
       <SafeAreaInsetsContext.Provider value={inner}>
         <Reserve.Provider value={reserve}>{props.children}</Reserve.Provider>
       </SafeAreaInsetsContext.Provider>
