@@ -32,10 +32,12 @@ export function JobStatus(props: { transfers: AppTransfers; state: QueueState; j
         ? t(language, "copies.waiting")
         : running.total === 0
           ? t(language, "copies.preparing")
-          : t(language, "copies.copying", {
-              done: formatSize(running.done),
-              total: formatSize(running.total),
-            });
+          : job.kind === "move" && running.done >= running.total
+            ? t(language, "move.finishing")
+            : t(language, "copies.copying", {
+                done: formatSize(running.done),
+                total: formatSize(running.total),
+              });
     return (
       <View style={styles.row}>
         <Text style={[styles.meta, { flex: 1 }]} accessibilityLiveRegion="polite">

@@ -4813,8 +4813,9 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
           ],
     ),
   ];
-  /** Every coding agent at work, in one project or in all, and whether it waits for a message. */
-  async function workAgents(project?: string): Promise<WorkAgent[]> {
+  /** Every coding agent at work, in one project or in all, and whether it waits for a message.
+   *  `only`: enough once that session is found in a terminal; a scan takes seconds on a phone. */
+  async function workAgents(project?: string, only?: string): Promise<WorkAgent[]> {
     const found: WorkAgent[] = [];
     const seen = new Set<string>();
     const tabs = new Map(workspace.state().tabs.map((tab) => [tab.id, tab.project]));
@@ -4843,6 +4844,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         state: asking ? "question" : busy ? "busy" : "idle",
       });
     }
+    if (only !== undefined && found.some((agent) => agent.sessionId === only)) return found;
     await refreshSessions();
     for (const { sessionId, project: at, transcript } of liveAgentSessions()) {
       if (seen.has(sessionId) || (project !== undefined && at !== project)) continue;
@@ -4883,7 +4885,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       return new Set(liveAgentSessions().map((s) => s.sessionId));
     },
     idle: async (sessionId) =>
-      (await workAgents()).find((agent) => agent.sessionId === sessionId)?.state === "idle",
+      (await workAgents(undefined, sessionId)).find((agent) => agent.sessionId === sessionId)
+        ?.state === "idle",
     imported: () => sessionImporter.backfill(),
   });
   const dispatchTable = createDispatchTable({

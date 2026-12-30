@@ -115,7 +115,10 @@ function Done(props: { transfers: AppTransfers; job: QueuedMove; result: MoveRes
         </Text>
       ))}
       {tabId !== undefined && (
-        <Button label={t(language, "move.open")} onPress={() => void open(tabId)} />
+        <Button
+          label={t(language, to === "phone" ? "move.open" : "move.openLaptop")}
+          onPress={() => void open(tabId)}
+        />
       )}
     </>
   );

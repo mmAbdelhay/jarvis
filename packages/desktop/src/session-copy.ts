@@ -403,7 +403,8 @@ export function createSessionCopy(deps: SessionCopyDeps) {
         if (found === undefined || (await describe(found.path, projectRoot)) === undefined) {
           refuse("not-found");
         }
-        if ((await running()).has(id) && !(mayBeOpen && (await deps.idle?.(id)) === true)) {
+        const idle = mayBeOpen && (await deps.idle?.(id)) === true;
+        if (!idle && (await running()).has(id)) {
           refuse("running");
         }
         const file = deps.transfers.newPath();

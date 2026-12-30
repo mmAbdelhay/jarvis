@@ -77,6 +77,14 @@ export const MOVE_STRINGS = {
     ar: "محادثة انتقلت ما زالت مفتوحة في الجهة الأولى. أغلقها هناك.",
   },
   "move.closeNews": { en: "Close", ar: "إغلاق" },
+  "move.finishing": {
+    en: "Finishing. This can take half a minute.",
+    ar: "جارٍ الإنهاء. قد يستغرق ذلك نصف دقيقة.",
+  },
+  "move.openLaptop": {
+    en: "Open the chat on the laptop",
+    ar: "افتح المحادثة على الحاسوب",
+  },
   "move.open": { en: "Open the chat", ar: "افتح المحادثة" },
   "move.both.dirty": {
     en: "The other side has unfinished changes of its own. Nothing was changed.",
