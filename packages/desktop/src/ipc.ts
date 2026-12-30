@@ -1048,6 +1048,11 @@ export type RendererApi = {
   /** The names of `project`'s configured `chat:`, in config order. Empty
    *  for a project that declares none, and for Personal. */
   chatNames(project: string): Promise<string[]>;
+  /** The ids of the configured agents that run Claude, the default first. */
+  claudeNames(): Promise<string[]>;
+  /** Opens a terminal tab for `project`, as openTerminal does, and starts the
+   *  agent called `name` (one of claudeNames) in it. */
+  openClaude(project: string, name: string): Promise<GitViewResult<string>>;
   /** Opens a terminal tab for `project` and starts its shell. The new tab
    *  arrives through the ordinary workspace:update; the value is its id
    *  (Reviews' "Run gh auth login" types into it), or a localised failure. */
@@ -3124,21 +3129,20 @@ export function resumeCommandFor(
   shell: TerminalShell,
 ): string | undefined {
   if (!/^[A-Za-z0-9._-]+$/.test(sessionId)) return undefined;
+  return `${shellCall(command, shell)} --resume ${sessionId}`;
+}
+
+/** `command` as a shell line calls it: as it is when plain, quoted otherwise. */
+export function shellCall(command: string, shell: TerminalShell): string {
   if (shell === "powershell") {
     // PowerShell's single-quoted literal escapes only a doubled quote — and a
     // quoted string on its own is an expression, not a call, so the call
     // operator has to precede it: `& 'C:\...\claude.exe' --resume id`. A bare
     // name is already a call; a Windows path is not, and carries a colon and
     // backslashes that the POSIX quoting below would mangle.
-    const quoted = /^[A-Za-z0-9._-]+$/.test(command)
-      ? command
-      : `& '${command.replaceAll("'", "''")}'`;
-    return `${quoted} --resume ${sessionId}`;
+    return /^[A-Za-z0-9._-]+$/.test(command) ? command : `& '${command.replaceAll("'", "''")}'`;
   }
-  const quoted = /^[A-Za-z0-9._/-]+$/.test(command)
-    ? command
-    : `'${command.replaceAll("'", `'\\''`)}'`;
-  return `${quoted} --resume ${sessionId}`;
+  return /^[A-Za-z0-9._/-]+$/.test(command) ? command : `'${command.replaceAll("'", `'\\''`)}'`;
 }
 
 /** Which shell a Terminal tab runs, for the one thing that differs: how a

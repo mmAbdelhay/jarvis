@@ -254,6 +254,14 @@ export function createWorkspaceTree(
         add,
       );
       element.addEventListener("click", open);
+      // The "+" button's menu, from anywhere on the row. The Menu key and
+      // Shift+F10 arrive as this event too, with no pointer to open it at.
+      element.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        const box = element.getBoundingClientRect();
+        const [x, y] = event.button === 2 ? [event.clientX, event.clientY] : [box.left, box.bottom];
+        actions.newTab(project, Math.round(x), Math.round(y));
+      });
       return { add, toggle, open };
     });
 

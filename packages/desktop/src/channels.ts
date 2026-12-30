@@ -233,6 +233,8 @@ export const INVOKE_CHANNELS = {
   clusterNames: "cluster:names",
   openChat: "chat:open",
   chatNames: "chat:names",
+  claudeNames: "claude:names",
+  openClaude: "claude:open",
   openTerminal: "terminal:open",
   suggestCompletions: "terminal:suggest",
   terminalHistory: "terminal:history",
