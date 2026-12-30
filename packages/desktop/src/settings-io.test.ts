@@ -75,6 +75,18 @@ const draft: JarvisConfig = {
  */
 const fullDraft: JarvisConfig = {
   ...draft,
+  contexts: {
+    version: 1,
+    organizations: [
+      {
+        id: "org",
+        name: "Example",
+        projects: [
+          { name: "Acme", environments: [{ key: "acme", name: "Staging", production: false }] },
+        ],
+      },
+    ],
+  },
   databases: { acme: [{ id: "db1", engine: "mysql" }] },
   editors: { acme: [{ name: "web", path: "packages/web" }] },
   clusters: { acme: [{ name: "dev", context: "ctx-a" }] },
@@ -153,6 +165,7 @@ const FILE_KEYS: Record<keyof JarvisConfig, readonly string[] | null> = {
   // The file has never had a `registry:` key; it holds these two instead.
   registry: ["agents", "routing"],
   projects: ["projects"],
+  contexts: ["contexts"],
   databases: ["databases"],
   editors: ["editors"],
   clusters: ["clusters"],
@@ -215,6 +228,7 @@ describe("toRawConfig covers every section", () => {
   // Settings, save, and the file still says what it said.
   it("survives a full round trip through parseConfig", () => {
     const reparsed = parseConfig(raw);
+    expect(reparsed.contexts).toEqual(fullDraft.contexts);
 
     expect(reparsed.terminal).toEqual(fullDraft.terminal);
     expect(reparsed.workflows).toEqual(fullDraft.workflows);

@@ -1,3 +1,4 @@
+import { action, t } from "./context-ui.js";
 import type * as Tracker from "@jarvis/core/tracker";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
@@ -111,7 +112,7 @@ export type TrackerView = {
    * environments and the attention count (never a sync), then has every mounted screen read
    * again: the screens take the settings from it (ScreenContext.settings()).
    */
-  refresh(): Promise<void>;
+  refresh(project?: string): Promise<void>;
   /** PT `/feature/:ref`: the feature's page, with Matrix still lit in the rail. */
   showFeature(ref: string): void;
   /** Where the route is: kept while the user is elsewhere in the app. */
@@ -255,6 +256,61 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
   const status = $("tracker-status");
   const empty = $("tracker-empty");
   const body = $("tracker-body");
+  const scopeNotice = el("section", "tracker-empty");
+  scopeNotice.hidden = true;
+  body.before(scopeNotice);
+  let requestedProject: string | undefined;
+  let scopePending = false;
+  let scopeRevision = 0;
+  let switchingScope = Promise.resolve();
+
+  function linkedWorkspace() {
+    const key = projects?.find((p) => p.name === requestedProject)?.key;
+    if (!key) return undefined;
+    const matching = workspaces.filter((w) => w.projectKey === key);
+    return matching.length === 1 ? matching[0] : undefined;
+  }
+
+  function browseAll() {
+    requestedProject = undefined;
+    ++scopeRevision;
+    scopePending = false;
+    render();
+  }
+
+  function followProject(project?: string) {
+    projectsStale = true;
+    if (!project) return reload();
+    const revision = ++scopeRevision;
+    requestedProject = project;
+    scopePending = true;
+    render();
+    // Tracker keeps one local workspace preference. Serialize changes so
+    // a slow save cannot replace the latest selection after a rapid switch.
+    switchingScope = switchingScope
+      .catch(() => undefined)
+      .then(async () => {
+        if (disposed || revision !== scopeRevision) return;
+        try {
+          projects = undefined;
+          projectsStale = true;
+          await reload();
+          if (disposed || revision !== scopeRevision || loadError) return;
+          const target = linkedWorkspace();
+          if (target && target.id !== openWorkspace()?.id) {
+            route = { screen: "matrix" };
+            await switchTo(target.id);
+          }
+        } finally {
+          if (!disposed && revision === scopeRevision) {
+            scopePending = false;
+            render();
+          }
+        }
+      });
+    return switchingScope;
+  }
+
   const rail = $("tracker-rail");
   const pane = $("tracker-pane");
 
@@ -553,7 +609,7 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
   let problemsKey: string | undefined;
 
   function renderSwitcher(): void {
-    switcher.hidden = workspaces.length === 0;
+    switcher.hidden = !!requestedProject || workspaces.length === 0;
     const choices = trackerOptions(workspaces, projects);
     const nextOptions = JSON.stringify(
       choices.map(({ workspaceId, label, group, projectRemoved }) => [
@@ -811,6 +867,32 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
 
   const railItems = new Map<RailScreen, HTMLButtonElement>();
   function renderBody(): void {
+    const linked = linkedWorkspace();
+    const blocked =
+      !!requestedProject &&
+      (scopePending || (workspaces.length > 0 && (!linked || linked.id !== openWorkspace()?.id)));
+    scopeNotice.hidden = !blocked;
+    if (blocked) {
+      empty.hidden = true;
+      body.hidden = true;
+      scopeNotice.replaceChildren(
+        el(
+          "p",
+          "tracker-empty-lead",
+          scopePending
+            ? t("Opening tracker…", "جارٍ فتح المتتبع…")
+            : (switchError ??
+                loadError ??
+                t("No tracker is linked to this project.", "لا يوجد متتبع مرتبط بهذا المشروع.")),
+        ),
+      );
+      if (!scopePending)
+        scopeNotice.append(
+          action(T.openSettings, () => deps.openSettings(), "tracker-btn"),
+          action(t("Browse all trackers", "استعراض كل المتتبعات"), browseAll, "tracker-btn"),
+        );
+      return;
+    }
     const none = repositories !== undefined && repositories.length === 0;
     empty.hidden = !none;
     body.hidden = none;
@@ -972,6 +1054,7 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
     if (actionId === null || disposed) return;
     // Loading before the route changes, so "no longer waiting" can't show for a stale queue.
     const loaded = hub.approvals.loadQueue();
+    if (requestedProject) browseAll();
     deps.onOpenApproval?.();
     showRoute({ screen: "approvals", highlight: actionId });
     await loaded;
@@ -1009,10 +1092,7 @@ export function initTracker(deps: TrackerViewDeps): TrackerView {
 
   return {
     // The route shown again: the one reload that re-reads the projects (a push or a write doesn't).
-    refresh: () => {
-      projectsStale = true;
-      return reload();
-    },
+    refresh: followProject,
     showFeature: (ref) => showRoute({ screen: "feature", ref }),
     route: () => cloneRoute(route),
   };

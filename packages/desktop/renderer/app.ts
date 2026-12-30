@@ -1,5 +1,15 @@
 import { openMoveWorkFor, wireMoveWork } from "./move-work.js";
 import {
+  contextFor,
+  contextKey,
+  scopedWindow,
+  setContextConfig,
+  confirmContext,
+} from "./context-switcher.js";
+import { t } from "./context-ui.js";
+import { wireContextNavigation } from "./context-nav.js";
+import { contextPath } from "../src/project-context.js";
+import {
   initWhere,
   isOnPhone,
   machineIcon,
@@ -50,6 +60,8 @@ import {
   renderWorkspace,
   reportWorkspaceBounds,
   selectedProject,
+  switchToProject,
+  workspaceCommands,
   restoreWorkspaceViews,
   setBrowserSnapshot,
   setTreeScale,
@@ -190,6 +202,7 @@ let projectFilter = "";
  *  avoidable layout work. */
 type ProjectNode = {
   el: HTMLElement;
+  name: HTMLElement;
   count: HTMLElement;
   status: HTMLElement;
   room: HTMLButtonElement;
@@ -470,7 +483,13 @@ wireSyncBar();
 wireProvidersPanel();
 wireSessionView();
 // A Sessions row for an agent typed into a Terminal pane opens that pane.
-setTerminalPaneFocuser(focusTerminalPane);
+setTerminalPaneFocuser(focusTerminalPane, enterContext);
+function enterContext(key: string): boolean {
+  if (!scopedWindow() || selectedProject() === key || !contextFor(key)) return true;
+  if (!confirmContext(key)) return false;
+  void switchToProject(key);
+  return true;
+}
 // No afterRefresh: the Dashboard SESSIONS card already redraws itself from
 // the "sessions:update" push the scan broadcasts (onSessions below).
 wireSessionsRefresh($("dashboard-sessions-refresh"));
@@ -536,6 +555,20 @@ function openTrackerSettings(section?: "environments"): void {
 }
 
 function wireNav(): void {
+  let contextReady: Promise<void> | undefined;
+  window.addEventListener("jarvis:open-workspace", (event) => {
+    const key = (event as CustomEvent<unknown>).detail;
+    if (typeof key !== "string" || currentView() !== "settings") return;
+    if (!contextFor(key) || !knownProjects.includes(key)) {
+      window.alert(t("Save this environment before opening it.", "احفظ هذه البيئة قبل فتحها."));
+      return;
+    }
+    if (enterContext(key)) document.getElementById("nav-workspace")?.click();
+  });
+  window.addEventListener("jarvis:context", () => {
+    if (currentView() === "session") void renderSessionTable();
+    if (currentView() === "changes") document.getElementById("nav-workspace")?.click();
+  });
   // Contacts' GitHub photos on every avatar: main fetches them (collab-avatar.ts) as data: URLs.
   if (typeof window.jarvis?.collabAvatarFor === "function")
     setAvatarPhotoLoader((login, force) =>
@@ -674,7 +707,10 @@ function wireNav(): void {
     releaseVoice();
     // With no session chosen yet, the most recently active one is the one
     // the user just spoke about.
-    const latest = [...latestSessions].sort((a, b) => b.lastActivityAt - a.lastActivityAt)[0];
+    const key = contextKey();
+    const latest = latestSessions
+      .filter((s) => !key || s.project === key)
+      .sort((a, b) => b.lastActivityAt - a.lastActivityAt)[0];
     if (latest === undefined) return;
     void openChanges(latest.id);
   });
@@ -698,6 +734,20 @@ function wireNav(): void {
   // badge counts queued comments before the page is ever opened, then on
   // every reviews:changed push.
   let reviews: ReviewsView | undefined;
+  let repoRequest = 0;
+  async function scopeReviews() {
+    const key = contextKey();
+    if (!key || !reviews) return;
+    const request = ++repoRequest;
+    reviews.scope(null);
+    if (!window.jarvis.collabProjects) return;
+    const refs = await window.jarvis.collabProjects().catch(() => []);
+    if (request !== repoRequest || key !== contextKey()) return;
+    const origin = refs.find((ref) => ref.name === key)?.key;
+    const repo = origin?.match(/^github\.com\/([^/]+\/[^/]+)$/i)?.[1];
+    reviews.scope(repo ?? null);
+  }
+  window.addEventListener("jarvis:context", () => void scopeReviews());
   try {
     reviews = initReviews({
       api: window.jarvis,
@@ -795,7 +845,10 @@ function wireNav(): void {
   document.getElementById("nav-tracker")?.addEventListener("click", () => {
     releaseVoice();
     showView("tracker");
-    void tracker?.refresh();
+    void tracker?.refresh(contextKey());
+  });
+  window.addEventListener("jarvis:context", () => {
+    if (currentView() === "tracker") void tracker?.refresh(contextKey());
   });
   // The Todos page: guarded like Reviews. It reads once now so the nav badge
   // counts today's work before the page is opened, then on every push.
@@ -847,6 +900,23 @@ function wireNav(): void {
     openTabs: () => document.getElementById("nav-workspace")?.click(),
     openOffice,
   });
+  wireContextNavigation(
+    () => [
+      ...workspaceCommands(),
+      ...latestSessions.flatMap((session) => {
+        const owner = session.project && contextFor(session.project);
+        if (!owner || !session.summary) return [];
+        return [
+          {
+            label: session.summary,
+            hint: contextPath(owner),
+            run: () => void openSession(session),
+          },
+        ];
+      }),
+    ],
+    openOffice,
+  );
   try {
     office = initOffice({
       root: $("view-office"),
@@ -911,9 +981,12 @@ function wireNav(): void {
     // getProjects().then(initWorkspace) below is guarded with its own catch.
     initSettings();
     initPrayerSettings(savePrayerSettings);
-    void window.jarvis
+    let checkoutPaths: Record<string, string> = {};
+    contextReady = window.jarvis
       .getSettings()
       .then((settings) => {
+        checkoutPaths = settings.projects ?? {};
+        setContextConfig(settings);
         setPrayerSnapshot(settings.prayer);
         renderPrayer();
         setBrowserSnapshot(settings.browser);
@@ -926,14 +999,21 @@ function wireNav(): void {
         setKnownAgentIds(Object.keys(settings.registry.agents));
       })
       .catch(() => undefined);
+    let revision = 0;
     window.addEventListener("jarvis:settings-saved", () => {
+      const request = ++revision;
       // The header reads the *saved* prayer settings, never the draft — a
       // toggled-but-unsaved switch must not preview in the chip. Same rule
       // for the new-tab home page and the Sessions agent filter's registry
       // half: both read the saved snapshot, not whatever Settings has open.
-      void window.jarvis
-        .getSettings()
-        .then((settings) => {
+      void Promise.all([window.jarvis.getSettings(), window.jarvis.getProjects()])
+        .then(([settings, projects]) => {
+          if (request !== revision) return;
+          const key = contextKey();
+          const folderChanged = key && checkoutPaths[key] !== settings.projects?.[key];
+          checkoutPaths = settings.projects ?? {};
+          setContextConfig(settings);
+          if (folderChanged) void scopeReviews();
           setPrayerSnapshot(settings.prayer);
           renderPrayer();
           setBrowserSnapshot(settings.browser);
@@ -944,11 +1024,6 @@ function wireNav(): void {
           setKnownAgents(Object.keys(settings.registry.agents));
           todos?.setAgents(Object.keys(settings.registry.agents));
           setKnownAgentIds(Object.keys(settings.registry.agents));
-        })
-        .catch(() => undefined);
-      void window.jarvis
-        .getProjects()
-        .then((projects) => {
           knownProjects = projects;
           setKnownProjects(projects);
           office?.setProjects(projects);
@@ -1103,9 +1178,10 @@ function wireNav(): void {
     reportViewing();
   };
   let pushed: WorkspaceState | undefined;
+  let workspaceReady = !scopedWindow();
   window.jarvis.onWorkspace((state) => {
     pushed = state;
-    showWorkspace(state);
+    if (workspaceReady) showWorkspace(state);
   });
   // Tabs restored before the line above was reached were pushed to nobody, so
   // the state is asked for as well.
@@ -1124,11 +1200,13 @@ function wireNav(): void {
   // route's markup.
   void window.jarvis
     .getProjects()
-    .then((projects) => {
+    .then(async (projects) => {
+      if (scopedWindow()) await contextReady;
       knownProjects = projects;
       setKnownProjects(projects);
       office?.setProjects(projects);
       initWorkspace(projects);
+      workspaceReady = true;
       // The centre may already have rendered its empty state before this
       // resolved; with the names in hand it has something to say.
       renderSessions(latestSessions);
@@ -1506,10 +1584,6 @@ function buildNode(project: string): ProjectNode {
 
   const name = document.createElement("span");
   name.className = "node__name";
-  const language = detectLanguage(project);
-  name.dir = language === "ar" ? "rtl" : "ltr";
-  if (language === "ar") name.classList.add("arabic");
-  name.textContent = project;
   head.append(name);
 
   const count = document.createElement("span");
@@ -1522,6 +1596,8 @@ function buildNode(project: string): ProjectNode {
   room.className = "node__room mono";
   room.hidden = true;
   room.addEventListener("click", () => {
+    if (!confirmContext(project)) return;
+    if (scopedWindow() && project !== selectedProject()) void switchToProject(project);
     void openRoom(project);
     showView("workspace");
   });
@@ -1549,6 +1625,8 @@ function buildNode(project: string): ProjectNode {
     button.title = label;
     button.append(buildActionIcon(action.icon));
     button.addEventListener("click", () => {
+      if (!confirmContext(project)) return;
+      if (scopedWindow() && project !== selectedProject()) void switchToProject(project);
       void action.open(project);
       showView("workspace");
     });
@@ -1556,7 +1634,7 @@ function buildNode(project: string): ProjectNode {
   }
   el.append(actions);
 
-  return { el, count, status, room, sides };
+  return { el, name, count, status, room, sides };
 }
 
 /** The "Room · N" chip: N is the unread count, else the message count, else no number. */
@@ -1572,6 +1650,14 @@ function updateRoomChip(node: ProjectNode, project: string): void {
 }
 
 function updateNode(node: ProjectNode, project: string): void {
+  const context = contextFor(project);
+  const label = context ? contextPath(context) : project;
+  if (node.name.textContent !== label) {
+    const arabic = detectLanguage(label) === "ar";
+    node.name.dir = arabic ? "rtl" : "ltr";
+    node.name.classList.toggle("arabic", arabic);
+    node.name.textContent = label;
+  }
   updateRoomChip(node, project);
   const on = sidesOf(project, latestSessions);
   node.sides.hidden = on.length === 0;
@@ -1739,7 +1825,8 @@ function buildSessionRow(session: Session): HTMLElement {
 
   const project = document.createElement("span");
   project.className = "session__project";
-  const label = projectLabel(session);
+  const owner = session.project && contextFor(session.project);
+  const label = owner ? contextPath(owner) : projectLabel(session);
   const projectLanguage = detectLanguage(label);
   project.dir = projectLanguage === "ar" ? "rtl" : "ltr";
   if (projectLanguage === "ar") project.classList.add("arabic");
@@ -1759,6 +1846,7 @@ function buildSessionRow(session: Session): HTMLElement {
     // straight afterwards and replace the diff with the transcript.
     diffBadge.addEventListener("click", (event) => {
       event.stopPropagation();
+      if (session.project && !enterContext(session.project)) return;
       closeHistoryOverlay();
       void openChanges(session.id);
     });
@@ -2044,7 +2132,8 @@ function renderTurn(turn: Turn): void {
   // the changes opens the view here, so "وريني التغييرات" does the same
   // thing as clicking Changes.
   if (turn.view === "changes" && turn.sessionId !== undefined) {
-    void openChanges(turn.sessionId, turn.path);
+    const project = latestSessions.find((s) => s.id === turn.sessionId)?.project;
+    if (!project || enterContext(project)) void openChanges(turn.sessionId, turn.path);
   }
 }
 

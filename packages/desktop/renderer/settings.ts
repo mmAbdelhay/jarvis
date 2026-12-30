@@ -1,4 +1,17 @@
 import { openSetup } from "./setup.js";
+import { environmentDatabases } from "./settings-databases.js";
+import {
+  prepareContextSettings,
+  renderContextSettings,
+  openEnvironmentSettings,
+} from "./settings-context.js";
+import { action, element, t } from "./context-ui.js";
+import {
+  projectContexts,
+  contextList,
+  contextPath,
+  localConnections,
+} from "../src/project-context.js";
 import { SHOW_WELCOME_EVENT, withProjects } from "./welcome-model.js";
 import type { AgentConfig, ProviderVendor, ReviewsConfig, RoutingRule } from "@jarvis/core";
 import type {
@@ -259,6 +272,7 @@ export async function openSettings(): Promise<void> {
   // area and device list do not wait on a fresh round trip to draw.
   remoteStatusCache = latestRemoteStatus();
   draft = await window.jarvis.getSettings();
+  prepareContextSettings(draft);
   tailnetDraftStale = false;
   savedBaseline = structuredClone(draft);
   restartBaseline ??= structuredClone(draft);
@@ -1126,10 +1140,14 @@ function fieldSelect(
   label.append(caption);
   const select = document.createElement("select");
   select.dataset["field"] = labelText;
+  const paths =
+    labelText === "project" && draft?.contexts
+      ? new Map(contextList(draft.contexts).map((c) => [c.environment.key, contextPath(c)]))
+      : undefined;
   for (const option of options) {
     const element = document.createElement("option");
     element.value = option;
-    element.textContent = option;
+    element.textContent = paths?.get(option) ?? option;
     select.append(element);
   }
   select.value = value;
@@ -1415,6 +1433,79 @@ function renderProjects(): void {
   });
   const container = $("settings-projects");
   container.replaceChildren();
+  const config = draft;
+  if (
+    renderContextSettings({
+      config,
+      browse: (input) =>
+        browseButton(
+          "directory",
+          () => input.value,
+          (value) => {
+            input.value = value;
+          },
+        ),
+      changed: () => {
+        renderSettings();
+        clearSaveStatus();
+      },
+      projectRow: (project) => {
+        const row = element("div", "settings-row");
+        const first = project.environments[0];
+        if (!first) return row;
+        const name = first.key;
+        const path = config.projects[name] ?? "";
+        row.append(
+          fieldPath("path", path, "directory", (value) => {
+            for (const env of project.environments) updateProject(env.key, value);
+          }),
+        );
+        const tracker = projectTrackers?.button({
+          name,
+          saved: path !== "" && savedBaseline?.projects[name] === path,
+        });
+        if (tracker) row.append(tracker);
+        row.append(
+          action(
+            t("Remove project", "إزالة المشروع"),
+            () => {
+              if (
+                !window.confirm(
+                  t(
+                    "Remove this project and its environment settings? Files will stay on disk.",
+                    "إزالة المشروع وإعدادات بيئاته؟ ستبقى الملفات على القرص.",
+                  ),
+                )
+              )
+                return;
+              for (const env of project.environments) removeProject(env.key);
+              for (const org of config.contexts?.organizations ?? [])
+                org.projects = org.projects.filter((p) => p !== project);
+              renderSettings();
+              clearSaveStatus();
+            },
+            "scope-link scope-danger",
+          ),
+        );
+        return row;
+      },
+      connections: (target) =>
+        environmentDatabases(
+          config,
+          target,
+          (i, connection) => renderConnectionRow(target.environment.key, i, connection),
+          () => {
+            addConnection(target.environment.key);
+            clearSaveStatus();
+          },
+          () => {
+            renderSettings();
+            clearSaveStatus();
+          },
+        ),
+    })
+  )
+    return;
   for (const [name, path] of Object.entries(draft.projects)) {
     container.append(renderProjectRow(name, path));
   }
@@ -1480,6 +1571,9 @@ function removeProject(name: string): void {
   delete draft.databases[name];
   delete draft.editors[name];
   delete draft.docker[name];
+  delete draft.chat[name];
+  delete draft.clusters[name];
+  delete draft.workflows[name];
 }
 
 function addProject(): void {
@@ -1508,6 +1602,32 @@ function renderDatabases(): void {
   if (draft === undefined) return;
   const container = $("settings-databases");
   container.replaceChildren();
+  if (draft.contexts && document.getElementById("settings-context-tree")) {
+    // Keep the Databases shortcut as an index. Every edit has one owner.
+    $("settings-database-add").hidden = true;
+    const config = draft;
+    for (const c of contextList(draft.contexts)) {
+      const env = c.environment;
+      const n =
+        (localConnections(config.databases, env.key)?.length ?? 0) +
+        (env.databaseLinks?.filter((l) => l.source !== env.key).length ?? 0);
+      const button = action(contextPath(c), () => {
+        openEnvironmentSettings(c);
+        renderProjects();
+      });
+      button.append(element("small", "scope-note", String(n)));
+      container.append(button);
+    }
+    if (!container.childElementCount)
+      container.append(
+        element(
+          "div",
+          "scope-note",
+          t("Add a project to configure connections.", "أضف مشروعا لإعداد الاتصالات."),
+        ),
+      );
+    return;
+  }
   for (const [project, connections] of Object.entries(draft.databases)) {
     connections.forEach((connection, index) => {
       container.append(renderConnectionRow(project, index, connection));
@@ -1538,9 +1658,10 @@ function renderConnectionRow(
   const labelField = fieldInput("label", connection.label ?? "", (value) =>
     updateConnection(project, index, { label: value === "" ? undefined : value }),
   );
-  const engineField = fieldSelect("engine", connection.engine, [...ENGINE_OPTIONS], (value) =>
-    updateConnection(project, index, { engine: value as DbGateEngine }),
-  );
+  const engineField = fieldSelect("engine", connection.engine, [...ENGINE_OPTIONS], (value) => {
+    updateConnection(project, index, { engine: value as DbGateEngine });
+    if (document.getElementById("settings-context-tree")) renderProjects();
+  });
   const hostField = fieldInput("host", connection.host ?? "", (value) =>
     updateConnection(project, index, { host: value === "" ? undefined : value }),
   );
@@ -1581,7 +1702,11 @@ function renderConnectionRow(
     hostField,
     portField,
     userField,
-    databaseField,
+    connection.engine === "sqlite"
+      ? fieldPath("file", connection.file ?? "", "file", (value) =>
+          updateConnection(project, index, { file: value || undefined }),
+        )
+      : databaseField,
     passwordField,
     spacer(),
     removeControl(() => removeConnection(project, index)),
@@ -1593,6 +1718,22 @@ function updateConnection(project: string, index: number, patch: Partial<DbGateC
   if (draft === undefined) return;
   const connection = draft.databases[project]?.[index];
   if (connection === undefined) return;
+  if (patch.id && patch.id !== connection.id && draft.contexts) {
+    if (draft.databases[project]?.some((c) => c !== connection && c.id === patch.id)) {
+      window.alert(t("Choose a unique connection ID.", "اختر معرف اتصال فريدًا."));
+      renderProjects();
+      return;
+    }
+    for (const { environment: env } of contextList(draft.contexts)) {
+      if (env.key === project && env.sharedConnections)
+        env.sharedConnections = env.sharedConnections.map((id) =>
+          id === connection.id ? (patch.id ?? id) : id,
+        );
+      for (const link of env.databaseLinks ?? []) {
+        if (link.source === project && link.id === connection.id) link.id = patch.id;
+      }
+    }
+  }
   Object.assign(connection, patch);
   // An explicit `undefined` in the patch means "cleared", and a key whose
   // value is undefined must not survive into the YAML.
@@ -1619,21 +1760,34 @@ function removeConnection(project: string, index: number): void {
   if (draft === undefined) return;
   const connections = draft.databases[project];
   if (connections === undefined) return;
+  const id = connections[index]?.id;
+  if (draft.contexts) {
+    const env = contextList(draft.contexts).find((c) => c.environment.key === project)?.environment;
+    if (env?.sharedConnections)
+      env.sharedConnections = env.sharedConnections.filter((item) => item !== id);
+    if (env?.databaseLinks)
+      env.databaseLinks = env.databaseLinks.filter(
+        (link) => link.source !== project || link.id !== id,
+      );
+  }
   const remaining = connections.filter((_entry, i) => i !== index);
   if (remaining.length === 0) delete draft.databases[project];
   else draft.databases[project] = remaining;
 }
 
-function addConnection(): void {
+function addConnection(target?: string): void {
   if (draft === undefined) return;
-  const project = Object.keys(draft.projects)[0];
+  const project = target ?? Object.keys(draft.projects)[0];
   if (project === undefined) return;
-  const existing = draft.databases[project] ?? [];
+  const existing = localConnections(draft.databases, project) ?? [];
   // Ids are unique within a project (parseConfig enforces it) and end up in
   // environment variable names, so the generated one stays in [A-Za-z0-9_].
   let n = 1;
   while (existing.some((connection) => connection.id === `connection_${n}`)) n += 1;
-  draft.databases[project] = [...existing, { id: `connection_${n}`, engine: "mysql" }];
+  draft.databases = {
+    ...draft.databases,
+    [project]: [...existing, { id: `connection_${n}`, engine: "mysql" }],
+  };
   renderSettings();
 }
 
@@ -3932,6 +4086,7 @@ export async function addProjectsFromWelcome(
     for (const config of [draft, savedBaseline, restartBaseline]) {
       if (config === undefined) continue;
       for (const name of added) config.projects[name] = projects[name] as string;
+      if (config.contexts) config.contexts = projectContexts(config);
     }
     if (draft !== undefined && document.getElementById("settings-projects") !== null)
       renderSettings();
@@ -4236,10 +4391,11 @@ function wireStaticFields(): void {
     addRoutingRule();
     clearSaveStatus();
   });
-  $("settings-project-add").addEventListener("click", () => {
-    addProject();
-    clearSaveStatus();
-  });
+  if (!document.getElementById("settings-context-tree"))
+    $("settings-project-add").addEventListener("click", () => {
+      addProject();
+      clearSaveStatus();
+    });
   $("settings-database-add").addEventListener("click", () => {
     addConnection();
     clearSaveStatus();

@@ -4,7 +4,9 @@ import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { fileIcon } from "./file-icons.js";
 import { detectLanguage, formatAgo } from "./format.js";
 import { toSideBySide } from "./sidebyside.js";
-import { showView } from "./views.js";
+import { currentView, showView } from "./views.js";
+import { contextFor, contextKey } from "./context-switcher.js";
+import { contextPath } from "../src/project-context.js";
 
 // The Changes view's own module. It owns the whole right-hand route: the
 // header (this task), the file list (Task 13), the diff panes (Task 14) and
@@ -62,7 +64,8 @@ function renderStaleNotice(view: ChangesView): void {
 }
 
 function renderHeader(view: ChangesView): void {
-  setText($("changes-project"), view.session.project);
+  const owner = view.session.projectKey && contextFor(view.session.projectKey);
+  setText($("changes-project"), owner ? contextPath(owner) : view.session.project);
   setText($("changes-path"), view.session.projectPath);
   setText($("changes-branch"), view.changes.branch);
   $("changes-add").textContent = `+${view.changes.insertions}`;
@@ -262,7 +265,7 @@ async function renderDiff(view: ChangesView): Promise<void> {
   // a stale one is silently dropped.
   const requested = path;
   const result = await window.jarvis.gitDiff(view.session.id, requested);
-  if (selected !== requested) return;
+  if (selected !== requested || current !== view) return;
 
   if (!result.ok) {
     // Task 10's handlers never reject — a git failure arrives as a value,
@@ -437,6 +440,7 @@ function fileRow(view: ChangesView, file: GitFileChange): HTMLElement {
       .gitSetStaged(view.session.id, file.path, !file.staged)
       .then((result) => {
         stagingInFlight -= 1;
+        if (leftChanges(view)) return refreshCommitBar();
         if (!result.ok) {
           showError(result);
           refreshCommitBar();
@@ -572,6 +576,13 @@ export function wireCommitBar(): void {
       .gitCommit(view.session.id, message)
       .then((result) => {
         committing = false;
+        if (leftChanges(view)) {
+          if (result.ok) {
+            drafts.delete(view.session.id);
+            if (draftOwner === view.session.id) commitInput().value = "";
+          }
+          return refreshCommitBar();
+        }
         if (!result.ok) {
           // Task 10's handlers never reject — a commit failure (nothing
           // staged, an empty message, a rejecting pre-commit hook) arrives
@@ -727,6 +738,7 @@ async function runSync<T>(
     return;
   }
   setSyncBusy(false);
+  if (leftChanges(view)) return;
   if (!result.ok) {
     showSyncStatus("");
     showError(result);
@@ -877,9 +889,40 @@ function clearView(): void {
   refreshCommitBar();
 }
 
+function leftChanges(view: ChangesView) {
+  return !!contextKey() && (currentView() !== "changes" || current?.session.id !== view.session.id);
+}
+let requestId = 0;
+let draftOwner: string | undefined;
+const drafts = new Map<string, string>();
+
 export async function openChanges(sessionId: string, path?: string): Promise<void> {
+  const request = ++requestId;
+  const key = contextKey();
+  if (key && draftOwner !== sessionId) {
+    const input = commitInput();
+    if (draftOwner) {
+      if (input.value) drafts.set(draftOwner, input.value);
+      else drafts.delete(draftOwner);
+    }
+    draftOwner = sessionId;
+    input.value = drafts.get(sessionId) ?? "";
+    current = undefined;
+    clearView();
+    clearError();
+  }
   showView("changes");
   const result: GitViewResult<ChangesView> = await window.jarvis.gitChanges(sessionId);
+  if (key && (request !== requestId || key !== contextKey() || currentView() !== "changes")) return;
+  if (
+    key &&
+    result.ok &&
+    result.value.session.projectKey &&
+    result.value.session.projectKey !== key
+  ) {
+    showView("workspace");
+    return;
+  }
 
   if (!result.ok) {
     current = undefined;

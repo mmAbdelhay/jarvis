@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { isIP } from "node:net";
 import { isAbsolute, join, normalize, sep } from "node:path";
 import { parse } from "yaml";
+import { parseProjectContexts, type ProjectContexts } from "./project-context.js";
 import { DEFAULT_IMPORT_WINDOW_DAYS, parseSessions } from "./sessions-config.js";
 import {
   FIREBASE_API_KEY_PATTERN,
@@ -266,6 +267,8 @@ export type RemoteConfig = {
 export type JarvisConfig = {
   registry: RegistryConfig;
   projects: Record<string, string>;
+  /** Optional organization tree over the durable workspace keys in projects. */
+  contexts?: ProjectContexts;
   /** Per-project DbGate connections, keyed by project name. An absent
    *  `databases:` section parses to {} — a project with no entry spawns a
    *  DbGate that manages its own connections instead. */
@@ -514,6 +517,9 @@ export function parseConfig(raw: unknown): JarvisConfig {
       projects,
       Object.fromEntries(Object.entries(projects).map(([name, path]) => [name, expandTilde(path)])),
     ),
+    ...(root["contexts"] === undefined
+      ? {}
+      : { contexts: parseProjectContexts(root["contexts"], projects, databases) }),
     databases,
     editors,
     clusters,
@@ -1612,7 +1618,7 @@ function parseDatabases(rawDatabases: unknown, projects: Record<string, string>)
     throw new Error("Config `databases` must be an object");
   }
 
-  const result: DatabasesConfig = {};
+  const result: DatabasesConfig = Object.create(null);
   for (const [project, rawList] of Object.entries(rawDatabases as Record<string, unknown>)) {
     if (projects[project] === undefined) {
       throw new Error(`Config \`databases\` names no configured project: "${project}"`);

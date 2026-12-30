@@ -1,6 +1,6 @@
 import { copyFile, readFile } from "node:fs/promises";
 import { noSecrets, parseSecrets, secretsForFile } from "./phone-secrets-config.js";
-import { parse, stringify } from "yaml";
+import { parse, parseDocument, stringify } from "yaml";
 import { DEFAULT_REVIEWS_CONFIG } from "@jarvis/core";
 import { writeAtomically } from "@jarvis/platform";
 import type { JarvisConfig, RemoteConfig } from "./config.js";
@@ -123,6 +123,7 @@ export function toRawConfig(config: JarvisConfig): unknown {
     agents: config.registry.agents,
     routing: config.registry.routing ?? [],
     projects: config.projects,
+    ...(config.contexts === undefined ? {} : { contexts: config.contexts }),
     ...(Object.keys(access).length === 0 ? {} : { access }),
     ...(secrets === undefined ? {} : { secrets }),
     // Written only when there is something to write: an empty `databases:
@@ -222,12 +223,21 @@ export async function writeSettingsFile(
   let current: string | undefined;
   try {
     current = await readFile(path, "utf8");
-    // A file exists — keep it, timestamped, before it is overwritten.
-    await copyFile(path, `${path}.bak-${Date.now()}`);
-  } catch {
-    // Nothing to back up — this is the first time Settings has ever
-    // written this file (or it was deleted out from under Jarvis; either
-    // way, there is nothing to preserve).
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      return { ok: false, detail: errorMessage(error) };
+    }
+  }
+  if (current !== undefined) {
+    try {
+      // An older client must not silently flatten the hierarchy on save.
+      if (validated.value.contexts === undefined && parseDocument(current).has("contexts")) {
+        return { ok: false, detail: "Project settings changed. Reopen Settings before saving." };
+      }
+      await copyFile(path, `${path}.bak-${Date.now()}`);
+    } catch (error) {
+      return { ok: false, detail: errorMessage(error) };
+    }
   }
 
   // `daemon:` is the desktop app's own toggle (daemon/config-file.ts), never

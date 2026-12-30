@@ -1951,7 +1951,7 @@ export const MESSAGES = {
     const names = {
       app: { ar: "التطبيق", en: "App" },
       agents: { ar: "الوكلاء", en: "Agents" },
-      projects: { ar: "المشاريع", en: "Projects" },
+      projects: { ar: "أدوات المشروع", en: "Project tools" },
       voice: { ar: "الصوت", en: "Voice" },
       devices: { ar: "الأجهزة", en: "Devices" },
     } as const;
@@ -2248,6 +2248,7 @@ export const MESSAGES = {
       room: ["Room", "غرفة"],
       database: ["Database", "قاعدة بيانات"],
       api: ["API", "واجهة API"],
+      changes: ["Git changes", "تغييرات Git"],
       cluster: ["Cluster", "عنقود"],
       docker: ["Docker", "حاويات Docker"],
       chat: ["Chat", "دردشة"],
@@ -2391,9 +2392,10 @@ export const MESSAGES = {
     language === "ar" ? `بواسطة ${agentId} · ${ago}` : `written by ${agentId} · ${ago}`,
   navDashboard: (language: "ar" | "en"): string => (language === "ar" ? "اللوحة" : "Dashboard"),
   navChanges: (language: "ar" | "en"): string => (language === "ar" ? "التغييرات" : "Changes"),
-  navSession: (language: "ar" | "en"): string => (language === "ar" ? "الجلسة" : "Session"),
+  navSession: (language: "ar" | "en"): string => (language === "ar" ? "الجلسات" : "Sessions"),
   navPeople: (language: "ar" | "en"): string => (language === "ar" ? "الأشخاص" : "People"),
-  navReviews: (language: "ar" | "en"): string => (language === "ar" ? "المراجعات" : "Reviews"),
+  navReviews: (language: "ar" | "en"): string =>
+    language === "ar" ? "مراجعات السحب" : "PR reviews",
   navTracker: (language: "ar" | "en"): string => (language === "ar" ? "المتتبّع" : "Tracker"),
   navTodos: (language: "ar" | "en"): string => (language === "ar" ? "المهام" : "Todos"),
   todosToday: (language: "ar" | "en"): string => (language === "ar" ? "اليوم" : "Today"),

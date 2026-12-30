@@ -1,3 +1,7 @@
+import { openChanges } from "./changes.js";
+import { t } from "./context-ui.js";
+import { contextPath } from "../src/project-context.js";
+import { contextFor, contextKey } from "./context-switcher.js";
 import type { Session, SessionOutput, SessionState } from "@jarvis/core";
 import type { TranscriptEntry } from "@jarvis/platform";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
@@ -109,7 +113,14 @@ try {
  *  imported here, so this module stays loadable without the Workspace. */
 let focusTerminalPane: (paneKey: string) => boolean = () => false;
 
-export function setTerminalPaneFocuser(focus: (paneKey: string) => boolean): void {
+let followSession: (key: string) => boolean = () => true;
+let tableRequest = 0;
+
+export function setTerminalPaneFocuser(
+  focus: (paneKey: string) => boolean,
+  follow?: (key: string) => boolean,
+): void {
+  followSession = follow ?? (() => true);
   focusTerminalPane = focus;
 }
 
@@ -362,6 +373,15 @@ export async function renderSessionTable(): Promise<void> {
   const body = $("session-table-body");
   if (table === null || body === null) return;
 
+  const request = ++tableRequest;
+  const key = contextKey();
+  if (key) {
+    if (currentId !== undefined) releaseVoice();
+    currentId = undefined;
+    currentProject = undefined;
+    showTable();
+    drawRows();
+  }
   // Both in parallel, one await point: getHistory() is sessionStore's own
   // record (Jarvis's sessions plus whatever the transcript importer has
   // read, never a row process-scan.ts found — session-import.ts's own
@@ -374,6 +394,8 @@ export async function renderSessionTable(): Promise<void> {
     window.jarvis.listSessions(),
   ]);
 
+  if (request !== tableRequest || (key && (key !== contextKey() || currentView() !== "session")))
+    return;
   if (history.status === "fulfilled") {
     loaded = history.value;
   } else {
@@ -438,6 +460,7 @@ const SESSION_STATES: readonly SessionState[] = ["starting", "running", "waiting
 function fillFilterOptions(): void {
   const projectSelect = $("session-filter-project") as HTMLSelectElement | null;
   if (projectSelect !== null) {
+    projectSelect.hidden = !!contextKey();
     const chosen = projectSelect.value;
     const names = [
       ...new Set(
@@ -503,11 +526,12 @@ function drawRows(): void {
   const body = $("session-table-body");
   if (table === null || body === null) return;
 
-  const all = everySession();
+  const scope = contextKey();
+  const all = everySession().filter((s) => !scope || s.project === scope);
   const shown = sortSessions(
     filterSessions(all, {
       query: ($("session-search") as HTMLInputElement | null)?.value ?? "",
-      project: ($("session-filter-project") as HTMLSelectElement | null)?.value ?? "",
+      project: scope || ($("session-filter-project") as HTMLSelectElement | null)?.value || "",
       agent: ($("session-filter-agent") as HTMLSelectElement | null)?.value ?? "",
       machine: ($("session-filter-machine") as HTMLSelectElement | null)?.value ?? "",
     }),
@@ -531,7 +555,11 @@ function drawRows(): void {
     const empty = document.createElement("div");
     empty.className = "session-table-empty";
     empty.textContent =
-      all.length === 0 ? "No sessions recorded yet." : "No sessions match these filters.";
+      all.length === 0
+        ? scope
+          ? t("No sessions in this environment yet.", "لا توجد جلسات في هذه البيئة بعد.")
+          : "No sessions recorded yet."
+        : "No sessions match these filters.";
     body.replaceChildren();
     table.append(empty);
     return;
@@ -556,6 +584,11 @@ function markSortedColumn(): void {
     th.classList.toggle("session-th--active", active);
     th.dataset["direction"] = active ? sortDirection : "";
   }
+}
+
+function sessionProject(session: Session) {
+  const owner = session.project && contextFor(session.project);
+  return owner ? contextPath(owner) : projectLabel(session);
 }
 
 function buildSessionTableRow(session: Session): HTMLElement {
@@ -583,7 +616,7 @@ function buildSessionTableRow(session: Session): HTMLElement {
   meta.className = "session-meta mono";
   const label = document.createElement("span");
   label.className = "session-chip";
-  label.textContent = projectLabel(session);
+  label.textContent = sessionProject(session);
   meta.append(label);
   if (session.projectPath !== "") meta.append(detail(session.projectPath));
   if (session.branch !== undefined && session.branch !== "") meta.append(detail(session.branch));
@@ -679,6 +712,18 @@ function buildSessionTableRow(session: Session): HTMLElement {
       void resumeInTerminal(session.id);
     });
     rowActions.append(resume);
+    if (contextKey()) {
+      const changes = document.createElement("button");
+      changes.type = "button";
+      changes.className = "session-table-resume";
+      changes.textContent = t("View changes", "عرض التغييرات");
+      changes.addEventListener("click", (event) => {
+        event.stopPropagation();
+        releaseVoice();
+        void openChanges(session.id);
+      });
+      rowActions.append(changes);
+    }
 
     // Stored rows only (bug 7) — an external row has no sessionStore row
     // to edit at all, only a live process-scan chip above.
@@ -924,6 +969,11 @@ async function resumeInTerminal(id: string): Promise<void> {
   } catch (error) {
     result = { ok: false, text: errorMessage(error) };
   }
+  if (
+    contextKey() &&
+    (selected !== contextKey() || (result.project && result.project !== selected))
+  )
+    return;
   const status = $("session-table-status");
   if (!result.ok) {
     // A button that silently does nothing is the bug this view exists to fix.
@@ -994,6 +1044,8 @@ function showTerminal(): void {
 }
 
 export async function openSession(session: Session): Promise<void> {
+  if (session.project && !followSession(session.project)) return;
+  ++tableRequest;
   // An agent typed into a Terminal pane is already on screen there — that
   // pane is the session, so go to it. A pane since closed falls through to
   // the transcript view an external row gets.
@@ -1257,7 +1309,7 @@ async function runSessionsRefresh(
 }
 
 function renderHeader(session: Session): void {
-  setText($("session-view-project"), projectLabel(session));
+  setText($("session-view-project"), sessionProject(session));
   setText($("session-view-path"), session.projectPath);
   const state = $("session-view-state");
   if (state !== null) state.textContent = session.state;

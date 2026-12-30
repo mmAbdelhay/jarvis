@@ -2581,3 +2581,22 @@ describe("Reviews page — reply in flight across a PR switch", () => {
     expect(composerField().value).toBe("other");
   });
 });
+
+describe("the global project selection", () => {
+  it("changes the PR list, clears the previous thread and avoids fallback to another repo", async () => {
+    const api = fakeApi({
+      list: [item(), item({ pr: { ...PR, repo: "other/shop", title: "Second project" } })],
+    });
+    const { view } = await start(api);
+    view.scope("MM/Jarvis");
+    expect(text("reviews-list")).toContain(PR.title);
+    expect(text("reviews-list")).not.toContain("Second project");
+    await view.open(KEY);
+    view.scope("other/shop");
+    expect(text("reviews-list")).toContain("Second project");
+    expect(text("reviews-thread")).not.toContain(PR.title);
+    view.scope(null);
+    expect(text("reviews-list")).not.toContain("Second project");
+    expect(text("reviews-list")).toContain("Set a GitHub origin");
+  });
+});

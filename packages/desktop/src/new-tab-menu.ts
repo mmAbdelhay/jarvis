@@ -12,6 +12,7 @@ export const NEW_TAB_KINDS = [
   "room",
   "database",
   "api",
+  "changes",
   "cluster",
   "docker",
   "chat",

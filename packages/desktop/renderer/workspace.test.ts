@@ -4782,3 +4782,51 @@ describe("the vertical layout", () => {
     expect(badge()).toBeNull();
   });
 });
+
+describe("the main window's environment selector", () => {
+  it("keeps late tab pushes out of the selected workspace and restores the last safe context", async () => {
+    const { contextKey, setContextConfig, startupContext } = await import("./context-switcher.js");
+    const { switchToProject } = await import("./workspace.js");
+    const calls = harness();
+    document.body.insertAdjacentHTML("afterbegin", '<button id="window-context"></button>');
+    localStorage.clear();
+    const keys = ["shop", "stage", "live"];
+    setContextConfig({
+      projects: { shop: "/p", stage: "/p", live: "/p" },
+      contexts: {
+        version: 1,
+        organizations: [
+          {
+            id: "org",
+            name: "Example",
+            projects: [
+              {
+                name: "Shop",
+                environments: keys.map((key) => ({ key, name: key, production: key === "live" })),
+              },
+            ],
+          },
+        ],
+      },
+    });
+    initWorkspace(keys);
+    const tabs = keys.map((project) => tab({ project, id: project, title: `${project} page` }));
+    renderWorkspace({ tabs, activeTabId: "shop" });
+    await switchToProject("stage");
+    renderWorkspace({ tabs, activeTabId: "stage" });
+    calls.length = 0;
+    renderWorkspace({ tabs, activeTabId: "shop" });
+    expect(calls).toContainEqual({ call: "activateTab", args: ["stage"] });
+    expect(contextKey()).toBe("stage");
+    expect(document.getElementById("workspace-tabs")?.textContent).toContain("stage page");
+    expect(document.getElementById("workspace-tabs")?.textContent).not.toContain("shop page");
+    await switchToProject("live");
+    renderWorkspace({ tabs, activeTabId: "live" });
+    expect(contextKey()).toBe("live");
+    expect(document.getElementById("window-context")?.textContent).toContain("Production");
+    expect(startupContext(keys)).toBe("stage");
+    expect(startupContext(["live"])).not.toBe("live");
+    localStorage.clear();
+    document.getElementById("window-context")?.remove();
+  });
+});

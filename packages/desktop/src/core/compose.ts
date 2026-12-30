@@ -392,6 +392,7 @@ import {
   loadConfig,
   type JarvisConfig,
 } from "../config.js";
+import { connectionsForEnvironment } from "../project-context.js";
 import { parseScan, serializeScan } from "../session-scan-cache.js";
 import { LOGIN_TERMINAL_DETAIL } from "../login-terminal.js";
 import { serialize } from "../serialize.js";
@@ -1077,7 +1078,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     },
     workspaceRoot: dbgateRoot,
     connectionsFor: (project) =>
-      config.databases[project] ?? (isPhone ? phoneDatabases(existsSync) : []),
+      connectionsForEnvironment(config, project) ?? (isPhone ? phoneDatabases(existsSync) : []),
     // Not the getter above: this one is read for `passwordEnv` lookups, not
     // to resolve a binary, and the variables it reads are the same in both.
     // Only PATH is late.

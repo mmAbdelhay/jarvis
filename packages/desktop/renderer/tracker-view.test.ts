@@ -1929,3 +1929,20 @@ describe("Tracker route — opening a request from a notification", () => {
     expect(view.route()).toEqual({ screen: "matrix" });
   });
 });
+
+describe("the global project selection", () => {
+  it("uses an explicitly linked tracker and hides the previous workspace for an unmapped project", async () => {
+    const key = "github.com/example/shop";
+    const api = fakeApi({ workspaces: ok([WS_MAIN, { ...WS_SHOP, projectKey: key }]) });
+    api.collabProjects.mockResolvedValue([{ name: "Shop QA", key }, { name: "unmapped" }]);
+    const { view } = await start(api);
+    await view.refresh("Shop QA");
+    expect(api.trackerUpdateSettings).toHaveBeenCalledWith({ openWorkspaceId: WS_SHOP.id });
+    expect($("tracker-body").hidden).toBe(false);
+    expect($("tracker-switcher").hidden).toBe(true);
+    await view.refresh("unmapped");
+    expect(api.trackerUpdateSettings).toHaveBeenCalledTimes(1);
+    expect($("tracker-body").hidden).toBe(true);
+    expect(document.body.textContent).toContain("No tracker is linked to this project");
+  });
+});
