@@ -39,7 +39,7 @@ The laptop downloads each program from its maker's own site, checks it against t
 What is different from Android:
 
 - **The Mac allows Linux once each time Jarvis starts.** Apple lets no app run a Linux at full speed without that. It happens by itself in about 20 seconds: the device must be unlocked, and on the cable or on the same Wi-Fi as the Mac, with Jarvis running there. After that you can leave with the device. If iOS closes Jarvis while you are away, your work is saved, and goes on the next time the Mac is near.
-- **Linux pauses while you use another app or lock the screen.** It is saved in a few seconds. When you come back, the same programs go on, even if iOS closed Jarvis in between. A long build or a running Claude session does not go on in the background.
+- **Linux pauses while you use another app or lock the screen.** It is saved in a few seconds. When you come back, the same programs go on, even if iOS closed Jarvis in between. A long build or a running Claude session does not go on in the background. **Known problem:** leaving in the middle of a very large download can stop Linux instead. Files already saved stay; start it again with the Mac near.
 - **People on phone** works only while Jarvis is on screen.
 - With a newer chip (A15, M2 and later) this has not been tried yet.
 
