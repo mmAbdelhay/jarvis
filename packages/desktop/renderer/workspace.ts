@@ -1593,7 +1593,8 @@ function openWebTab(project: string): void {
  *  costs its own item only. */
 export async function newTabItems(project: string): Promise<NewTabItem[]> {
   if (isPersonalProject(project) || isRemovedProject(project)) return [{ kind: "web" }];
-  const [roots, clusters, containers, chats] = await Promise.all([
+  const [claudes, roots, clusters, containers, chats] = await Promise.all([
+    window.jarvis.claudeNames().catch(() => []),
     window.jarvis.editorRoots(project).catch(() => undefined),
     window.jarvis.clusterNames(project).catch(() => []),
     window.jarvis.dockerNames(project).catch(() => undefined),
@@ -1601,7 +1602,9 @@ export async function newTabItems(project: string): Promise<NewTabItem[]> {
   ]);
   const unread = roomSummary(project)?.unread ?? 0;
 
-  const items: NewTabItem[] = [{ kind: "terminal" }];
+  const items: NewTabItem[] = [];
+  if (claudes.length > 0) items.push({ kind: "claude", names: claudes });
+  items.push({ kind: "terminal" });
   // No roots still has an editor: the project's own directory.
   if (roots !== undefined) {
     items.push({
@@ -1645,6 +1648,11 @@ export async function openChosenTab(choice: NewTabChoice): Promise<void> {
 /** Every opener is handed the project: the selector can move meanwhile. */
 async function openChoice({ project, kind, name }: NewTabChoice): Promise<void> {
   switch (kind) {
+    case "claude":
+      if (name !== undefined) {
+        await openTerminal(project, () => window.jarvis.openClaude(project, name));
+      }
+      return;
     case "terminal":
       return openTerminal(project);
     case "editor":
@@ -2058,13 +2066,17 @@ async function openDatabase(project: string = selectedProject()): Promise<void> 
  *  Unlike the editor and the database this always opens a *new* one: two
  *  terminals in the same project is an ordinary thing to want, and there is
  *  no instance to reuse — the tab and its pty are created together by main,
- *  and the tab arrives here through the ordinary workspace update. */
-async function openTerminal(project: string = selectedProject()): Promise<void> {
+ *  and the tab arrives here through the ordinary workspace update. `open`
+ *  stands in for main's own call when the shell is to start with a program. */
+async function openTerminal(
+  project: string = selectedProject(),
+  open = () => window.jarvis.openTerminal(project),
+): Promise<void> {
   const status = $("workspace-tool-status");
   status.textContent = "";
   status.classList.remove("workspace-tool-status--error");
 
-  const result = await window.jarvis.openTerminal(project);
+  const result = await open();
   if (!result.ok) {
     status.textContent = result.text;
     status.classList.add("workspace-tool-status--error");

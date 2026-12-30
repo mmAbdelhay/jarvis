@@ -84,6 +84,7 @@ import { type AvatarFetch, createAvatarCache } from "../collab-avatar.js";
 import { createPhonePhotos } from "../phone-photo.js";
 import { withCollabAudit } from "../collab-audit.js";
 import { createCaptionTranslator } from "../call-translate.js";
+import { createClaudeTerminal } from "../claude-terminal.js";
 import { createCollabCalls } from "./collab-calls.js";
 import { createStatusService, type StatusService } from "./collab-status.js";
 import { type ChatService, createChatService } from "./collab-chat.js";
@@ -2751,6 +2752,14 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     language: PRIMARY_LANGUAGE,
   });
 
+  const claudeTerminal = createClaudeTerminal({
+    shell: platform === "win32" ? "powershell" : "posix",
+    agents: () => registry.list(),
+    openTerminal: (project) => terminal.open(project),
+    sendInput: (tabId, data) => terminal.input(tabId, data),
+    language: PRIMARY_LANGUAGE,
+  });
+
   // The main process owns the sessionId -> projectPath mapping, so a
   // compromised renderer can request git data only for a repo a real
   // session is already running against, never an arbitrary path — see
@@ -4974,6 +4983,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     refreshSessions,
     sessionTranscript,
     sessionResume,
+    claudeTerminal,
     voice: {
       setTarget: (id) => {
         voiceTargetSessionId = id;

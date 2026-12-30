@@ -2242,6 +2242,7 @@ export const MESSAGES = {
   // The rows of the project tree's "+" menu (new-tab-menu.ts).
   newTabKind: (kind: NewTabKind, language: "ar" | "en"): string => {
     const names: Record<NewTabKind, [string, string]> = {
+      claude: ["Claude session", "جلسة Claude"],
       terminal: ["Terminal", "طرفية"],
       editor: ["Editor", "محرر"],
       room: ["Room", "غرفة"],

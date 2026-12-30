@@ -139,6 +139,10 @@ export const CHANNEL_POLICY = {
   "terminal:history": "remote",
   "terminal:listDir": "remote",
   "terminal:openFile": "desktop-only",
+  // The project tree's "Claude session" (claude-terminal.ts). The phone has
+  // no such menu; it opens a terminal and types.
+  "claude:names": "desktop-only",
+  "claude:open": "desktop-only",
   "terminal:openFolder": "desktop-only",
   // The desktop's Chat view of a pane running Claude, Copilot or Codex
   // (agent-view.ts): reading it, answering its prompt and typing into the

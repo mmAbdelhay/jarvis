@@ -122,6 +122,21 @@ describe("a project row", () => {
     expect(add?.getAttribute("aria-label")).toBe(MESSAGES.treeNewTab("alpha", PRIMARY_LANGUAGE));
   });
 
+  it("offers the same menu from a right-click on its name, at the pointer", () => {
+    const event = new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+      clientX: 60,
+      clientY: 14,
+    });
+    within(0, ".workspace-tree-name")?.dispatchEvent(event);
+    expect(actions.newTab).toHaveBeenCalledExactlyOnceWith("alpha", 60, 14);
+    expect(event.defaultPrevented).toBe(true);
+    expect(actions.selectProject).not.toHaveBeenCalled();
+    expect(actions.toggleProject).not.toHaveBeenCalled();
+  });
+
   it("shows its tab count while folded, and hides its tabs", () => {
     expect(within(0, ".workspace-tree-count")).toBeNull();
     tree.render([project("alpha", { expanded: false, tabs: [tabRow("t1"), tabRow("t2")] })]);
@@ -491,8 +506,15 @@ describe("the menu key", () => {
     row(1).dispatchEvent(event);
     expect(actions.tabMenu).toHaveBeenCalledExactlyOnceWith("t1", 4, 58);
     expect(event.defaultPrevented).toBe(true);
-    row(0).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
-    expect(actions.tabMenu).toHaveBeenCalledTimes(1);
+    expect(actions.newTab).not.toHaveBeenCalled();
+  });
+
+  it("opens a project's new-tab menu at its row", () => {
+    tree.render([project("alpha", { tabs: [tabRow("t1")] })]);
+    row(0).getBoundingClientRect = () => new DOMRect(4.4, 2, 200, 27.8);
+    row(0).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    expect(actions.newTab).toHaveBeenCalledExactlyOnceWith("alpha", 4, 30);
+    expect(actions.tabMenu).not.toHaveBeenCalled();
   });
 });
 
