@@ -288,27 +288,37 @@ export function createWorkHandlers(deps: WorkMoveDeps): Record<WorkChannel, Hand
         };
       }
       const git = await open(project);
-      const work = saved(await saveWork(git, await asideOf(project)));
-      const chats = await deps.chats(origin, project);
-      const others = (await worktrees(git)).filter((tree) => tree.path !== git.root);
-      const counts = await Promise.all(
-        others.slice(0, MAX_WORKTREES).map(async (tree) => {
-          const at = await openSafeGit(tree.path, deps.env());
-          if (at === undefined) return 0;
-          const { uncommitted, untracked } = await workingChanges(at);
-          return uncommitted + untracked;
-        }),
-      );
+      const elsewhere = async () => {
+        const others = (await worktrees(git)).filter((tree) => tree.path !== git.root);
+        const counts = await Promise.all(
+          others.slice(0, MAX_WORKTREES).map(async (tree) => {
+            const at = await openSafeGit(tree.path, deps.env());
+            if (at === undefined) return 0;
+            const { uncommitted, untracked } = await workingChanges(at);
+            return uncommitted + untracked;
+          }),
+        );
+        return counts.reduce((sum, count) => sum + count, 0);
+      };
+      // Together: each reads only, and on a phone each takes seconds.
+      const [found, chats, ignoredFiles, agents, others] = await Promise.all([
+        asideOf(project).then((aside) => saveWork(git, aside)),
+        deps.chats(origin, project),
+        ignoredSettingsFiles(git),
+        agentsIn(project, git),
+        elsewhere(),
+      ]);
+      const work = saved(found);
       return {
         ...base,
         exists: true,
         branch: work.branch,
         files: work.files.slice(0, MAX_PREVIEW_FILES),
         left: work.left.slice(0, MAX_PREVIEW_FILES),
-        ignoredFiles: await ignoredSettingsFiles(git),
+        ignoredFiles,
         chats: chats.ok ? chats.sessions : [],
-        agent: stateOf(await agentsIn(project, git)),
-        elsewhere: counts.reduce((sum, count) => sum + count, 0),
+        agent: stateOf(agents),
+        elsewhere: others,
       };
     }),
 
