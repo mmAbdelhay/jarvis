@@ -19,6 +19,7 @@ import { useLanguage } from "@/lib/language-context";
 import { theme } from "@/lib/theme";
 import { useKeyboardHeight } from "@/lib/use-keyboard-height";
 import { DirModal } from "./DirModal";
+import { useNavBarReserve } from "./NavBarInset";
 
 /** Runs `run` once a sheet that was just closed is gone: iOS cannot present a second modal (or an
  *  Alert) in the same tick as the first one's dismissal. */
@@ -40,7 +41,8 @@ export function Sheet(props: {
   const keyboard = useKeyboardHeight();
   // Android reports the keyboard without the navigation bar under it, and the live inset can read
   // 0 here: the sheet's last button would then stay behind the keyboard.
-  const navigationBar = Math.max(insets.bottom, initialWindowMetrics?.insets.bottom ?? 0);
+  const reserve = useNavBarReserve();
+  const navigationBar = Math.max(insets.bottom, reserve, initialWindowMetrics?.insets.bottom ?? 0);
   // A field in a sheet (search, send later) must stay above the keyboard: lift the sheet by it.
   const bottom =
     keyboard > 0

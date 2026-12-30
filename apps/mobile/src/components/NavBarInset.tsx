@@ -1,8 +1,16 @@
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, createContext, useContext, useMemo } from "react";
 import { Platform, View } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { insetsBelowReserve, navBarReserve } from "@/lib/nav-bar-inset";
 import { theme } from "@/lib/theme";
+
+const Reserve = createContext(0);
+
+/** The height kept for Android's navigation bar. A modal draws under the bar, and the insets it
+ *  sees were already cleared for the screens. */
+export function useNavBarReserve(): number {
+  return useContext(Reserve);
+}
 
 /** Keeps every screen above Android's navigation bar (see nav-bar-inset.ts). */
 export function NavBarInset(props: { children: ReactNode }) {
@@ -15,7 +23,7 @@ export function NavBarInset(props: { children: ReactNode }) {
     // tabs read as one bar and other screens get a plain system-bar strip.
     <View style={{ flex: 1, paddingBottom: reserve, backgroundColor: theme.colors.surfaceDim }}>
       <SafeAreaInsetsContext.Provider value={inner}>
-        {props.children}
+        <Reserve.Provider value={reserve}>{props.children}</Reserve.Provider>
       </SafeAreaInsetsContext.Provider>
     </View>
   );

@@ -119,6 +119,19 @@ describe("the queue", () => {
     expect(w.queue.get().outcomes[jobKey(move)]).toMatchObject({ ok: true });
   });
 
+  it("drops how the last move ended once one goes the other way", async () => {
+    const w = world(() => Promise.resolve(done));
+    const here = { ...job("a"), kind: "move" as const, from: "laptop" as const, chats: [] };
+    const back = { ...here, from: "phone" as const };
+    await w.queue.load();
+    await w.queue.add([here]);
+    await idle();
+    expect(w.queue.get().outcomes[jobKey(here)]).toMatchObject({ ok: true });
+    await w.queue.add([back]);
+    await idle();
+    expect(Object.keys(w.queue.get().outcomes)).toEqual([jobKey(back)]);
+  });
+
   it("stops waiting for Claude when cancelled", async () => {
     const w = world(() => Promise.reject(new TransferFailed("question")));
     const move = { ...job("a"), kind: "move" as const, chats: [] };

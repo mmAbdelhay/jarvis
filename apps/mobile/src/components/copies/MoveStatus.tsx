@@ -17,7 +17,6 @@ import { JobStatus, REASONS, failure } from "./JobStatus";
 import { Button, copyStyles as styles } from "./parts";
 
 const BOTH: Record<string, MessageKey> = {
-  dirty: "move.both.dirty",
   newer: "move.both.newer",
   "in-use": "move.both.in-use",
 };
@@ -46,7 +45,11 @@ export function MoveStatus(props: { transfers: AppTransfers; state: QueueState; 
       <Done transfers={transfers} job={job} result={outcome.result} />
     ) : null;
   }
-  const both = outcome.reason === "both" ? (BOTH[outcome.text] ?? "move.both.dirty") : undefined;
+  const to = job.from === "laptop" ? "phone" : "laptop";
+  const both =
+    outcome.reason === "both"
+      ? (BOTH[outcome.text] ?? (`move.both.dirty.${to}` as const))
+      : undefined;
   if (both === undefined) {
     const known = REASONS[outcome.reason];
     return (
@@ -61,7 +64,10 @@ export function MoveStatus(props: { transfers: AppTransfers; state: QueueState; 
       <Text style={styles.line}>{t(language, both)}</Text>
       <Button
         tone="primary"
-        label={t(language, outcome.text === "dirty" ? "move.keepBoth.dirty" : "move.keepBoth")}
+        label={t(
+          language,
+          BOTH[outcome.text] === undefined ? `move.keepBoth.dirty.${to}` : "move.keepBoth",
+        )}
         onPress={() => void transfers.queue.add([{ ...(again ?? job), beside: true }])}
       />
       <Button label={t(language, "move.notNow")} onPress={() => setHidden(outcome)} />
