@@ -15,6 +15,7 @@ import { FINGERPRINT_PATTERN } from "@jarvis/wire";
 // this does not re-introduce the "no native modules in unit tests"
 // problem `loadRealModule` below works around — only a value import would.
 import type { PinnedSocketEvents } from "../../modules/pinned-socket";
+import { isSystemTarget } from "./system-transport";
 import type { Transport, TransportEvent, TransportSocket } from "./transport";
 
 export type { PinnedSocketEvents };
@@ -23,6 +24,8 @@ export type { PinnedSocketEvents };
  * module (set via `setNativeModuleForTests`) must implement. */
 export type NativeSocketModule = {
   open(url: string, fingerprintHex: string): number;
+  /** iOS only. */
+  openNamed(url: string): number;
   send(id: number, text: string): void;
   sendBinary(id: number, base64: string): void;
   close(id: number, code: number, reason: string): void;
@@ -86,6 +89,42 @@ function ensureListeners(nativeModule: NativeSocketModule): void {
   listenersAttachedTo = nativeModule;
 }
 
+function refuse(onEvent: (event: TransportEvent) => void, message: string, reason: string) {
+  queueMicrotask(() => {
+    onEvent({ kind: "error", message });
+    onEvent({ kind: "close", code: 1006, reason });
+  });
+  // No socket was ever opened: nothing to send to, nothing to close.
+  return { send(): void {}, sendBinary(): void {}, close(): void {} };
+}
+
+function socketFor(
+  nativeModule: NativeSocketModule,
+  id: number,
+  onEvent: (event: TransportEvent) => void,
+): TransportSocket {
+  routes.set(id, onEvent);
+  return {
+    send: (text) => nativeModule.send(id, text),
+    sendBinary: (base64) => nativeModule.sendBinary(id, base64),
+    close: (code, reason = "") => nativeModule.close(id, code, reason),
+  };
+}
+
+/**
+ * A computer dialled by its name on iPhone and iPad. React Native's WebSocket there stops at TLS
+ * 1.2 and the computer takes 1.3 only, so every such connection failed in the handshake. The
+ * certificate is checked by iOS, for that name, as system-transport.ts has Android do.
+ */
+export const iosNamedTransport: Transport = {
+  open(url, trust, onEvent) {
+    if (!isSystemTarget(url, trust)) return refuse(onEvent, "not a system-trust target", "trust");
+    const nativeModule = currentModule();
+    ensureListeners(nativeModule);
+    return socketFor(nativeModule, nativeModule.openNamed(url), onEvent);
+  },
+};
+
 export const nativeTransport: Transport = {
   open(url, trust, onEvent) {
     const fingerprint = trust.kind === "pin" ? trust.fingerprint : undefined;
@@ -93,40 +132,11 @@ export const nativeTransport: Transport = {
       // Bad value (or a `system`-trust call, which this transport never
       // handles): an `error` then `close 1006` event, synchronously via a
       // microtask, never a native call (behaviour rule 8; M11 rule 2).
-      queueMicrotask(() => {
-        onEvent({ kind: "error", message: "invalid fingerprint" });
-        onEvent({ kind: "close", code: 1006, reason: "fingerprint" });
-      });
-      return {
-        send(): void {
-          // No socket was ever opened; nothing to send to.
-        },
-        sendBinary(): void {
-          // No socket was ever opened; nothing to send to.
-        },
-        close(): void {
-          // Already conceptually closed; nothing to close.
-        },
-      };
+      return refuse(onEvent, "invalid fingerprint", "fingerprint");
     }
 
     const nativeModule = currentModule();
     ensureListeners(nativeModule);
-
-    const id = nativeModule.open(url, fingerprint);
-    routes.set(id, onEvent);
-
-    const socket: TransportSocket = {
-      send(text: string): void {
-        nativeModule.send(id, text);
-      },
-      sendBinary(base64: string): void {
-        nativeModule.sendBinary(id, base64);
-      },
-      close(code: number, reason = ""): void {
-        nativeModule.close(id, code, reason);
-      },
-    };
-    return socket;
+    return socketFor(nativeModule, nativeModule.open(url, fingerprint), onEvent);
   },
 };

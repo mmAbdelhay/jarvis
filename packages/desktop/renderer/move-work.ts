@@ -108,6 +108,8 @@ function card(row: Row, level: string | undefined, again: (failure?: string) => 
         button(
           text.toPhone(phone()?.name),
           () => {
+            // What the last press answered is about that one.
+            node.parentElement?.querySelector(":scope > .settings-note--warning")?.remove();
             if (details.childElementCount > 0) details.replaceChildren();
             else void preview(project, details, act);
           },

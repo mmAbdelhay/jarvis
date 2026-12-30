@@ -200,6 +200,8 @@ function harness(): Recorded[] {
     editorRoots: () => Promise.resolve([]),
     clusterNames: () => Promise.resolve([]),
     chatNames: () => Promise.resolve([]),
+    claudeNames: () => Promise.resolve([]),
+    openClaude: recordOk("openClaude"),
     openChat: (...args: unknown[]) => {
       calls.push({ call: "openChat", args });
       return Promise.resolve({ ok: true, value: "https://acme.slack.com/" });
@@ -3773,9 +3775,11 @@ describe("the new-tab menu", () => {
     jarvis["editorRoots"] = () => Promise.resolve(["api", "web"]);
     jarvis["clusterNames"] = () => Promise.resolve(["dev"]);
     jarvis["chatNames"] = () => Promise.resolve(["slack", "teams"]);
+    jarvis["claudeNames"] = () => Promise.resolve(["claude"]);
     setRoomSummaries(new Map([["other", { rooms: 1, messages: 5, unread: 3 }]]));
 
     expect(await newTabItems("other")).toEqual([
+      { kind: "claude", names: ["claude"] },
       { kind: "terminal" },
       { kind: "editor", names: ["api", "web"] },
       { kind: "room", unread: 3 },
@@ -3788,7 +3792,7 @@ describe("the new-tab menu", () => {
     ]);
   });
 
-  it("leaves out cluster, docker and chat when nothing is configured", async () => {
+  it("leaves out Claude, cluster, docker and chat when nothing is configured", async () => {
     jarvis["dockerNames"] = () => Promise.resolve({ ok: true, value: [] });
 
     expect((await newTabItems("acme")).map((item) => item.kind)).toEqual([
@@ -3810,15 +3814,17 @@ describe("the new-tab menu", () => {
     ["clusterNames", "cluster"],
     ["dockerNames", "docker"],
     ["chatNames", "chat"],
+    ["claudeNames", "claude"],
   ])("leaves out only its own item when %s fails", async (lookup, kind) => {
     jarvis["clusterNames"] = () => Promise.resolve(["dev"]);
     jarvis["chatNames"] = () => Promise.resolve(["slack"]);
+    jarvis["claudeNames"] = () => Promise.resolve(["claude"]);
     jarvis[lookup] = () => Promise.reject(new Error("no"));
 
     const kinds = (await newTabItems("acme")).map((item) => item.kind);
 
     expect(kinds).not.toContain(kind);
-    expect(kinds).toHaveLength(8);
+    expect(kinds).toHaveLength(9);
   });
 
   it("switches to the chosen project before opening there", async () => {
@@ -3840,6 +3846,24 @@ describe("the new-tab menu", () => {
     await openChosenTab({ project: "other", kind });
 
     expect(called(call)).toEqual([{ call, args: ["other"] }]);
+  });
+
+  it("opens a Claude session in the chosen project, with the chosen agent", async () => {
+    await openChosenTab({ project: "other", kind: "claude", name: "work" });
+
+    expect(called("openClaude")).toEqual([{ call: "openClaude", args: ["other", "work"] }]);
+    expect(called("openTerminal")).toEqual([]);
+    expect(projectSelect().value).toBe("other");
+  });
+
+  it("says why a Claude session did not open", async () => {
+    jarvis["openClaude"] = () => Promise.resolve({ ok: false, text: "no such agent" });
+
+    await openChosenTab({ project: "acme", kind: "claude", name: "gone" });
+
+    const status = $("workspace-tool-status");
+    expect(status.textContent).toBe("no such agent");
+    expect(status.classList.contains("workspace-tool-status--error")).toBe(true);
   });
 
   it("opens the tab even when the project's bookmarks cannot be read", async () => {

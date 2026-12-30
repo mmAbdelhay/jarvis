@@ -21,6 +21,11 @@ export function open(url: string, fingerprintHex: string): number {
   return NativeModule.open(url, fingerprintHex);
 }
 
+/** iOS only: a computer dialled by its name, with iOS checking the certificate. */
+export function openNamed(url: string): number {
+  return NativeModule.openNamed(url);
+}
+
 export function send(id: number, text: string): void {
   NativeModule.send(id, text);
 }

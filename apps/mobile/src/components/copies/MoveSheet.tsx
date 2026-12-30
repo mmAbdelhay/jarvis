@@ -220,11 +220,16 @@ function Shown(props: {
             );
           })}
           {stays.length > 0 && <Text style={styles.section}>{t(language, "move.stays")}</Text>}
-          {stays.map((file) => (
+          {stays.slice(0, SHOWN_FILES).map((file) => (
             <Text key={file} style={styles.path} numberOfLines={1} ellipsizeMode="middle">
               {ltr(file)}
             </Text>
           ))}
+          {stays.length > SHOWN_FILES && (
+            <Text style={styles.meta}>
+              {t(language, "move.more", { count: stays.length - SHOWN_FILES })}
+            </Text>
+          )}
         </>
       )}
       {!detailed && chats.length > 0 && (

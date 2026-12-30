@@ -533,6 +533,31 @@ describe("listAgentProcesses", () => {
       ]);
     });
 
+    // A phone has the plain `claude` beside the accounts copied to it.
+    describe("beside an agent whose command is the binary itself", () => {
+      const WITH_PLAIN = [
+        { id: "claude", command: "claude", vendor: "anthropic" as const, default: true },
+        ...WRAPPERS.map(({ default: _d, ...agent }) => agent),
+      ];
+
+      it("takes the wrapper whose records claim the pid", async () => {
+        const result = await scan(WITH_PLAIN, async (id) => id === "claude-mm");
+        expect(result.find((r) => r.pid === 96359)?.agentId).toBe("claude-mm");
+      });
+
+      it("takes the plain agent when no wrapper claims the pid", async () => {
+        const result = await scan(WITH_PLAIN, async () => false);
+        expect(result.find((r) => r.pid === 96359)?.agentId).toBe("claude");
+      });
+
+      it("never asks about a binary outside Jarvis", async () => {
+        const claimsPid = vi.fn(async () => true);
+        const result = await scan(WITH_PLAIN, claimsPid);
+        expect(claimsPid).not.toHaveBeenCalledWith(expect.anything(), 98000);
+        expect(result.find((r) => r.pid === 98000)?.agentId).toBe("claude");
+      });
+    });
+
     it("takes the first agent of the vendor when none of them is the default", async () => {
       const result = await scan(WRAPPERS.map(({ default: _d, ...agent }) => agent));
       expect(result.find((r) => r.pid === 96359)?.agentId).toBe("claude-work");

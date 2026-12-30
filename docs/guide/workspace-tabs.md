@@ -43,7 +43,8 @@ you open or close.
   on. A collapsed project shows how many tabs it has.
 - A project's **name** switches to it, opens the tab you last used there and
   expands it.
-- A project's **+** opens the menu for a new tab (below).
+- A project's **+**, or a right-click on its name, opens the menu for a new tab
+  (below).
 
 Each tab has a row under its project. Click to open it, double-click to rename,
 **×** to close, right-click for its menu, and drag up or down to reorder within
@@ -84,11 +85,15 @@ The marks are read from the terminal screen, so:
 
 ### The + menu
 
-**Terminal**, **Editor**, **Room**, **Database**, **API**, **Cluster**,
-**Docker**, **Chat** and **Web page**. Cluster, Docker and Chat appear only for
-a project that has them configured. A project with several editor folders,
-clusters or chats gets a submenu. The Room item shows its unread count, and so
-does an open Room tab's row. **Personal** offers only **Web page**.
+**Claude session**, **Terminal**, **Editor**, **Room**, **Database**, **API**,
+**Cluster**, **Docker**, **Chat** and **Web page**. Cluster, Docker and Chat
+appear only for a project that has them configured. A project with several editor
+folders, clusters or chats gets a submenu. The Room item shows its unread count,
+and so does an open Room tab's row. **Personal** offers only **Web page**.
+
+**Claude session** opens a terminal in the project and starts Claude in it, with
+the command of your Claude agent in Settings. With several Claude agents it is a
+submenu, the default agent first; with none it is left out.
 
 ### Column width and the thin strip
 

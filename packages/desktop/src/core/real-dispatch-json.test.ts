@@ -68,6 +68,7 @@ describe("the real dispatch table's results are JSON values", () => {
     ["remote:bindChoices", []],
     ["bookmarks:list", []],
     ["terminal:settings", []],
+    ["claude:names", []],
     // The fix rooms are composed in the real core: nothing is waiting on a fresh install.
     ["fixroom:pending", []],
   ] as const)("%s", async (channel, args) => {

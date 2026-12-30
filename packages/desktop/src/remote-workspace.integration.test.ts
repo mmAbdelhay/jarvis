@@ -362,6 +362,7 @@ describe("remote-workspace.integration: dispatch + policy + blob + api-executor 
       sessionTranscript,
       sessionStore,
       sessionResume: resume,
+      claudeTerminal: { names: () => [], open: () => ({ ok: true, value: "" }) },
       uploads: {
         readJson: uploadStore.readJson,
         resolve: uploadStore.resolve,

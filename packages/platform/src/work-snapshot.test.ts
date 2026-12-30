@@ -163,6 +163,62 @@ describe("clearing", () => {
   });
 });
 
+describe("an ignore file among the unfinished changes", () => {
+  const hiding = (dir: string) => {
+    put(dir, "video/.gitignore", "out/\n");
+    put(dir, "video/out/one.mp3", "sound\n");
+    put(dir, "video/out/sub/a b.mp3", "sound\n");
+    put(dir, "video/index.ts", "x\n");
+  };
+
+  it("set aside, does not make the files it hid count as changes", async () => {
+    hiding(a);
+    const work = await saved(a);
+    expect(work.files.sort()).toEqual(["video/.gitignore", "video/index.ts"]);
+    const at = await safe(a);
+    expect(await clearWork(at, work.work as string)).toBe(true);
+    expect(status(a)).toContain("video/out/one.mp3");
+    expect(await planLanding(at, "main", work.head, null)).toEqual({ kind: "both", why: "dirty" });
+    expect(await planLanding(at, "main", work.head, null, [work.work as string])).toEqual({
+      kind: "kept",
+    });
+    // The same when it comes back.
+    expect(await planLanding(at, "main", work.head, work.work)).toEqual({ kind: "kept" });
+    expect(await landWork(at, "main", work.head, work.work)).toEqual({ blocked: [] });
+    expect(status(a).split("\n").filter(Boolean)).toEqual([
+      "?? video/.gitignore",
+      "?? video/index.ts",
+    ]);
+    expect(read(a, "video/out/one.mp3")).toBe("sound\n");
+  });
+
+  it("set aside, does not send what it hid with the next work", async () => {
+    hiding(a);
+    const work = await saved(a);
+    const at = await safe(a);
+    await clearWork(at, work.work as string);
+    put(a, "mine.txt", "new\n");
+    const next = (await saveWork(at, [work.work as string])) as SavedWork;
+    expect(next.files).toEqual(["mine.txt"]);
+    expect(next.left.sort()).toEqual(["video/out/one.mp3", "video/out/sub/a b.mp3"]);
+    expect(await clearWork(at, next.work as string, [work.work as string])).toBe(true);
+    expect(read(a, "video/out/one.mp3")).toBe("sound\n");
+    expect(status(a)).not.toContain("mine.txt");
+  });
+
+  it("still counts a file it did not hide", async () => {
+    hiding(a);
+    const work = await saved(a);
+    const at = await safe(a);
+    await clearWork(at, work.work as string);
+    put(a, "mine.txt", "new\n");
+    expect(await planLanding(at, "main", work.head, work.work)).toEqual({
+      kind: "both",
+      why: "dirty",
+    });
+  });
+});
+
 describe("landing", () => {
   it("moves the branch forward, or makes it", async () => {
     git(a, "checkout", "-q", "-b", "feat/x");

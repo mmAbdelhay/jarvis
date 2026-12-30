@@ -101,6 +101,10 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
     refreshSessions: vi.fn(async () => ({ jarvis: 0, external: 0, importedTranscripts: 0 })),
     sessionTranscript: vi.fn(async () => ({ ok: true, value: "" })),
     sessionResume: vi.fn(async () => ({ ok: true, value: undefined })),
+    claudeTerminal: {
+      names: vi.fn(() => ["claude"]),
+      open: vi.fn(() => ({ ok: true, value: "tab-1" })),
+    },
     voice: { setTarget: vi.fn() },
     git: {
       changes: vi.fn(async () => ({ ok: true, value: [] })),
@@ -1676,6 +1680,14 @@ describe("dispatch table: terminal, bookmarks, settings", () => {
     await call(table, "terminal:workflows", null);
     expect(deps.terminal.open).toHaveBeenCalledWith("");
     expect(deps.terminal.workflows).toHaveBeenCalledWith("");
+  });
+
+  it("claude:names and claude:open receive the arguments, not an event", async () => {
+    const deps = fakeDeps();
+    const table = createDispatchTable(deps);
+    expect(await call(table, "claude:names")).toEqual(["claude"]);
+    expect(await call(table, "claude:open", "app", "claude")).toEqual({ ok: true, value: "tab-1" });
+    expect(deps.claudeTerminal.open).toHaveBeenCalledExactlyOnceWith("app", "claude");
   });
 
   it("terminal:open for a remote origin refuses a project deps.projects does not declare", async () => {

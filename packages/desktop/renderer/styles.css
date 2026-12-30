@@ -11299,7 +11299,8 @@ button.todos-tw:hover { color: var(--text); }
 .move-work-kept .settings-note { flex-basis: 100%; }
 .move-work-scrim { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; background: rgb(0 0 0 / 0.5); }
 .move-work-scrim[hidden] { display: none; }
-.move-work-dialog { display: flex; flex-direction: column; gap: 12px; width: min(560px, 100%); max-height: 100%; overflow-y: auto; padding: 18px; border: 1px solid var(--border); border-radius: var(--r-control); background: var(--surface); color: var(--text); }
+.move-work-dialog > .settings-rows { min-height: 0; overflow-y: auto; }
+.move-work-dialog { display: flex; flex-direction: column; gap: 12px; width: min(560px, 100%); max-height: 100%; padding: 18px; border: 1px solid var(--border); border-radius: var(--r-control); background: var(--surface); color: var(--text); }
 .move-work-title { margin: 0; font-size: 16px; }
 .phone-tag { padding: 2px 8px; border-radius: 7px; background: var(--surface-raised); color: var(--text-muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .phone-tag--on { color: var(--good); }

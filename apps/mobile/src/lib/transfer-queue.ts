@@ -205,7 +205,11 @@ export function createTransferQueue(deps: TransferQueueDeps) {
       const moves = { ...state.moves };
       for (const job of jobs) {
         delete outcomes[jobKey(job)];
-        if (job.kind === "move") moves[jobKey(job)] = job;
+        if (job.kind === "move") {
+          moves[jobKey(job)] = job;
+          // How the last move the other way ended says nothing once this one starts.
+          delete outcomes[jobKey({ ...job, from: job.from === "laptop" ? "phone" : "laptop" })];
+        }
         if (!queued.some((other) => jobKey(other) === jobKey(job))) queued.push(job);
       }
       set({ queued, outcomes, moves, paused: false });

@@ -1676,6 +1676,7 @@ describe("the Workspace's layout and marks", () => {
         dockerNames: vi.fn(async () => ({ ok: true, value: [] })),
         clusterNames: vi.fn(async () => []),
         chatNames: vi.fn(async () => []),
+        claudeNames: vi.fn(async () => []),
         listBookmarks: vi.fn(async () => ({ ok: true, value: [] })),
         // What initWorkspace subscribes to or calls, so that it runs to its end.
         onTerminalData: vi.fn(),

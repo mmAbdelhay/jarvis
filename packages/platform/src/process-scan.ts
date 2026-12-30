@@ -340,7 +340,9 @@ export async function listAgentProcesses(deps: ProcessScanDeps): Promise<Externa
   // A wrapper agent (`claude-mm`: an sh script that `exec`s claude) shows
   // in ps as the binary it ran, never as itself. Inside a Jarvis pane such
   // a binary stands for an agent of its vendor: the one whose records claim
-  // that pid (claimsPid), else the default one, else the first. Never
+  // that pid (claimsPid), else the one whose command is that binary, else
+  // the default one, else the first. A phone has both kinds: the plain
+  // `claude` it starts with, and the accounts copied to it. Never
   // outside that tree: an unrelated `claude` elsewhere on the machine is not
   // the user's wrapper agent.
   const agentsByBinary = new Map<string, AgentConfig[]>();
@@ -360,7 +362,7 @@ export async function listAgentProcesses(deps: ProcessScanDeps): Promise<Externa
         if (await deps.claimsPid(agent.id, pid).catch(() => false)) return agent;
       }
     }
-    return ofVendor[0];
+    return agentByCommand.get(binary) ?? ofVendor[0];
   };
 
   const now = deps.now();
@@ -376,8 +378,8 @@ export async function listAgentProcesses(deps: ProcessScanDeps): Promise<Externa
     if (row.stat?.includes("T") === true) continue;
     const basename = commandBasename(row.command);
     const agent =
-      agentByCommand.get(basename) ??
-      (ownTree.has(row.pid) ? await agentOfBinary(basename, row.pid) : undefined);
+      (ownTree.has(row.pid) ? await agentOfBinary(basename, row.pid) : undefined) ??
+      agentByCommand.get(basename);
     if (agent === undefined) continue;
     if (isAgentServiceCommand(agent, row.command)) continue;
     const agentId = agent.id;

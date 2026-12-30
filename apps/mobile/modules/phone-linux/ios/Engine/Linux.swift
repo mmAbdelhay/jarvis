@@ -422,6 +422,7 @@ final class Linux {
   }
 
   private func ended(_ end: Machine.End) {
+    log("ended while \(sleep): \(end)")
     machine = nil
     ready = false
     carrier.close()
@@ -612,6 +613,7 @@ final class Linux {
 
   func comeBack() {
     queue.async { [self] in
+      if machine != nil { log("back on screen while \(sleep)") }
       leftScreen = false
       knocks = 0
       guard machine != nil else { return }

@@ -114,6 +114,8 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     clusterNames: vi.fn(async () => []),
     openChat: vi.fn(async () => notStubbed),
     chatNames: vi.fn(async () => []),
+    claudeNames: vi.fn(async () => []),
+    openClaude: vi.fn(async () => notStubbed),
     openTerminal: vi.fn(async () => notStubbed),
     suggestCompletions: vi.fn(async () => []),
     terminalHistory: vi.fn(async () => []),

@@ -30,29 +30,14 @@ public class PinnedSocketModule: Module {
     Events("onOpen", "onMessage", "onClose", "onError")
 
     Function("open") { (url: String, fingerprintHex: String) -> Int in
-      let id = self.withConnections { _, nextId in
-        let id = nextId
-        nextId += 1
-        return id
-      }
+      self.connect(url: url, pinnedFingerprintHex: fingerprintHex.lowercased())
+    }
 
-      let connection = PinnedSocketConnection(
-        id: id,
-        pinnedFingerprintHex: fingerprintHex.lowercased(),
-        onEvent: { [weak self] name, body in
-          self?.sendEvent(name, body)
-        },
-        onClosed: { [weak self] closedId in
-          self?.withConnections { connections, _ in
-            connections.removeValue(forKey: closedId)
-          }
-        }
-      )
-      self.withConnections { connections, _ in
-        connections[id] = connection
-      }
-      connection.connect(urlString: url)
-      return id
+    // A computer dialled by its name: iOS checks the certificate itself. React
+    // Native's own WebSocket cannot do this, its TLS stops at 1.2 and the
+    // computer takes 1.3 only.
+    Function("openNamed") { (url: String) -> Int in
+      self.connect(url: url, pinnedFingerprintHex: nil)
     }
 
     Function("send") { (id: Int, text: String) in
@@ -70,6 +55,32 @@ public class PinnedSocketModule: Module {
       connection?.close(code: code, reason: reason)
     }
   }
+
+  private func connect(url: String, pinnedFingerprintHex: String?) -> Int {
+    let id = self.withConnections { _, nextId in
+      let id = nextId
+      nextId += 1
+      return id
+    }
+
+    let connection = PinnedSocketConnection(
+      id: id,
+      pinnedFingerprintHex: pinnedFingerprintHex,
+      onEvent: { [weak self] name, body in
+        self?.sendEvent(name, body)
+      },
+      onClosed: { [weak self] closedId in
+        self?.withConnections { connections, _ in
+          connections.removeValue(forKey: closedId)
+        }
+      }
+    )
+    self.withConnections { connections, _ in
+      connections[id] = connection
+    }
+    connection.connect(urlString: url)
+    return id
+  }
 }
 
 /// One pinned WebSocket connection. Owns its own `URLSession` (one per
@@ -83,7 +94,8 @@ private final class PinnedSocketConnection: NSObject, URLSessionWebSocketDelegat
   // re-snapshots in a loop. Set on every task before `resume()`.
   private static let maxMessageBytes = 16_777_216
   private let id: Int
-  private let pinnedFingerprintHex: String
+  /// Nil: the certificate is checked by iOS, for the name that was dialled.
+  private let pinnedFingerprintHex: String?
   private let onEvent: (String, [String: Any]) -> Void
   private let onClosed: (Int) -> Void
 
@@ -123,7 +135,7 @@ private final class PinnedSocketConnection: NSObject, URLSessionWebSocketDelegat
 
   init(
     id: Int,
-    pinnedFingerprintHex: String,
+    pinnedFingerprintHex: String?,
     onEvent: @escaping (String, [String: Any]) -> Void,
     onClosed: @escaping (Int) -> Void
   ) {
@@ -346,7 +358,11 @@ private final class PinnedSocketConnection: NSObject, URLSessionWebSocketDelegat
       return
     }
 
-    if matchesPin(trust) {
+    guard let pinnedFingerprintHex else {
+      completionHandler(.performDefaultHandling, nil)
+      return
+    }
+    if matchesPin(trust, pinnedFingerprintHex) {
       completionHandler(.useCredential, URLCredential(trust: trust))
     } else {
       completionHandler(.cancelAuthenticationChallenge, nil)
@@ -355,7 +371,7 @@ private final class PinnedSocketConnection: NSObject, URLSessionWebSocketDelegat
     }
   }
 
-  private func matchesPin(_ trust: SecTrust) -> Bool {
+  private func matchesPin(_ trust: SecTrust, _ pinnedFingerprintHex: String) -> Bool {
     guard
       let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
       let leaf = chain.first

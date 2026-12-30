@@ -26,6 +26,7 @@ import { t } from "./i18n";
 import { probeMachine } from "./machine-probe";
 import type { MachineSessions } from "./machine-sessions";
 import { machineStore, openMachineStore } from "./machine-store-instance";
+import { computerTransport } from "./computer-transport";
 import { nativeTransport } from "./native-transport";
 import { pair } from "./pairing";
 import { HASH_CHUNK_BYTES, sha256Hex } from "./phone-update";
@@ -133,7 +134,7 @@ export function createAppThisPhone(
             .sort((a, b) => b.record.pairedAt - a.record.pairedAt);
           const online = await Promise.all(
             held.map(({ record }) =>
-              probeMachine({ transport: nativeTransport, clock: realClock }, record),
+              probeMachine({ transport: computerTransport, clock: realClock }, record),
             ),
           );
           return held.filter((_, at) => online[at] === "online").map(({ id }) => id);

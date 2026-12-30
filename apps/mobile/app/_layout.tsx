@@ -63,7 +63,6 @@ import { ThisPhoneContext, useThisPhone } from "@/lib/this-phone-context";
 import type { ThisPhoneController } from "@/lib/this-phone-controller";
 import { clearTodosCache, dropSharedTodos } from "@/lib/todos-shared";
 import { createNativeNotificationsAdapter } from "@/lib/native-notifications";
-import { nativeTransport } from "@/lib/native-transport";
 import { NotificationTapHost } from "@/lib/notification-tap-host";
 import { filePrefsStore } from "@/lib/prefs-file";
 import { createAppPhoneUpdateStore } from "@/lib/phone-update-app";
@@ -90,9 +89,8 @@ import {
   createScopeRouting,
   reconnectOrPair,
 } from "@/lib/scope-routing";
-import { systemTransportFor } from "@/lib/system-transport";
 import { theme } from "@/lib/theme";
-import { createAppTransport } from "@/lib/trust-routing-transport";
+import { computerTransport } from "@/lib/computer-transport";
 import { dialogs } from "@/lib/dialog";
 import { idleLockMs } from "@/lib/machine-view";
 import { IN_MACHINE_VIEW } from "@/lib/machine-view-env";
@@ -113,10 +111,7 @@ const notifications = createNativeNotificationsAdapter();
 // routes through `systemTransport` (OS trust store), one without pins
 // natively through `nativeTransport`, exactly as before. Task 13: the
 // browser build always dials through `systemTransport` (createAppTransport).
-const transport = createAppTransport(PLATFORM, {
-  pin: nativeTransport,
-  system: systemTransportFor(PLATFORM),
-});
+const transport = computerTransport;
 
 const log = (line: string): void => console.log(line);
 

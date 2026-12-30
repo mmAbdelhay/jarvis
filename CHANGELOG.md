@@ -6,6 +6,10 @@ Each released version has its own page on the
 [releases](https://github.com/mmAbdelhay/jarvis/releases), with the long
 version and the downloads. This file is the index.
 
+## [Unreleased]
+
+- **Claude session** is the first item of a project's new-tab menu in the vertical layout: it opens a terminal with Claude already started. A right-click on the project's name now opens that menu, as **+** does.
+
 ## [0.6.0] — 2026-12-28
 
 - **This phone:** an Android phone can be a Jarvis machine of its own, with the laptop off. A Linux

@@ -56,8 +56,8 @@ export const MOVE_STRINGS = {
     ar: "انتقل إلى الحاسوب، على \u2066{branch}\u2069.",
   },
   "move.saved": {
-    en: "The changes that were there are set aside and can be put back.",
-    ar: "التغييرات التي كانت هناك محفوظة جانبًا ويمكن إعادتها.",
+    en: "The changes that were there are set aside. Put them back in Move work there.",
+    ar: "التغييرات التي كانت هناك محفوظة جانبًا. أعدها من «نقل العمل» هناك.",
   },
   "move.review": {
     en: "Changed on both sides, left for you to review: {branches}",
@@ -76,10 +76,23 @@ export const MOVE_STRINGS = {
     en: "A chat that moved is still open on the first side. Close it there.",
     ar: "محادثة انتقلت ما زالت مفتوحة في الجهة الأولى. أغلقها هناك.",
   },
+  "move.closeNews": { en: "Close", ar: "إغلاق" },
+  "move.finishing": {
+    en: "Finishing. This can take half a minute.",
+    ar: "جارٍ الإنهاء. قد يستغرق ذلك نصف دقيقة.",
+  },
+  "move.openLaptop": {
+    en: "Open the chat on the laptop",
+    ar: "افتح المحادثة على الحاسوب",
+  },
   "move.open": { en: "Open the chat", ar: "افتح المحادثة" },
-  "move.both.dirty": {
-    en: "The other side has unfinished changes of its own. Nothing was changed.",
-    ar: "في الجهة الأخرى تغييرات غير مكتملة خاصة بها. لم يتغيّر شيء.",
+  "move.both.dirty.laptop": {
+    en: "The laptop has unfinished changes of its own. Nothing was changed.",
+    ar: "في الحاسوب تغييرات غير مكتملة خاصة به. لم يتغيّر شيء.",
+  },
+  "move.both.dirty.phone": {
+    en: "This phone has unfinished changes of its own. Nothing was changed.",
+    ar: "في هذا الهاتف تغييرات غير مكتملة خاصة به. لم يتغيّر شيء.",
   },
   "move.both.newer": {
     en: "Both sides have new commits on this branch. Nothing was changed.",
@@ -89,7 +102,14 @@ export const MOVE_STRINGS = {
     en: "The other side has this branch open in another worktree. Nothing was changed.",
     ar: "هذا الفرع مفتوح في نسخة عمل أخرى في الجهة الأخرى. لم يتغيّر شيء.",
   },
-  "move.keepBoth.dirty": { en: "Set theirs aside and move", ar: "احفظ تغييراتها جانبًا وانقل" },
+  "move.keepBoth.dirty.laptop": {
+    en: "Set the laptop's changes aside and move",
+    ar: "احفظ تغييرات الحاسوب جانبًا وانقل",
+  },
+  "move.keepBoth.dirty.phone": {
+    en: "Set this phone's changes aside and move",
+    ar: "احفظ تغييرات الهاتف جانبًا وانقل",
+  },
   "move.keepBoth": { en: "Move to a new branch", ar: "انقل إلى فرع جديد" },
   "move.notNow": { en: "Not now", ar: "ليس الآن" },
   "move.kept": { en: "Set aside on this phone", ar: "محفوظ جانبًا على هذا الهاتف" },

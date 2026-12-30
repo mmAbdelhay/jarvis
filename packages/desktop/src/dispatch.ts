@@ -57,6 +57,7 @@ import { randomInt } from "node:crypto";
 import type { AgentAttachResult } from "./agent-attach.js";
 import type { AgentChatView } from "./agent-chat-doc.js";
 import type { AgentCommandResult, AgentModeResult, AgentStopResult } from "./agent-controls.js";
+import type { ClaudeTerminal } from "./claude-terminal.js";
 import type { DictationFinish, DictationKeep, DictationStart } from "./dictation.js";
 import type { AgentCommandInfo, AgentFileHit, AgentOpenFileResult } from "./agent-suggest.js";
 import type { AgentAnswerResult, AgentSendResult, AgentView } from "./agent-view.js";
@@ -409,6 +410,7 @@ export type DispatchDeps = {
   refreshSessions(): Promise<{ jarvis: number; external: number; importedTranscripts: number }>;
   sessionTranscript: ReturnType<typeof createTranscriptHandler>;
   sessionResume: ReturnType<typeof createResumeInTerminalHandler>;
+  claudeTerminal: ClaudeTerminal;
   voice: { setTarget(sessionId: string | undefined): void };
   git: Pick<
     GitHandlers,
@@ -1729,6 +1731,8 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "chat:open": ([project, name]) =>
       chat.open(typeof project === "string" ? project : "", typeof name === "string" ? name : ""),
     "chat:names": ([project]) => chat.names(typeof project === "string" ? project : ""),
+    "claude:names": () => deps.claudeTerminal.names(),
+    "claude:open": ([project, name]) => deps.claudeTerminal.open(project, name),
     // Whether a project already has a Docker tab is the renderer's business,
     // exactly as it is for the API tab.
     "docker:open": ([project]) => {

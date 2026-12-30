@@ -225,6 +225,27 @@ export function createWorkHandlers(deps: WorkMoveDeps): Record<WorkChannel, Hand
     if (blocked.length > 0) refuse("in-the-way", { detail: blocked.slice(0, 20).join("\n") });
   }
 
+  /** The saved copies this project's working tree was emptied into. */
+  const asideOf = async (project: string) =>
+    (await store.read()).kept.flatMap((entry) => (entry.project === project ? [entry.work] : []));
+
+  /** A move that failed after this side's own changes were set aside leaves them as they were.
+   *  When even that cannot be done, the saved copy stays in the list. */
+  async function putBack(git: SafeGit, project: string, id: string): Promise<void> {
+    const entry = (await store.read()).kept.find((k) => k.id === id && k.project === project);
+    if (entry === undefined) return;
+    try {
+      const { blocked } = await landWork(git, entry.branch, entry.head, entry.work);
+      if (blocked.length > 0) return;
+      await store.update((draft) => {
+        draft.kept = draft.kept.filter((other) => other.id !== id);
+      });
+      await dropRef(git, ref(entry.kind, id));
+    } catch {
+      // Still in the list.
+    }
+  }
+
   /** A handler's answer is data, whoever asks (copy-common.ts). */
   const handler =
     <T extends object>(work: (origin: Origin, args: readonly unknown[]) => Promise<T>): Handler =>
@@ -267,27 +288,37 @@ export function createWorkHandlers(deps: WorkMoveDeps): Record<WorkChannel, Hand
         };
       }
       const git = await open(project);
-      const work = saved(await saveWork(git));
-      const chats = await deps.chats(origin, project);
-      const others = (await worktrees(git)).filter((tree) => tree.path !== git.root);
-      const counts = await Promise.all(
-        others.slice(0, MAX_WORKTREES).map(async (tree) => {
-          const at = await openSafeGit(tree.path, deps.env());
-          if (at === undefined) return 0;
-          const { uncommitted, untracked } = await workingChanges(at);
-          return uncommitted + untracked;
-        }),
-      );
+      const elsewhere = async () => {
+        const others = (await worktrees(git)).filter((tree) => tree.path !== git.root);
+        const counts = await Promise.all(
+          others.slice(0, MAX_WORKTREES).map(async (tree) => {
+            const at = await openSafeGit(tree.path, deps.env());
+            if (at === undefined) return 0;
+            const { uncommitted, untracked } = await workingChanges(at);
+            return uncommitted + untracked;
+          }),
+        );
+        return counts.reduce((sum, count) => sum + count, 0);
+      };
+      // Together: each reads only, and on a phone each takes seconds.
+      const [found, chats, ignoredFiles, agents, others] = await Promise.all([
+        asideOf(project).then((aside) => saveWork(git, aside)),
+        deps.chats(origin, project),
+        ignoredSettingsFiles(git),
+        agentsIn(project, git),
+        elsewhere(),
+      ]);
+      const work = saved(found);
       return {
         ...base,
         exists: true,
         branch: work.branch,
         files: work.files.slice(0, MAX_PREVIEW_FILES),
         left: work.left.slice(0, MAX_PREVIEW_FILES),
-        ignoredFiles: await ignoredSettingsFiles(git),
+        ignoredFiles,
         chats: chats.ok ? chats.sessions : [],
-        agent: stateOf(await agentsIn(project, git)),
-        elsewhere: counts.reduce((sum, count) => sum + count, 0),
+        agent: stateOf(agents),
+        elsewhere: others,
       };
     }),
 
@@ -300,7 +331,9 @@ export function createWorkHandlers(deps: WorkMoveDeps): Record<WorkChannel, Hand
         const git = await open(project);
         const agent = stateOf(await agentsIn(project, git));
         if (agent !== "idle") refuse(agent);
-        const { branch, head, work, files, left } = saved(await saveWork(git));
+        const { branch, head, work, files, left } = saved(
+          await saveWork(git, await asideOf(project)),
+        );
         await prune(git, project);
         const state = await store.read();
         const before = own(state.held, project);
@@ -372,7 +405,7 @@ export function createWorkHandlers(deps: WorkMoveDeps): Record<WorkChannel, Hand
           if (!(await isSavedWork(git, work, head))) refuse("bad-bundle");
         }
         // Killed after the files were put down and before that was noted: they are here.
-        const here = await saveWork(git);
+        const here = await saveWork(git, await asideOf(project));
         if (
           typeof here !== "string" &&
           here.branch === branch &&
@@ -382,7 +415,8 @@ export function createWorkHandlers(deps: WorkMoveDeps): Record<WorkChannel, Hand
           return finish(branch);
         }
         await onABranch(git);
-        let plan = await planLanding(git, branch, head, work);
+        const plans = async () => planLanding(git, branch, head, work, await asideOf(project));
+        let plan = await plans();
         if (plan.kind === "both" && plan.why === "mid-merge") refuse("mid-merge");
         if (plan.kind === "both" && input["beside"] !== true) {
           return { result: "both", why: plan.why as "dirty" | "newer" | "in-use" };
@@ -402,14 +436,19 @@ export function createWorkHandlers(deps: WorkMoveDeps): Record<WorkChannel, Hand
               files: own.files.length,
               at: now(),
             });
-            if (!(await clearWork(git, own.work))) refuse("dirty");
+            if (!(await clearWork(git, own.work, await asideOf(project)))) refuse("dirty");
           }
-          plan = await planLanding(git, branch, head, work);
-          if (plan.kind === "both" && plan.why === "dirty") refuse("dirty");
         }
-        const name = plan.kind === "both" ? await freeName(git, branch) : branch;
-        await put(git, name, head, work);
-        return finish(name, mine);
+        try {
+          if (mine !== undefined) plan = await plans();
+          if (plan.kind === "both" && plan.why === "dirty") refuse("dirty");
+          const name = plan.kind === "both" ? await freeName(git, branch) : branch;
+          await put(git, name, head, work);
+          return await finish(name, mine);
+        } catch (error) {
+          if (mine !== undefined) await putBack(git, project, mine);
+          throw error;
+        }
       });
     }),
 
@@ -468,11 +507,11 @@ export function createWorkHandlers(deps: WorkMoveDeps): Record<WorkChannel, Hand
             files,
             at: now(),
           });
-          const current = await saveWork(git);
+          const current = await saveWork(git, await asideOf(project));
           // Cleared before a kill: nothing is left to take out.
           const already =
             typeof current !== "string" && current.work === null && current.head === held.head;
-          cleared = already || (await clearWork(git, held.work));
+          cleared = already || (await clearWork(git, held.work, await asideOf(project)));
           await dropRef(git, out);
         } else if ((await headSha(git)) !== held.head) {
           cleared = false;
@@ -517,7 +556,13 @@ export function createWorkHandlers(deps: WorkMoveDeps): Record<WorkChannel, Hand
         }
         if (stateOf(await agentsIn(project, git)) !== "idle") refuse("busy");
         await onABranch(git);
-        const plan = await planLanding(git, entry.branch, entry.head, entry.work);
+        const plan = await planLanding(
+          git,
+          entry.branch,
+          entry.head,
+          entry.work,
+          await asideOf(project),
+        );
         if (plan.kind === "both" && plan.why === "mid-merge") refuse("mid-merge");
         if (plan.kind === "both" && plan.why === "dirty") refuse("dirty");
         const taken = new Set((await localBranches(git)).map((b) => b.name));

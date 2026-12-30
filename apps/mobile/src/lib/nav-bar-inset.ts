@@ -13,7 +13,25 @@ export function navBarReserve(platform: string, bottomInset: number): number {
   return Number.isFinite(bottomInset) ? Math.max(0, bottomInset) : 0;
 }
 
-/** The insets every screen below the reserve sees. */
+/** The insets every screen below the reserve sees. On its side a phone has the bar, and the
+ *  camera's cut-out, at the left or right. */
 export function insetsBelowReserve(platform: string, insets: EdgeInsets): EdgeInsets {
-  return navBarReserve(platform, insets.bottom) > 0 ? { ...insets, bottom: 0 } : insets;
+  const taken = [insets.bottom, insets.left, insets.right].some(
+    (inset) => navBarReserve(platform, inset) > 0,
+  );
+  return taken ? { ...insets, bottom: 0, left: 0, right: 0 } : insets;
+}
+
+/** The padding for a bar or cut-out at the side. It stays on one physical edge of the screen, so
+ *  in a right-to-left language the start of the row is the right edge. */
+export function sideReserve(
+  platform: string,
+  insets: EdgeInsets,
+  rtl: boolean,
+): { paddingStart: number; paddingEnd: number } {
+  const left = navBarReserve(platform, insets.left);
+  const right = navBarReserve(platform, insets.right);
+  return rtl
+    ? { paddingStart: right, paddingEnd: left }
+    : { paddingStart: left, paddingEnd: right };
 }

@@ -55,6 +55,18 @@ describe("app.config.ts", () => {
     expect(config.android?.permissions).toContain("REQUEST_INSTALL_PACKAGES");
   });
 
+  test("iOS may reach a computer's Tailscale address, and nothing else changes", () => {
+    expect(config.ios?.infoPlist?.NSAppTransportSecurity).toEqual({
+      NSAllowsArbitraryLoads: false,
+      NSAllowsLocalNetworking: true,
+      NSExceptionDomains: {
+        "100.64.0.0/10": { NSExceptionAllowsInsecureHTTPLoads: true },
+        "fd7a:115c:a1e0::/48": { NSExceptionAllowsInsecureHTTPLoads: true },
+        "ts.net": { NSExceptionAllowsInsecureHTTPLoads: true, NSIncludesSubdomains: true },
+      },
+    });
+  });
+
   test("ios.infoPlist has no UIBackgroundModes", () => {
     expect(config.ios?.infoPlist?.UIBackgroundModes).toBeUndefined();
   });
