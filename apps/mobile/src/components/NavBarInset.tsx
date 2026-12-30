@@ -1,7 +1,9 @@
 import { type ReactNode, createContext, useContext, useMemo } from "react";
 import { Platform, View } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
-import { insetsBelowReserve, navBarReserve } from "@/lib/nav-bar-inset";
+import { isRtl } from "@/lib/i18n";
+import { useLanguage } from "@/lib/language-context";
+import { insetsBelowReserve, navBarReserve, sideReserve } from "@/lib/nav-bar-inset";
 import { theme } from "@/lib/theme";
 
 const Reserve = createContext(0);
@@ -17,8 +19,7 @@ export function NavBarInset(props: { children: ReactNode }) {
   const insets = useSafeAreaInsets();
   const reserve = navBarReserve(Platform.OS, insets.bottom);
   const inner = useMemo(() => insetsBelowReserve(Platform.OS, insets), [insets]);
-  const left = navBarReserve(Platform.OS, insets.left);
-  const right = navBarReserve(Platform.OS, insets.right);
+  const sides = sideReserve(Platform.OS, insets, isRtl(useLanguage()));
   if (inner === insets) return <>{props.children}</>;
   return (
     // The strip under the content takes the tab bar's colour, so the main
@@ -27,8 +28,7 @@ export function NavBarInset(props: { children: ReactNode }) {
       style={{
         flex: 1,
         paddingBottom: reserve,
-        paddingLeft: left,
-        paddingRight: right,
+        ...sides,
         backgroundColor: theme.colors.surfaceDim,
       }}
     >

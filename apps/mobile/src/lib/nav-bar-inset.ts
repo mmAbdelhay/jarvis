@@ -21,3 +21,17 @@ export function insetsBelowReserve(platform: string, insets: EdgeInsets): EdgeIn
   );
   return taken ? { ...insets, bottom: 0, left: 0, right: 0 } : insets;
 }
+
+/** The padding for a bar or cut-out at the side. It stays on one physical edge of the screen, so
+ *  in a right-to-left language the start of the row is the right edge. */
+export function sideReserve(
+  platform: string,
+  insets: EdgeInsets,
+  rtl: boolean,
+): { paddingStart: number; paddingEnd: number } {
+  const left = navBarReserve(platform, insets.left);
+  const right = navBarReserve(platform, insets.right);
+  return rtl
+    ? { paddingStart: right, paddingEnd: left }
+    : { paddingStart: left, paddingEnd: right };
+}
