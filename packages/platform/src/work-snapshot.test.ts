@@ -192,6 +192,20 @@ describe("an ignore file among the unfinished changes", () => {
     expect(read(a, "video/out/one.mp3")).toBe("sound\n");
   });
 
+  it("set aside, does not send what it hid with the next work", async () => {
+    hiding(a);
+    const work = await saved(a);
+    const at = await safe(a);
+    await clearWork(at, work.work as string);
+    put(a, "mine.txt", "new\n");
+    const next = (await saveWork(at, [work.work as string])) as SavedWork;
+    expect(next.files).toEqual(["mine.txt"]);
+    expect(next.left.sort()).toEqual(["video/out/one.mp3", "video/out/sub/a b.mp3"]);
+    expect(await clearWork(at, next.work as string, [work.work as string])).toBe(true);
+    expect(read(a, "video/out/one.mp3")).toBe("sound\n");
+    expect(status(a)).not.toContain("mine.txt");
+  });
+
   it("still counts a file it did not hide", async () => {
     hiding(a);
     const work = await saved(a);

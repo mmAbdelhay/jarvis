@@ -21,7 +21,8 @@ export type SavedWork = {
   work: string | null;
   /** What it holds. */
   files: string[];
-  /** Changed files that stay on this machine: settings, and repositories inside this one. */
+  /** Changed files that stay on this machine: settings, repositories inside this one, and what an
+   *  ignore file that was set aside hid. */
   left: string[];
 };
 
@@ -92,8 +93,13 @@ async function withPaths<T>(
 /**
  * Saves the unfinished changes without touching the working tree, the index or any branch. The
  * same changes give the same commits, so asking again after a lost connection carries on.
+ * `aside`: saved copies taken out of this working tree. What their ignore files hid is no work of
+ * anybody's, and stays.
  */
-export async function saveWork(git: SafeGit): Promise<SavedWork | SaveRefusal> {
+export async function saveWork(
+  git: SafeGit,
+  aside: readonly string[] = [],
+): Promise<SavedWork | SaveRefusal> {
   const branch = await currentBranch(git);
   if (branch === null) return "detached";
   const head = await headSha(git);
@@ -102,7 +108,10 @@ export async function saveWork(git: SafeGit): Promise<SavedWork | SaveRefusal> {
   const changed = await changes(git);
   if (changed.some(({ index, tree }) => index === "U" || tree === "U")) return "mid-merge";
 
-  const stays = ({ path }: Change) => path.endsWith("/") || isSettingsFile(path);
+  const added = changed.filter(({ index }) => index === "?").map(({ path }) => path);
+  const hidden = await hiddenBy(git, aside, added);
+  const stays = ({ path }: Change) =>
+    path.endsWith("/") || isSettingsFile(path) || hidden.has(path);
   const left = changed.filter(stays).map(({ path }) => path);
   const moving = changed.filter((change) => !stays(change));
   const files = moving.map(({ path }) => path);
@@ -178,8 +187,12 @@ async function differing(git: SafeGit, from: string, to: string) {
  * False, with nothing touched, when the tree is no longer what `work` holds. What stays by name
  * (settings files) is not touched either.
  */
-export async function clearWork(git: SafeGit, work: string): Promise<boolean> {
-  const now = await saveWork(git);
+export async function clearWork(
+  git: SafeGit,
+  work: string,
+  aside: readonly string[] = [],
+): Promise<boolean> {
+  const now = await saveWork(git, aside);
   if (typeof now === "string" || now.work !== work) return false;
   const tracked = new Set(
     (await git.out(["ls-files", "-z"])).split("\0").filter((path) => path !== ""),

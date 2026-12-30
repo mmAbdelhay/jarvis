@@ -288,7 +288,7 @@ export function createWorkHandlers(deps: WorkMoveDeps): Record<WorkChannel, Hand
         };
       }
       const git = await open(project);
-      const work = saved(await saveWork(git));
+      const work = saved(await saveWork(git, await asideOf(project)));
       const chats = await deps.chats(origin, project);
       const others = (await worktrees(git)).filter((tree) => tree.path !== git.root);
       const counts = await Promise.all(
@@ -321,7 +321,9 @@ export function createWorkHandlers(deps: WorkMoveDeps): Record<WorkChannel, Hand
         const git = await open(project);
         const agent = stateOf(await agentsIn(project, git));
         if (agent !== "idle") refuse(agent);
-        const { branch, head, work, files, left } = saved(await saveWork(git));
+        const { branch, head, work, files, left } = saved(
+          await saveWork(git, await asideOf(project)),
+        );
         await prune(git, project);
         const state = await store.read();
         const before = own(state.held, project);
@@ -393,7 +395,7 @@ export function createWorkHandlers(deps: WorkMoveDeps): Record<WorkChannel, Hand
           if (!(await isSavedWork(git, work, head))) refuse("bad-bundle");
         }
         // Killed after the files were put down and before that was noted: they are here.
-        const here = await saveWork(git);
+        const here = await saveWork(git, await asideOf(project));
         if (
           typeof here !== "string" &&
           here.branch === branch &&
@@ -424,7 +426,7 @@ export function createWorkHandlers(deps: WorkMoveDeps): Record<WorkChannel, Hand
               files: own.files.length,
               at: now(),
             });
-            if (!(await clearWork(git, own.work))) refuse("dirty");
+            if (!(await clearWork(git, own.work, await asideOf(project)))) refuse("dirty");
           }
         }
         try {
@@ -495,11 +497,11 @@ export function createWorkHandlers(deps: WorkMoveDeps): Record<WorkChannel, Hand
             files,
             at: now(),
           });
-          const current = await saveWork(git);
+          const current = await saveWork(git, await asideOf(project));
           // Cleared before a kill: nothing is left to take out.
           const already =
             typeof current !== "string" && current.work === null && current.head === held.head;
-          cleared = already || (await clearWork(git, held.work));
+          cleared = already || (await clearWork(git, held.work, await asideOf(project)));
           await dropRef(git, out);
         } else if ((await headSha(git)) !== held.head) {
           cleared = false;

@@ -415,6 +415,18 @@ describe("changes on both sides", () => {
     expect(read(laptop.dir(), "total.js")).toBe("laptop\n");
   });
 
+  it("leaves what a set-aside ignore file hid on this side when work moves on", async () => {
+    put(laptop.dir(), "video/.gitignore", "out/\n");
+    put(laptop.dir(), "video/out/one.mp3", "sound\n");
+    await move("phone", { beside: true });
+    const shown = await laptop.as(DESKTOP_ORIGIN, "move:preview", "shop");
+    expect((shown as { files: string[] }).files).not.toContain("video/out/one.mp3");
+    const done = await move("laptop");
+    expect(done).toMatchObject({ branch: "feat/total", cleared: true });
+    expect(read(laptop.dir(), "video/out/one.mp3")).toBe("sound\n");
+    expect(existsSync(join(phone.dir(), "video/out/one.mp3"))).toBe(false);
+  });
+
   it("puts this side's changes back when the move fails after all", async () => {
     put(phone.dir(), "new/file.txt", "phone\n");
     put(laptop.dir(), ".git/info/exclude", "new\n");
