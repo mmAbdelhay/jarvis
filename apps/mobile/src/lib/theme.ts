@@ -19,6 +19,8 @@ export const theme = {
     primary: "#5CA3FF",
     accentSoft: "#14203A",
     accentText: "#8CBEFF",
+    // The J and the splash line: the icon's own cyan (packages/desktop/assets/icon.svg).
+    logo: "#45C8DC",
     // This phone, wherever a machine is named; the laptop is the accent.
     phoneSoft: "#3D2C1C",
     phoneText: "#F2BD8C",

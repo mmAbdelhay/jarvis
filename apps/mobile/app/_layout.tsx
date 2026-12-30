@@ -4,6 +4,7 @@ import Constants from "expo-constants";
 import { useFonts } from "expo-font";
 import { Stack, useNavigationContainerRef, usePathname, useRouter } from "expo-router";
 import * as ScreenOrientation from "expo-screen-orientation";
+import * as SplashScreen from "expo-splash-screen";
 import {
   Fragment,
   useCallback,
@@ -16,6 +17,7 @@ import {
 import type React from "react";
 import { AppState, I18nManager, Platform, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { AppSplash } from "@/components/AppSplash";
 import { NavBarInset } from "@/components/NavBarInset";
 import { OpenRequestCard } from "@/components/OpenRequestCard";
 import { RemovedContext } from "@/components/RemovedCard";
@@ -114,6 +116,14 @@ const notifications = createNativeNotificationsAdapter();
 const transport = computerTransport;
 
 const log = (line: string): void => console.log(line);
+
+// The native still image stays until AppSplash is on screen to take over from it. The browser
+// build has neither.
+const HAS_SPLASH = Platform.OS !== "web";
+if (HAS_SPLASH) void SplashScreen.preventAutoHideAsync().catch(() => undefined);
+const hideStillSplash = (): void => {
+  void SplashScreen.hideAsync().catch(() => undefined);
+};
 
 // This phone's controller is built in the component; the wipe asks for it when it runs.
 let wipeThisPhone: (source: string) => Promise<boolean> = async () => false;
@@ -434,11 +444,16 @@ export default function RootLayout() {
     setLanguage(next);
   }, []);
 
-  if (language === null || !fontsLoaded || !started) {
+  const [splashGone, setSplashGone] = useState(!HAS_SPLASH);
+  const dropSplash = useCallback(() => setSplashGone(true), []);
+
+  const ready = language !== null && fontsLoaded && started;
+  if (!ready && !HAS_SPLASH) {
     return null;
   }
 
-  return (
+  // The tree and the splash keep their places here, so neither remounts when the other changes.
+  const tree = !ready ? null : (
     <ApplyLanguageContext.Provider value={applyLanguage}>
       <LanguageContext.Provider value={language}>
         <View style={{ flex: 1, direction: rootDirection(language) }}>
@@ -468,6 +483,21 @@ export default function RootLayout() {
         </View>
       </LanguageContext.Provider>
     </ApplyLanguageContext.Provider>
+  );
+
+  return (
+    <>
+      {tree}
+      {splashGone ? null : (
+        <AppSplash
+          ready={ready}
+          fontsLoaded={fontsLoaded}
+          language={language}
+          onLayout={hideStillSplash}
+          onGone={dropSplash}
+        />
+      )}
+    </>
   );
 }
 

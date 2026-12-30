@@ -181,6 +181,16 @@ const config: ExpoConfig = {
   plugins: [
     "expo-router",
     [
+      "expo-splash-screen",
+      {
+        // The J alone, on the app's own ground: components/AppSplash.tsx draws the same one at
+        // the same size over it. A literal, like the notification colour below.
+        image: "./assets/splash-icon.png",
+        imageWidth: 128,
+        backgroundColor: "#0B0D12",
+      },
+    ],
+    [
       "expo-build-properties",
       {
         // iOS 27 closes an app built with its own tools that still opens its window the old
