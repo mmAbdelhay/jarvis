@@ -114,7 +114,10 @@ describe("project environments", () => {
       expect(backups).toHaveLength(1);
       const backup = join(dir, backups[0] ?? "");
       expect(await readFile(backup, "utf8")).toBe(original);
-      for (const file of [path, backup]) expect((await stat(file)).mode & 0o777).toBe(0o600);
+      // Windows does not expose owner-only permissions through POSIX mode bits.
+      if (process.platform !== "win32") {
+        for (const file of [path, backup]) expect((await stat(file)).mode & 0o777).toBe(0o600);
+      }
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
