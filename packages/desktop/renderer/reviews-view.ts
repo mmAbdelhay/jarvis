@@ -7,6 +7,7 @@ import type {
   ReviewStatus,
   ReviewThread,
 } from "../src/review-service.js";
+import { t } from "./context-ui.js";
 import { detectLanguage, formatAgo } from "./format.js";
 import { cleanText } from "./collab-text.js";
 import { renderReviewBody } from "./review-markdown.js";
@@ -80,6 +81,8 @@ export type ReviewsViewDeps = {
 };
 
 export type ReviewsView = {
+  /** A configured GitHub repository, or null when the project has no match. */
+  scope(repo: string | null): void;
   /** Re-reads status, the PR list and the open thread. */
   refresh(): Promise<void>;
   /** Selects a PR and reads its thread. */
@@ -433,6 +436,41 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   const search = $("reviews-search") as HTMLInputElement;
   search.placeholder = MESSAGES.reviewsSearch(L);
   const repoSelect = $("reviews-repo") as HTMLSelectElement;
+  let scopedRepo: string | null | undefined;
+  const repoLabel = el("span", "scope-note");
+  repoLabel.hidden = true;
+  const browse = button(t("All repositories", "جميع المستودعات"), "scope-link", () => {
+    scopedRepo = undefined;
+    repoSelect.hidden = false;
+    repoLabel.hidden = true;
+    browse.hidden = true;
+    renderList();
+    renderBadge();
+  });
+  browse.hidden = true;
+  repoSelect.after(repoLabel, browse);
+  function scope(repo: string | null) {
+    if (scopedRepo === repo) return;
+    scopedRepo = repo;
+    repoSelect.hidden = true;
+    browse.hidden = false;
+    repoLabel.hidden = false;
+    repoLabel.textContent = repo ?? t("No linked GitHub repository", "لا يوجد مستودع GitHub مرتبط");
+    pendingRepo = undefined;
+    repoSelect.value = "";
+    selected = undefined;
+    cursor = undefined;
+    selectionUnverified = false;
+    thread = undefined;
+    threadError = undefined;
+    replyTo = undefined;
+    confirming = undefined;
+    picking = false;
+    notice = undefined;
+    renderThread();
+    renderList();
+    renderBadge();
+  }
   const poll = $("reviews-poll");
   poll.setAttribute("aria-label", MESSAGES.reviewsCheckNow(L));
   poll.title = MESSAGES.reviewsCheckNow(L);
@@ -694,7 +732,7 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     const badge = document.getElementById("nav-reviews-count");
     if (badge === null) return;
     // The number of PRs that need you, the same count the phone's Home shows.
-    const total = items.filter((item) => item.attention !== null).length;
+    const total = items.filter((item) => matchesScope(item) && item.attention !== null).length;
     badge.hidden = total === 0;
     badge.textContent = total === 0 ? "" : String(total);
     // The tile's aria-label is its name; the pill's number joins it there,
@@ -805,11 +843,16 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
   }
 
   /** Items matching the repo select and the search box; `role` narrows by the active tab. */
+  function matchesScope(item: ReviewListItem) {
+    return scopedRepo === undefined || item.pr.repo.toLowerCase() === scopedRepo?.toLowerCase();
+  }
+
   function filtered(role: RoleTab = roleTab): ReviewListItem[] {
     const query = search.value.trim().toLowerCase();
     const repo = repoSelect.value;
     return items.filter((item) => {
-      if (repo !== "" && item.pr.repo !== repo) return false;
+      if (!matchesScope(item) || (scopedRepo === undefined && repo !== "" && item.pr.repo !== repo))
+        return false;
       if (role !== "" && item.pr.role !== role) return false;
       if (query === "") return true;
       const haystack = `#${item.pr.number} ${item.pr.title} ${item.pr.repo} ${item.pr.headRef}`;
@@ -940,7 +983,14 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
         el(
           "div",
           "reviews-empty",
-          items.length === 0 ? MESSAGES.reviewsEmpty(L) : MESSAGES.reviewsNoMatch(L),
+          scopedRepo === null
+            ? t(
+                "Set a GitHub origin for this project to see its pull requests.",
+                "اربط المشروع بمستودع GitHub لعرض طلبات السحب.",
+              )
+            : !items.some(matchesScope)
+              ? MESSAGES.reviewsEmpty(L)
+              : MESSAGES.reviewsNoMatch(L),
         ),
       );
       return;
@@ -1991,5 +2041,5 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
 
   renderThread();
   renderBanner();
-  return { refresh: () => refresh(null), open };
+  return { refresh: () => refresh(null), open, scope };
 }

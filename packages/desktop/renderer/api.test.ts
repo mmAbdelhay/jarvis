@@ -1310,3 +1310,35 @@ describe("api collection editing", () => {
     expect(calls.some((e) => e.call === "sendApiRequest")).toBe(false);
   });
 });
+
+describe("environment scoped API tabs", () => {
+  it("keeps an unsaved request and the explicit collection mapping with its environment", async () => {
+    harness();
+    document.body.insertAdjacentHTML("afterbegin", '<button id="window-context"></button>');
+    localStorage.clear();
+    const module = await load();
+    const tabs = [tab(), tab({ id: "tab-2", project: "staging" })];
+    const selector = document.getElementById("api-environment") as HTMLSelectElement;
+    const url = document.getElementById("api-url") as HTMLInputElement;
+    module.renderApi(tabs, "tab-1", "acme");
+    await settle();
+    expect(selector.value).toBe("");
+    selector.value = "local";
+    change(selector);
+    await openFirst();
+    url.value = "http://example.invalid/draft";
+    change(url);
+    module.renderApi(tabs, "tab-2", "staging");
+    expect(url.value).toBe("");
+    await settle();
+    expect(selector.value).toBe("");
+    await openFirst();
+    expect(url.value).toBe("{{base}}/health");
+    module.renderApi(tabs, "tab-1", "acme");
+    expect(selector.value).toBe("local");
+    expect(url.value).toBe("http://example.invalid/draft");
+    expect(document.getElementById("api-dirty")?.hidden).toBe(false);
+    expect(calls.some((entry) => entry.call === "sendApiRequest")).toBe(false);
+    localStorage.clear();
+  });
+});

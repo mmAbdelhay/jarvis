@@ -1,3 +1,4 @@
+import { scopedWindow } from "./context-switcher.js";
 import { hostPlatform, matchChord } from "./keys.js";
 import type { WorkspaceTab } from "@jarvis/core";
 import type {
@@ -44,7 +45,7 @@ type State = {
   environment: string;
 };
 
-const state: State = {
+const initialState = (): State => ({
   project: undefined,
   collections: [],
   collectionPath: "",
@@ -54,7 +55,38 @@ const state: State = {
   dirty: false,
   sending: false,
   environment: "",
-};
+});
+let state = initialState();
+const requests = new Map<string, State>();
+let treeRequest = 0;
+let requestRead = 0;
+
+// A Bruno collection can serve multiple environments in the same checkout.
+// Only an explicit choice for this environment and this collection is safe.
+function mappingKey(path: string) {
+  return `jarvis.api.environment.v1.${JSON.stringify([state.project, path])}`;
+}
+
+function chooseEnvironment(name: string) {
+  state.environment = name;
+  if (!scopedWindow()) return;
+  try {
+    localStorage.setItem(mappingKey(state.collectionPath), name);
+  } catch {
+    // The in-memory selection still works with storage disabled.
+  }
+}
+
+function mappedEnvironment(path: string) {
+  const environments = state.tree?.environments ?? [];
+  if (!scopedWindow()) return environments[0]?.name ?? "";
+  try {
+    const name = localStorage.getItem(mappingKey(path));
+    return environments.find((e) => e.name === name)?.name ?? "";
+  } catch {
+    return "";
+  }
+}
 
 const METHODS = ["get", "post", "put", "patch", "delete", "head", "options"] as const;
 
@@ -123,7 +155,7 @@ export function initApi(): void {
 
   const environment = $("api-environment") as HTMLSelectElement;
   environment.addEventListener("change", () => {
-    state.environment = environment.value;
+    chooseEnvironment(environment.value);
   });
 
   const method = $("api-method") as HTMLSelectElement;
@@ -218,8 +250,30 @@ export function renderApi(
     active?.kind === "api" && active.project === selectedProject ? active.project : undefined;
 
   ($("workspace-api") as HTMLElement).hidden = showing === undefined;
-  if (showing === undefined || showing === state.project) return;
-
+  if (scopedWindow()) {
+    const open = new Set(tabs.filter((tab) => tab.kind === "api").map((tab) => tab.project));
+    for (const key of requests.keys()) if (!open.has(key)) requests.delete(key);
+    if (state.project && !open.has(state.project)) state = initialState();
+    if (showing === undefined || showing === state.project) return;
+    if (state.project) requests.set(state.project, state);
+    ++treeRequest;
+    ++requestRead;
+    const previous = requests.get(showing);
+    state = previous ?? initialState();
+    state.project = showing;
+    $("api-ask-cancel").click();
+    closeEnvironmentEditor();
+    $("api-side-panel").hidden = true;
+    history = [];
+    cookies = [];
+    settings = { proxyUrl: "", verifyCertificate: true, timeoutMs: 30_000 };
+    setStatus("");
+    setResponse({ response: undefined, assertions: [] });
+    renderCollections();
+    renderEnvironments();
+    renderAll();
+    if (previous?.tree) return;
+  } else if (showing === undefined || showing === state.project) return;
   state.project = showing;
   void loadCollections();
 }
@@ -228,10 +282,26 @@ async function loadCollections(): Promise<void> {
   const project = state.project;
   if (project === undefined) return;
 
+  const request = ++treeRequest;
   const result = await window.jarvis.listApiCollections(project);
+  if (state.project !== project || request !== treeRequest) return;
   state.collections = result.ok ? result.value : [];
   clearRequest();
 
+  state.collectionPath = "";
+  renderCollections();
+  const first = state.collections[0];
+  if (first === undefined) {
+    state.tree = undefined;
+    state.environment = "";
+    renderEnvironments();
+    renderAll();
+    return;
+  }
+  await loadTree(first.path);
+}
+
+function renderCollections() {
   const select = $("api-collection") as HTMLSelectElement;
   select.replaceChildren();
   for (const collection of state.collections) {
@@ -241,26 +311,21 @@ async function loadCollections(): Promise<void> {
     select.append(option);
   }
 
-  const first = state.collections[0];
-  if (first === undefined) {
-    state.tree = undefined;
-    state.collectionPath = "";
-    renderAll();
-    return;
-  }
-  select.value = first.path;
-  await loadTree(first.path);
+  select.value = state.collectionPath || state.collections[0]?.path || "";
 }
 
 async function loadTree(collectionPath: string): Promise<void> {
   const project = state.project;
   if (project === undefined) return;
 
+  const request = ++treeRequest;
+  ++requestRead;
   const result = await window.jarvis.readApiTree(project, collectionPath);
+  if (project !== state.project || request !== treeRequest) return;
   state.tree = result.ok ? result.value : undefined;
   state.collectionPath = collectionPath;
   clearRequest();
-  state.environment = state.tree?.environments[0]?.name ?? "";
+  state.environment = mappedEnvironment(collectionPath);
   renderEnvironments();
   renderAll();
 }
@@ -270,7 +335,9 @@ async function loadTree(collectionPath: string): Promise<void> {
 async function refreshTree(): Promise<void> {
   const project = state.project;
   if (project === undefined || state.collectionPath === "") return;
-  const result = await window.jarvis.readApiTree(project, state.collectionPath);
+  const path = state.collectionPath;
+  const result = await window.jarvis.readApiTree(project, path);
+  if (project !== state.project || path !== state.collectionPath) return;
   if (result.ok) state.tree = result.value;
   renderTree();
 }
@@ -482,7 +549,9 @@ async function openRequest(path: string): Promise<void> {
   // one thing a request editor must never do.
   if (state.dirty && !window.confirm(MESSAGES.apiDiscardEdits(PRIMARY_LANGUAGE))) return;
 
+  const request = ++requestRead;
   const result = await window.jarvis.readApiRequest(project, path);
+  if (request !== requestRead || project !== state.project) return;
   if (!result.ok) return;
   state.request = result.value;
   state.requestPath = path;
@@ -497,6 +566,7 @@ async function save(): Promise<void> {
     return;
 
   const result = await window.jarvis.saveApiRequest(project, requestPath, request);
+  if (project !== state.project || request !== state.request) return;
   if (!result.ok) return;
   state.dirty = false;
   renderToolbar();
@@ -520,11 +590,14 @@ async function send(): Promise<void> {
   const { project, request } = state;
   if (project === undefined || request === undefined || state.sending) return;
 
+  const owner = state;
   state.sending = true;
   renderToolbar();
   const result = await window.jarvis.sendApiRequest(project, request, variables());
-  state.sending = false;
+  owner.sending = false;
+  if (state !== owner) return;
   renderToolbar();
+  if (state.request !== request) return;
 
   // Assertions are evaluated in main, where the response already is: asking
   // for them separately would mean shipping the body back across IPC to be
@@ -559,9 +632,10 @@ async function newRequest(): Promise<void> {
 
   const seq = (state.tree?.root.requests.length ?? 0) + 1;
   const result = await window.jarvis.createApiRequest(project, folderForNew(), name, seq);
+  if (project !== state.project) return;
   if (!result.ok) return;
   await refreshTree();
-  await openRequest(result.value);
+  if (project === state.project) await openRequest(result.value);
 }
 
 /** A new request lands beside the one that is open, or at the collection root
@@ -579,6 +653,7 @@ async function newFolder(): Promise<void> {
   if (name === null) return;
 
   const result = await window.jarvis.createApiFolder(project, folderForNew(), name);
+  if (project !== state.project) return;
   if (result.ok) await refreshTree();
 }
 
@@ -589,6 +664,7 @@ async function newCollection(): Promise<void> {
   if (name === null) return;
 
   const result = await window.jarvis.createApiCollection(project, name);
+  if (project !== state.project) return;
   if (result.ok) await loadCollections();
 }
 
@@ -599,6 +675,7 @@ async function renameEntry(path: string, current: string, isFolder: boolean): Pr
   if (name === null || name === current) return;
 
   const result = await window.jarvis.renameApiEntry(project, path, name, isFolder);
+  if (project !== state.project) return;
   if (!result.ok) return;
   // The open request may be the one that just moved.
   if (state.requestPath === path) state.requestPath = result.value;
@@ -611,6 +688,7 @@ async function deleteEntry(path: string, name: string): Promise<void> {
   if (!window.confirm(MESSAGES.apiConfirmDelete(name, PRIMARY_LANGUAGE))) return;
 
   const result = await window.jarvis.deleteApiEntry(project, path);
+  if (project !== state.project) return;
   if (!result.ok) return;
   if (state.requestPath === path) clearRequest();
   await refreshTree();
@@ -624,15 +702,18 @@ async function importPostman(): Promise<void> {
   // A file picker rather than a paste box: a Postman export is a file, and
   // asking someone to paste one into a prompt is asking them to lose it.
   const paths = await window.jarvis.pickFiles();
+  if (project !== state.project) return;
   const path = paths[0];
   if (path === undefined) return;
 
   const file = await window.jarvis.readJsonFile(path);
+  if (project !== state.project) return;
   if (!file.ok) {
     setStatus(file.text);
     return;
   }
   const result = await window.jarvis.importPostmanCollection(project, "", file.value);
+  if (project !== state.project) return;
   if (!result.ok) {
     setStatus(result.text);
     return;
@@ -748,11 +829,11 @@ async function saveEnvironment(): Promise<void> {
     // A variable with no name is a half-typed row, not a variable.
     editingEnvironment.variables.filter((variable) => variable.name.trim() !== ""),
   );
-  if (!result.ok) return;
+  if (!result.ok || project !== state.project) return;
   editingEnvironment = undefined;
   await loadTree(state.collectionPath);
-  // loadTree resets to the first environment; stay on the one just saved.
-  state.environment = name;
+  if (project !== state.project) return;
+  chooseEnvironment(name);
   ($("api-environment") as HTMLSelectElement).value = name;
   renderEnvironmentEditor();
 }
@@ -776,12 +857,15 @@ async function refreshSideData(): Promise<void> {
 
   if (sidePanel === "history") {
     const result = await window.jarvis.apiHistory(project);
+    if (project !== state.project) return;
     history = result.ok ? result.value : [];
   } else if (sidePanel === "cookies") {
     const result = await window.jarvis.apiCookies(project);
+    if (project !== state.project) return;
     cookies = result.ok ? result.value : [];
   } else {
     const result = await window.jarvis.apiSettings(project);
+    if (project !== state.project) return;
     if (result.ok) settings = result.value;
   }
   renderSidePanel();
@@ -821,6 +905,7 @@ function historyView(): HTMLElement {
     const project = state.project;
     if (project === undefined) return;
     void window.jarvis.clearApiHistory(project).then(() => {
+      if (project !== state.project) return;
       history = [];
       renderSidePanel();
     });
@@ -875,6 +960,7 @@ function cookiesView(): HTMLElement {
     const project = state.project;
     if (project === undefined) return;
     void window.jarvis.clearApiCookies(project).then((result) => {
+      if (project !== state.project) return;
       cookies = result.ok ? result.value : [];
       renderSidePanel();
     });
@@ -916,6 +1002,7 @@ function cookiesView(): HTMLElement {
       void window.jarvis
         .removeApiCookie(project, cookie.name, cookie.domain, cookie.path)
         .then((result) => {
+          if (project !== state.project) return;
           cookies = result.ok ? result.value : cookies;
           renderSidePanel();
         });
@@ -981,6 +1068,7 @@ async function saveSettings(patch: Partial<ApiSettings>): Promise<void> {
   const project = state.project;
   if (project === undefined) return;
   const result = await window.jarvis.saveApiSettings(project, { ...settings, ...patch });
+  if (project !== state.project) return;
   if (result.ok) settings = result.value;
 }
 
@@ -988,6 +1076,7 @@ async function copyCurl(language: "curl" | "fetch" | "python" = "curl"): Promise
   const { project, request } = state;
   if (project === undefined || request === undefined) return;
   const result = await window.jarvis.apiCurl(project, request, variables(), language);
+  if (project !== state.project) return;
   if (!result.ok) return;
   await navigator.clipboard?.writeText(result.value);
   setStatus(MESSAGES.apiCopied(PRIMARY_LANGUAGE));

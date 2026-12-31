@@ -24,7 +24,7 @@ function closeOpenStores(): void {
 
 // The version this build migrates to. Pinned here rather than repeated as a
 // literal in each migration test, so a bump changes one line.
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 const STORE_SOURCE_PATH = fileURLToPath(new URL("./session-store.ts", import.meta.url));
 
@@ -42,6 +42,27 @@ const agentSession = (overrides: Partial<Session> = {}): Session => ({
 });
 
 describe("createSqliteSessionStore", () => {
+  it("preserves the launch environment and repositories across transcript imports", () => {
+    const store = createSqliteSessionStore(":memory:");
+    const launch = agentSession({
+      project: "qa",
+      repositories: [{ id: "web", name: "Portal", path: "/p/acme" }],
+    });
+    store.upsert(launch);
+    for (const owned of [true, false]) {
+      store.upsertImported(
+        agentSession({ project: "other", projectPath: "/wrong", agentId: "other" }),
+        { owned },
+      );
+      expect(store.history()[0]).toMatchObject({
+        project: "qa",
+        projectPath: "/p/acme",
+        agentId: launch.agentId,
+        repositories: launch.repositories,
+      });
+    }
+    store.close?.();
+  });
   // node:sqlite's DatabaseSync accepts ":memory:" directly — no mocking of
   // the driver, per the brief.
   it("inserts a new session and returns it from history()", () => {

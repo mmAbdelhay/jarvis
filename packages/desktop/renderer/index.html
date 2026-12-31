@@ -20,11 +20,12 @@
 <div id="app">
 
   <div class="topbar">
-    <div class="brand">JARVIS</div>
+    <button class="brand" id="scope-home" type="button" aria-label="Dashboard" title="Dashboard">JARVIS</button>
     <!-- Other Jarvis machines on the tailnet (machine-switcher.ts). Not in
          topbar-fit.ts's collapse order: it is the only way back from a
          machine shown full-window, so it never hides. -->
     <button id="machine-button" class="machine-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="machine-menu"><svg class="machine-ico machine-ico--laptop" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14a1 1 0 0 1 1 1v10H4V6a1 1 0 0 1 1-1Z"></path><path d="M2 19.5h20"></path></svg><span id="machine-button-label">This machine</span><span class="machine-btn-caret" aria-hidden="true">&#9662;</span></button>
+    <button type="button" id="window-context" aria-haspopup="dialog" disabled>…</button>
     <div class="nav">
       <!-- Icon tiles (design/collab/beta2/nav-icons.html, option C): an icon over
            a small label. changes.ts fills each label, aria-label and title from
@@ -619,6 +620,7 @@
 
     <div id="session-table" class="session-table">
       <div class="session-filters">
+        <button type="button" id="session-start-agent" class="settings-add scope-primary" hidden></button>
         <input id="session-search" class="session-search" type="search" placeholder="Search sessions" />
         <select id="session-filter-project" class="session-filter"></select>
         <select id="session-filter-agent" class="session-filter"></select>
@@ -698,10 +700,6 @@
       <!-- Words and visibility are set by move-work.ts. -->
       <button id="workspace-move-work" class="workspace-nav" type="button"
               style="width: auto; padding: 0 12px;" hidden></button>
-      <!-- The title is set from MESSAGES at init (workspace.ts), like
-           #workspace-pip's — every user-facing string is bilingual and
-           none is hard-coded here. -->
-      <button id="workspace-toggle-bookmarks" class="workspace-nav" type="button">&#9776;</button>
       <span id="workspace-tool-status" class="mono"></span>
     </div>
 
@@ -717,6 +715,10 @@
       <!-- This project runs here, and what runs on the phone (where-strip.ts). -->
       <div id="where-strip" class="where-strip" hidden></div>
       <div id="workspace-bar" class="workspace-bar">
+      <!-- The title is set from MESSAGES at init (workspace.ts), like
+           #workspace-pip's — every user-facing string is bilingual and
+           none is hard-coded here. -->
+      <button id="workspace-toggle-bookmarks" class="workspace-nav" type="button">&#9776;</button>
         <button id="workspace-back" class="workspace-nav" type="button" title="Back">‹</button>
         <button id="workspace-forward" class="workspace-nav" type="button" title="Forward">›</button>
         <button id="workspace-reload" class="workspace-nav" type="button" title="Reload">⟳</button>
@@ -955,10 +957,12 @@
            last clicked; :target alone can't carry that (it only ever
            matches the section, never the link that pointed at it). -->
       <nav class="settings-nav" aria-label="Settings sections">
+        <div id="settings-context-tree"></div>
+        <a id="settings-context-link" hidden class="settings-nav-link settings-nav-link--on" href="#settings-section-projects">Organizations</a>
         <!-- Group headings: bilingual, so settings.ts (wireSettingsNav) sets
              their text from MESSAGES. -->
         <div id="settings-nav-group-app" class="settings-nav-group"></div>
-        <a id="settings-nav-general" class="settings-nav-link settings-nav-link--on" href="#settings-section-general">General</a>
+        <a id="settings-nav-general" class="settings-nav-link" href="#settings-section-general">General</a>
         <a class="settings-nav-link" href="#settings-section-terminal">Terminal</a>
         <a class="settings-nav-link" href="#settings-section-browser">Browser</a>
         <a id="settings-nav-awake" class="settings-nav-link" href="#settings-section-awake">Keep awake</a>
@@ -968,7 +972,6 @@
         <a class="settings-nav-link" href="#settings-section-routing">Routing</a>
         <a class="settings-nav-link" href="#settings-section-brain">Brain</a>
         <div id="settings-nav-group-projects" class="settings-nav-group"></div>
-        <a class="settings-nav-link" href="#settings-section-projects">Projects</a>
         <a class="settings-nav-link" href="#settings-section-databases">Databases</a>
         <a class="settings-nav-link" href="#settings-section-editors">Editor roots</a>
         <a class="settings-nav-link" href="#settings-section-docker">Docker</a>
@@ -1105,7 +1108,7 @@
 
       <section class="settings-section" id="settings-section-projects">
         <div class="settings-section-head">
-          <div class="lbl">Projects</div>
+          <div class="lbl" id="settings-context-title">Projects</div>
           <button id="settings-project-add" class="settings-add" type="button">+ Add project</button>
         </div>
         <div id="settings-projects" class="settings-rows"></div>

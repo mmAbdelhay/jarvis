@@ -138,6 +138,7 @@ export class SessionManager {
       id,
       project: input.project,
       projectPath: input.projectPath,
+      ...(input.repositories ? { repositories: structuredClone(input.repositories) } : {}),
       agentId: input.agent.id,
       ...(input.agent.model === undefined ? {} : { model: input.agent.model }),
       state: "starting",

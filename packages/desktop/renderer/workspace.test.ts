@@ -13,11 +13,13 @@ import { FakeFitAddon, FakeTerminal } from "./terminal-double.js";
 vi.mock("./vendor/xterm.mjs", () => ({ Terminal: FakeTerminal }));
 vi.mock("./vendor/addon-fit.mjs", () => ({ FitAddon: FakeFitAddon }));
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { contextKey, setContextConfig, startupContext } from "./context-switcher.js";
 import { setPoppedTabs } from "./popped.js";
 import type { NewTabChoice } from "../src/new-tab-menu.js";
 import { setRoomSummaries } from "./room-summary.js";
 import { showView } from "./views.js";
 import {
+  switchToProject,
   applyWorkspaceLayout,
   focusTerminalPane,
   initWorkspace,
@@ -4780,5 +4782,74 @@ describe("the vertical layout", () => {
     expect(badge()?.textContent).toBe("3");
     setRoomSummaries(new Map());
     expect(badge()).toBeNull();
+  });
+});
+
+describe("the main window's environment selector", () => {
+  it("hides the previous terminal immediately when switching to an empty environment", async () => {
+    harness();
+    setPoppedTabs([]);
+    document.body.insertAdjacentHTML("afterbegin", '<button id="window-context"></button>');
+    try {
+      initWorkspace(["shop", "stage"]);
+      await switchToProject("shop");
+      renderWorkspace({
+        tabs: [tab({ id: "shop-terminal", kind: "terminal", project: "shop" })],
+        activeTabId: "shop-terminal",
+      });
+      expect($("workspace-terminal").hidden).toBe(false);
+      await switchToProject("stage");
+      expect($("workspace-terminal").hidden).toBe(true);
+      expect($("workspace-stage").hidden).toBe(false);
+      await switchToProject("shop");
+      expect($("workspace-terminal").hidden).toBe(false);
+    } finally {
+      document.getElementById("window-context")?.remove();
+      localStorage.clear();
+    }
+  });
+
+  it("keeps late tab pushes out of the selected workspace and restores the last safe context", async () => {
+    const calls = harness();
+    document.body.insertAdjacentHTML("afterbegin", '<button id="window-context"></button>');
+    localStorage.clear();
+    const keys = ["shop", "stage", "live"];
+    setContextConfig({
+      projects: { shop: "/p", stage: "/p", live: "/p" },
+      contexts: {
+        version: 1,
+        organizations: [
+          {
+            id: "org",
+            name: "Example",
+            projects: [
+              {
+                name: "Shop",
+                environments: keys.map((key) => ({ key, name: key, production: key === "live" })),
+              },
+            ],
+          },
+        ],
+      },
+    });
+    initWorkspace(keys);
+    const tabs = keys.map((project) => tab({ project, id: project, title: `${project} page` }));
+    renderWorkspace({ tabs, activeTabId: "shop" });
+    await switchToProject("stage");
+    renderWorkspace({ tabs, activeTabId: "stage" });
+    calls.length = 0;
+    renderWorkspace({ tabs, activeTabId: "shop" });
+    expect(calls).toContainEqual({ call: "activateTab", args: ["stage"] });
+    expect(contextKey()).toBe("stage");
+    expect(document.getElementById("workspace-tabs")?.textContent).toContain("stage page");
+    expect(document.getElementById("workspace-tabs")?.textContent).not.toContain("shop page");
+    await switchToProject("live");
+    renderWorkspace({ tabs, activeTabId: "live" });
+    expect(contextKey()).toBe("live");
+    expect(document.getElementById("window-context")?.textContent).toContain("Production");
+    expect(startupContext(keys)).toBe("stage");
+    expect(startupContext(["live"])).not.toBe("live");
+    localStorage.clear();
+    document.getElementById("window-context")?.remove();
   });
 });

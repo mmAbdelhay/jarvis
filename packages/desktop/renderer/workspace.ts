@@ -6,6 +6,9 @@ import type { NewTabChoice, NewTabItem } from "../src/new-tab-menu.js";
 import { TREE_SCALE_DEFAULT } from "../src/tree-scale.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { PERSONAL_PROJECT, isPersonalProject } from "../src/personal.js";
+import { PROJECT_GIT_PREFIX } from "../src/git-session.js";
+import { chooseRepositories, multipleRepositories, agentTitle } from "./repository-picker.js";
+import { openChanges } from "./changes.js";
 import { detectLanguage } from "./format.js";
 import { initApi, renderApi } from "./api.js";
 import { roomSummary, onRoomSummary } from "./room-summary.js";
@@ -25,6 +28,17 @@ import {
   type WorkspaceColumn,
 } from "./workspace-column.js";
 import { onViewChange } from "./views.js";
+import {
+  confirmContext,
+  contextFor,
+  publishContext,
+  scopedWindow,
+  startupContext,
+  wireContextPicker,
+} from "./context-switcher.js";
+import { contextPath } from "../src/project-context.js";
+import type { Command } from "./context-nav.js";
+import { t } from "./context-ui.js";
 import { createWorkspaceTree } from "./workspace-tree.js";
 import { buildTree } from "./workspace-tree-model.js";
 import { attachDockerPane, detachDockerPane } from "./workspace-docker.js";
@@ -134,7 +148,8 @@ function renderPoppedPlaceholder(tab: WorkspaceTab | undefined): void {
 let followedActiveTabId: string | undefined;
 
 function activeTab(): WorkspaceTab | undefined {
-  return latest.tabs.find((tab) => tab.id === latest.activeTabId);
+  const tab = latest.tabs.find((tab) => tab.id === latest.activeTabId);
+  return scopedWindow() && tab?.project !== selectedProject() ? undefined : tab;
 }
 
 export function selectedProject(): string {
@@ -539,10 +554,11 @@ function shownTabId(): string | undefined {
 function renderTree(): void {
   if (tree === undefined) return;
   const { options } = $("workspace-project") as HTMLSelectElement;
+  const selected = selectedProject();
   const rows = buildTree({
-    tabs: latest.tabs,
+    tabs: scopedWindow() ? latest.tabs.filter((tab) => tab.project === selected) : latest.tabs,
     // The switcher stands right above the tree: both list projects one way.
-    order: [...options].map((option) => option.value),
+    order: scopedWindow() ? [selected] : [...options].map((option) => option.value),
     selected: selectedProject(),
     activity,
     collapsed: collapsedProjects,
@@ -561,7 +577,11 @@ async function openNewTabMenu(project: string, x: number, y: number): Promise<vo
   newTabRequests += 1;
   const request = newTabRequests;
   const items = await newTabItems(project);
-  if (request !== newTabRequests || layout !== "vertical") return;
+  if (
+    request !== newTabRequests ||
+    (scopedWindow() ? project !== selectedProject() : layout !== "vertical")
+  )
+    return;
   void window.jarvis.newTabMenu(project, items, x, y);
 }
 
@@ -577,13 +597,14 @@ function openTreeAgent(tabId: string, paneKey: string): void {
  * Shows the Terminal pane `paneKey` (`tabId` or `tabId:paneId`) — the
  * Sessions table's way into an agent the user typed into one. False when
  * no open tab holds it, so the caller can show something else instead.
- * The project switcher follows on its own: activating a tab of another
- * project moves it (renderWorkspace).
+ * Explicit navigation also changes the active environment.
  */
 export function focusTerminalPane(paneKey: string): boolean {
   const tabId = paneKey.split(":")[0] ?? paneKey;
   const tab = latest.tabs.find((candidate) => candidate.id === tabId);
   if (tab === undefined) return false;
+  if (!confirmContext(tab.project)) return false;
+  if (scopedWindow() && tab.project !== selectedProject()) void selectProjectChrome(tab.project);
   focusTerminalLeaf(paneKey);
   void window.jarvis.activateTab(tab.id);
   document.getElementById("nav-workspace")?.click();
@@ -592,15 +613,69 @@ export function focusTerminalPane(paneKey: string): boolean {
 
 /**
  * Shows the tab `tabId` on the Workspace route — the Office's way to an
- * employee that is a tab. Its project follows (renderWorkspace selects the
- * project of a newly active tab). False when no open tab has that id.
+ * employee that is a tab. False when no open tab has that id or entry is cancelled.
  */
 export function openWorkspaceTab(tabId: string): boolean {
   const tab = latest.tabs.find((candidate) => candidate.id === tabId);
   if (tab === undefined) return false;
+  if (!confirmContext(tab.project)) return false;
+  if (scopedWindow() && tab.project !== selectedProject()) void selectProjectChrome(tab.project);
   void window.jarvis.activateTab(tab.id);
   document.getElementById("nav-workspace")?.click();
   return true;
+}
+
+export function workspaceCommands(): Command[] {
+  const list: Command[] = [];
+  const workspace = () => document.getElementById("nav-workspace")?.click();
+  const project = selectedProject();
+  if (multipleRepositories(project)) {
+    for (const kind of ["agent", "changes", "terminal"] as const)
+      list.push({
+        label:
+          kind === "agent"
+            ? agentTitle()
+            : kind === "changes"
+              ? t("Git changes", "تغييرات Git")
+              : t("Open terminal", "فتح الطرفية"),
+        hint: t("Choose repositories", "اختيار المستودعات"),
+        run: () => {
+          if (kind === "terminal") workspace();
+          void openChosenTab({ project, kind });
+        },
+      });
+  }
+  for (const key of configuredProjects ?? []) {
+    const context = contextFor(key);
+    if (!context) continue;
+    list.push({
+      label: contextPath(context),
+      hint: t("Switch", "تبديل"),
+      run: () => {
+        if (!confirmContext(key)) return;
+        void switchToProject(key);
+        workspace();
+      },
+    });
+  }
+  for (const tab of latest.tabs) {
+    const owner = contextFor(tab.project);
+    list.push({
+      label: tabName(tab),
+      hint: owner ? contextPath(owner) : projectLabel(tab.project),
+      run: () => {
+        openWorkspaceTab(tab.id);
+      },
+    });
+  }
+  list.push({
+    label: t("New tab", "لسان جديد"),
+    run: () => {
+      workspace();
+      $("workspace-new-tab").click();
+    },
+  });
+  return list;
 }
 
 /** Brings the hosted pages back after another tailnet machine was shown.
@@ -619,7 +694,7 @@ export function restoreWorkspaceViews(): void {
  *  tab if that tab still exists, any other of its open tabs otherwise, or
  *  nothing (hideAll) if it has none open at all. Shared by the project
  *  <select> and by clicking a collapsed project pill in the tab strip. */
-async function switchToProject(project: string): Promise<void> {
+export async function switchToProject(project: string): Promise<void> {
   const remembered = lastActiveTabByProject.get(project);
   const target =
     latest.tabs.find((tab) => tab.id === remembered && tab.project === project) ??
@@ -644,8 +719,16 @@ async function selectProjectChrome(project: string): Promise<void> {
   if (isRemovedProject(project) && ![...select.options].some(({ value }) => value === project)) {
     return;
   }
+  if (scopedWindow() && select.value !== project) {
+    bookmarks = [];
+    renderBookmarks();
+  }
   select.value = project;
-  renderWhereStrip();
+  publishContext(project);
+  // hideAllTabs does not change activeTabId or guarantee a state push.
+  // Redraw local panes immediately, including when this environment is empty.
+  if (scopedWindow()) renderSelectedWorkspace(latest);
+  else renderWhereStrip();
   // The menu lists one project's roots; leaving it up over another project
   // would open a root the selector no longer shows.
   closeEditorMenu();
@@ -753,6 +836,7 @@ async function refreshBookmarks(): Promise<void> {
     project === ""
       ? { ok: true as const, value: [] }
       : await window.jarvis.listBookmarks(project).catch(() => ({ ok: false as const }));
+  if (project !== selectedProject()) return;
   bookmarks = result.ok ? result.value : [];
   renderBookmarks();
 }
@@ -1412,6 +1496,14 @@ export function initWorkspace(projects: string[]): void {
   // projects and must not be the one selected by default. Projects only an
   // open tab still names join them on the next render.
   select.replaceChildren(...[...projects, PERSONAL_PROJECT].map(projectOption));
+  const picker = document.getElementById("window-context") as HTMLButtonElement | null;
+  if (picker) {
+    select.hidden = true;
+    select.value = startupContext(projects);
+    picker.disabled = false;
+    wireContextPicker(select, (project) => void switchToProject(project));
+    publishContext(select.value);
+  }
   select.addEventListener("change", () => void switchToProject(select.value));
 
   for (const id of PROJECT_TOOL_BUTTONS) toolTitles.set(id, ($(id) as HTMLButtonElement).title);
@@ -1432,7 +1524,13 @@ export function initWorkspace(projects: string[]): void {
     address.blur();
   });
 
-  $("workspace-new-tab").addEventListener("click", () => openWebTab(selectedProject()));
+  const newTab = $("workspace-new-tab");
+  if (picker) newTab.textContent = t("+ New", "+ جديد");
+  newTab.addEventListener("click", () => {
+    if (!picker) return openWebTab(selectedProject());
+    const rect = newTab.getBoundingClientRect();
+    void openNewTabMenu(selectedProject(), Math.round(rect.left), Math.round(rect.bottom));
+  });
   $("workspace-back").addEventListener("click", () => {
     const tab = activeTab();
     if (tab !== undefined) void window.jarvis.tabBack(tab.id);
@@ -1481,7 +1579,10 @@ export function initWorkspace(projects: string[]): void {
     $(id).addEventListener("pointerenter", () => preWarm(kind));
     $(id).addEventListener("focus", () => preWarm(kind));
   }
-  $("workspace-open-terminal").addEventListener("click", () => void openTerminal());
+  $("workspace-open-terminal").addEventListener(
+    "click",
+    () => void openChosenTab({ kind: "terminal", project: selectedProject() }),
+  );
   $("workspace-open-api").addEventListener("click", () => void openApi());
   $("workspace-open-docker").addEventListener("click", () => void openDocker());
   $("workspace-open-room").addEventListener("click", () => void openRoom());
@@ -1603,7 +1704,8 @@ export async function newTabItems(project: string): Promise<NewTabItem[]> {
   const unread = roomSummary(project)?.unread ?? 0;
 
   const items: NewTabItem[] = [];
-  if (claudes.length > 0) items.push({ kind: "claude", names: claudes });
+  if (multipleRepositories(project)) items.push({ kind: "agent" });
+  else if (claudes.length > 0) items.push({ kind: "claude", names: claudes });
   items.push({ kind: "terminal" });
   // No roots still has an editor: the project's own directory.
   if (roots !== undefined) {
@@ -1619,6 +1721,7 @@ export async function newTabItems(project: string): Promise<NewTabItem[]> {
   );
   if (clusters.length > 0) items.push({ kind: "cluster", names: clusters });
   // Docker is one tab per project, so its containers are not a submenu.
+  if (scopedWindow()) items.push({ kind: "changes" });
   if (containers?.ok === true && containers.value.length > 0) items.push({ kind: "docker" });
   if (chats.length > 0) items.push({ kind: "chat", names: chats });
   items.push({ kind: "web" });
@@ -1632,7 +1735,16 @@ const startingChoices = new Set<string>();
 /** Opens what was picked from the "+" menu, switching to its project first. */
 export async function openChosenTab(choice: NewTabChoice): Promise<void> {
   const { project, kind, name } = choice;
+  if (scopedWindow() && project !== selectedProject()) return;
   if (project !== selectedProject()) await switchToProject(project);
+  if (multipleRepositories(project)) {
+    if (kind === "agent") {
+      const { openSession } = await import("./session-view.js");
+      return chooseRepositories(project, { kind, open: openSession });
+    }
+    if (kind === "changes") return chooseRepositories(project, { kind, open: openChanges });
+    if (kind === "terminal") return chooseRepositories(project, { kind });
+  }
   if (kind !== "editor" && kind !== "database" && kind !== "cluster") return openChoice(choice);
 
   const key = JSON.stringify([project, kind, name]);
@@ -1648,6 +1760,8 @@ export async function openChosenTab(choice: NewTabChoice): Promise<void> {
 /** Every opener is handed the project: the selector can move meanwhile. */
 async function openChoice({ project, kind, name }: NewTabChoice): Promise<void> {
   switch (kind) {
+    case "changes":
+      return openChanges(PROJECT_GIT_PREFIX + project);
     case "claude":
       if (name !== undefined) {
         await openTerminal(project, () => window.jarvis.openClaude(project, name));
@@ -2266,7 +2380,7 @@ function renderStrip(): void {
       for (const tab of tabs) {
         targetElements.push(chipOf(tab, latest.activeTabId).element);
       }
-    } else {
+    } else if (!scopedWindow()) {
       targetElements.push(renderCollapsedGroup(project, tabs.length));
     }
   }
@@ -2293,36 +2407,40 @@ function renderStrip(): void {
 export function renderWorkspace(state: WorkspaceState): void {
   latest = state;
   const selectionGone = renderProjectOptions();
+  if (selectionGone && scopedWindow()) {
+    ($("workspace-project") as HTMLSelectElement).value = startupContext([
+      ...(configuredProjects ?? []),
+    ]);
+  }
 
   const activeTabForState = state.tabs.find((tab) => tab.id === state.activeTabId);
   if (activeTabForState !== undefined) {
     lastActiveTabByProject.set(activeTabForState.project, activeTabForState.id);
-    // The switcher follows a NEWLY activated tab: a Terminal opened from a
-    // Dashboard card lands here with its own project active, and the
-    // <select> used to keep showing whichever project it showed last. Only
-    // on a change of active tab — hideAll() (switching to a project with no
-    // open tabs) deliberately keeps the old tab active, and following it
-    // there would snap the switcher straight back.
+    // Late opens, restores and closing the last tab can all activate a
+    // tab from elsewhere. Only an explicit navigation changes our scope.
+    // hideAll leaves activeTabId intact, so correct each transition once.
     if (
       state.activeTabId !== followedActiveTabId &&
-      (selectionGone || selectedProject() !== activeTabForState.project)
+      selectedProject() !== activeTabForState.project
     ) {
-      void selectProjectChrome(activeTabForState.project);
+      if (scopedWindow()) {
+        if (!selectionGone) void switchToProject(selectedProject());
+      } else void selectProjectChrome(activeTabForState.project);
     }
   }
-  // Its last tab closed, or it left Settings with none open, and no other tab
-  // was opened in its place: another project is chosen, as from the switcher.
-  if (
-    selectionGone &&
-    (activeTabForState === undefined || state.activeTabId === followedActiveTabId)
-  ) {
-    void switchToProject(activeTabForState?.project ?? selectedProject());
+  if (selectionGone) {
+    void switchToProject(
+      scopedWindow() ? selectedProject() : (activeTabForState?.project ?? selectedProject()),
+    );
   }
   // Before the projects are known the switcher has nothing to follow with, so
   // the tab is still new to it on the render after.
   const { options } = $("workspace-project") as HTMLSelectElement;
   followedActiveTabId = options.length === 0 ? undefined : state.activeTabId;
+  renderSelectedWorkspace(state);
+}
 
+function renderSelectedWorkspace(state: WorkspaceState): void {
   const selected = selectedProject();
   // The project switcher's own leading edge picks up the selected project's
   // colour, the same palette a tab chip's top band uses — colorFor never

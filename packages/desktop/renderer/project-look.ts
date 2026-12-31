@@ -2,12 +2,15 @@
 // the Workspace: the switcher, the tab strip and the project tree.
 
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { contextFor } from "./context-switcher.js";
 import { isPersonalProject } from "../src/personal.js";
 
 /** What a project is called on screen. Every project but one is called
  *  what the user named it in jarvis.yaml; the personal browser's key is
  *  internal (a partition name, a bookmark-file key) and never shown. */
 export function projectLabel(project: string): string {
+  const context = contextFor(project);
+  if (context) return `${context.project.name} / ${context.environment.name}`;
   return isPersonalProject(project) ? MESSAGES.personalProject(PRIMARY_LANGUAGE) : project;
 }
 

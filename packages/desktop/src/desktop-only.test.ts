@@ -6,6 +6,7 @@ import {
   registerDesktopOnly,
   type DesktopOnlyDeps,
 } from "./desktop-only.js";
+import { NEW_TAB_KINDS } from "./new-tab-menu.js";
 import { CHANNEL_POLICY } from "./remote-policy.js";
 import { MESSAGES } from "./messages.js";
 
@@ -628,7 +629,10 @@ describe("workspace:newTabMenu", () => {
     ["an over-long project", ["p".repeat(201), items, 1, 2]],
     ["items that are not a list", ["acme", "terminal", 1, 2]],
     ["no items", ["acme", [], 1, 2]],
-    ["too many items", ["acme", Array.from({ length: 11 }, () => ({ kind: "web" })), 1, 2]],
+    [
+      "too many items",
+      ["acme", Array.from({ length: NEW_TAB_KINDS.length + 1 }, () => ({ kind: "web" })), 1, 2],
+    ],
     ["an item that is not an object", ["acme", [null], 1, 2]],
     ["an unknown kind", ["acme", [{ kind: "shell" }], 1, 2]],
     ["names that are not a list", ["acme", [{ kind: "chat", names: "slack" }], 1, 2]],

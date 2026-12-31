@@ -172,6 +172,13 @@ import { createTerminalFitOverrides, type TerminalFitOverrides } from "./termina
 
 export type Origin = { kind: "desktop" } | { kind: "remote"; deviceId: string; deviceName: string };
 
+function gitTargetId(id: unknown, origin: Origin) {
+  // Preserve the handlers' own type checks for untrusted input.
+  if (typeof id === "string" && id.startsWith("repository:") && origin.kind !== "desktop")
+    return "";
+  return id as string;
+}
+
 export const DESKTOP_ORIGIN: Origin = { kind: "desktop" };
 
 export type Handler = (args: readonly unknown[], origin: Origin) => unknown | Promise<unknown>;
@@ -410,6 +417,7 @@ export type DispatchDeps = {
   refreshSessions(): Promise<{ jarvis: number; external: number; importedTranscripts: number }>;
   sessionTranscript: ReturnType<typeof createTranscriptHandler>;
   sessionResume: ReturnType<typeof createResumeInTerminalHandler>;
+  repositories?: ReturnType<typeof import("./repository-tools.js").createRepositoryTools>;
   claudeTerminal: ClaudeTerminal;
   voice: { setTarget(sessionId: string | undefined): void };
   git: Pick<
@@ -1536,20 +1544,23 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       }
       sessions.resize(sessionId, cols, rows);
     },
-    "git:changes": ([sessionId]) => git.changes(sessionId as string),
-    "git:diff": ([sessionId, path]) => git.fileDiff(sessionId as string, path as string),
-    "git:setStaged": ([sessionId, path, staged]) =>
-      git.setStaged(sessionId as string, path as string, staged as boolean),
-    "git:commit": ([sessionId, message]) => git.commit(sessionId as string, message as string),
-    "git:branches": ([sessionId]) => git.branches(sessionId as string),
-    "git:switchBranch": ([sessionId, name, create]) =>
-      git.switchBranch(sessionId as string, name as string, create as boolean),
-    "git:pull": ([sessionId]) => git.pull(sessionId as string),
-    "git:push": ([sessionId]) => git.push(sessionId as string),
-    "git:pullRequest": ([sessionId]) => git.pullRequest(sessionId as string),
-    "git:worktree": ([sessionId]) => git.worktree(sessionId as string),
-    "git:mergeWorktree": ([sessionId]) => git.mergeWorktree(sessionId as string),
-    "git:removeWorktree": ([sessionId]) => git.removeWorktree(sessionId as string),
+    "git:changes": ([sessionId], origin) => git.changes(gitTargetId(sessionId, origin)),
+    "git:diff": ([sessionId, path], origin) =>
+      git.fileDiff(gitTargetId(sessionId, origin), path as string),
+    "git:setStaged": ([sessionId, path, staged], origin) =>
+      git.setStaged(gitTargetId(sessionId, origin), path as string, staged as boolean),
+    "git:commit": ([sessionId, message], origin) =>
+      git.commit(gitTargetId(sessionId, origin), message as string),
+    "git:branches": ([sessionId], origin) => git.branches(gitTargetId(sessionId, origin)),
+    "git:switchBranch": ([sessionId, name, create], origin) =>
+      git.switchBranch(gitTargetId(sessionId, origin), name as string, create as boolean),
+    "git:pull": ([sessionId], origin) => git.pull(gitTargetId(sessionId, origin)),
+    "git:push": ([sessionId], origin) => git.push(gitTargetId(sessionId, origin)),
+    "git:pullRequest": ([sessionId], origin) => git.pullRequest(gitTargetId(sessionId, origin)),
+    "git:worktree": ([sessionId], origin) => git.worktree(gitTargetId(sessionId, origin)),
+    "git:mergeWorktree": ([sessionId], origin) => git.mergeWorktree(gitTargetId(sessionId, origin)),
+    "git:removeWorktree": ([sessionId], origin) =>
+      git.removeWorktree(gitTargetId(sessionId, origin)),
     // Every argument here crosses an untyped IPC boundary. workspace.open
     // and .navigate go into normalizeInput either way, but a non-string
     // still must not reach it as if it were one.
@@ -1732,6 +1743,10 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       chat.open(typeof project === "string" ? project : "", typeof name === "string" ? name : ""),
     "chat:names": ([project]) => chat.names(typeof project === "string" ? project : ""),
     "claude:names": () => deps.claudeTerminal.names(),
+    "repository:tools": ([input], origin) =>
+      origin.kind === "desktop" && deps.repositories
+        ? deps.repositories.run(input)
+        : invalidArgument(deps.language),
     "claude:open": ([project, name]) => deps.claudeTerminal.open(project, name),
     // Whether a project already has a Docker tab is the renderer's business,
     // exactly as it is for the API tab.

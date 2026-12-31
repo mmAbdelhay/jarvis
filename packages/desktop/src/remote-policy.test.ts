@@ -85,6 +85,7 @@ describe("remote policy", () => {
     "terminal:openFile",
     // The project tree's "Claude session": the phone has terminal:open.
     "claude:names",
+    "repository:tools",
     "claude:open",
     // The desktop's Chat view of an agent pane: typing into an agent and
     // answering its prompts stay on the laptop (the phone has its own
